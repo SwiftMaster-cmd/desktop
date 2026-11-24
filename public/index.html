@@ -108,6 +108,10 @@
         </nav>
         <div class="sidebar-section-label workspace-label">WORKSPACES</div>
         <nav aria-label="Workspaces" id="workspace-nav" class="main-nav"></nav>
+        <nav id="people-tools-nav" class="main-nav" aria-label="People tools" hidden>
+          <button class="nav-item" data-view="contacts"><span>Contacts</span></button>
+          <button class="nav-item" data-view="harvest"><span>Harvest</span></button>
+        </nav>
         <div class="sidebar-bottom">
           <button class="nav-item" data-view="trash">
             <span data-icon="trash"></span><span>Trash</span
@@ -180,6 +184,7 @@
             class="workspace-cards"
             aria-label="Browse your workspaces"
           ></section>
+          <section id="people-tool" class="people-tool" aria-label="Contacts and Harvest" hidden></section>
           <section class="library" aria-label="Saved items">
             <div class="library-toolbar">
               <div class="tabs" role="tablist" aria-label="Item type">

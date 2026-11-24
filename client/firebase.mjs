@@ -17,6 +17,7 @@ import {
   onValue,
 } from "firebase/database";
 import { firebaseConfig } from "../firebase.config.mjs";
+import { normalizePerson, applyPersonUpdate, contactImportId, personIdentity } from "../src/people.mjs";
 import { AppError, normalizeItem, isoDate } from "../src/item.mjs";
 
 const app = initializeApp(firebaseConfig);
@@ -144,6 +145,33 @@ async function transact(uid, mutate) {
     );
   return result.snapshot.val() ?? {};
 }
+async function peopleTransaction(uid, mutate) {
+  await ensurePrivateDatabase();
+  const location = ref(databaseInstance(), `user-people/${uid}`);
+  await get(location);
+  const result = await runTransaction(location, current => mutate(current ?? {}), { applyLocally: false });
+  if (!result.committed) throw new AppError(409, "Contacts changed. Reload and try again.");
+  return result.snapshot.val() ?? {};
+}
+async function importContacts(uid, input) {
+  if (!Array.isArray(input) || !input.length || input.length > 500) throw new AppError(400, "Choose 1–500 contacts to import.");
+  const prepared = await Promise.all(input.map(async value => ({ ...normalizePerson(value), id: await contactImportId(value) })));
+  let imported = 0;
+  await peopleTransaction(uid, current => {
+    imported = 0;
+    let next = current;
+    const seen = new Set(Object.values(current.contacts ?? {}).map(personIdentity));
+    for (const person of prepared) {
+      if (next.contacts?.[person.id] || seen.has(personIdentity(person))) continue;
+      next = applyPersonUpdate(next, person.id, person);
+      seen.add(personIdentity(person));
+      imported++;
+    }
+    return next;
+  });
+  return { imported, skipped: prepared.length - imported };
+}
+
 async function createItem(uid, body) {
   const now = new Date().toISOString();
   const item = {
@@ -372,6 +400,24 @@ export async function firebaseApi(path, options = {}) {
     }
     const user = auth.currentUser;
     if (!user) throw new AppError(401, "Sign in to open your desktop.");
+    if (path === "/api/contacts" && method === "GET") {
+      await ensurePrivateDatabase();
+      const snapshot = await get(ref(databaseInstance(), `user-people/${user.uid}/contacts`));
+      return { contacts: Object.values(snapshot.val() ?? {}) };
+    }
+    if (path === "/api/contacts/import" && method === "POST") return await importContacts(user.uid, body.contacts);
+    if (path === "/api/contacts" && method === "POST") {
+      const id = crypto.randomUUID();
+      const saved = await peopleTransaction(user.uid, current => applyPersonUpdate(current, id, body));
+      return { contact: saved.contacts[id] };
+    }
+    const personRoute = path.match(/^\/api\/contacts\/([a-z0-9_-]{1,128})$/i);
+    if (personRoute && method === "PUT") {
+      const id = personRoute[1];
+      if (!Number.isSafeInteger(body.version)) throw new AppError(400, "The current contact version is required.");
+      const saved = await peopleTransaction(user.uid, current => applyPersonUpdate(current, id, body));
+      return { contact: saved.contacts[id] };
+    }
     if (path === "/api/items" && method === "GET")
       return { items: await listItems(user.uid) };
     if (path === "/api/items" && method === "POST")

@@ -95,6 +95,305 @@
           ".validate": false
         }
       }
+    },
+    "user-people": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid && newData.exists()",
+        "contacts": {
+          "$contactId": {
+            ".validate": "newData.hasChildren(['id','contactId','displayName','email','phone','createdAt','updatedAt','version','qualities']) && (!data.exists() || newData.child('createdAt').val() == data.child('createdAt').val())",
+            "id": {
+              ".validate": "newData.isString() && newData.val() == $contactId && $contactId.matches(/^[A-Za-z0-9_-]{1,128}$/)"
+            },
+            "contactId": {
+              ".validate": "newData.isString() && newData.val() == $contactId"
+            },
+            "qualities": {
+              ".validate": "newData.hasChildren([\"happiness\", \"love\", \"peace\", \"respect\", \"connection\", \"confidence\", \"hope\", \"purpose\", \"excitement\", \"belonging\", \"fulfillment\", \"wisdom\", \"freedom\", \"intimacy\"])",
+              "happiness": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "love": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "peace": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "respect": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "connection": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "confidence": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "hope": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "purpose": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "excitement": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "belonging": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "fulfillment": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "wisdom": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "freedom": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "intimacy": {
+                ".validate": "newData.hasChildren(['canFind','haveFound','notes']) && (newData.child('haveFound').val() == false || newData.child('canFind').val() == true)",
+                "canFind": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "haveFound": {
+                  ".validate": "newData.isBoolean()"
+                },
+                "notes": {
+                  ".validate": "newData.isString() && newData.val().length <= 4000"
+                },
+                "lastObservedAt": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 1 && newData.val() <= 9007199254740991 && (!data.exists() ? newData.val() == 1 : (newData.val() >= data.val() && newData.val() <= data.val()+1))"
+            },
+            "$other": {
+              ".validate": false
+            },
+            "displayName": {
+              ".validate": "newData.isString() && newData.val().length <= 160 && newData.val().length > 0"
+            },
+            "email": {
+              ".validate": "newData.isString() && newData.val().length <= 254"
+            },
+            "phone": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "createdAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "updatedAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

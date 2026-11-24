@@ -1,3 +1,5 @@
+import { mountPeople } from "./people.mjs";
+let peopleUI;
 const firebaseMode =
   typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
 const firebaseClient = firebaseMode
@@ -162,6 +164,7 @@ async function busy(button, fn) {
   }
 }
 function showAuth(configured) {
+  peopleUI?.lock();
   state.configured = configured;
   $$("dialog[open]").forEach((dialog) => dialog.close());
   $("#desktop").hidden = true;
@@ -404,14 +407,21 @@ function itemCard(item) {
   return card;
 }
 function render() {
+  const peopleView = ["contacts", "harvest"].includes(state.view);
+  peopleUI?.setView(state.view);
+  $(".library").hidden = peopleView;
   renderNav();
   renderWorkspaces();
   const titles = {
+    contacts: "Your contacts.",
+    harvest: "Harvest.",
     all: "Your desktop.",
     pinned: "The important things.",
     trash: "A little breathing room.",
   };
   const descriptions = {
+    contacts: "Bring your people into one place, then open Harvest to reflect on your connections.",
+    harvest: "People & Connection · Cultivate the conditions. Harvest the experience.",
     all: "A home for your ideas, plans, and everyday essentials.",
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
@@ -429,7 +439,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash";
+  $("#new-item").hidden = state.view === "trash" || peopleView;
   $$("[data-kind]").forEach((button) => {
     const active = button.dataset.kind === state.kind;
     button.classList.toggle("active", active);
@@ -998,4 +1008,9 @@ if (firebaseMode) {
       $("#chatgpt-link-status").textContent = "Disconnected. ChatGPT no longer has access to your Firebase desktop.";
     } catch (error) { $("#chatgpt-link-status").textContent = error.message; }
   });
+}
+
+if (firebaseMode) {
+  $("#people-tools-nav").hidden = false;
+  peopleUI = mountPeople({ api, toast });
 }

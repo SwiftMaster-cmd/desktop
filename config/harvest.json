@@ -1,0 +1,212 @@
+{
+  "schemaVersion": "1.0.0",
+  "tool": {
+    "id": "harvest",
+    "name": "Harvest",
+    "subtitle": "People & Connection",
+    "description": "Discover and appreciate the qualities that naturally emerge through meaningful participation in life and relationships.",
+    "principle": "Cultivate the conditions. Harvest the experience. Appreciate the source without becoming dependent on it."
+  },
+  "checkpoints": [
+    {
+      "id": "canFind",
+      "label": "Can find",
+      "description": "I recognize the possibility of experiencing this with this person."
+    },
+    {
+      "id": "haveFound",
+      "label": "Have found",
+      "description": "I have genuinely experienced this with this person."
+    }
+  ],
+  "qualities": [
+    {
+      "id": "happiness",
+      "name": "Happiness",
+      "cultivateThrough": "Alignment and meaningful participation",
+      "reflectionPrompt": "Do I feel more aligned and joyful through our shared experiences?"
+    },
+    {
+      "id": "love",
+      "name": "Love",
+      "cultivateThrough": "Care, vulnerability and mutual connection",
+      "reflectionPrompt": "Do we express genuine care for one another?"
+    },
+    {
+      "id": "peace",
+      "name": "Peace",
+      "cultivateThrough": "Acceptance and surrender",
+      "reflectionPrompt": "Can I be present with this person without needing to control the outcome?"
+    },
+    {
+      "id": "respect",
+      "name": "Respect",
+      "cultivateThrough": "Integrity, competence and boundaries",
+      "reflectionPrompt": "Do we recognize each other’s dignity, abilities and boundaries?"
+    },
+    {
+      "id": "connection",
+      "name": "Connection",
+      "cultivateThrough": "Curiosity, openness and shared experiences",
+      "reflectionPrompt": "Do our interactions create a genuine sense of connection?"
+    },
+    {
+      "id": "confidence",
+      "name": "Confidence",
+      "cultivateThrough": "Keeping promises to yourself",
+      "reflectionPrompt": "Does this relationship support my ability to trust myself and follow through?"
+    },
+    {
+      "id": "hope",
+      "name": "Hope",
+      "cultivateThrough": "Faith, possibility and incremental progress",
+      "reflectionPrompt": "Do our interactions help me recognize meaningful possibilities for the future?"
+    },
+    {
+      "id": "purpose",
+      "name": "Purpose",
+      "cultivateThrough": "Meaningful contribution",
+      "reflectionPrompt": "Can we contribute to something meaningful?"
+    },
+    {
+      "id": "excitement",
+      "name": "Excitement",
+      "cultivateThrough": "Exploration, novelty and challenge",
+      "reflectionPrompt": "Do we discover new experiences, ideas or challenges together?"
+    },
+    {
+      "id": "belonging",
+      "name": "Belonging",
+      "cultivateThrough": "Consistent, genuine participation",
+      "reflectionPrompt": "Can I participate and feel accepted without pretending to be someone else?"
+    },
+    {
+      "id": "fulfillment",
+      "name": "Fulfillment",
+      "cultivateThrough": "Living according to your values",
+      "reflectionPrompt": "Do our interactions allow me to live in accordance with my values?"
+    },
+    {
+      "id": "wisdom",
+      "name": "Wisdom",
+      "cultivateThrough": "Observation, reflection and experience",
+      "reflectionPrompt": "Do I gain understanding through our interactions and reflection?"
+    },
+    {
+      "id": "freedom",
+      "name": "Freedom",
+      "cultivateThrough": "Discipline, independence and individuality",
+      "reflectionPrompt": "Can we maintain our individuality and make our own choices?"
+    },
+    {
+      "id": "intimacy",
+      "name": "Intimacy",
+      "cultivateThrough": "Mutual trust and emotional safety",
+      "reflectionPrompt": "Is there mutual trust and space for appropriate emotional openness?"
+    }
+  ],
+  "tracking": {
+    "defaultCheckpointValue": false,
+    "rules": [
+      "A checked haveFound checkpoint implies canFind.",
+      "An unchecked checkpoint means not yet identified or recorded, not necessarily absent.",
+      "Not every person needs to embody every quality.",
+      "Respect mutual consent, boundaries and independence.",
+      "Checkpoints reflect personal experiences, not objective ratings of other people."
+    ],
+    "personTemplate": {
+      "id": null,
+      "contactId": null,
+      "displayName": "",
+      "createdAt": null,
+      "updatedAt": null,
+      "qualities": {
+        "happiness": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "love": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "peace": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "respect": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "connection": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "confidence": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "hope": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "purpose": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "excitement": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "belonging": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "fulfillment": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "wisdom": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "freedom": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        },
+        "intimacy": {
+          "canFind": false,
+          "haveFound": false,
+          "notes": "",
+          "lastObservedAt": null
+        }
+      }
+    }
+  },
+  "people": []
+}

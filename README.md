@@ -4,7 +4,7 @@ A personal desktop for notes, website shortcuts, and plans. Organize items into 
 
 The hosted app uses **Firebase Authentication** for email/password accounts, **Firebase Realtime Database** for saved records, and **Firebase Analytics** in supported browsers. It is configured for Firebase project `desktop-6562f`, with database URL `https://desktop-6562f-default-rtdb.firebaseio.com`. The Site is private: its owner signs in through ChatGPT to open the Site, then uses a Firebase account for their notes.
 
-This is a new application. The original Bossman's Desktop plugin and its saved records are unchanged. Importing old records is a separate action. Notes remain plain text; shortcuts accept HTTP and HTTPS addresses. The People workspace organizes notes and does not yet include the previous People Compass prototype's interactive tracker or simulator.
+This is a new application. The original Bossman's Desktop plugin and its saved records are unchanged. Importing old records is a separate action. Notes remain plain text; shortcuts accept HTTP and HTTPS addresses. The People workspace organizes notes; the separate Contacts and Harvest tools link personal reflections to saved contacts.
 
 ## Finish Firebase setup
 
@@ -106,3 +106,11 @@ dist/                 Generated hosted app
 The private Site publishes a plugin with tools to list, create, update, and move desktop items to Trash. On the desktop, sign in to Firebase, then choose **Link ChatGPT to this account**. Install the Site’s plugin in ChatGPT. The plugin then uses the same Firebase records and history as the website. **Disconnect ChatGPT** removes the saved link. Signing out of the website alone does not disconnect the plugin.
 
 The Site’s private R2 binding (`BUCKET`) stores a Firebase refresh token per authenticated ChatGPT Site identity so the connection works while the page is closed. Tokens never appear in tool results, source, or browser storage added by this connection. Firebase rules still authorize every read/write as the linked Firebase user; no administrator service-account key is used. The link endpoints require ChatGPT identity and same-origin requests for changes. Updates use ETags and item versions to reject conflicting writes. The Site stays owner-private.
+
+## Contacts and Harvest
+
+Open **Contacts** to add a contact or import selected iPhone/iCloud contacts from an Apple vCard (`.vcf`). Import is a copy, not continuous iCloud sync. Up to 500 contacts / 5 MB can be reviewed per import. Repeated imports skip existing contacts and preserve their Harvest reflections. Apple’s vCard UID provides a stable ID when available; otherwise matching uses the contact name, first email, and first phone. Only the name, first email, and first phone are imported; photos and other fields are omitted.
+
+Open **Harvest**, choose a contact, and use **Can find** / **Have found** across the 14 qualities in `config/harvest.json`. Have found also checks Can find; unchecking Can find clears Have found. Reflection notes and observation dates are saved with **Save Harvest & contact**. The form reports unsaved changes and rejects saves made against an outdated version. These checkboxes describe personal experiences, not objective ratings.
+
+Contacts and Harvest are stored separately from desktop notes at `user-people/{firebaseUid}/contacts/{contactId}`, with Firebase rules limiting access to the same user. Use **Export Contacts & Harvest** for a JSON backup; the desktop’s existing notes-only backup is separate. The connected ChatGPT plugin exposes `list_contacts`, `get_harvest_form`, and `update_harvest` through the same linked Firebase identity.
