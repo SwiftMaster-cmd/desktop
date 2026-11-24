@@ -1,3 +1,5 @@
+import { mountMobileShell } from "./mobile.mjs";
+let mobileShell;
 import { mountOrganizer } from "./organizer.mjs";
 let organizerUI;
 import { mountPeople } from "./people.mjs";
@@ -13,6 +15,11 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const paths = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 4 3 2 3-1 2 4 4-1 1-3 4-1 1-4-3-2 1-3-3-2-3 1z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18m-13 4h2m4 0h2m-8 3h2"/>',
+  check: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/>',
+  harvest: '<path d="M12 21V9m0 6C3 16 3 8 3 8s9-1 9 7Zm0-4c9 1 9-8 9-8s-9-1-9 8Z"/>',
   note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
   link: '<path d="m10 13 4-4m-6 6-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 2 1-1a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/>',
   pin: '<path d="m15 3 6 6-3 1-3 5-3-1-5 5m0-12 5-3 1-3M7 7l10 10"/>',
@@ -166,6 +173,7 @@ async function busy(button, fn) {
   }
 }
 function showAuth(configured) {
+  mobileShell?.setAuthenticated(false);
   peopleUI?.lock();
   organizerUI?.lock();
   state.configured = configured;
@@ -224,6 +232,7 @@ async function openDesktop() {
   $("#auth-screen").hidden = true;
   $("#loading").hidden = true;
   $("#desktop").hidden = false;
+  mobileShell?.setAuthenticated(true);
   $("#password").value = "";
   $("#confirm-password").value = "";
 }
@@ -232,14 +241,25 @@ async function reload() {
   state.items = result.items;
   render();
 }
-function changeView(view) {
+const knownViews = new Set(["home","tools","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
+const viewScroll = new Map();
+function changeView(view, {fromHistory=false} = {}) {
+  if(!knownViews.has(view))view="home";
+  const main=$("#main-content");
+  viewScroll.set(state.view,main.scrollTop);
+  const changed=state.view!==view;
   state.view = view;
   state.search = "";
   $("#search").value = "";
   state.kind = "all";
   setMenu(false);
   render();
+  main.scrollTop=viewScroll.get(view)??0;
+  if(changed)mobileShell?.transition();
+  if(!fromHistory){const url=new URL(location.href);url.searchParams.set("view",view);if(url.href!==location.href)history.pushState({desktopView:view},"",url);}
 }
+window.addEventListener("popstate",()=>{const view=new URL(location.href).searchParams.get("view")??"home";changeView(view,{fromHistory:true})});
+
 function renderNav() {
   const active = state.items.filter((x) => !x.archived);
   $("#all-count").textContent = active.filter(i=>i.kind === "note").length;
@@ -411,6 +431,10 @@ function itemCard(item) {
   card.append(main, foot);
   return card;
 }
+function renderToolLauncher() {
+  const tools=[{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));return button}));
+}
 function renderHome() {
   const result = $("#home-results");
   result.replaceChildren();
@@ -426,6 +450,10 @@ function renderHome() {
 $("#home-search").addEventListener("input", renderHome);
 function render() {
   const homeView = state.view === "home";
+  const toolsView = state.view === "tools";
+  $("#tools-screen").hidden = !toolsView;
+  $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
+  if(toolsView)renderToolLauncher();
   const settingsView = state.view === "settings";
   const organizerView = ["reminders","calendar"].includes(state.view);
   organizerUI?.setView(state.view);
@@ -436,15 +464,20 @@ function render() {
   if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView || organizerView;
+  $(".library").hidden = peopleView || homeView || settingsView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
+  mobileShell?.render(state.view);
+  const mobileActions = {notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
+  $("#mobile-create").hidden = !mobileActions[state.view];
+  $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
   const titles = {
     notes: "Notes",
     shortcuts: "Shortcuts",
     reminders: "Reminders",
     calendar: "Calendar",
     settings: "Settings",
+    tools: "Tools",
     contacts: "Your contacts.",
     harvest: "Harvest.",
     all: "Your desktop.",
@@ -457,13 +490,14 @@ function render() {
     reminders: "Follow-ups, due dates, and what comes next.",
     calendar: "Make time for your plans.",
     settings: "Connections, backups, and your account.",
+    tools: "Everything in one place.",
     contacts: "Bring your people into one place, then open Harvest to reflect on your connections.",
     harvest: "People & Connection · Cultivate the conditions. Harvest the experience.",
     all: "A home for your ideas, plans, and everyday essentials.",
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { home: "Home", settings: "Settings", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { home: "Home", settings: "Settings", tools:"Tools", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -476,7 +510,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || organizerView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -986,6 +1020,7 @@ function setMenu(open) {
   $("#sidebar").classList.toggle("open", open);
   $("#menu-toggle").setAttribute("aria-expanded", String(open));
   $("#sidebar").inert = mobileLayout.matches && !open;
+  if(mobileLayout.matches && !open)$("#sidebar").setAttribute("aria-hidden","true");else $("#sidebar").removeAttribute("aria-hidden");
   $("#menu-backdrop").hidden = !mobileLayout.matches || !open;
 }
 $("#menu-backdrop").addEventListener("click", () => setMenu(false));
@@ -1034,6 +1069,14 @@ window.addEventListener("beforeunload", (event) => {
     event.returnValue = "";
   }
 });
+$("#mobile-create").addEventListener("click",()=>{
+  if(["notes","shortcuts"].includes(state.view))$("#new-item").click();
+  else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
+  else if(state.view === "contacts")peopleUI?.createContact();
+});
+mobileShell = mountMobileShell({navigate:changeView,hosted:firebaseMode});
+const requestedView = new URL(location.href).searchParams.get("view");
+if(knownViews.has(requestedView))state.view=requestedView;
 await boot();
 
 async function checkChatGPTConnection() {
@@ -1080,3 +1123,5 @@ if (firebaseMode) {
     openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
   });
 }
+
+if(!$("#desktop").hidden)render();

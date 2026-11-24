@@ -50,10 +50,10 @@ export function mountOrganizer({
   const content = el("div");
   root.append(toolbar, status, content);
   const dialog = el("dialog", "organizer-dialog");
-  dialog.setAttribute("aria-labelledby", "organizer-title");
+  dialog.setAttribute("aria-labelledby", "organizer-dialog-title");
   const form = el("form");
   const heading = el("h2", "", "New reminder");
-  heading.id = "organizer-title";
+  heading.id = "organizer-dialog-title";
   const close = el("button", "icon-button", "×");
   close.type = "button";
   close.setAttribute("aria-label", "Close planner editor");
@@ -559,6 +559,7 @@ export function mountOrganizer({
       load();
   }, 15000);
   return {
+    create(){ add.click(); },
     setView(next) {
       const changed = view !== next;
       view = next;

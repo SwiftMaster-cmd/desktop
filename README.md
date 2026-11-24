@@ -1,128 +1,1127 @@
-# Bossman's Desktop
+import { mountMobileShell } from "./mobile.mjs";
+let mobileShell;
+import { mountOrganizer } from "./organizer.mjs";
+let organizerUI;
+import { mountPeople } from "./people.mjs";
+let peopleUI;
+const firebaseMode =
+  typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
+const firebaseClient = firebaseMode
+  ? await import("../client/firebase.mjs")
+  : null;
+const firebaseApi = firebaseClient?.firebaseApi;
+let stopRealtime = null;
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const paths = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 4 3 2 3-1 2 4 4-1 1-3 4-1 1-4-3-2 1-3-3-2-3 1z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18m-13 4h2m4 0h2m-8 3h2"/>',
+  check: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/>',
+  harvest: '<path d="M12 21V9m0 6C3 16 3 8 3 8s9-1 9 7Zm0-4c9 1 9-8 9-8s-9-1-9 8Z"/>',
+  note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  link: '<path d="m10 13 4-4m-6 6-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 2 1-1a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/>',
+  pin: '<path d="m15 3 6 6-3 1-3 5-3-1-5 5m0-12 5-3 1-3M7 7l10 10"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
+  personal:
+    '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+  minecraft:
+    '<path d="m12 2 9 5-9 5-9-5 9-5Zm-9 5v10l9 5 9-5V7M12 12v10M7 4.8l10 5.4"/>',
+  work: '<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V3h8v4M3 12l9 4 9-4M12 13v4"/>',
+  people:
+    '<circle cx="9" cy="7" r="3"/><path d="M2 21v-3a7 7 0 0 1 14 0v3M17 4a3 3 0 0 1 0 6m3 11v-3a7 7 0 0 0-3-5"/>',
+  shield:
+    '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-6"/>',
+  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
+  upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 16v5h16v-5"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 4v3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  history: '<path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-4v6l4 2"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  external: '<path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/>',
+  restore: '<path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7"/>',
+};
+function icon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.note}</svg>`;
+}
+function hydrateIcons(root = document) {
+  $$("[data-icon]", root).forEach((el) => {
+    el.innerHTML = icon(el.dataset.icon);
+  });
+}
+function node(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+const workspaces = [
+  {
+    name: "Personal",
+    icon: "personal",
+    detail: "Ideas & everyday things",
+    color: "#b6cfa3",
+    bg: "#eef4e5",
+    fg: "#77945e",
+  },
+  {
+    name: "Minecraft",
+    icon: "minecraft",
+    detail: "Builds, plans & possibilities",
+    color: "#a1c5c0",
+    bg: "#eaf3ef",
+    fg: "#678f81",
+  },
+  {
+    name: "Work",
+    icon: "work",
+    detail: "Keep your work in order",
+    color: "#dfbd8c",
+    bg: "#faf2e3",
+    fg: "#b28e55",
+  },
+  {
+    name: "People",
+    icon: "people",
+    detail: "Notes on connection",
+    color: "#c1b4d4",
+    bg: "#f0ecf7",
+    fg: "#9581b3",
+  },
+];
+const colors = {
+  blue: { color: "#adc3dc", bg: "#ecf2f8", fg: "#7898bb" },
+  violet: { color: "#c2b4d7", bg: "#f1edf8", fg: "#9a84b7" },
+  teal: { color: "#a2c6b6", bg: "#eaf3ed", fg: "#6d9d83" },
+  amber: { color: "#ddc393", bg: "#faf3e5", fg: "#b49a67" },
+  rose: { color: "#d9b3b6", bg: "#f9eef0", fg: "#b5878d" },
+};
+const state = {
+  items: [],
+  view: "home",
+  kind: "all",
+  search: "",
+  sort: "updated",
+  configured: false,
+  editing: null,
+  editorKind: "note",
+  baseline: "",
+  pendingImport: null,
+};
+let toastTimer;
+function toast(message) {
+  $("#toast").textContent = message;
+  $("#toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    $("#toast").hidden = true;
+  }, 5000);
+}
+async function api(path, options = {}) {
+  if (firebaseApi) {
+    try {
+      return await firebaseApi(path, options);
+    } catch (error) {
+      if (
+        error.status === 401 &&
+        !["/api/login", "/api/setup", "/api/reset"].includes(path)
+      )
+        showAuth(true);
+      throw error;
+    }
+  }
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+    cache: "no-store",
+  });
+  const result = await response
+    .json()
+    .catch(() => ({ error: "The server returned an unreadable response." }));
+  if (!response.ok) {
+    if (response.status === 401 && !["/api/login", "/api/setup"].includes(path))
+      showAuth(true);
+    const error = new Error(
+      result.error || "Something went wrong. Please try again.",
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+function run(fn) {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch (error) {
+      toast(error.message);
+    }
+  };
+}
+async function busy(button, fn) {
+  button.disabled = true;
+  try {
+    return await fn();
+  } finally {
+    button.disabled = false;
+  }
+}
+function showAuth(configured) {
+  mobileShell?.setAuthenticated(false);
+  peopleUI?.lock();
+  organizerUI?.lock();
+  state.configured = configured;
+  $$("dialog[open]").forEach((dialog) => dialog.close());
+  $("#desktop").hidden = true;
+  $("#loading").hidden = true;
+  $("#auth-screen").hidden = false;
+  $("#auth-title").textContent = configured
+    ? "Open your desktop"
+    : "Make yourself at home";
+  $("#auth-kicker").textContent = configured ? "WELCOME HOME" : "A FRESH START";
+  $("#auth-description").textContent = configured
+    ? "Enter your password to pick up where you left off."
+    : "Create a password to protect your new desktop. Use at least 10 characters.";
+  $("#auth-submit").textContent = configured
+    ? "Open desktop"
+    : "Create my desktop";
+  $("#password").autocomplete = configured
+    ? "current-password"
+    : "new-password";
+  $("#password").minLength = configured ? 1 : 10;
+  $("#confirm-password-wrap").hidden = configured;
+  $("#confirm-password").required = !configured;
+  $("#auth-error").textContent = "";
+  $("#email-wrap").hidden = !firebaseMode;
+  $("#email").required = firebaseMode;
+  $("#firebase-auth-actions").hidden = !firebaseMode;
+  if (firebaseMode) {
+    $("#auth-title").textContent = configured
+      ? "Open your desktop"
+      : "Create your account";
+    $("#auth-description").textContent = configured
+      ? "Sign in to access your notes and shortcuts on any device."
+      : "Use your email and a password with at least 10 characters.";
+    $("#auth-submit").textContent = configured ? "Sign in" : "Create account";
+    $("#auth-toggle").textContent = configured
+      ? "Create an account"
+      : "Already have an account? Sign in";
+    $("#reset-password").hidden = !configured;
+    $("#auth-note").textContent =
+      "Your notes are saved to your Firebase account. Export a backup whenever you need one.";
+  }
+}
+async function openDesktop() {
+  await reload();
+  if (firebaseClient?.subscribeToItems) {
+    stopRealtime?.();
+    stopRealtime = await firebaseClient.subscribeToItems(
+      (items) => {
+        state.items = items;
+        render();
+      },
+      (error) => toast(error.message),
+    );
+  }
+  $("#auth-screen").hidden = true;
+  $("#loading").hidden = true;
+  $("#desktop").hidden = false;
+  mobileShell?.setAuthenticated(true);
+  $("#password").value = "";
+  $("#confirm-password").value = "";
+}
+async function reload() {
+  const result = await api("/api/items");
+  state.items = result.items;
+  render();
+}
+const knownViews = new Set(["home","tools","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
+const viewScroll = new Map();
+function changeView(view, {fromHistory=false} = {}) {
+  if(!knownViews.has(view))view="home";
+  const main=$("#main-content");
+  viewScroll.set(state.view,main.scrollTop);
+  const changed=state.view!==view;
+  state.view = view;
+  state.search = "";
+  $("#search").value = "";
+  state.kind = "all";
+  setMenu(false);
+  render();
+  main.scrollTop=viewScroll.get(view)??0;
+  if(changed)mobileShell?.transition();
+  if(!fromHistory){const url=new URL(location.href);url.searchParams.set("view",view);if(url.href!==location.href)history.pushState({desktopView:view},"",url);}
+}
+window.addEventListener("popstate",()=>{const view=new URL(location.href).searchParams.get("view")??"home";changeView(view,{fromHistory:true})});
 
-A personal desktop for notes, website shortcuts, and plans. Organize items into Personal, Minecraft, Work, and People workspaces; search, pin, edit, view history, move items to Trash, and restore them later.
+function renderNav() {
+  const active = state.items.filter((x) => !x.archived);
+  $("#all-count").textContent = active.filter(i=>i.kind === "note").length;
+  $("#pinned-count").textContent = active.filter((x) => x.pinned).length;
+  $("#trash-count").textContent = state.items.filter((x) => x.archived).length;
+  $$("[data-view]").forEach((el) => {
+    const selected = el.dataset.view === state.view;
+    el.classList.toggle("active", selected);
+    if (selected) el.setAttribute("aria-current", "page");
+    else el.removeAttribute("aria-current");
+  });
+  const nav = $("#workspace-nav");
+  nav.replaceChildren();
+  workspaces.forEach((space) => {
+    const button = node("button", "nav-item");
+    button.dataset.view = space.name;
+    button.classList.toggle("active", state.view === space.name);
+    if (state.view === space.name) button.setAttribute("aria-current", "page");
+    const dot = node("span", "workspace-dot");
+    dot.style.setProperty("--workspace-color", space.color);
+    button.append(
+      dot,
+      node("span", "", space.name),
+      node(
+        "span",
+        "nav-count",
+        active.filter((x) => x.workspace === space.name).length,
+      ),
+    );
+    nav.append(button);
+  });
+}
+function renderWorkspaces() {
+  const area = $("#workspace-cards");
+  area.hidden = true;
+  area.replaceChildren();
+  workspaces.forEach((space) => {
+    const button = node("button", "workspace-card");
+    button.dataset.view = space.name;
+    button.style.setProperty("--workspace-bg", space.bg);
+    button.style.setProperty("--workspace-fg", space.fg);
+    const top = node("div", "workspace-card-top");
+    const mark = node("span", "workspace-card-icon");
+    mark.innerHTML = icon(space.icon);
+    const count = state.items.filter(
+      (x) => !x.archived && x.workspace === space.name,
+    ).length;
+    top.append(
+      mark,
+      node("span", "", `${count} ${count === 1 ? "item" : "items"}`),
+    );
+    button.append(top, node("h3", "", space.name), node("p", "", space.detail));
+    area.append(button);
+  });
+}
+function filteredItems() {
+  let items = state.items.filter((item) =>
+    state.view === "trash" ? item.archived : !item.archived,
+  );
+  if (state.view === "pinned") items = items.filter((item) => item.pinned);
+  if (workspaces.some((space) => space.name === state.view))
+    items = items.filter((item) => item.workspace === state.view);
+  if(state.view === "notes")items=items.filter(item=>item.kind === "note");
+  if(state.view === "shortcuts")items=items.filter(item=>item.kind === "link");
+  if (state.kind !== "all")
+    items = items.filter((item) => item.kind === state.kind);
+  const search = state.search.trim().toLowerCase();
+  if (search)
+    items = items.filter((item) =>
+      `${item.title}\n${item.content}\n${item.workspace}`
+        .toLowerCase()
+        .includes(search),
+    );
+  return items.sort((a, b) => {
+    if (state.view !== "trash" && a.pinned !== b.pinned)
+      return a.pinned ? -1 : 1;
+    if (state.sort === "title") return a.title.localeCompare(b.title);
+    return String(
+      b[state.sort === "created" ? "createdAt" : "updatedAt"],
+    ).localeCompare(
+      String(a[state.sort === "created" ? "createdAt" : "updatedAt"]),
+    );
+  });
+}
+function dateLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(+date)) return "Saved";
+  const days = Math.floor((Date.now() - date.getTime()) / 86400000);
+  if (days <= 0) return "Updated today";
+  if (days === 1) return "Updated yesterday";
+  return `Updated ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })}`;
+}
+function safeUrl(content) {
+  try {
+    const url = new URL(content);
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+function itemCard(item) {
+  const card = node("article", "item-card");
+  const palette = colors[item.color] || colors.blue;
+  for (const [key, value] of Object.entries(palette))
+    card.style.setProperty(`--item-${key}`, value);
+  const main = node("button", "item-card-main");
+  main.setAttribute("aria-label", `Edit ${item.title}`);
+  main.addEventListener("click", () => openEditor(item));
+  const header = node("div", "item-card-header");
+  const mark = node("span", "item-kind-icon");
+  mark.innerHTML = icon(item.kind === "link" ? "link" : "note");
+  header.append(mark, node("span", "item-workspace", item.workspace));
+  let excerpt = item.content.trim() || "An open page. Make it yours.";
+  if (item.kind === "link") {
+    try {
+      excerpt = new URL(item.content).hostname.replace(/^www\./, "");
+    } catch {}
+  }
+  main.append(
+    header,
+    node("h3", "", item.title),
+    node("p", "item-excerpt", excerpt),
+  );
+  const foot = node("div", "item-card-footer");
+  const date = node("span", "", dateLabel(item.updatedAt));
+  date.title = new Date(item.updatedAt).toLocaleString();
+  const actions = node("div", "card-actions");
+  if (item.archived) {
+    const restore = node("button", "icon-button");
+    restore.innerHTML = icon("restore");
+    restore.title = "Restore item";
+    restore.setAttribute("aria-label", `Restore ${item.title}`);
+    restore.addEventListener(
+      "click",
+      run(() => updateItem(item, { archived: false }, "Item restored.")),
+    );
+    actions.append(restore);
+  } else {
+    if (item.kind === "link" && safeUrl(item.content)) {
+      const link = node("a", "link-open", "Open");
+      link.href = safeUrl(item.content);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.insertAdjacentHTML("beforeend", icon("external"));
+      link.setAttribute("aria-label", `Open ${item.title} in a new tab`);
+      actions.append(link);
+    }
+    const pin = node("button", "icon-button pin-button");
+    pin.innerHTML = icon("pin");
+    pin.setAttribute(
+      "aria-label",
+      `${item.pinned ? "Unpin" : "Pin"} ${item.title}`,
+    );
+    pin.setAttribute("aria-pressed", String(item.pinned));
+    pin.title = item.pinned ? "Unpin item" : "Pin item";
+    pin.addEventListener(
+      "click",
+      run(() =>
+        updateItem(
+          item,
+          { pinned: !item.pinned },
+          item.pinned ? "Item unpinned." : "Pinned to the top.",
+        ),
+      ),
+    );
+    actions.append(pin);
+  }
+  foot.append(date, actions);
+  card.append(main, foot);
+  return card;
+}
+function renderToolLauncher() {
+  const tools=[{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));return button}));
+}
+function renderHome() {
+  const result = $("#home-results");
+  result.replaceChildren();
+  const query = $("#home-search").value.trim().toLowerCase();
+  if (!query) return;
+  const tools = [{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const matches = tools.filter(tool => tool.name.toLowerCase().includes(query));
+  for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
+  const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
+  if (items.length) { const grid = node("div", "item-grid"); grid.append(...items.map(itemCard)); result.append(grid); }
+  if (!matches.length && !items.length) result.append(node("p", "muted", "No matching tools or saved items."));
+}
+$("#home-search").addEventListener("input", renderHome);
+function render() {
+  const homeView = state.view === "home";
+  const toolsView = state.view === "tools";
+  $("#tools-screen").hidden = !toolsView;
+  $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
+  if(toolsView)renderToolLauncher();
+  const settingsView = state.view === "settings";
+  const organizerView = ["reminders","calendar"].includes(state.view);
+  organizerUI?.setView(state.view);
+  $("#home-screen").hidden = !homeView;
+  $("#settings-screen").hidden = !settingsView;
+  $(".page-heading").hidden = homeView;
+  $("#desktop").classList.toggle("on-home", homeView);
+  if (homeView) renderHome();
+  const peopleView = ["contacts", "harvest"].includes(state.view);
+  peopleUI?.setView(state.view);
+  $(".library").hidden = peopleView || homeView || settingsView || organizerView || toolsView;
+  renderNav();
+  renderWorkspaces();
+  mobileShell?.render(state.view);
+  const mobileActions = {notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
+  $("#mobile-create").hidden = !mobileActions[state.view];
+  $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
+  const titles = {
+    notes: "Notes",
+    shortcuts: "Shortcuts",
+    reminders: "Reminders",
+    calendar: "Calendar",
+    settings: "Settings",
+    tools: "Tools",
+    contacts: "Your contacts.",
+    harvest: "Harvest.",
+    all: "Your desktop.",
+    pinned: "The important things.",
+    trash: "A little breathing room.",
+  };
+  const descriptions = {
+    notes: "Your saved thoughts and linked plans.",
+    shortcuts: "Websites you want to keep close.",
+    reminders: "Follow-ups, due dates, and what comes next.",
+    calendar: "Make time for your plans.",
+    settings: "Connections, backups, and your account.",
+    tools: "Everything in one place.",
+    contacts: "Bring your people into one place, then open Harvest to reflect on your connections.",
+    harvest: "People & Connection · Cultivate the conditions. Harvest the experience.",
+    all: "A home for your ideas, plans, and everyday essentials.",
+    pinned: "Your pinned notes and shortcuts, all within reach.",
+    trash: "Your items are kept here until you restore them.",
+  };
+  const labels = { home: "Home", settings: "Settings", tools:"Tools", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  $("#page-title").textContent = titles[state.view] || `${state.view}.`;
+  $("#page-description").textContent =
+    descriptions[state.view] ||
+    workspaces.find((x) => x.name === state.view)?.detail ||
+    "";
+  $("#breadcrumb-current").textContent = labels[state.view] || state.view;
+  $("#page-kicker").textContent =
+    state.view === "all"
+      ? "A LITTLE MORE ORGANIZED"
+      : state.view === "trash"
+        ? "NOT GONE. JUST SET ASIDE."
+        : "YOUR SPACE, YOUR WAY";
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || organizerView || toolsView;
+  $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
+  $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
+  $$("[data-kind]").forEach((button) => {
+    const active = button.dataset.kind === state.kind;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  const items = filteredItems();
+  $("#filtered-count").textContent = items.length;
+  $("#result-summary").textContent =
+    `${items.length} ${items.length === 1 ? "item" : "items"}${state.search.trim() ? ` matching “${state.search.trim()}”` : state.view === "trash" ? " in trash" : " in this space"}`;
+  const grid = $("#item-grid");
+  grid.replaceChildren(...items.map(itemCard));
+  const empty = !items.length;
+  $("#empty-state").hidden = !empty;
+  const filtered = !!state.search || state.kind !== "all";
+  $("#empty-title").textContent = filtered
+    ? "Nothing here matches."
+    : state.view === "trash"
+      ? "Nothing in the trash."
+      : state.view === "pinned"
+        ? "Keep your favorites close."
+        : "Start with one good note.";
+  $("#empty-description").textContent = filtered
+    ? "Try a different search or switch to Everything."
+    : state.view === "trash"
+      ? "Items you move to trash will stay here, ready to restore."
+      : state.view === "pinned"
+        ? "Use the pin on any item to keep it at the top of your desktop."
+        : "A plan for later, a thought worth keeping, or a link you use every day.";
+  $(".empty-actions").hidden =
+    filtered || ["trash", "pinned"].includes(state.view);
+}
+function draft() {
+  return {
+    title: $("#item-title").value.trim(),
+    content: $("#item-content").value,
+    workspace: $("#item-workspace").value,
+    color: $("#item-color").value,
+    pinned: $("#item-pinned").checked,
+    kind: state.editorKind,
+  };
+}
+function setEditorKind(kind) {
+  state.editorKind = kind;
+  $$("[data-editor-kind]").forEach((button) =>
+    button.classList.toggle("selected", button.dataset.editorKind === kind),
+  );
+  $("#editor-heading").textContent =
+    `${state.editing ? "Edit" : "New"} ${kind === "link" ? "shortcut" : "note"}`;
+  $("#content-label").textContent =
+    kind === "link" ? "Website address" : "Your note";
+  $("#item-content").placeholder =
+    kind === "link" ? "https://example.com" : "Start anywhere…";
+  $("#item-content").rows = kind === "link" ? 3 : 12;
+  $("#item-content").required = kind === "link";
+  $("#content-help").textContent =
+    kind === "link"
+      ? "Use a full https:// or http:// address. Links open in a new tab."
+      : "Plain text, with room to think. Changes save when you select Save.";
+  $("#save-item").textContent = state.editing?.archived
+    ? "Save changes"
+    : `Save ${kind === "link" ? "shortcut" : "note"}`;
+}
+function openEditor(item = null, kind = "note") {
+  state.editing = item;
+  $("#item-title").value = item?.title || "";
+  $("#item-content").value = item?.content || "";
+  $("#item-workspace").value =
+    item?.workspace ||
+    (workspaces.some((space) => space.name === state.view)
+      ? state.view
+      : "Personal");
+  $("#item-color").value = item?.color || "teal";
+  $("#item-pinned").checked = item?.pinned || false;
+  $("#editor-error").textContent = "";
+  $("#revision-panel").hidden = true;
+  $("#revision-list").replaceChildren();
+  $("#archive-item").hidden = !item;
+  $("#archive-item").textContent = item?.archived
+    ? "Restore item"
+    : "Move to trash";
+  $("#show-history").hidden = !item;
+  setEditorKind(item?.kind || kind);
+  state.baseline = JSON.stringify(draft());
+  $("#note-related").replaceChildren();
+  $("#editor").showModal();
+  if(item?.kind === "note")organizerUI?.relatedNote(item.id,$("#note-related"));
+  $("#item-title").focus();
+}
+function confirmAction(
+  title,
+  description,
+  yes = "Discard changes",
+  no = "Keep editing",
+) {
+  const dialog = $("#confirm-dialog");
+  $("#confirm-title").textContent = title;
+  $("#confirm-description").textContent = description;
+  $("#confirm-yes").textContent = yes;
+  $("#confirm-no").textContent = no;
+  return new Promise((resolve) => {
+    let answer = false;
+    const accept = () => {
+      answer = true;
+      dialog.close();
+    };
+    const decline = () => dialog.close();
+    const done = () => {
+      $("#confirm-yes").removeEventListener("click", accept);
+      $("#confirm-no").removeEventListener("click", decline);
+      resolve(answer);
+    };
+    $("#confirm-yes").addEventListener("click", accept);
+    $("#confirm-no").addEventListener("click", decline);
+    dialog.addEventListener("close", done, { once: true });
+    dialog.showModal();
+    $("#confirm-no").focus();
+  });
+}
+async function closeEditor() {
+  if (
+    JSON.stringify(draft()) !== state.baseline &&
+    !(await confirmAction(
+      "Discard changes?",
+      "Your unsaved changes will be lost.",
+    ))
+  )
+    return;
+  $("#editor").close();
+}
+async function updateItem(item, patch, message) {
+  try {
+    await api(`/api/items/${encodeURIComponent(item.id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...item, ...patch }),
+    });
+    await reload();
+    if (message) toast(message);
+  } catch (error) {
+    if (error.status === 409) await reload();
+    throw error;
+  }
+}
+async function exportBackup() {
+  const backup = await api("/api/export");
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
+  );
+  const anchor = node("a");
+  anchor.href = url;
+  anchor.download = `bossmans-desktop-${new Date().toISOString().slice(0, 10)}.json`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast("Backup downloaded. Keep it somewhere safe.");
+}
+function openImport() {
+  state.pendingImport = null;
+  $("#import-file").value = "";
+  $("#import-preview").hidden = true;
+  $("#import-preview").replaceChildren();
+  $("#import-error").textContent = "";
+  $("#confirm-import").disabled = true;
+  $("#import-dialog").showModal();
+}
+async function boot() {
+  hydrateIcons();
+  $("#import-limit").textContent = firebaseMode ? "250" : "1,000";
+  try {
+    const auth = await api("/api/auth");
+    state.configured = auth.configured;
+    if (auth.authenticated) await openDesktop();
+    else showAuth(auth.configured);
+  } catch (error) {
+    $("#loading").textContent =
+      `Couldn’t open your desktop. ${error.message} Refresh to try again.`;
+  }
+}
 
-The hosted app uses **Firebase Authentication** for email/password accounts, **Firebase Realtime Database** for saved records, and **Firebase Analytics** in supported browsers. It is configured for Firebase project `desktop-6562f`, with database URL `https://desktop-6562f-default-rtdb.firebaseio.com`. The Site is private: its owner signs in through ChatGPT to open the Site, then uses a Firebase account for their notes.
+$("#auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#auth-error").textContent = "";
+  if (
+    !state.configured &&
+    $("#password").value !== $("#confirm-password").value
+  ) {
+    $("#auth-error").textContent = "The passwords don’t match.";
+    return;
+  }
+  try {
+    await busy($("#auth-submit"), async () => {
+      await api(state.configured ? "/api/login" : "/api/setup", {
+        method: "POST",
+        body: JSON.stringify({
+          email: $("#email").value.trim(),
+          password: $("#password").value,
+        }),
+      });
+      state.configured = true;
+      await openDesktop();
+    });
+  } catch (error) {
+    $("#auth-error").textContent = error.message;
+  }
+});
+$("#google-sign-in").addEventListener("click", async () => {
+  if (!firebaseMode) return;
+  $("#auth-error").textContent = "";
+  try {
+    await busy($("#google-sign-in"), async () => {
+      await firebaseClient.signInWithGoogle();
+      state.configured = true;
+      await openDesktop();
+    });
+  } catch (error) {
+    $("#auth-error").textContent = error.message;
+  }
+});
+$("#auth-toggle").addEventListener("click", () => showAuth(!state.configured));
+$("#reset-password").addEventListener("click", async () => {
+  $("#auth-error").textContent = "";
+  const email = $("#email").value.trim();
+  if (!email || !$("#email").checkValidity()) {
+    $("#auth-error").textContent = "Enter your email address first.";
+    $("#email").focus();
+    return;
+  }
+  try {
+    await busy($("#reset-password"), () =>
+      api("/api/reset", { method: "POST", body: JSON.stringify({ email }) }),
+    );
+    toast(
+      "If an account exists for that email, a password reset link is on its way.",
+    );
+  } catch (error) {
+    $("#auth-error").textContent = error.message;
+  }
+});
+$("#logout").addEventListener(
+  "click",
+  run(async () => {
+    await api("/api/logout", { method: "POST", body: "{}" });
+    stopRealtime?.();
+    stopRealtime = null;
+    state.items = [];
+    showAuth(true);
+    $("#password").focus();
+  }),
+);
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-view]");
+  if (button) changeView(button.dataset.view);
+});
+$$("[data-kind]").forEach((button) =>
+  button.addEventListener("click", () => {
+    state.kind = button.dataset.kind;
+    render();
+    button.focus();
+  }),
+);
+$(".tabs").addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const tabs = $$("[data-kind]");
+  let index = tabs.indexOf(document.activeElement);
+  index =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
+          tabs.length;
+  tabs[index].click();
+});
+$("#search").addEventListener("input", (event) => {
+  state.search = event.target.value;
+  render();
+});
+$("#sort").addEventListener("change", (event) => {
+  state.sort = event.target.value;
+  render();
+});
+$("#new-item").addEventListener("click", () => openEditor(null,state.view === "shortcuts" ? "link" : "note"));
+$("#empty-note").addEventListener("click", () => openEditor());
+$("#empty-link").addEventListener("click", () => openEditor(null, "link"));
+$("#editor-close").addEventListener("click", run(closeEditor));
+$("#cancel-edit").addEventListener("click", run(closeEditor));
+$("#editor").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  run(closeEditor)();
+});
+$$("[data-editor-kind]").forEach((button) =>
+  button.addEventListener("click", () =>
+    setEditorKind(button.dataset.editorKind),
+  ),
+);
+$("#editor-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("#editor-error").textContent = "";
+  const data = draft();
+  if (!data.title) {
+    $("#editor-error").textContent = "Add a title so you can find this again.";
+    return;
+  }
+  if (data.kind === "link" && !safeUrl(data.content.trim())) {
+    $("#editor-error").textContent =
+      "Enter a valid http:// or https:// address.";
+    return;
+  }
+  if (data.kind === "link") data.content = data.content.trim();
+  try {
+    await busy($("#save-item"), async () => {
+      const existing = state.editing;
+      await api(
+        existing
+          ? `/api/items/${encodeURIComponent(existing.id)}`
+          : "/api/items",
+        {
+          method: existing ? "PUT" : "POST",
+          body: JSON.stringify(
+            existing
+              ? {
+                  ...data,
+                  version: existing.version,
+                  archived: existing.archived,
+                }
+              : data,
+          ),
+        },
+      );
+      $("#editor").close();
+      await reload();
+      toast(
+        existing
+          ? "Changes saved."
+          : `${data.kind === "link" ? "Shortcut" : "Note"} saved. Make yourself at home.`,
+      );
+    });
+  } catch (error) {
+    $("#editor-error").textContent =
+      error.status === 409
+        ? "This item changed elsewhere. Your draft is still here. Copy any changes, then close and reopen the item to see the latest version."
+        : error.message;
+    if (error.status === 409) await reload().catch(() => {});
+  }
+});
+$("#archive-item").addEventListener("click", async () => {
+  const item = state.editing;
+  if (!item) return;
+  if (
+    JSON.stringify(draft()) !== state.baseline &&
+    !(await confirmAction(
+      "Discard this draft?",
+      `Your unsaved changes will be discarded before ${item.archived ? "restoring" : "moving"} this item.`,
+      "Continue",
+      "Keep editing",
+    ))
+  )
+    return;
+  try {
+    await busy($("#archive-item"), () =>
+      updateItem(
+        item,
+        { archived: !item.archived },
+        item.archived
+          ? "Item restored."
+          : "Moved to trash. You can restore it anytime.",
+      ),
+    );
+    $("#editor").close();
+  } catch (error) {
+    $("#editor-error").textContent = error.message;
+  }
+});
+$("#show-history").addEventListener("click", async () => {
+  if (!$("#revision-panel").hidden) {
+    $("#revision-panel").hidden = true;
+    return;
+  }
+  try {
+    await busy($("#show-history"), async () => {
+      const { revisions } = await api(
+        `/api/items/${encodeURIComponent(state.editing.id)}/history`,
+      );
+      const list = $("#revision-list");
+      list.replaceChildren();
+      if (!revisions.length)
+        list.append(node("p", "muted", "No earlier versions yet."));
+      revisions
+        .slice()
+        .sort((a, b) => b.version - a.version)
+        .forEach((revision) => {
+          const row = node("div", "revision-row");
+          row.append(
+            node(
+              "span",
+              "",
+              `Version ${revision.version} · ${new Date(revision.updatedAt).toLocaleString()}`,
+            ),
+          );
+          const button = node("button", "", "Load this version");
+          button.type = "button";
+          button.addEventListener("click", () => {
+            $("#item-title").value = revision.title;
+            $("#item-content").value = revision.content;
+            $("#item-workspace").value = revision.workspace;
+            $("#item-color").value = revision.color;
+            $("#item-pinned").checked = revision.pinned;
+            setEditorKind(revision.kind);
+            $("#revision-panel").hidden = true;
+            toast("Previous version loaded. Review it, then save to restore.");
+          });
+          row.append(button);
+          list.append(row);
+        });
+      $("#revision-panel").hidden = false;
+    });
+  } catch (error) {
+    $("#editor-error").textContent = error.message;
+  }
+});
+["#sidebar-export", "#footer-export"].forEach((selector) =>
+  $(selector).addEventListener("click", run(exportBackup)),
+);
+$("#import-button").addEventListener("click", openImport);
+["#import-close", "#import-cancel"].forEach((selector) =>
+  $(selector).addEventListener("click", () => $("#import-dialog").close()),
+);
+$("#import-file").addEventListener("change", async (event) => {
+  state.pendingImport = null;
+  $("#confirm-import").disabled = true;
+  $("#import-error").textContent = "";
+  $("#import-preview").hidden = true;
+  try {
+    const file = event.target.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024)
+      throw new Error("Choose a backup smaller than 5 MB.");
+    const data = JSON.parse(await file.text());
+    const items = Array.isArray(data) ? data : data.items;
+    const limit = firebaseMode ? 250 : 1000;
+    if (!Array.isArray(items) || !items.length || items.length > limit)
+      throw new Error(
+        `Choose a JSON backup containing between 1 and ${limit.toLocaleString()} items.`,
+      );
+    if (
+      items.some(
+        (item) =>
+          !item ||
+          typeof item.title !== "string" ||
+          typeof item.content !== "string" ||
+          !["note", "link"].includes(item.kind),
+      )
+    )
+      throw new Error(
+        "Some items are missing a title, content, or valid item type.",
+      );
+    state.pendingImport = items;
+    const preview = $("#import-preview");
+    preview.replaceChildren();
+    const existing = new Set(state.items.map((x) => x.id));
+    const duplicateCount = items.filter((x) => existing.has(x.id)).length;
+    preview.append(
+      node(
+        "p",
+        "",
+        `${items.length} items found${duplicateCount ? ` · ${duplicateCount} already on this desktop` : ""}.`,
+      ),
+    );
+    const list = node("ul");
+    items
+      .slice(0, 8)
+      .forEach((item) => list.append(node("li", "", item.title)));
+    if (items.length > 8)
+      list.append(node("li", "", `And ${items.length - 8} more…`));
+    preview.append(list);
+    preview.hidden = false;
+    $("#confirm-import").disabled = false;
+  } catch (error) {
+    $("#import-error").textContent =
+      error instanceof SyntaxError
+        ? "This file isn’t valid JSON. Choose a Desktop backup."
+        : error.message;
+  }
+});
+$("#confirm-import").addEventListener("click", async () => {
+  if (!state.pendingImport) return;
+  try {
+    await busy($("#confirm-import"), async () => {
+      const { imported, skipped } = await api("/api/import", {
+        method: "POST",
+        body: JSON.stringify({ items: state.pendingImport }),
+      });
+      $("#import-dialog").close();
+      await reload();
+      toast(
+        `${imported} ${imported === 1 ? "item" : "items"} imported${skipped ? `; ${skipped} existing items skipped` : ""}.`,
+      );
+    });
+  } catch (error) {
+    $("#import-error").textContent = error.message;
+  }
+});
+const mobileLayout = window.matchMedia("(max-width: 650px)");
+function setMenu(open) {
+  $("#sidebar").classList.toggle("open", open);
+  $("#menu-toggle").setAttribute("aria-expanded", String(open));
+  $("#sidebar").inert = mobileLayout.matches && !open;
+  if(mobileLayout.matches && !open)$("#sidebar").setAttribute("aria-hidden","true");else $("#sidebar").removeAttribute("aria-hidden");
+  $("#menu-backdrop").hidden = !mobileLayout.matches || !open;
+}
+$("#menu-backdrop").addEventListener("click", () => setMenu(false));
+mobileLayout.addEventListener("change", () => setMenu(false));
+setMenu(false);
+$("#menu-toggle").addEventListener("click", () =>
+  setMenu(!$("#sidebar").classList.contains("open")),
+);
+document.addEventListener("click", (event) => {
+  if (
+    $("#sidebar").classList.contains("open") &&
+    !event.target.closest("#sidebar,#menu-toggle")
+  )
+    setMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && $("#sidebar").classList.contains("open")) {
+    setMenu(false);
+    $("#menu-toggle").focus();
+    return;
+  }
+  const typing = event.target.closest(
+    'input,textarea,select,[contenteditable="true"]',
+  );
+  if (
+    typing ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    $("dialog[open]") ||
+    $("#desktop").hidden
+  )
+    return;
+  if (event.key === "/") {
+    event.preventDefault();
+    $(state.view === "home" ? "#home-search" : "#search").focus();
+  }
+  if (event.key.toLowerCase() === "n") {
+    event.preventDefault();
+    openEditor();
+  }
+});
+window.addEventListener("beforeunload", (event) => {
+  if ($("#editor").open && JSON.stringify(draft()) !== state.baseline) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+$("#mobile-create").addEventListener("click",()=>{
+  if(["notes","shortcuts"].includes(state.view))$("#new-item").click();
+  else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
+  else if(state.view === "contacts")peopleUI?.createContact();
+});
+mobileShell = mountMobileShell({navigate:changeView,hosted:firebaseMode});
+const requestedView = new URL(location.href).searchParams.get("view");
+if(knownViews.has(requestedView))state.view=requestedView;
+await boot();
 
-This is a new application. The original Bossman's Desktop plugin and its saved records are unchanged. Importing old records is a separate action. Notes remain plain text; shortcuts accept HTTP and HTTPS addresses. The People workspace organizes notes; the separate Contacts and Harvest tools link personal reflections to saved contacts.
+async function checkChatGPTConnection() {
+  const response = await fetch("/api/chatgpt-link", { cache: "no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not check ChatGPT connection.");
+  $("#chatgpt-link-status").textContent = result.message;
+  $("#chatgpt-link").textContent = result.linked ? "Relink account" : "Link account";
+  $("#chatgpt-unlink").hidden = !result.linked;
+}
+$("#settings-local-message").hidden = firebaseMode;
+$("#settings-contacts").hidden = !firebaseMode;
+if (firebaseMode) {
+  $("#chatgpt-connection").hidden = false;
+  $("#chatgpt-check").addEventListener("click", async () => {
+    try { await busy($("#chatgpt-check"), checkChatGPTConnection); }
+    catch (error) { $("#chatgpt-link-status").textContent = error.message; }
+  });
+  checkChatGPTConnection().catch(() => { $("#chatgpt-link-status").textContent = "Use Check ChatGPT connection to verify your account link."; });
+  $("#chatgpt-link").addEventListener("click", async () => {
+    try {
+      await busy($("#chatgpt-link"), () => firebaseClient.linkChatGPTAccount());
+      await checkChatGPTConnection();
+    } catch (error) { $("#chatgpt-link-status").textContent = error.message; }
+  });
+  $("#chatgpt-unlink").addEventListener("click", async () => {
+    try {
+      const response = await fetch("/api/chatgpt-link", { method: "DELETE" });
+      if (!response.ok) throw new Error("Could not disconnect. Try again.");
+      $("#chatgpt-link-status").textContent = "Disconnected. ChatGPT no longer has access to your Firebase desktop.";
+    } catch (error) { $("#chatgpt-link-status").textContent = error.message; }
+  });
+}
 
-## Finish Firebase setup
+if (firebaseMode) {
+  $("#people-tools-nav").hidden = false;
+  peopleUI = mountPeople({ api, toast });
+}
 
-The web configuration in `firebase.config.mjs` identifies the Firebase project. It is public application configuration, not an administrator credential. Do not add service-account keys, administrator tokens, or personal records to source control.
+if (firebaseMode) {
+  $("#organizer-nav").hidden = false;
+  organizerUI = mountOrganizer({ api, toast, getNotes:()=>state.items, navigate:changeView,
+    openNote:id=>{const note=state.items.find(i=>i.id===id);if(note)openEditor(note);else toast("This note is unavailable.");},
+    openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
+  });
+}
 
-In the [Firebase Console](https://console.firebase.google.com/project/desktop-6562f/overview), finish these settings before using hosted accounts and saved notes:
-
-1. Under **Authentication → Sign-in method**, enable **Email/Password** and **Google**. For Google, select the project support email and save.
-2. Under **Realtime Database → Rules**, publish the checked-in [database.rules.json](database.rules.json) for `desktop-6562f-default-rtdb`. These rules restrict each `user-desktops/{uid}` record to the Firebase account with that UID. [firebase.json](firebase.json) also points Firebase's deployment tools to this rules file.
-3. Under **Authentication → Settings → Authorized domains**, add the deployed Site's hostname if it is not listed.
-4. Confirm that Analytics is enabled for the project's web app if you want usage measurement.
-
-The Firebase plugin is not connected yet, and the account configuration remains pending. The initial Authentication configuration check returned `CONFIGURATION_NOT_FOUND`. An anonymous read of an empty database test path was allowed; the desktop deliberately blocks notes until private rules are published and anonymous access is denied. Having a project ID in the code does not enable sign-in or publish database rules.
-
-The hosted interface offers **Continue with Google**, email/password account creation and sign-in, and password-reset email. Google sign-in requires popups to be allowed. Enable Google at https://console.firebase.google.com/project/desktop-6562f/authentication/providers and add `bossmans-desktop-v2-swift.violetpetal2.chatgpt.site` under Authentication → Settings → Authorized domains. Provider enablement and authorized domains are Firebase account settings; the source change alone does not apply them. Once Firebase setup is complete, use the same Firebase account to access the same records across devices. A public Web Push VAPID key is saved in `firebase.config.mjs` for future notifications; notifications are not enabled by this version.
-
-Target Site URL: <https://bossmans-desktop-v2-swift.violetpetal2.chatgpt.site>. This is the configured target; confirm deployment success before treating it as a live release.
-
-## Build the hosted app
-
-Install **Node.js 24 or later**, then run:
-
-```sh
-git clone https://github.com/SwiftMaster-cmd/desktop.git
-cd desktop
-npm ci
-npm run build
-```
-
-The build creates the static hosted app in `dist/`, including the Firebase browser integration. Publishing through Sites uses the project's `.openai/hosting.json` configuration. Building does not publish the app or change Firebase settings.
-
-## Keep the source and your records safe
-
-GitHub stores the application source. Your Firebase account and Realtime Database notes are **not backed up by pushing code to GitHub**. Keep database rules under version control and publish rule changes when needed.
-
-Use **Export backup** in the desktop to download your notes and shortcuts as JSON. Exports include items in Trash; keep these private files somewhere separate from the app. Imports add new item IDs and skip IDs already present, so they do not overwrite current records. Item exports do not contain account credentials or complete edit history.
-
-The hosted app accepts up to **250 items per import**, with a **5 MB** limit. Split larger exports into smaller JSON files containing an `items` array before importing. Separate app installations and Firebase projects do not synchronize automatically.
-
-## Optional local desktop
-
-The repository also includes a separate local version that uses its own password and SQLite database. It runs directly from the source files and does not use Firebase for sign-in or saved notes:
-
-```sh
-npm start
-```
-
-Open <http://localhost:3000> and create a local desktop password of at least 10 characters. This password is separate from your Firebase account, and the local version has no email password-reset service.
-
-No dependency installation or build is required for this local version. By default it listens on `127.0.0.1:3000` and stores its database at `.data/desktop.sqlite` beneath the current working directory. To change the port or data location:
-
-```sh
-PORT=3001 DATA_DIR=/path/to/private-data npm start
-```
-
-The local version accepts up to **1,000 items per import**, with the same 5 MB limit. It has its own records and edit history. Use JSON export/import to move item content between it and the hosted app; there is no automatic migration between them.
-
-The ignored `.data/` directory contains local records, password credentials, sessions, and edit history. For a full local backup, stop the app and copy the entire directory to secure storage; restore it while the app is stopped. Do not commit databases, export downloads, personal notes, or secrets.
-
-## Run the local version in a container
-
-```sh
-docker build -t bossmans-desktop .
-docker run --name bossmans-desktop \
-  -p 127.0.0.1:3000:3000 \
-  -v bossmans-desktop-data:/app/.data \
-  bossmans-desktop
-```
-
-The named volume preserves local records when the container is replaced. Back it up separately from the image. The container listens on `0.0.0.0:3000`; this example exposes it only on the host's loopback address.
-
-For remote access to the local version, use an HTTPS reverse proxy or an authenticated private preview and persistent storage. Keep initial password setup private. A running cloud workspace is a development instance; it does not replace permanent hosting or backups.
-
-## Check changes
-
-```sh
-npm test
-```
-
-Backend tests use temporary SQLite databases. They verify the local backend and do not establish that Firebase providers or deployed rules are configured correctly. GitHub Actions runs checks on Node.js 24.
-
-## Project layout
-
-```text
-public/               Desktop interface and styles
-firebase.config.mjs   Public Firebase web configuration
-database.rules.json   Rules restricting Realtime Database records to their owner
-firebase.json         Firebase deployment configuration
-scripts/              Hosted build and validation tools
-src/                  Local server and SQLite modules
-server.mjs            Local application entry point
-test/                 Automated checks
-dist/                 Generated hosted app
-.data/                Local records and account data (ignored)
-```
-
-## ChatGPT connection
-
-The private Site publishes a plugin with tools to list, create, update, and move desktop items to Trash. On the desktop, sign in to Firebase, then choose **Link ChatGPT to this account**. Install the Site’s plugin in ChatGPT. The plugin then uses the same Firebase records and history as the website. **Disconnect ChatGPT** removes the saved link. Signing out of the website alone does not disconnect the plugin.
-
-The Site’s private R2 binding (`BUCKET`) stores a Firebase refresh token per authenticated ChatGPT Site identity so the connection works while the page is closed. Tokens never appear in tool results, source, or browser storage added by this connection. Firebase rules still authorize every read/write as the linked Firebase user; no administrator service-account key is used. The link endpoints require ChatGPT identity and same-origin requests for changes. Updates use ETags and item versions to reject conflicting writes. The Site stays owner-private.
-
-## Contacts and Harvest
-
-Open **Contacts** to add a contact or import selected iPhone/iCloud contacts from an Apple vCard (`.vcf`). Import is a copy, not continuous iCloud sync. Up to 500 contacts / 5 MB can be reviewed per import. Repeated imports skip existing contacts and preserve their Harvest reflections. Apple’s vCard UID provides a stable ID when available; otherwise matching uses the contact name, first email, and first phone. Only the name, first email, and first phone are imported; photos and other fields are omitted.
-
-Open **Harvest**, choose a contact, and use **Can find** / **Have found** across the 14 qualities in `config/harvest.json`. Have found also checks Can find; unchecking Can find clears Have found. Reflection notes and observation dates are saved with **Save Harvest & contact**. The form reports unsaved changes and rejects saves made against an outdated version. These checkboxes describe personal experiences, not objective ratings.
-
-Contacts and Harvest are stored separately from desktop notes at `user-people/{firebaseUid}/contacts/{contactId}`, with Firebase rules limiting access to the same user. Use **Export Contacts & Harvest** for a JSON backup; the desktop’s existing notes-only backup is separate. The connected ChatGPT plugin exposes `list_contacts`, `get_harvest_form`, and `update_harvest` through the same linked Firebase identity.
-
-### Chat write tools
-
-The linked plugin supports `create_contact` and `update_contact` for contact names, phone numbers, emails and Harvest reflections. Contact updates preserve unspecified values and require the current version from `list_contacts`. `update_harvest_quality` edits per-account quality display names, cultivation descriptions and reflection prompts; read `get_harvest_form` for definition versions first. These edits appear when Contacts/Harvest reloads. Stable record/quality IDs and timestamps remain system-managed. Contact edits apply to the website copy; they do not write back to iCloud. Notes and shortcuts can also be archived/restored using the `archived` field.
-
-## Connected Notes, Reminders, and Calendar
-
-Notes and Shortcuts have separate screens and dedicated ChatGPT read/create/update/archive actions. Existing saved items remain in their original Firebase location. The desktop’s Reminders and Calendar tools store per-user records at `user-organizer/{firebaseUid}`. Reminders support due dates, completion, priority, and archive/restore. Calendar events use explicit timezone-aware start/end timestamps and a month/day view. Both can link to existing notes and contacts; reminders can also link to calendar events. Linked notes show related plans in their editor. Updates check record versions and Firebase ETags/transactions to reject conflicts.
-
-The desktop planner is not currently synchronized with Apple/iCloud, and reminders do not send background notifications. The user selected Apple/iCloud sync: the iCloud Calendar plugin was discovered and offered for installation; its authorization and Sites eligibility/tool access are still required before implementing website sync. Apple Notes and Apple Reminders access was not available in the discovered connector. Settings and planner screens show that sync is pending. No Apple account credentials are collected by this website.
-
-Use **Export Reminders & Calendar** for a separate JSON export. This contains planner records and their link IDs; export notes and contacts separately to retain the linked source records.
+if(!$("#desktop").hidden)render();

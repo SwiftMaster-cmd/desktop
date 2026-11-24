@@ -6,7 +6,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, ".openai"), { recursive: true });
-for (const name of ["index.html", "style.css", "favicon.svg"])
+for (const name of ["index.html", "style.css", "favicon.svg", "app.webmanifest", "app-icon-192.png", "app-icon-512.png"])
   await cp(resolve(root, "public", name), resolve(dist, name));
 await cp(
   resolve(root, ".openai/hosting.json"),
@@ -24,8 +24,8 @@ await build({
   logLevel: "info",
 });
 const assets = {};
-for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"]])
-  assets[`/${path}`] = { body: await readFile(resolve(dist, path), "utf8"), type };
+for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"]])
+  assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
   stdin: { contents: `import { handleDesktop } from "./worker/desktop.mjs";
@@ -36,7 +36,7 @@ await build({
       const asset = assets[path === "/" ? "/index.html" : path];
       if (!asset) return new Response("Not found", {status:404});
       if (!["GET", "HEAD"].includes(request.method)) return new Response("Method not allowed", {status:405});
-      return new Response(request.method === "HEAD" ? null : asset.body, { headers: {"Content-Type":asset.type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} });
+      return new Response(request.method === "HEAD" ? null : asset.binary ? Uint8Array.from(atob(asset.body), c => c.charCodeAt(0)) : asset.body, { headers: {"Content-Type":asset.type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} });
     }};`, resolveDir: root, sourcefile: "site-worker.mjs" },
   outfile: resolve(dist, "server/index.js"), bundle: true, format: "esm", platform: "browser", target: "es2022", minify: true,
 });

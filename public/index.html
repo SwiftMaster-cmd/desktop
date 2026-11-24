@@ -2,8 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#172922" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#f7f8f5" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Desktop" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="apple-touch-icon" href="/app-icon-192.png" />
     <meta
       name="description"
       content="Bossman's Desktop — a personal home for your notes, plans, and shortcuts."
@@ -136,12 +141,14 @@
             <span data-icon="menu"></span>
           </button>
           <div class="breadcrumb">
-            My space <span>/</span>
+            <span class="breadcrumb-prefix">Desktop</span><span class="breadcrumb-prefix">/</span>
             <strong id="breadcrumb-current">My desktop</strong>
           </div>
-          <div class="topbar-actions"><button class="icon-button" data-view="settings" aria-label="Open settings"><span data-icon="shield"></span></button></div>
+          <div class="topbar-actions"><button id="mobile-create" class="icon-button mobile-only" aria-label="Create new" hidden><span data-icon="plus"></span></button><button class="icon-button" data-view="settings" aria-label="Open settings"><span data-icon="settings"></span></button></div>
         </header>
         <main id="main-content">
+          <section id="tools-screen" class="tools-screen" aria-label="All tools" hidden><div id="tools-grid" class="tools-grid"></div></section>
+          <nav id="planner-switch" class="planner-switch" aria-label="Planning view" hidden><button data-view="reminders">Reminders</button><button data-view="calendar">Calendar</button></nav>
           <section id="home-screen" class="home-screen" aria-label="Desktop search" hidden>
             <label class="home-search-box"><span data-icon="search"></span><input id="home-search" type="search" placeholder="Search tools, notes, and shortcuts" aria-label="Search tools, notes, and shortcuts" autocomplete="off" /></label>
             <div id="home-results" class="home-results" aria-live="polite"></div>
@@ -167,6 +174,7 @@
               </div>
               <p id="settings-local-message" hidden>ChatGPT linking is available on the hosted desktop.</p>
             </section>
+            <section class="settings-card"><h2>Mobile experience</h2><label class="setting-toggle"><span>Allow pinch zoom</span><input id="allow-zoom" type="checkbox" /></label><p>Zoom is off by default. Enable it here when you need it.</p><button id="install-app" class="button secondary" hidden>Install Desktop</button><p id="install-help">On iPhone, open in Safari, choose Share, then Add to Home Screen and enable Open as Web App.</p></section>
             <section class="settings-card"><h2>Apple / iCloud</h2><p>Calendar sync is awaiting iCloud Calendar authorization and website integration. The desktop planner currently saves to your Firebase account. Apple Notes and Apple Reminders access is not connected.</p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener" class="button secondary">Manage ChatGPT plugins</a></section>
             <section class="settings-card"><h2>Backups & imports</h2><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></section>
             <section class="settings-card"><h2>Account</h2><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></section>
@@ -238,6 +246,13 @@
       </div>
     </div>
 
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Main tools" hidden>
+      <button data-view="home"><span data-icon="home"></span><span>Home</span></button>
+      <button data-view="notes"><span data-icon="note"></span><span>Notes</span></button>
+      <button data-view="reminders" id="mobile-plan"><span data-icon="calendar"></span><span>Plan</span></button>
+      <button data-view="tools"><span data-icon="grid"></span><span>Tools</span></button>
+      <button data-view="settings"><span data-icon="settings"></span><span>Settings</span></button>
+    </nav>
     <dialog id="editor" class="editor-dialog" aria-labelledby="editor-heading">
       <div class="dialog-header">
         <div>
