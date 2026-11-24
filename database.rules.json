@@ -420,6 +420,109 @@
           }
         }
       }
+    },
+    "user-organizer": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid && newData.exists()",
+        "reminders": {
+          "$recordId": {
+            ".validate": "newData.hasChildren(['id','title','details','noteId','contactId','archived','version','createdAt','updatedAt']) && (!data.exists() || newData.child('createdAt').val() == data.child('createdAt').val()) && newData.hasChildren(['dueAt','completed','priority','eventId'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val() == $recordId && $recordId.matches(/^[A-Za-z0-9_-]{1,128}$/)"
+            },
+            "title": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+            },
+            "details": {
+              ".validate": "newData.isString() && newData.val().length <= 10000"
+            },
+            "archived": {
+              ".validate": "newData.isBoolean()"
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && (!data.exists() ? newData.val() == 1 : (newData.val() >= data.val() && newData.val() <= data.val()+1))"
+            },
+            "$other": {
+              ".validate": false
+            },
+            "noteId": {
+              ".validate": "newData.isString() && (newData.val() == '' || newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/))"
+            },
+            "contactId": {
+              ".validate": "newData.isString() && (newData.val() == '' || newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/))"
+            },
+            "createdAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "updatedAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "dueAt": {
+              ".validate": "newData.val() == '' || (newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/))"
+            },
+            "completed": {
+              ".validate": "newData.isBoolean()"
+            },
+            "priority": {
+              ".validate": "newData.val() == 'normal' || newData.val() == 'high'"
+            },
+            "eventId": {
+              ".validate": "newData.isString() && (newData.val() == '' || newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/))"
+            }
+          }
+        },
+        "events": {
+          "$recordId": {
+            ".validate": "newData.hasChildren(['id','title','details','noteId','contactId','archived','version','createdAt','updatedAt']) && (!data.exists() || newData.child('createdAt').val() == data.child('createdAt').val()) && newData.hasChildren(['startAt','endAt','timeZone','location'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val() == $recordId && $recordId.matches(/^[A-Za-z0-9_-]{1,128}$/)"
+            },
+            "title": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+            },
+            "details": {
+              ".validate": "newData.isString() && newData.val().length <= 10000"
+            },
+            "archived": {
+              ".validate": "newData.isBoolean()"
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && (!data.exists() ? newData.val() == 1 : (newData.val() >= data.val() && newData.val() <= data.val()+1))"
+            },
+            "$other": {
+              ".validate": false
+            },
+            "noteId": {
+              ".validate": "newData.isString() && (newData.val() == '' || newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/))"
+            },
+            "contactId": {
+              ".validate": "newData.isString() && (newData.val() == '' || newData.val().matches(/^[A-Za-z0-9_-]{1,128}$/))"
+            },
+            "createdAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "updatedAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "startAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "endAt": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/)"
+            },
+            "timeZone": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
+            },
+            "location": {
+              ".validate": "newData.isString() && newData.val().length <= 500"
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

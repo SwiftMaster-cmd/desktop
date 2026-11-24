@@ -55,7 +55,10 @@ test("ChatGPT connection rejects anonymous and cross-origin requests; discovery 
       env,
     )
   ).json();
-  assert.equal(result.result.tools.length, 11);
+  assert.ok(
+    result.result.tools.some((t) => t.name === "create_calendar_event"),
+  );
+  assert.ok(result.result.tools.some((t) => t.name === "create_note"));
   assert.ok(!JSON.stringify(result).includes("refreshToken"));
   const missing = await (
     await handleDesktop(
@@ -410,6 +413,93 @@ test("Contact and quality-definition write tools preserve existing people and re
       ).isError,
       true,
     );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("Dedicated note tools preserve shortcut types and expose only notes in list_notes", async () => {
+  const env = { BUCKET: bucket() };
+  await env.BUCKET.put(
+    "chatgpt-links/caller.json",
+    JSON.stringify({ uid: "u", refreshToken: "r" }),
+  );
+  const original = globalThis.fetch;
+  let current = {
+    items: {
+      n: {
+        id: "n",
+        kind: "note",
+        title: "Note",
+        content: "text",
+        workspace: "Personal",
+        color: "teal",
+        pinned: false,
+        archived: false,
+        version: 1,
+      },
+      s: {
+        id: "s",
+        kind: "link",
+        title: "Shortcut",
+        content: "https://example.com",
+        workspace: "Personal",
+        color: "teal",
+        pinned: false,
+        archived: false,
+        version: 1,
+      },
+    },
+  };
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes("securetoken.googleapis.com"))
+      return Response.json({
+        project_id: "desktop-6562f",
+        user_id: "u",
+        id_token: "id",
+        refresh_token: "r",
+      });
+    if (options.method === "PUT") {
+      current = JSON.parse(options.body);
+      return Response.json(current);
+    }
+    return Response.json(current, { headers: { etag: '"v"' } });
+  };
+  const call = async (name, args = {}) =>
+    (
+      await (
+        await handleDesktop(
+          req("/mcp", "POST", {
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+          env,
+        )
+      ).json()
+    ).result;
+  try {
+    const listed = JSON.parse((await call("list_notes")).content[0].text);
+    assert.equal(listed.items.length, 1);
+    assert.equal(listed.items[0].kind, "note");
+    assert.equal(
+      (await call("update_note", { id: "s", version: 1, title: "Wrong type" }))
+        .isError,
+      true,
+    );
+    assert.ok(
+      !(
+        await call("create_note", {
+          title: "A new note",
+          content: "Linked planning",
+        })
+      ).isError,
+    );
+    assert.equal(
+      Object.values(current.items).filter((i) => i.kind === "note").length,
+      2,
+    );
+    assert.equal(current.items.s.kind, "link");
   } finally {
     globalThis.fetch = original;
   }

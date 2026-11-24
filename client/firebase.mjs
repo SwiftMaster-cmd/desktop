@@ -1,3 +1,4 @@
+import { applyOrganizerUpdate, assertOrganizerLinks } from "../src/organizer.mjs";
 import { initializeApp } from "firebase/app";
 import {
   getAuth,
@@ -170,6 +171,22 @@ async function importContacts(uid, input) {
     return next;
   });
   return { imported, skipped: prepared.length - imported };
+}
+
+async function organizerData(uid) {
+  await ensurePrivateDatabase();
+  return (await get(ref(databaseInstance(), `user-organizer/${uid}`))).val() ?? {};
+}
+async function saveOrganizer(uid, collection, id, body) {
+  const location=ref(databaseInstance(), `user-organizer/${uid}`);
+  const current=await organizerData(uid);
+  const proposed=applyOrganizerUpdate(current,collection,id,body)[collection][id];
+  const contacts=proposed.contactId ? Object.values((await get(ref(databaseInstance(),`user-people/${uid}/contacts`))).val()??{}) : [];
+  const notes=proposed.noteId ? await listItems(uid) : [];
+  assertOrganizerLinks(proposed,{notes,contacts,events:Object.values(current.events??{})});
+  const result=await runTransaction(location,value=>applyOrganizerUpdate(value??{},collection,id,body),{applyLocally:false});
+  if(!result.committed)throw new AppError(409,"The record changed. Reload before saving.");
+  return result.snapshot.val()[collection][id];
 }
 
 async function createItem(uid, body) {
@@ -400,6 +417,19 @@ export async function firebaseApi(path, options = {}) {
     }
     const user = auth.currentUser;
     if (!user) throw new AppError(401, "Sign in to open your desktop.");
+    if(path === "/api/organizer" && method === "GET") {
+      const value=await organizerData(user.uid);
+      return {reminders:Object.values(value.reminders??{}),events:Object.values(value.events??{})};
+    }
+    const organizerRoute=path.match(/^\/api\/(reminders|events)(?:\/([A-Za-z0-9_-]{1,128}))?$/);
+    if(organizerRoute) {
+      const [,collection,existingId]=organizerRoute;
+      if(method === "GET" && !existingId) return {records:Object.values((await organizerData(user.uid))[collection]??{})};
+      if((method === "POST"&&!existingId)||(method === "PUT"&&existingId)) {
+        if(existingId&&!Number.isSafeInteger(body.version))throw new AppError(400,"The current version is required.");
+        return {record:await saveOrganizer(user.uid,collection,existingId??crypto.randomUUID(),body)};
+      }
+    }
     if (path === "/api/contacts" && method === "GET") {
       await ensurePrivateDatabase();
       const snapshot = await get(ref(databaseInstance(), `user-people/${user.uid}`));

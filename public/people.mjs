@@ -397,6 +397,7 @@ export function mountPeople({ api, toast }) {
     }
   });
   return {
+    async selectContact(id) { await load(); const person=contacts.find(c=>c.id===id); if(person)fill(person); },
     setView(next) {
       view = next;
       active = ["contacts", "harvest"].includes(next);

@@ -1,3 +1,5 @@
+import { mountOrganizer } from "./organizer.mjs";
+let organizerUI;
 import { mountPeople } from "./people.mjs";
 let peopleUI;
 const firebaseMode =
@@ -165,6 +167,7 @@ async function busy(button, fn) {
 }
 function showAuth(configured) {
   peopleUI?.lock();
+  organizerUI?.lock();
   state.configured = configured;
   $$("dialog[open]").forEach((dialog) => dialog.close());
   $("#desktop").hidden = true;
@@ -239,7 +242,7 @@ function changeView(view) {
 }
 function renderNav() {
   const active = state.items.filter((x) => !x.archived);
-  $("#all-count").textContent = active.length;
+  $("#all-count").textContent = active.filter(i=>i.kind === "note").length;
   $("#pinned-count").textContent = active.filter((x) => x.pinned).length;
   $("#trash-count").textContent = state.items.filter((x) => x.archived).length;
   $$("[data-view]").forEach((el) => {
@@ -299,6 +302,8 @@ function filteredItems() {
   if (state.view === "pinned") items = items.filter((item) => item.pinned);
   if (workspaces.some((space) => space.name === state.view))
     items = items.filter((item) => item.workspace === state.view);
+  if(state.view === "notes")items=items.filter(item=>item.kind === "note");
+  if(state.view === "shortcuts")items=items.filter(item=>item.kind === "link");
   if (state.kind !== "all")
     items = items.filter((item) => item.kind === state.kind);
   const search = state.search.trim().toLowerCase();
@@ -411,7 +416,7 @@ function renderHome() {
   result.replaceChildren();
   const query = $("#home-search").value.trim().toLowerCase();
   if (!query) return;
-  const tools = [{view:"all",name:"Notes & shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const tools = [{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
   const matches = tools.filter(tool => tool.name.toLowerCase().includes(query));
   for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
   const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
@@ -422,6 +427,8 @@ $("#home-search").addEventListener("input", renderHome);
 function render() {
   const homeView = state.view === "home";
   const settingsView = state.view === "settings";
+  const organizerView = ["reminders","calendar"].includes(state.view);
+  organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#settings-screen").hidden = !settingsView;
   $(".page-heading").hidden = homeView;
@@ -429,10 +436,14 @@ function render() {
   if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView;
+  $(".library").hidden = peopleView || homeView || settingsView || organizerView;
   renderNav();
   renderWorkspaces();
   const titles = {
+    notes: "Notes",
+    shortcuts: "Shortcuts",
+    reminders: "Reminders",
+    calendar: "Calendar",
     settings: "Settings",
     contacts: "Your contacts.",
     harvest: "Harvest.",
@@ -441,6 +452,10 @@ function render() {
     trash: "A little breathing room.",
   };
   const descriptions = {
+    notes: "Your saved thoughts and linked plans.",
+    shortcuts: "Websites you want to keep close.",
+    reminders: "Follow-ups, due dates, and what comes next.",
+    calendar: "Make time for your plans.",
     settings: "Connections, backups, and your account.",
     contacts: "Bring your people into one place, then open Harvest to reflect on your connections.",
     harvest: "People & Connection · Cultivate the conditions. Harvest the experience.",
@@ -448,7 +463,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { home: "Home", settings: "Settings", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { home: "Home", settings: "Settings", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -461,7 +476,9 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || organizerView;
+  $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
+  $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
     const active = button.dataset.kind === state.kind;
     button.classList.toggle("active", active);
@@ -546,7 +563,9 @@ function openEditor(item = null, kind = "note") {
   $("#show-history").hidden = !item;
   setEditorKind(item?.kind || kind);
   state.baseline = JSON.stringify(draft());
+  $("#note-related").replaceChildren();
   $("#editor").showModal();
+  if(item?.kind === "note")organizerUI?.relatedNote(item.id,$("#note-related"));
   $("#item-title").focus();
 }
 function confirmAction(
@@ -741,7 +760,7 @@ $("#sort").addEventListener("change", (event) => {
   state.sort = event.target.value;
   render();
 });
-$("#new-item").addEventListener("click", () => openEditor());
+$("#new-item").addEventListener("click", () => openEditor(null,state.view === "shortcuts" ? "link" : "note"));
 $("#empty-note").addEventListener("click", () => openEditor());
 $("#empty-link").addEventListener("click", () => openEditor(null, "link"));
 $("#editor-close").addEventListener("click", run(closeEditor));
@@ -1052,4 +1071,12 @@ if (firebaseMode) {
 if (firebaseMode) {
   $("#people-tools-nav").hidden = false;
   peopleUI = mountPeople({ api, toast });
+}
+
+if (firebaseMode) {
+  $("#organizer-nav").hidden = false;
+  organizerUI = mountOrganizer({ api, toast, getNotes:()=>state.items, navigate:changeView,
+    openNote:id=>{const note=state.items.find(i=>i.id===id);if(note)openEditor(note);else toast("This note is unavailable.");},
+    openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
+  });
 }

@@ -1570,3 +1570,25 @@ input[type="file"] {
  .settings-actions { align-items:stretch; flex-direction:column; }
  .settings-actions .button { width:100%; justify-content:flex-start; }
 }
+
+#organizer-screen { margin:1.5rem 0 3rem; }
+.organizer-list { display:grid; gap:1rem; margin:1rem 0; }
+.organizer-record { background:var(--surface); border:1px solid var(--border); border-radius:1rem; padding:1.2rem; }
+.organizer-record-top { display:flex; align-items:center; gap:.8rem; }
+.organizer-record-top input { width:1.3rem; height:1.3rem; accent-color:#285a3c; }
+.record-title { font-size:1.1rem; font-weight:650; text-align:left; padding:.2rem 0; }
+.record-details { white-space:pre-wrap; line-height:1.6; overflow-wrap:anywhere; }
+.record-links { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.7rem; }
+.overdue { color:#a23f32; }
+.calendar-controls { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin:1rem 0; }
+.calendar-controls h2 { font-size:1.2rem; margin:0; flex:1; }
+.calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:.35rem; margin:1rem 0 1.5rem; }
+.calendar-weekday { text-align:center; font-size:.9rem; padding:.5rem 0; color:var(--muted); }
+.calendar-day { min-height:64px; border:1px solid var(--border); border-radius:.6rem; background:var(--surface); display:flex; flex-direction:column; justify-content:center; align-items:center; }
+.calendar-day.selected { border-color:#365b43; background:#e3efdd; font-weight:700; }
+.event-dot { line-height:.5; color:#2d704a; }
+.organizer-dialog { width:min(620px,calc(100vw - 2rem)); max-height:90dvh; overflow:auto; border:1px solid var(--border); border-radius:1rem; padding:1.5rem; }
+.organizer-field { display:flex; flex-direction:column; gap:.4rem; margin:1rem 0; }
+.organizer-field input:not([type=checkbox]),.organizer-field select,.organizer-field textarea { width:100%; padding:.65rem; border:1px solid #bacbbc; border-radius:.5rem; background:white; font-size:1rem; }
+.organizer-field input[type=checkbox] { width:1.25rem; height:1.25rem; }
+@media(max-width:650px) {.calendar-day {min-height:44px;} .calendar-controls .button {font-size:.9rem;padding:.6rem;} .organizer-dialog {padding:1rem;} }

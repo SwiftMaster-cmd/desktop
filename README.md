@@ -118,3 +118,11 @@ Contacts and Harvest are stored separately from desktop notes at `user-people/{f
 ### Chat write tools
 
 The linked plugin supports `create_contact` and `update_contact` for contact names, phone numbers, emails and Harvest reflections. Contact updates preserve unspecified values and require the current version from `list_contacts`. `update_harvest_quality` edits per-account quality display names, cultivation descriptions and reflection prompts; read `get_harvest_form` for definition versions first. These edits appear when Contacts/Harvest reloads. Stable record/quality IDs and timestamps remain system-managed. Contact edits apply to the website copy; they do not write back to iCloud. Notes and shortcuts can also be archived/restored using the `archived` field.
+
+## Connected Notes, Reminders, and Calendar
+
+Notes and Shortcuts have separate screens and dedicated ChatGPT read/create/update/archive actions. Existing saved items remain in their original Firebase location. The desktop’s Reminders and Calendar tools store per-user records at `user-organizer/{firebaseUid}`. Reminders support due dates, completion, priority, and archive/restore. Calendar events use explicit timezone-aware start/end timestamps and a month/day view. Both can link to existing notes and contacts; reminders can also link to calendar events. Linked notes show related plans in their editor. Updates check record versions and Firebase ETags/transactions to reject conflicts.
+
+The desktop planner is not currently synchronized with Apple/iCloud, and reminders do not send background notifications. The user selected Apple/iCloud sync: the iCloud Calendar plugin was discovered and offered for installation; its authorization and Sites eligibility/tool access are still required before implementing website sync. Apple Notes and Apple Reminders access was not available in the discovered connector. Settings and planner screens show that sync is pending. No Apple account credentials are collected by this website.
+
+Use **Export Reminders & Calendar** for a separate JSON export. This contains planner records and their link IDs; export notes and contacts separately to retain the linked source records.
