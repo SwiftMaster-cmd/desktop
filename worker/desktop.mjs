@@ -1,4 +1,10 @@
-import { harvest, normalizePerson, applyPersonUpdate } from "../src/people.mjs";
+import {
+  harvest,
+  normalizePerson,
+  applyPersonUpdate,
+  qualityDefinitions,
+  updateQualityDefinition,
+} from "../src/people.mjs";
 import { firebaseConfig } from "../firebase.config.mjs";
 import { AppError, normalizeItem } from "../src/item.mjs";
 const json = (body, status = 200) =>
@@ -46,6 +52,7 @@ const fieldSchema = {
     enum: ["Personal", "Minecraft", "Work", "People"],
   },
   pinned: { type: "boolean" },
+  archived: { type: "boolean" },
 };
 const schema = (properties, required = []) => ({
   type: "object",
@@ -57,23 +64,117 @@ const idSchema = { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" };
 async function connectionStatus(env, caller) {
   const object = await env.BUCKET.get(keyFor(caller));
   const siteUrl = "https://bossmans-desktop-v2-swift.violetpetal2.chatgpt.site";
-  if (!object) return { linked: false, ready: false, siteUrl, message: "Open the desktop, sign in to Firebase, and click Link ChatGPT to this account." };
+  if (!object)
+    return {
+      linked: false,
+      ready: false,
+      siteUrl,
+      message:
+        "Open the desktop, sign in to Firebase, and click Link ChatGPT to this account.",
+    };
   const link = await object.json();
   try {
     const token = await refresh(link.refreshToken);
-    if (token.user_id !== link.uid) throw new AppError(401, "Relink your Firebase account from the desktop.");
-    const url = new URL(`${firebaseConfig.databaseURL}/user-desktops/${encodeURIComponent(token.user_id)}/items.json`);
+    if (token.user_id !== link.uid)
+      throw new AppError(401, "Relink your Firebase account from the desktop.");
+    const url = new URL(
+      `${firebaseConfig.databaseURL}/user-desktops/${encodeURIComponent(token.user_id)}/items.json`,
+    );
     url.searchParams.set("auth", token.id_token);
     url.searchParams.set("shallow", "true");
     const response = await fetch(url);
-    if (!response.ok) throw new AppError(403, "Firebase denied access. Check database rules or relink your account.");
-    return { linked: true, ready: true, uid: token.user_id, siteUrl, message: "Connected to your Firebase desktop. Notes, contacts, and Harvest tools are available." };
+    if (!response.ok)
+      throw new AppError(
+        403,
+        "Firebase denied access. Check database rules or relink your account.",
+      );
+    return {
+      linked: true,
+      ready: true,
+      uid: token.user_id,
+      siteUrl,
+      message:
+        "Connected to your Firebase desktop. Notes, contacts, and Harvest tools are available.",
+    };
   } catch (error) {
-    return { linked: true, ready: false, siteUrl, message: error instanceof AppError ? error.message : "Could not verify Firebase. Try again." };
+    return {
+      linked: true,
+      ready: false,
+      siteUrl,
+      message:
+        error instanceof AppError
+          ? error.message
+          : "Could not verify Firebase. Try again.",
+    };
   }
 }
+const personFields = {
+  displayName: { type: "string", minLength: 1, maxLength: 160 },
+  email: { type: "string", maxLength: 254 },
+  phone: { type: "string", maxLength: 80 },
+  qualities: {
+    type: "object",
+    additionalProperties: false,
+    properties: Object.fromEntries(
+      harvest.qualities.map((q) => [
+        q.id,
+        schema(
+          {
+            canFind: { type: "boolean" },
+            haveFound: { type: "boolean" },
+            notes: { type: "string", maxLength: 4000 },
+          },
+          ["canFind", "haveFound", "notes"],
+        ),
+      ]),
+    ),
+  },
+};
 export const tools = [
-  { name: "get_connection_status", description: "Check whether this ChatGPT user has linked the website’s Firebase account and whether Firebase access works. Returns setup instructions if linking is needed; never returns credentials or saved content.", inputSchema: schema({}), annotations: {readOnlyHint:true} },
+  {
+    name: "create_contact",
+    description:
+      "Create a contact in the linked website with a name, email, phone and optional Harvest reflections. IDs and timestamps are automatic. Does not change the iCloud address book.",
+    inputSchema: schema(personFields, ["displayName"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "update_contact",
+    description:
+      "Edit a website contact name, phone, email or Harvest qualities. Read contacts first and provide the current version. Unspecified fields and quality values are preserved. Changing a contact does not update its iCloud original.",
+    inputSchema: schema(
+      {
+        contactId: idSchema,
+        version: { type: "integer", minimum: 1 },
+        ...personFields,
+      },
+      ["contactId", "version"],
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "update_harvest_quality",
+    description:
+      "Edit a Harvest quality’s display name, cultivation description or reflection prompt for this Firebase account. Read get_harvest_form first and supply its current quality version (0 for an unedited default). Stable quality IDs and saved reflections remain intact.",
+    inputSchema: schema(
+      {
+        quality: { type: "string", enum: harvest.qualities.map((q) => q.id) },
+        version: { type: "integer", minimum: 0 },
+        name: { type: "string", minLength: 1, maxLength: 160 },
+        cultivateThrough: { type: "string", minLength: 1, maxLength: 1000 },
+        reflectionPrompt: { type: "string", minLength: 1, maxLength: 1000 },
+      },
+      ["quality", "version"],
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "get_connection_status",
+    description:
+      "Check whether this ChatGPT user has linked the website’s Firebase account and whether Firebase access works. Returns setup instructions if linking is needed; never returns credentials or saved content.",
+    inputSchema: schema({}),
+    annotations: { readOnlyHint: true },
+  },
   {
     name: "list_contacts",
     description:
@@ -160,14 +261,8 @@ async function callTool(name, args, env, caller) {
     typeof args.includeArchived !== "boolean"
   )
     throw new AppError(400, "includeArchived must be true or false.");
-  if (name === "get_connection_status") return await connectionStatus(env, caller);
-  if (name === "get_harvest_form")
-    return {
-      tool: harvest.tool,
-      checkpoints: harvest.checkpoints,
-      qualities: harvest.qualities,
-      rules: harvest.tracking.rules,
-    };
+  if (name === "get_connection_status")
+    return await connectionStatus(env, caller);
   const object = await env.BUCKET.get(keyFor(caller));
   if (!object)
     throw new AppError(
@@ -181,7 +276,14 @@ async function callTool(name, args, env, caller) {
       401,
       "The linked Firebase account changed. Relink it in the desktop.",
     );
-  const peopleTool = ["list_contacts", "update_harvest"].includes(name);
+  const peopleTool = [
+    "list_contacts",
+    "update_harvest",
+    "create_contact",
+    "update_contact",
+    "get_harvest_form",
+    "update_harvest_quality",
+  ].includes(name);
   const url = new URL(
     `${firebaseConfig.databaseURL}/${peopleTool ? "user-people" : "user-desktops"}/${encodeURIComponent(token.user_id)}.json`,
   );
@@ -193,6 +295,68 @@ async function callTool(name, args, env, caller) {
       "Firebase denied desktop access. Check the account and database rules.",
     );
   const current = (await response.json()) ?? {};
+  if (name === "get_harvest_form")
+    return {
+      tool: harvest.tool,
+      checkpoints: harvest.checkpoints,
+      qualities: qualityDefinitions(current),
+      rules: harvest.tracking.rules,
+    };
+  if (
+    ["create_contact", "update_contact", "update_harvest_quality"].includes(
+      name,
+    )
+  ) {
+    let next, id;
+    if (name === "update_harvest_quality")
+      next = updateQualityDefinition(current, args);
+    else {
+      id = name === "create_contact" ? crypto.randomUUID() : args.contactId;
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id))
+        throw new AppError(400, "A valid contact ID is required.");
+      const old = Object.hasOwn(current.contacts ?? {}, id)
+        ? current.contacts[id]
+        : null;
+      if (
+        name === "update_contact" &&
+        (!old || !Number.isSafeInteger(args.version))
+      )
+        throw new AppError(
+          400,
+          "Read the contact and supply its current version.",
+        );
+      const qualities = { ...old?.qualities };
+      for (const [key, value] of Object.entries(args.qualities ?? {})) {
+        if (!harvest.qualities.some((q) => q.id === key))
+          throw new AppError(400, "Unknown Harvest quality.");
+        qualities[key] = {
+          ...old?.qualities?.[key],
+          ...value,
+          lastObservedAt: new Date().toISOString(),
+        };
+        if (value.haveFound === true) qualities[key].canFind = true;
+        if (value.canFind === false && value.haveFound !== true)
+          qualities[key].haveFound = false;
+      }
+      next = applyPersonUpdate(current, id, { ...old, ...args, qualities });
+    }
+    const etag = response.headers.get("etag");
+    if (!etag) throw new AppError(503, "Could not safely save. Try again.");
+    const saved = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "if-match": etag },
+      body: JSON.stringify(next),
+    });
+    if (saved.status === 412)
+      throw new AppError(
+        409,
+        "The data changed. Read the latest version before trying again.",
+      );
+    if (!saved.ok) throw new AppError(403, "Firebase rejected this change.");
+    return name === "update_harvest_quality"
+      ? { quality: next.qualityDefinitions[args.quality] }
+      : { contact: next.contacts[id] };
+  }
   if (name === "list_contacts")
     return { contacts: Object.values(current.contacts ?? {}) };
   if (name === "list_desktop_items")

@@ -12,6 +12,7 @@ const el = (tag, cls, text) => {
 };
 export function mountPeople({ api, toast }) {
   const root = document.querySelector("#people-tool");
+  let definitions = harvest.qualities;
   let contacts = [],
     selected = null,
     dirty = false,
@@ -95,6 +96,7 @@ export function mountPeople({ api, toast }) {
   const checks = {};
   for (const q of harvest.qualities) {
     const card = el("fieldset", "quality-card");
+    card.dataset.qualityId = q.id;
     card.append(
       el("legend", "", q.name),
       el("p", "quality-prompt", q.reflectionPrompt),
@@ -193,6 +195,17 @@ export function mountPeople({ api, toast }) {
       const result = await api("/api/contacts");
       if (operationEpoch !== epoch) return;
       contacts = result.contacts;
+      definitions = result.qualities ?? harvest.qualities;
+      for (const q of definitions) {
+        const card = [...qualityGrid.children].find(
+          (c) => c.dataset.qualityId === q.id,
+        );
+        if (!card) continue;
+        card.querySelector("legend").textContent = q.name;
+        card.querySelector(".quality-prompt").textContent = q.reflectionPrompt;
+        card.querySelector(".quality-cultivate").textContent =
+          `Cultivate through: ${q.cultivateThrough}`;
+      }
       loaded = true;
       fill(contacts.find((p) => p.id === selected?.id) ?? contacts[0] ?? null);
     } catch (error) {
@@ -367,7 +380,7 @@ export function mountPeople({ api, toast }) {
   });
   exportButton.onclick = () => {
     const blob = new Blob(
-      [JSON.stringify({ ...harvest, people: contacts }, null, 2)],
+      [JSON.stringify({ ...harvest, qualities: definitions, people: contacts }, null, 2)],
       { type: "application/json" },
     );
     const url = URL.createObjectURL(blob);

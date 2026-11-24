@@ -392,6 +392,32 @@
         },
         "$other": {
           ".validate": false
+        },
+        "qualityDefinitions": {
+          "$qualityId": {
+            ".validate": "newData.hasChildren(['id','name','cultivateThrough','reflectionPrompt','version','updatedAt']) && newData.child('id').val() == $qualityId && ($qualityId == \"happiness\" || $qualityId == \"love\" || $qualityId == \"peace\" || $qualityId == \"respect\" || $qualityId == \"connection\" || $qualityId == \"confidence\" || $qualityId == \"hope\" || $qualityId == \"purpose\" || $qualityId == \"excitement\" || $qualityId == \"belonging\" || $qualityId == \"fulfillment\" || $qualityId == \"wisdom\" || $qualityId == \"freedom\" || $qualityId == \"intimacy\")",
+            "id": {
+              ".validate": "newData.isString() && newData.val() == $qualityId"
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 == 0 && (!data.exists() ? newData.val() == 1 : (newData.val() >= data.val() && newData.val() <= data.val()+1))"
+            },
+            "updatedAt": {
+              ".validate": "newData.isString() && newData.val().length <= 30"
+            },
+            "$other": {
+              ".validate": false
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+            },
+            "cultivateThrough": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000"
+            },
+            "reflectionPrompt": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000"
+            }
+          }
         }
       }
     }

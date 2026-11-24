@@ -55,7 +55,7 @@ test("ChatGPT connection rejects anonymous and cross-origin requests; discovery 
       env,
     )
   ).json();
-  assert.equal(result.result.tools.length, 8);
+  assert.equal(result.result.tools.length, 11);
   assert.ok(!JSON.stringify(result).includes("refreshToken"));
   const missing = await (
     await handleDesktop(
@@ -279,15 +279,138 @@ test("Harvest tools use the linked Firebase contact, enforce versions and preser
   }
 });
 
-test('Connection status explains missing links and never exposes stored tokens',async()=>{
-  const env={BUCKET:bucket()};
-  const missing=await(await handleDesktop(req('/api/chatgpt-link'),env)).json();
-  assert.equal(missing.linked,false);assert.equal(missing.ready,false);
-  await env.BUCKET.put('chatgpt-links/caller.json',JSON.stringify({uid:'u',refreshToken:'secret-refresh'}));
-  const original=globalThis.fetch;
-  globalThis.fetch=async url=>String(url).includes('securetoken.googleapis.com')?Response.json({project_id:'desktop-6562f',user_id:'u',id_token:'secret-id',refresh_token:'secret-refresh'}):Response.json(null);
+test("Connection status explains missing links and never exposes stored tokens", async () => {
+  const env = { BUCKET: bucket() };
+  const missing = await (
+    await handleDesktop(req("/api/chatgpt-link"), env)
+  ).json();
+  assert.equal(missing.linked, false);
+  assert.equal(missing.ready, false);
+  await env.BUCKET.put(
+    "chatgpt-links/caller.json",
+    JSON.stringify({ uid: "u", refreshToken: "secret-refresh" }),
+  );
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    String(url).includes("securetoken.googleapis.com")
+      ? Response.json({
+          project_id: "desktop-6562f",
+          user_id: "u",
+          id_token: "secret-id",
+          refresh_token: "secret-refresh",
+        })
+      : Response.json(null);
   try {
-    const result=await(await handleDesktop(req('/api/chatgpt-link'),env)).json();
-    assert.equal(result.ready,true);assert.ok(!JSON.stringify(result).includes('secret-'));
-  }finally {globalThis.fetch=original}
+    const result = await (
+      await handleDesktop(req("/api/chatgpt-link"), env)
+    ).json();
+    assert.equal(result.ready, true);
+    assert.ok(!JSON.stringify(result).includes("secret-"));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("Contact and quality-definition write tools preserve existing people and reject stale edits", async () => {
+  const { applyPersonUpdate } = await import("../src/people.mjs");
+  const original = globalThis.fetch;
+  const env = { BUCKET: bucket() };
+  await env.BUCKET.put(
+    "chatgpt-links/caller.json",
+    JSON.stringify({ uid: "u", refreshToken: "r" }),
+  );
+  let current = applyPersonUpdate({}, "existing", {
+    displayName: "Existing",
+    phone: "old",
+    email: "old@example.com",
+  });
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes("securetoken.googleapis.com"))
+      return Response.json({
+        project_id: "desktop-6562f",
+        user_id: "u",
+        id_token: "id",
+        refresh_token: "r",
+      });
+    assert.equal(new URL(url).pathname, "/user-people/u.json");
+    if (options.method === "PUT") {
+      assert.equal(options.headers["if-match"], '"current"');
+      current = JSON.parse(options.body);
+      return Response.json(current);
+    }
+    return Response.json(current, { headers: { etag: '"current"' } });
+  };
+  const call = async (name, args) =>
+    (
+      await (
+        await handleDesktop(
+          req("/mcp", "POST", {
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+          env,
+        )
+      ).json()
+    ).result;
+  try {
+    assert.ok(
+      !(
+        await call("create_contact", {
+          displayName: "New",
+          phone: "555",
+          email: "new@example.com",
+        })
+      ).isError,
+    );
+    assert.equal(Object.keys(current.contacts).length, 2);
+    assert.ok(
+      !(
+        await call("update_contact", {
+          contactId: "existing",
+          version: 1,
+          phone: "updated",
+        })
+      ).isError,
+    );
+    assert.equal(current.contacts.existing.email, "old@example.com");
+    assert.equal(current.contacts.existing.phone, "updated");
+    assert.equal(current.contacts.existing.contactId, "existing");
+    assert.equal(
+      (
+        await call("update_contact", {
+          contactId: "existing",
+          version: 1,
+          displayName: "Stale",
+        })
+      ).isError,
+      true,
+    );
+    assert.ok(
+      !(
+        await call("update_harvest_quality", {
+          quality: "love",
+          version: 0,
+          name: "Care",
+        })
+      ).isError,
+    );
+    const form = JSON.parse(
+      (await call("get_harvest_form", {})).content[0].text,
+    );
+    assert.equal(form.qualities.find((q) => q.id === "love").name, "Care");
+    assert.equal(current.contacts.existing.qualities.love.canFind, false);
+    assert.equal(
+      (
+        await call("update_harvest_quality", {
+          quality: "love",
+          version: 0,
+          name: "Stale",
+        })
+      ).isError,
+      true,
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
 });

@@ -17,7 +17,7 @@ import {
   onValue,
 } from "firebase/database";
 import { firebaseConfig } from "../firebase.config.mjs";
-import { normalizePerson, applyPersonUpdate, contactImportId, personIdentity } from "../src/people.mjs";
+import { normalizePerson, applyPersonUpdate, contactImportId, personIdentity, qualityDefinitions } from "../src/people.mjs";
 import { AppError, normalizeItem, isoDate } from "../src/item.mjs";
 
 const app = initializeApp(firebaseConfig);
@@ -402,8 +402,9 @@ export async function firebaseApi(path, options = {}) {
     if (!user) throw new AppError(401, "Sign in to open your desktop.");
     if (path === "/api/contacts" && method === "GET") {
       await ensurePrivateDatabase();
-      const snapshot = await get(ref(databaseInstance(), `user-people/${user.uid}/contacts`));
-      return { contacts: Object.values(snapshot.val() ?? {}) };
+      const snapshot = await get(ref(databaseInstance(), `user-people/${user.uid}`));
+      const people = snapshot.val() ?? {};
+      return { contacts: Object.values(people.contacts ?? {}), qualities: qualityDefinitions(people) };
     }
     if (path === "/api/contacts/import" && method === "POST") return await importContacts(user.uid, body.contacts);
     if (path === "/api/contacts" && method === "POST") {

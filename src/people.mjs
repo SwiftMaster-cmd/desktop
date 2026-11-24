@@ -179,3 +179,43 @@ export function applyPersonUpdate(current, id, body) {
   };
   return { ...current, contacts: { ...current.contacts, [id]: person } };
 }
+
+export function qualityDefinitions(current = {}) {
+  return harvest.qualities.map((q) => ({
+    ...q,
+    version: 0,
+    ...current.qualityDefinitions?.[q.id],
+    id: q.id,
+  }));
+}
+export function updateQualityDefinition(current, body) {
+  const old = qualityDefinitions(current).find((q) => q.id === body.quality);
+  if (!old) throw new AppError(400, "Unknown Harvest quality.");
+  if (!Number.isSafeInteger(body.version) || body.version !== old.version)
+    throw new AppError(
+      409,
+      "Read the current Harvest form before editing its definition.",
+    );
+  const next = {
+    id: old.id,
+    name: text(body.name ?? old.name, 160, "Quality name", true),
+    cultivateThrough: text(
+      body.cultivateThrough ?? old.cultivateThrough,
+      1000,
+      "Cultivation description",
+      true,
+    ),
+    reflectionPrompt: text(
+      body.reflectionPrompt ?? old.reflectionPrompt,
+      1000,
+      "Reflection prompt",
+      true,
+    ),
+    version: old.version + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  return {
+    ...current,
+    qualityDefinitions: { ...current.qualityDefinitions, [old.id]: next },
+  };
+}
