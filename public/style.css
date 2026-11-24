@@ -1536,3 +1536,37 @@ input[type="file"] {
 .contact-review { background:#eef5f0; border:1px solid #bbd1c3; border-radius:1rem; padding:1.25rem; margin:1.5rem 0; }
 .contact-import-list { max-height:22rem; overflow:auto; margin:1rem 0; }
 @media(max-width:760px) { .contact-fields, .harvest-grid { grid-template-columns:1fr; } .people-toolbar>* { max-width:100%; } }
+
+/* Search-first home and a dedicated settings destination. */
+.sidebar { overflow-y:auto; padding-bottom:1.25rem; }
+.sidebar .brand { margin-bottom:1.8rem; }
+.workspace-label { margin-top:1.5rem; }
+.sidebar-bottom { padding-top:1rem; }
+.nav-item { font-size:1rem; min-height:44px; }
+.settings-screen { max-width:820px; display:grid; gap:1.25rem; padding-bottom:2rem; }
+.settings-card { background:var(--surface); border:1px solid var(--border); padding:1.5rem; border-radius:1rem; }
+.settings-card h2 { font-size:1.2rem; margin:0 0 .7rem; }
+.settings-card p { color:var(--muted); line-height:1.6; margin:.5rem 0 1rem; }
+.settings-card .connection-status { color:var(--green); background:#eff5ed; padding:.85rem; border-radius:.6rem; font-size:.95rem; }
+.settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }
+.settings-actions .button { min-height:44px; white-space:normal; text-align:left; }
+.home-screen { width:min(760px,100%); margin:clamp(3rem,14vh,10rem) auto 3rem; }
+.home-search-box { display:flex; align-items:center; gap:1rem; background:var(--surface); border:1px solid #c7d3c7; border-radius:1rem; padding:1.1rem 1.25rem; box-shadow:0 8px 35px #162e2010; }
+.home-search-box input { width:100%; font-size:1.1rem; border:0; background:transparent; outline:none; min-width:0; padding:.3rem 0; }
+.home-search-box:focus-within { outline:2px solid #739f4e; outline-offset:3px; }
+.home-search-box .icon { color:#627a67; flex-shrink:0; }
+.home-results { margin-top:1.5rem; display:grid; gap:.75rem; }
+.home-tool-result { text-align:left; padding:1rem 1.25rem; min-height:48px; border:1px solid var(--border); border-radius:.75rem; background:var(--surface); font-size:1rem; }
+.home-tool-result:hover { background:#edf3e9; }
+.home-results .item-grid { margin-top:.75rem; }
+.menu-backdrop { position:fixed; inset:0; background:#0d1d2055; z-index:19; padding:0; border:0; border-radius:0; }
+@media(max-width:650px) {
+ .sidebar { width:min(290px,85vw); padding:1.25rem 1rem; }
+ .sidebar .brand { margin-bottom:1.5rem; }
+ .home-screen { margin-top:20vh; }
+ .home-search-box { padding:1rem; gap:.65rem; }
+ .home-search-box input { font-size:1rem; }
+ .settings-card { padding:1.15rem; }
+ .settings-actions { align-items:stretch; flex-direction:column; }
+ .settings-actions .button { width:100%; justify-content:flex-start; }
+}

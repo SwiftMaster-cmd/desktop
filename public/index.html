@@ -90,6 +90,7 @@
     </section>
 
     <div id="desktop" class="desktop" hidden>
+      <button id="menu-backdrop" class="menu-backdrop" aria-label="Close navigation" hidden></button>
       <aside id="sidebar" class="sidebar">
         <a class="brand" href="/" aria-label="Bossman's Desktop home"
           ><span class="brand-symbol" aria-hidden="true">▦</span
@@ -97,8 +98,9 @@
         >
         <div class="sidebar-section-label">YOUR SPACE</div>
         <nav aria-label="Desktop navigation" class="main-nav">
-          <button class="nav-item active" data-view="all">
-            <span data-icon="grid"></span><span>My desktop</span
+          <button class="nav-item active" data-view="home"><span data-icon="search"></span><span>Home</span></button>
+          <button class="nav-item" data-view="all">
+            <span data-icon="grid"></span><span>Notes & shortcuts</span
             ><span class="nav-count" id="all-count">0</span>
           </button>
           <button class="nav-item" data-view="pinned">
@@ -117,32 +119,7 @@
             <span data-icon="trash"></span><span>Trash</span
             ><span class="nav-count" id="trash-count">0</span>
           </button>
-          <div class="backup-card">
-            <span data-icon="shield"></span><strong>Keep a copy.</strong>
-            <p>Export your notes and shortcuts whenever you need.</p>
-            <div id="chatgpt-connection" hidden>
-              <p>Link this Firebase account so ChatGPT can read and update its notes and shortcuts, even when this page is closed.</p>
-              <button class="backup-link" id="chatgpt-link">Link ChatGPT to this account</button>
-              <button class="backup-link" id="chatgpt-check">Check ChatGPT connection</button>
-              <button class="backup-link" id="chatgpt-unlink">Disconnect ChatGPT</button>
-              <p id="chatgpt-link-status" role="status" aria-live="polite"></p>
-            </div>
-            <button class="backup-link" id="sidebar-export">
-              Export backup <span data-icon="download"></span>
-            </button>
-          </div>
-          <div class="user-row">
-            <span class="avatar">B</span>
-            <div><strong>Bossman</strong><span>Personal desktop</span></div>
-            <button
-              id="logout"
-              class="icon-button light"
-              title="Lock desktop"
-              aria-label="Lock desktop"
-            >
-              <span data-icon="lock"></span>
-            </button>
-          </div>
+          <button class="nav-item" data-view="settings"><span data-icon="shield"></span><span>Settings</span></button>
         </div>
       </aside>
       <div class="desktop-main">
@@ -160,14 +137,13 @@
             My space <span>/</span>
             <strong id="breadcrumb-current">My desktop</strong>
           </div>
-          <div class="topbar-actions">
-            <span class="storage-status"><span></span>Database connected</span
-            ><button class="button subtle" id="import-button">
-              <span data-icon="upload"></span>Import
-            </button>
-          </div>
+          <div class="topbar-actions"><button class="icon-button" data-view="settings" aria-label="Open settings"><span data-icon="shield"></span></button></div>
         </header>
         <main id="main-content">
+          <section id="home-screen" class="home-screen" aria-label="Desktop search" hidden>
+            <label class="home-search-box"><span data-icon="search"></span><input id="home-search" type="search" placeholder="Search tools, notes, and shortcuts" aria-label="Search tools, notes, and shortcuts" autocomplete="off" /></label>
+            <div id="home-results" class="home-results" aria-live="polite"></div>
+          </section>
           <section class="page-heading">
             <div>
               <p class="eyebrow" id="page-kicker">A LITTLE MORE ORGANIZED</p>
@@ -179,6 +155,18 @@
             <button class="button primary" id="new-item">
               <span data-icon="plus"></span>New item
             </button>
+          </section>
+          <section id="settings-screen" class="settings-screen" aria-label="Settings" hidden>
+            <section class="settings-card"><h2>ChatGPT connection</h2>
+              <div id="chatgpt-connection" hidden>
+                <p>Let ChatGPT work with your notes, contacts, and Harvest.</p>
+                <p id="chatgpt-link-status" class="connection-status" role="status" aria-live="polite">Checking connection…</p>
+                <div class="settings-actions"><button class="button primary" id="chatgpt-link">Link ChatGPT to this account</button><button class="button secondary" id="chatgpt-check">Check connection</button><button class="button subtle" id="chatgpt-unlink">Disconnect ChatGPT</button></div>
+              </div>
+              <p id="settings-local-message" hidden>ChatGPT linking is available on the hosted desktop.</p>
+            </section>
+            <section class="settings-card"><h2>Backups & imports</h2><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></section>
+            <section class="settings-card"><h2>Account</h2><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></section>
           </section>
           <section
             id="workspace-cards"
@@ -236,7 +224,7 @@
               </div>
             </div>
           </section>
-          <footer class="page-footer">
+          <footer class="page-footer" hidden>
             <span>Make a little room for what’s next.</span
             ><button id="footer-export">
               Download a backup <span data-icon="download"></span>

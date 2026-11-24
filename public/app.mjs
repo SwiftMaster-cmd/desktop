@@ -92,7 +92,7 @@ const colors = {
 };
 const state = {
   items: [],
-  view: "all",
+  view: "home",
   kind: "all",
   search: "",
   sort: "updated",
@@ -271,7 +271,7 @@ function renderNav() {
 }
 function renderWorkspaces() {
   const area = $("#workspace-cards");
-  area.hidden = state.view !== "all";
+  area.hidden = true;
   area.replaceChildren();
   workspaces.forEach((space) => {
     const button = node("button", "workspace-card");
@@ -406,13 +406,34 @@ function itemCard(item) {
   card.append(main, foot);
   return card;
 }
+function renderHome() {
+  const result = $("#home-results");
+  result.replaceChildren();
+  const query = $("#home-search").value.trim().toLowerCase();
+  if (!query) return;
+  const tools = [{view:"all",name:"Notes & shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const matches = tools.filter(tool => tool.name.toLowerCase().includes(query));
+  for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
+  const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
+  if (items.length) { const grid = node("div", "item-grid"); grid.append(...items.map(itemCard)); result.append(grid); }
+  if (!matches.length && !items.length) result.append(node("p", "muted", "No matching tools or saved items."));
+}
+$("#home-search").addEventListener("input", renderHome);
 function render() {
+  const homeView = state.view === "home";
+  const settingsView = state.view === "settings";
+  $("#home-screen").hidden = !homeView;
+  $("#settings-screen").hidden = !settingsView;
+  $(".page-heading").hidden = homeView;
+  $("#desktop").classList.toggle("on-home", homeView);
+  if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView;
+  $(".library").hidden = peopleView || homeView || settingsView;
   renderNav();
   renderWorkspaces();
   const titles = {
+    settings: "Settings",
     contacts: "Your contacts.",
     harvest: "Harvest.",
     all: "Your desktop.",
@@ -420,13 +441,14 @@ function render() {
     trash: "A little breathing room.",
   };
   const descriptions = {
+    settings: "Connections, backups, and your account.",
     contacts: "Bring your people into one place, then open Harvest to reflect on your connections.",
     harvest: "People & Connection · Cultivate the conditions. Harvest the experience.",
     all: "A home for your ideas, plans, and everyday essentials.",
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { all: "My desktop", pinned: "Pinned", trash: "Trash" };
+  const labels = { home: "Home", settings: "Settings", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -439,7 +461,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView;
   $$("[data-kind]").forEach((button) => {
     const active = button.dataset.kind === state.kind;
     button.classList.toggle("active", active);
@@ -945,7 +967,9 @@ function setMenu(open) {
   $("#sidebar").classList.toggle("open", open);
   $("#menu-toggle").setAttribute("aria-expanded", String(open));
   $("#sidebar").inert = mobileLayout.matches && !open;
+  $("#menu-backdrop").hidden = !mobileLayout.matches || !open;
 }
+$("#menu-backdrop").addEventListener("click", () => setMenu(false));
 mobileLayout.addEventListener("change", () => setMenu(false));
 setMenu(false);
 $("#menu-toggle").addEventListener("click", () =>
@@ -978,7 +1002,7 @@ document.addEventListener("keydown", (event) => {
     return;
   if (event.key === "/") {
     event.preventDefault();
-    $("#search").focus();
+    $(state.view === "home" ? "#home-search" : "#search").focus();
   }
   if (event.key.toLowerCase() === "n") {
     event.preventDefault();
@@ -998,9 +1022,11 @@ async function checkChatGPTConnection() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Could not check ChatGPT connection.");
   $("#chatgpt-link-status").textContent = result.message;
-  $("#chatgpt-link").textContent = result.linked ? "Relink ChatGPT to this account" : "Link ChatGPT to this account";
+  $("#chatgpt-link").textContent = result.linked ? "Relink account" : "Link account";
   $("#chatgpt-unlink").hidden = !result.linked;
 }
+$("#settings-local-message").hidden = firebaseMode;
+$("#settings-contacts").hidden = !firebaseMode;
 if (firebaseMode) {
   $("#chatgpt-connection").hidden = false;
   $("#chatgpt-check").addEventListener("click", async () => {
