@@ -54,7 +54,26 @@ const schema = (properties, required = []) => ({
   additionalProperties: false,
 });
 const idSchema = { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" };
+async function connectionStatus(env, caller) {
+  const object = await env.BUCKET.get(keyFor(caller));
+  const siteUrl = "https://bossmans-desktop-v2-swift.violetpetal2.chatgpt.site";
+  if (!object) return { linked: false, ready: false, siteUrl, message: "Open the desktop, sign in to Firebase, and click Link ChatGPT to this account." };
+  const link = await object.json();
+  try {
+    const token = await refresh(link.refreshToken);
+    if (token.user_id !== link.uid) throw new AppError(401, "Relink your Firebase account from the desktop.");
+    const url = new URL(`${firebaseConfig.databaseURL}/user-desktops/${encodeURIComponent(token.user_id)}/items.json`);
+    url.searchParams.set("auth", token.id_token);
+    url.searchParams.set("shallow", "true");
+    const response = await fetch(url);
+    if (!response.ok) throw new AppError(403, "Firebase denied access. Check database rules or relink your account.");
+    return { linked: true, ready: true, uid: token.user_id, siteUrl, message: "Connected to your Firebase desktop. Notes, contacts, and Harvest tools are available." };
+  } catch (error) {
+    return { linked: true, ready: false, siteUrl, message: error instanceof AppError ? error.message : "Could not verify Firebase. Try again." };
+  }
+}
 export const tools = [
+  { name: "get_connection_status", description: "Check whether this ChatGPT user has linked the website’s Firebase account and whether Firebase access works. Returns setup instructions if linking is needed; never returns credentials or saved content.", inputSchema: schema({}), annotations: {readOnlyHint:true} },
   {
     name: "list_contacts",
     description:
@@ -141,6 +160,7 @@ async function callTool(name, args, env, caller) {
     typeof args.includeArchived !== "boolean"
   )
     throw new AppError(400, "includeArchived must be true or false.");
+  if (name === "get_connection_status") return await connectionStatus(env, caller);
   if (name === "get_harvest_form")
     return {
       tool: harvest.tool,
@@ -302,8 +322,7 @@ export async function handleDesktop(request, env) {
       return json({ error: "Cross-site request rejected." }, 403);
     try {
       if (request.method === "GET") {
-        const link = await env.BUCKET.get(keyFor(caller));
-        return json({ linked: Boolean(link) });
+        return json(await connectionStatus(env, caller));
       }
       if (request.method === "DELETE") {
         await env.BUCKET.delete(keyFor(caller));

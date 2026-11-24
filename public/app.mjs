@@ -993,12 +993,25 @@ window.addEventListener("beforeunload", (event) => {
 });
 await boot();
 
+async function checkChatGPTConnection() {
+  const response = await fetch("/api/chatgpt-link", { cache: "no-store" });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not check ChatGPT connection.");
+  $("#chatgpt-link-status").textContent = result.message;
+  $("#chatgpt-link").textContent = result.linked ? "Relink ChatGPT to this account" : "Link ChatGPT to this account";
+  $("#chatgpt-unlink").hidden = !result.linked;
+}
 if (firebaseMode) {
   $("#chatgpt-connection").hidden = false;
+  $("#chatgpt-check").addEventListener("click", async () => {
+    try { await busy($("#chatgpt-check"), checkChatGPTConnection); }
+    catch (error) { $("#chatgpt-link-status").textContent = error.message; }
+  });
+  checkChatGPTConnection().catch(() => { $("#chatgpt-link-status").textContent = "Use Check ChatGPT connection to verify your account link."; });
   $("#chatgpt-link").addEventListener("click", async () => {
     try {
       await busy($("#chatgpt-link"), () => firebaseClient.linkChatGPTAccount());
-      $("#chatgpt-link-status").textContent = "Connected. ChatGPT can read and update this account’s desktop.";
+      await checkChatGPTConnection();
     } catch (error) { $("#chatgpt-link-status").textContent = error.message; }
   });
   $("#chatgpt-unlink").addEventListener("click", async () => {

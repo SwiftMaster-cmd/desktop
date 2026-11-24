@@ -55,7 +55,7 @@ test("ChatGPT connection rejects anonymous and cross-origin requests; discovery 
       env,
     )
   ).json();
-  assert.equal(result.result.tools.length, 7);
+  assert.equal(result.result.tools.length, 8);
   assert.ok(!JSON.stringify(result).includes("refreshToken"));
   const missing = await (
     await handleDesktop(
@@ -277,4 +277,17 @@ test("Harvest tools use the linked Firebase contact, enforce versions and preser
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('Connection status explains missing links and never exposes stored tokens',async()=>{
+  const env={BUCKET:bucket()};
+  const missing=await(await handleDesktop(req('/api/chatgpt-link'),env)).json();
+  assert.equal(missing.linked,false);assert.equal(missing.ready,false);
+  await env.BUCKET.put('chatgpt-links/caller.json',JSON.stringify({uid:'u',refreshToken:'secret-refresh'}));
+  const original=globalThis.fetch;
+  globalThis.fetch=async url=>String(url).includes('securetoken.googleapis.com')?Response.json({project_id:'desktop-6562f',user_id:'u',id_token:'secret-id',refresh_token:'secret-refresh'}):Response.json(null);
+  try {
+    const result=await(await handleDesktop(req('/api/chatgpt-link'),env)).json();
+    assert.equal(result.ready,true);assert.ok(!JSON.stringify(result).includes('secret-'));
+  }finally {globalThis.fetch=original}
 });
