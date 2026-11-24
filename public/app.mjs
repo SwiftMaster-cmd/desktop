@@ -1221,7 +1221,7 @@ const capabilities = [
  ["Reminders & calendar", "Built", "Firebase planner with links to notes and contacts."],
  ["ChatGPT tools", "Built · connection checked separately", "Account linking is required before tools can use your Firebase data."],
  ["Mobile & appearance", "Built", "Reading view, simplified navigation, themes, text sizing, and Home Screen support."],
- ["Apple / iCloud website access", "Partial · authorization required", "Calendar & Contacts read-only connection is built. Notes and Reminders still need an iPhone bridge."],
+ ["Apple / iCloud website access", "Partial · authorization required", "Calendar & Contacts support automatic refresh and direct iCloud editing. Notes and Reminders still need an iPhone bridge."],
  ["Linux system telemetry", "Built · check live report health", "Authenticated background reporter, CPU, RAM, disk, uptime, battery and recent samples. Live status requires a fresh device report."],
  ["Background notifications", "Not implemented", "Reminders currently store tasks without background alerts."],
  ["Historical analytics", "Not implemented", "No activity history or completion trend series is collected."],
@@ -1241,7 +1241,7 @@ $("#refresh-stats").addEventListener("click",async()=>{
     let label=i===0?"Linux reports: ":"iCloud Calendar & Contacts: ";
     if(result.status!=="fulfilled")label+="Could not verify";
     else if(i===0){const latest=result.value.latest;label+=latest?(Date.now()-Date.parse(latest.receivedAt)<90000?"Live":"Stale")+" · "+new Date(latest.receivedAt).toLocaleString():"Waiting for first report";}
-    else label+=result.value.connected?"Authorized · read-only · Last verified "+new Date(result.value.verifiedAt).toLocaleString():"Not authorized";
+    else label+=result.value.connected?"Authorized · Editing enabled · Last verified "+new Date(result.value.verifiedAt).toLocaleString():"Not authorized";
     $("#analytics-connections").append(node("p","",label));
   });
   const labels=["Notes & shortcuts","Planner","Contacts","ChatGPT connection"];

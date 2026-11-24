@@ -1,9 +1,13 @@
+import {mountICloudEditor} from "./icloud-editor.mjs";
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
 export function mountConnections({api,toast}){
- const $=s=>document.querySelector(s);let active=false,epoch=0,loading=false,last=null,appleData=null;
+ const $=s=>document.querySelector(s);let active=false,epoch=0,loading=false,last=null,appleData=null,authorized=false,appleLoading=false,copying=false,lastAppleAttempt=0;
+ const listState={events:{open:false,query:""},contacts:{open:false,query:""}};
+ const identity=(kind,r)=>kind+"|"+(r.ref??r.sourceUid??r.displayName)+"|"+(kind==="events"?(r.sourceUid??"")+"|"+r.startText:"");
+ const editor=mountICloudEditor({api,toast,onSaved:()=>loadApple({afterWrite:true})});
  const selectedContacts=new Set(),selectedEvents=new Set();
  const bytes=n=>{const g=n/1024**3;return g<1?(n/1024**2).toFixed(0)+' MB':g.toFixed(1)+' GB';};
- function clearApple(){appleData=null;selectedContacts.clear();selectedEvents.clear();$('#icloud-results').replaceChildren();$('#icloud-password').value='';}
+ function clearApple(){for(const state of Object.values(listState)){state.open=false;state.query='';}appleData=null;selectedContacts.clear();selectedEvents.clear();$('#icloud-results').replaceChildren();$('#icloud-password').value='';}
  function ageStatus(){if(!last)return;const age=Math.max(0,Math.floor((Date.now()-Date.parse(last.receivedAt))/1000));$('#system-status').textContent=(age<90?'Live':'Stale — computer offline or reporter stopped')+(age<90?` · Last received ${age}s ago`:' · Last received '+new Date(last.receivedAt).toLocaleString());$('#system-status').dataset.live=String(age<90);}
  async function loadSystem(){
   if(loading)return;loading=true;const generation=epoch;$('#system-refresh').disabled=true;
@@ -24,59 +28,79 @@ export function mountConnections({api,toast}){
   finally{if(generation===epoch){loading=false;$('#system-refresh').disabled=false;}}
  }
  function appleState(result){
-  $('#icloud-status').textContent=result.connected?`Authorized for Calendar & Contacts · Read-only · Last verified ${new Date(result.verifiedAt??result.checkedAt).toLocaleString()}`:'Not connected. Authorize iCloud below.';
-  $('#icloud-form').hidden=result.connected;$('#icloud-controls').hidden=!result.connected;
-  $('#settings-apple-preview').textContent=result.connected?'Calendar & Contacts authorized':'Website sync not connected';
+  authorized=!!result.connected;if(!authorized)clearApple();
+  $('#icloud-status').textContent=authorized?`Calendar & Contacts connected · Editing enabled · Last verified ${new Date(result.verifiedAt??result.checkedAt).toLocaleString()}`:'Not connected. Authorize iCloud below.';
+  $('#icloud-form').hidden=authorized;$('#icloud-controls').hidden=!authorized;
+  $('#settings-apple-preview').textContent=authorized?'Calendar & Contacts connected':'Website sync not connected';
  }
- async function checkApple(){const generation=epoch;try{const result=await api('/api/icloud');if(generation===epoch)appleState(result);}catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message;}}
+ async function checkApple(){const generation=epoch;try{const result=await api('/api/icloud');if(generation===epoch){appleState(result);if(authorized)loadApple();}}catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message;}}
  $('#system-refresh').onclick=loadSystem;
  $('#icloud-form').onsubmit=async event=>{
   event.preventDefault();const button=$('#icloud-connect');if(button.disabled)return;button.disabled=true;$('#icloud-status').textContent='Verifying Calendar & Contacts access…';const generation=epoch;
-  try{const result=await api('/api/icloud',{method:'POST',body:JSON.stringify({username:$('#icloud-email').value.trim(),password:$('#icloud-password').value.trim()})});if(generation===epoch){appleState(result);toast('iCloud access verified. Select Load iCloud data to view it.');}}
+  try{const result=await api('/api/icloud',{method:'POST',body:JSON.stringify({username:$('#icloud-email').value.trim(),password:$('#icloud-password').value.trim()})});if(generation===epoch){appleState(result);toast('iCloud access verified.');loadApple();}}
   catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message;}
   finally{$('#icloud-password').value='';button.disabled=false;}
  };
  $('#icloud-disconnect').onclick=async()=>{
+  if(editor.open||appleLoading||copying){toast('Finish the current iCloud action first.');return;}
   const b=$('#icloud-disconnect');b.disabled=true;const generation=epoch;
-  try{await api('/api/icloud',{method:'DELETE'});if(generation===epoch){clearApple();appleState({connected:false});toast('Website iCloud credentials removed. Existing desktop copies remain.');}}
+  try{await api('/api/icloud',{method:'DELETE'});if(generation===epoch){clearApple();editor.lock();appleState({connected:false});toast('Website iCloud credentials removed. Existing desktop snapshots remain.');}}
   catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message;}finally{b.disabled=false;}
  };
- $('#icloud-load').onclick=async()=>{
-  const b=$('#icloud-load');b.disabled=true;$('#icloud-status').textContent='Reading iCloud. This may take a moment…';const generation=epoch;
-  try{const result=await api('/api/icloud/refresh',{method:'POST',body:'{}'});if(generation!==epoch)return;clearApple();appleData=result;appleState(result);renderApple();}
-  catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message+(appleData?' Previously loaded data is stale.':'');}finally{b.disabled=false;}
- };
+ async function loadApple({afterWrite=false,automatic=false}={}){
+  if(appleLoading||copying||!authorized||editor.open&&!afterWrite)return;
+  const b=$('#icloud-load');b.disabled=true;appleLoading=true;lastAppleAttempt=Date.now();
+  $('#icloud-status').textContent=afterWrite?'Saved to iCloud. Refreshing the lists…':automatic?'Checking iCloud for changes…':'Reading iCloud…';const generation=epoch;
+  try{
+   const result=await api('/api/icloud/refresh',{method:'POST',body:'{}'});if(generation!==epoch)return;
+   appleData=result;for(const [kind,selection]of [['contacts',selectedContacts],['events',selectedEvents]]){const valid=new Set(result[kind].map(r=>identity(kind,r)));for(const id of selection)if(!valid.has(id))selection.delete(id);}
+   appleState(result);renderApple();
+   $('#icloud-status').textContent='Updated from iCloud '+new Date(result.checkedAt).toLocaleTimeString()+'. '+($('#icloud-auto-refresh').checked?'Auto-refresh every minute while visible.':'Automatic refresh paused.');
+  }catch(error){if(generation===epoch)$('#icloud-status').textContent=(afterWrite?'Saved to iCloud, but the list refresh failed. ':'Refresh failed. ')+error.message+(appleData?' Previously displayed data is stale.':'');}
+  finally{if(generation===epoch){appleLoading=false;b.disabled=false;}}
+ }
+ $('#icloud-load').onclick=()=>loadApple();
+ $('#icloud-auto-refresh').onchange=()=>{if($('#icloud-auto-refresh').checked&&authorized)loadApple();else if(authorized)$('#icloud-status').textContent='Automatic refresh paused. Select Refresh iCloud to check for changes.';};
+ $('#icloud-new-contact').onclick=()=>editor.create('contacts',appleData?.addressBookTargets);
+ $('#icloud-new-event').onclick=()=>editor.create('events',appleData?.calendarTargets);
  function renderApple(){
+  const focused=document.activeElement?.matches('#icloud-results input[type=search]')?{key:document.activeElement.dataset.icloudSearch,start:document.activeElement.selectionStart,end:document.activeElement.selectionEnd}:null;
   const root=$('#icloud-results');root.replaceChildren();if(!appleData)return;
-  root.append(el('p','muted',`Loaded ${new Date(appleData.checkedAt).toLocaleString()}. Calendar window: now through ${new Date(appleData.rangeEnd).toLocaleDateString()}. Preview is limited to 500 events and 500 contacts across up to 8 calendars and 3 address books.`));
+  root.append(el('p','muted',`Calendar window: now through ${new Date(appleData.rangeEnd).toLocaleDateString()}. Showing up to 500 events and 500 contacts across up to 8 calendars and 3 address books.`));
   const list=(key,label,selection)=>{
-   const details=el('details','icloud-list');details.append(el('summary','',`${label} · ${appleData[key].length}`));const filter=el('input');filter.type='search';filter.placeholder='Search '+label.toLowerCase();filter.setAttribute('aria-label','Search iCloud '+label.toLowerCase());details.append(filter);const rows=el('div');details.append(rows);const copy=el('button','button secondary','Copy selected to desktop');const count=el('p','muted','None selected');copy.disabled=true;
+   const details=el('details','icloud-list');details.open=listState[key].open;details.ontoggle=()=>{if(details.isConnected)listState[key].open=details.open;};details.append(el('summary','',`${label} · ${appleData[key].length}`));
+   const filter=el('input');filter.type='search';filter.dataset.icloudSearch=key;filter.placeholder='Search '+label.toLowerCase();filter.setAttribute('aria-label','Search iCloud '+label.toLowerCase());filter.value=listState[key].query;details.append(filter);const rows=el('div');details.append(rows);
+   const copy=el('button','button secondary','Copy selected as desktop snapshots');const count=el('p','muted',selection.size?selection.size+' selected':'None selected');copy.disabled=!selection.size;
    const paint=()=>{
-    rows.replaceChildren();const matches=appleData[key].map((r,i)=>({r,i})).filter(({r})=>(r.displayName??r.title).toLowerCase().includes(filter.value.toLowerCase()));
-    for(const {r,i}of matches.slice(0,30)){
-     const row=el('label','icloud-preview-row');const text=el('span','',r.displayName??r.title);
-     if(key==='contacts'||r.importable){const check=el('input');check.type='checkbox';check.checked=selection.has(i);check.onchange=()=>{check.checked?selection.add(i):selection.delete(i);count.textContent=selection.size+' selected';copy.disabled=!selection.size;};row.append(check);}
-     row.append(text);if(key==='events')row.append(el('small','muted',r.startText+(r.allDay?' · All day':!r.importable?' · Source series / timezone · view only':'')));else row.append(el('small','muted',[r.email,r.phone].filter(Boolean).join(' · ')));rows.append(row);
+    rows.replaceChildren();const matches=appleData[key].filter(r=>(r.displayName??r.title).toLowerCase().includes(filter.value.toLowerCase()));
+    for(const r of matches.slice(0,30)){
+     const row=el('div','icloud-source-record'),label=el('label','icloud-preview-row'),text=el('span','',r.displayName??r.title);
+     if(key==='contacts'||r.importable){const check=el('input');check.type='checkbox';check.setAttribute('aria-label','Select '+(r.displayName??r.title)+' for desktop snapshot');check.checked=selection.has(identity(key,r));check.onchange=()=>{check.checked?selection.add(identity(key,r)):selection.delete(identity(key,r));count.textContent=selection.size+' selected';copy.disabled=!selection.size;};label.append(check);}
+     label.append(text);if(key==='events')label.append(el('small','muted',r.startText+(r.allDay?' · All day':'')));else label.append(el('small','muted',[r.email,r.phone].filter(Boolean).join(' · ')));row.append(label);
+     if(r.ref){const edit=el('button','button subtle','Edit in iCloud');edit.onclick=()=>{if(!copying&&!appleLoading)editor.edit(r);else toast('Wait for the current iCloud action to finish.');};row.append(edit);}rows.append(row);
     }
     rows.append(el('p','muted',`Showing ${Math.min(30,matches.length)} of ${matches.length} matches. Search to find more.`));
-   };filter.oninput=paint;paint();
+   };filter.oninput=()=>{listState[key].query=filter.value;paint();};paint();
    copy.onclick=async()=>{
-    copy.disabled=true;const generation=epoch;let imported=0;
+    if(copying||appleLoading)return;copying=true;copy.disabled=true;const generation=epoch;let imported=0;
     try{
-     const chosen=[...selection].map(i=>appleData[key][i]);
+     const chosen=appleData[key].filter(r=>selection.has(identity(key,r)));
      if(key==='contacts'){const result=await api('/api/contacts/import',{method:'POST',body:JSON.stringify({contacts:chosen})});imported=result.imported;}
      else{
       const {events}=await api('/api/organizer');const identities=new Set(events.map(e=>`${e.title}|${e.startAt}|${e.endAt}`));
       for(const event of chosen){if(generation!==epoch)return;const id=`${event.title}|${event.startAt}|${event.endAt}`;if(identities.has(id))continue;
-       await api('/api/events',{method:'POST',body:JSON.stringify({title:event.title,startAt:event.startAt,endAt:event.endAt,timeZone:'UTC',location:event.location,details:'Copied from iCloud. Changes here do not sync back.\n\n'+event.details})});identities.add(id);imported++;
+       await api('/api/events',{method:'POST',body:JSON.stringify({title:event.title,startAt:event.startAt,endAt:event.endAt,timeZone:'UTC',location:event.location,details:'Desktop snapshot from iCloud. Edit the source in Connections to change iCloud.\n\n'+event.details})});identities.add(id);imported++;
       }
      }
-     if(generation===epoch){selection.clear();count.textContent=`${imported} copied. Existing matches skipped. Copies do not sync changes back to iCloud.`;paint();toast('Desktop copies saved.');}
-    }catch(error){if(generation===epoch)count.textContent=`${imported} copied before the error. ${error.message} Refresh the desktop before retrying.`;}finally{copy.disabled=!selection.size;}
+     if(generation===epoch){selection.clear();count.textContent=`${imported} copied. Existing matches skipped. Snapshots are independent; use Edit in iCloud to change the Apple source.`;paint();toast('Desktop snapshots saved.');}
+    }catch(error){if(generation===epoch)count.textContent=`${imported} copied before the error. ${error.message} Refresh the desktop before retrying.`;}finally{copying=false;copy.disabled=!selection.size;}
    };details.append(count,copy);root.append(details);
   };
   list('events','Calendar events',selectedEvents);list('contacts','Contacts',selectedContacts);
+  if(focused){const field=root.querySelector(`[data-icloud-search=${focused.key}]`);field?.focus({preventScroll:true});field?.setSelectionRange(focused.start,focused.end);}
  }
- const timer=setInterval(()=>{if(active&&!document.hidden)loadSystem();},20000);
- return {setView(view){const next=view==='connections';if(next&&!active){active=true;loadSystem();checkApple();}else active=next;},lock(){epoch++;active=false;loading=false;last=null;clearApple();$('#system-metrics').replaceChildren();$('#system-cpu-chart').replaceChildren();$('#system-status').textContent='Sign in to view your computer.';$('#system-refresh').disabled=false;$('#icloud-email').value='';appleState({connected:false});},loadSystem};
+ const refreshIfDue=()=>{if(active&&!document.hidden&&authorized&&$('#icloud-auto-refresh').checked&&Date.now()-lastAppleAttempt>=60000)loadApple({automatic:true});};
+ const timer=setInterval(()=>{if(active&&!document.hidden)loadSystem();refreshIfDue();},10000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active){loadSystem();refreshIfDue();}});
+ return {setView(view){const next=view==='connections';if(next&&!active){active=true;loadSystem();checkApple();}else active=next;},lock(){epoch++;active=false;loading=false;appleLoading=false;copying=false;authorized=false;last=null;for(const state of Object.values(listState)){state.open=false;state.query='';}editor.lock();clearApple();$('#system-metrics').replaceChildren();$('#system-cpu-chart').replaceChildren();$('#system-status').textContent='Sign in to view your computer.';$('#system-refresh').disabled=false;$('#icloud-load').disabled=false;$('#icloud-email').value='';appleState({connected:false});},loadSystem};
 }

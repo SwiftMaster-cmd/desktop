@@ -1981,3 +1981,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .icloud-preview-row {display:grid;grid-template-columns:auto 1fr;gap:.4rem .7rem;padding:.8rem 0;border-bottom:1px solid var(--border);}
 .icloud-preview-row small {grid-column:2;overflow-wrap:anywhere;font-size:.875rem;}
 @media(max-width:650px){.system-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}.system-metric{padding:.8rem;}.system-metric strong{font-size:1.45rem;}}
+.icloud-edit-fields {border:0;padding:0;margin:0;min-width:0;}
+.icloud-edit-fields input:not([type=checkbox]),.icloud-edit-fields select,.icloud-edit-fields textarea {width:100%;}
+.icloud-write-notice {padding:.85rem 1rem;border-radius:12px;background:var(--tint);color:var(--action);line-height:1.6;}
+.icloud-source-record {border-bottom:1px solid var(--border);padding:.65rem 0;}
+.icloud-source-record .icloud-preview-row {border:0;padding:.5rem 0;}
+.icloud-source-record .button {min-height:44px;}
+#icloud-controls .checkbox-label {width:100%;}
+.icloud-editor .settings-actions {display:flex;flex-wrap:wrap;gap:.5rem;}
