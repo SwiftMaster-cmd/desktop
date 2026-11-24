@@ -18,6 +18,8 @@
     "esbuild": "^0.25.12"
   },
   "dependencies": {
-    "firebase": "^12.5.0"
+    "firebase": "^12.5.0",
+    "ical.js": "^2.2.1",
+    "tsdav": "^2.5.1"
   }
 }

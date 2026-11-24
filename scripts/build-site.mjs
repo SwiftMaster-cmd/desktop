@@ -29,9 +29,13 @@ for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mj
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
   stdin: { contents: `import { handleDesktop } from "./worker/desktop.mjs";
+    import { handleSystemReport } from "./worker/system-report.mjs";
+    import { handleICloud } from "./worker/icloud.mjs";
     const assets = ${JSON.stringify(assets)};
     export default { async fetch(request, env) {
       const path = new URL(request.url).pathname;
+      if (path === "/api/system-report") return handleSystemReport(request, env);
+      if (path.startsWith("/api/icloud")) return handleICloud(request, env);
       if (path === "/mcp" || path === "/api/chatgpt-link") return handleDesktop(request, env);
       const asset = assets[path === "/" ? "/index.html" : path];
       if (!asset) return new Response("Not found", {status:404});

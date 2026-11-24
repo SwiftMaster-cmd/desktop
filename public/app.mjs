@@ -1,3 +1,4 @@
+import { mountConnections } from "./connections.mjs";
 import { mountNoteReader } from "./note-reader.mjs";
 import { mountAppearance } from "./appearance.mjs";
 import { mountMobileShell } from "./mobile.mjs";
@@ -121,6 +122,7 @@ const state = {
   pendingImport: null,
 };
 let statsEpoch = 0;
+let connectionsUI;
 let readerUI;
 let editorReturnId = null;
 let savingItem = false;
@@ -186,6 +188,7 @@ async function busy(button, fn) {
   }
 }
 function showAuth(configured) {
+  connectionsUI?.lock();
   statsEpoch++;
   $("#stats-data").replaceChildren();
   $("#analytics-connections").replaceChildren();
@@ -261,7 +264,7 @@ async function reload() {
   state.items = result.items;
   render();
 }
-const knownViews = new Set(["home","tools","analytics","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
+const knownViews = new Set(["home","tools","analytics","connections","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 function changeView(view, {fromHistory=false} = {}) {
   readerUI?.close();
@@ -294,7 +297,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["shortcuts", "harvest", "analytics"].includes(state.view))
+      (el.dataset.view === "tools" && ["shortcuts", "harvest", "analytics", "connections"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -463,7 +466,7 @@ function itemCard(item) {
   return card;
 }
 function renderToolLauncher() {
-  const tools=[{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+  const tools=[{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
   $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));return button}));
 }
 function renderHome() {
@@ -471,7 +474,7 @@ function renderHome() {
   result.replaceChildren();
   const query = $("#home-search").value.trim().toLowerCase();
   if (!query) return;
-  const tools = [{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const tools = [{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
   const matches = tools.filter(tool => `${tool.name} ${tool.keywords??""}`.toLowerCase().includes(query));
   for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
   const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
@@ -488,20 +491,23 @@ function render() {
   if(toolsView)renderToolLauncher();
   const settingsView = state.view === "settings";
   const analyticsView = state.view === "analytics";
+  const connectionsView = state.view === "connections";
+  $("#connections-screen").hidden = !connectionsView;
+  connectionsUI?.setView(state.view);
   $("#analytics-screen").hidden = !analyticsView;
   const organizerView = ["reminders","calendar"].includes(state.view);
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#settings-screen").hidden = !settingsView;
-  $(".page-heading").hidden = homeView || analyticsView;
+  $(".page-heading").hidden = homeView || analyticsView || connectionsView;
   $("#desktop").classList.toggle("on-home", homeView);
   if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || organizerView || toolsView;
+  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
-  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : state.view === "analytics" ? "tools" : state.view);
+  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : ["analytics","connections"].includes(state.view) ? "tools" : state.view);
   const mobileActions = {notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
   $("#mobile-create").hidden = !mobileActions[state.view];
   $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
@@ -532,7 +538,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -545,7 +551,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || organizerView || toolsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -1141,6 +1147,7 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
   else if(state.view === "contacts")peopleUI?.createContact();
 });
+connectionsUI = mountConnections({api,toast});
 readerUI = mountNoteReader({
   getItems:()=>state.items, toast, update:updateItem,
   edit:item=>openEditor(item,"note",true),
@@ -1214,8 +1221,8 @@ const capabilities = [
  ["Reminders & calendar", "Built", "Firebase planner with links to notes and contacts."],
  ["ChatGPT tools", "Built · connection checked separately", "Account linking is required before tools can use your Firebase data."],
  ["Mobile & appearance", "Built", "Reading view, simplified navigation, themes, text sizing, and Home Screen support."],
- ["Apple / iCloud website sync", "Not connected", "The ChatGPT iCloud plugin does not automatically connect this website."],
- ["Linux system telemetry", "Not connected", "A device reporting agent and authenticated ingestion are still needed."],
+ ["Apple / iCloud website access", "Partial · authorization required", "Calendar & Contacts read-only connection is built. Notes and Reminders still need an iPhone bridge."],
+ ["Linux system telemetry", "Built · check live report health", "Authenticated background reporter, CPU, RAM, disk, uptime, battery and recent samples. Live status requires a fresh device report."],
  ["Background notifications", "Not implemented", "Reminders currently store tasks without background alerts."],
  ["Historical analytics", "Not implemented", "No activity history or completion trend series is collected."],
 ];
@@ -1228,6 +1235,15 @@ $("#refresh-stats").addEventListener("click",async()=>{
   $("#stats-message").textContent="Checking account data…";$("#stats-data").replaceChildren();$("#analytics-connections").replaceChildren();
   const requests=await Promise.allSettled([api("/api/items"),...(firebaseMode?[api("/api/organizer"),api("/api/contacts"),checkChatGPTConnection()]:[])]);
   if(requestEpoch !== statsEpoch || $("#desktop").hidden)return;
+  const health=await Promise.allSettled([api("/api/system-report"),api("/api/icloud")]);
+  if(requestEpoch !== statsEpoch || $("#desktop").hidden)return;
+  health.forEach((result,i)=>{
+    let label=i===0?"Linux reports: ":"iCloud Calendar & Contacts: ";
+    if(result.status!=="fulfilled")label+="Could not verify";
+    else if(i===0){const latest=result.value.latest;label+=latest?(Date.now()-Date.parse(latest.receivedAt)<90000?"Live":"Stale")+" · "+new Date(latest.receivedAt).toLocaleString():"Waiting for first report";}
+    else label+=result.value.connected?"Authorized · read-only · Last verified "+new Date(result.value.verifiedAt).toLocaleString():"Not authorized";
+    $("#analytics-connections").append(node("p","",label));
+  });
   const labels=["Notes & shortcuts","Planner","Contacts","ChatGPT connection"];
   const failures=[];
   function metric(label,value,total){const row=node("div","stat-row");row.append(node("span","",label),node("strong","",String(value)));if(total){const bar=node("progress");bar.max=total;bar.value=value;bar.setAttribute("aria-label",label);row.append(bar);}$("#stats-data").append(row);}
@@ -1245,7 +1261,11 @@ for(const button of $$("[data-analytics-tab]"))button.addEventListener("click",(
  for(const tab of $$("[data-analytics-tab]")){const active=tab===button;tab.classList.toggle("active",active);tab.setAttribute("aria-pressed",String(active));}
  for(const panel of $$("[data-analytics-panel]"))panel.hidden=panel.dataset.analyticsPanel!==button.dataset.analyticsTab;
 });
-const externalConnections=[["Apple / iCloud","Not connected to website"],["Linux system reports","Not connected"],["Background notifications","Not implemented"]];
+const externalConnections=[["Apple Notes & Reminders","Not connected · iPhone bridge required"],["Background notifications","Not implemented"]];
 function renderExternalConnections(){for(const [label,status] of externalConnections){const row=node("p","",label+": "+status);$("#analytics-connections").append(row);}}
 $("#refresh-stats").addEventListener("click",renderExternalConnections);
 if(state.view === "analytics")$("#refresh-stats").click();
+
+const implementationSummary=$(".implementation-summary");
+implementationSummary.replaceChildren(node("strong","","6 of 9 capability groups built"));
+const implementationBar=node("progress");implementationBar.max=9;implementationBar.value=6;implementationBar.setAttribute("aria-label","Built capability groups");implementationSummary.append(implementationBar,node("span","","1 partially built · 2 not implemented. Connection health is checked separately."));
