@@ -110,7 +110,11 @@ export function mountMobileShell({ navigate, hosted }) {
       });
     },
     transition() {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (
+        document.documentElement.dataset.motion === "reduced" ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        return;
       const main = document.querySelector("#main-content");
       animation?.cancel();
       animation = main.animate?.(

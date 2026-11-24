@@ -15,6 +15,18 @@
     />
     <title>Bossman’s Desktop</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      (() => { try {
+        const stored=JSON.parse(localStorage.getItem('desktop.uiPreferences.v1')||'{}')||{};
+        const pick=(key,values,fallback)=>values.includes(stored[key])?stored[key]:fallback;
+        const preference=pick('theme',['system','light','dark'],'system');
+        const theme=preference==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):preference;
+        const root=document.documentElement;
+        Object.assign(root.dataset,{theme,accent:pick('accent',['forest','ocean','plum'],'forest'),textSize:pick('textSize',['standard','larger','largest'],'standard'),density:pick('density',['comfortable','compact'],'comfortable'),motion:stored.reduceMotion===true?'reduced':'system'});
+        root.style.colorScheme=theme;
+        document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#141c1b':'#f7f8f5';
+      } catch {} })();
+    </script>
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.mjs"></script>
   </head>
@@ -166,6 +178,17 @@
             </button>
           </section>
           <section id="settings-screen" class="settings-screen" aria-label="Settings" hidden>
+            <details class="settings-card settings-disclosure appearance-settings"><summary><strong>Appearance</strong><span id="appearance-preview">Theme, text & spacing</span></summary><div class="settings-detail">
+              <div class="appearance-sample" aria-label="Appearance preview"><span class="appearance-sample-icon">Aa</span><div><strong>Your desktop</strong><span id="appearance-preview-caption">Forest · Standard text</span></div><span class="appearance-sample-check">✓</span></div>
+              <fieldset class="appearance-group"><legend>Theme</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="system" /><span>System</span></label><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="light" /><span>Light</span></label><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="dark" /><span>Dark</span></label></div></fieldset>
+              <fieldset class="appearance-group"><legend>Accent color</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="forest" /><span>Forest</span></label><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="ocean" /><span>Ocean</span></label><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="plum" /><span>Plum</span></label></div></fieldset>
+              <fieldset class="appearance-group"><legend>Text size</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-textSize" data-ui-pref="textSize" value="standard" /><span>Standard</span></label><label class="appearance-choice"><input type="radio" name="ui-textSize" data-ui-pref="textSize" value="larger" /><span>Larger</span></label><label class="appearance-choice"><input type="radio" name="ui-textSize" data-ui-pref="textSize" value="largest" /><span>Largest</span></label></div></fieldset>
+              <fieldset class="appearance-group"><legend>Spacing</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-density" data-ui-pref="density" value="comfortable" /><span>Comfortable</span></label><label class="appearance-choice"><input type="radio" name="ui-density" data-ui-pref="density" value="compact" /><span>Compact</span></label></div></fieldset>
+              <label class="setting-toggle"><span>Reduce motion</span><input type="checkbox" data-ui-pref="reduceMotion" /></label>
+              <p class="appearance-help">Changes apply immediately and stay on this device. Your device’s reduced-motion preference is always respected.</p>
+              <button id="reset-appearance" class="button secondary" type="button">Reset appearance</button><p id="appearance-status" role="status" aria-live="polite"></p>
+            </div></details>
+
             <details class="settings-card settings-disclosure"><summary><strong>ChatGPT connection</strong><span id="settings-connection-preview">Checking…</span></summary><div class="settings-detail">
               <div id="chatgpt-connection" hidden>
                 <p>Let ChatGPT work with your notes, contacts, and Harvest.</p>

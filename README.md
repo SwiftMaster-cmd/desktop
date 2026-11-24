@@ -538,3 +538,7 @@ export function mountPeople({ api, toast }) {
     },
   };
 }
+
+### Appearance preferences
+
+**Settings → Appearance** offers System/Light/Dark theme, Forest/Ocean/Plum accent colors, three text sizes, Comfortable/Compact spacing, and reduced motion. Choices apply immediately across the tool screens, are validated before use, and persist in this browser/device under `desktop.uiPreferences.v1`. System theme follows the device and updates when its color preference changes. The initial page applies saved appearance before styles load to reduce theme flashes. Reset appearance restores these defaults without changing account data or the separate pinch-zoom setting. Device reduced-motion preferences remain respected.

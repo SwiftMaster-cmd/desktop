@@ -1,3 +1,4 @@
+import { mountAppearance } from "./appearance.mjs";
 import { mountMobileShell } from "./mobile.mjs";
 let mobileShell;
 import { mountOrganizer } from "./organizer.mjs";
@@ -1074,6 +1075,7 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
   else if(state.view === "contacts")peopleUI?.createContact();
 });
+mountAppearance();
 mobileShell = mountMobileShell({navigate:changeView,hosted:firebaseMode});
 const requestedView = new URL(location.href).searchParams.get("view");
 if(knownViews.has(requestedView))state.view=requestedView;
