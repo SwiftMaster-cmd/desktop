@@ -258,6 +258,7 @@ function changeView(view, {fromHistory=false} = {}) {
   $("#search").value = "";
   state.kind = "all";
   setMenu(false);
+  $("#notes-browser").open = false;
   render();
   main.scrollTop=viewScroll.get(view)??0;
   if(changed)mobileShell?.transition();
@@ -271,15 +272,22 @@ function renderNav() {
   $("#pinned-count").textContent = active.filter((x) => x.pinned).length;
   $("#trash-count").textContent = state.items.filter((x) => x.archived).length;
   $$("[data-view]").forEach((el) => {
-    const selected = el.dataset.view === state.view;
+    const globalNav = el.closest("#sidebar");
+    const noteViews = ["notes", "all", "pinned", "trash", ...workspaces.map(space=>space.name)];
+    const selected = el.dataset.view === state.view || Boolean(globalNav && (
+      (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
+      (el.dataset.view === "reminders" && state.view === "calendar") ||
+      (el.dataset.view === "tools" && ["shortcuts", "harvest"].includes(state.view))
+    ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
     else el.removeAttribute("aria-current");
   });
+  $("#notes-browser-label").textContent = ({notes:"All notes",shortcuts:"Shortcuts",pinned:"Pinned",trash:"Trash",all:"Notes & shortcuts"})[state.view] || state.view;
   const nav = $("#workspace-nav");
   nav.replaceChildren();
   workspaces.forEach((space) => {
-    const button = node("button", "nav-item");
+    const button = node("button", "collection-item");
     button.dataset.view = space.name;
     button.classList.toggle("active", state.view === space.name);
     if (state.view === space.name) button.setAttribute("aria-current", "page");
@@ -472,7 +480,7 @@ function render() {
   $(".library").hidden = peopleView || homeView || settingsView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
-  mobileShell?.render(state.view);
+  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : state.view);
   const mobileActions = {notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
   $("#mobile-create").hidden = !mobileActions[state.view];
   $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
@@ -1120,12 +1128,12 @@ if (firebaseMode) {
 }
 
 if (firebaseMode) {
-  $("#people-tools-nav").hidden = false;
+  $("#sidebar-contacts").hidden = false;
   peopleUI = mountPeople({ api, toast });
 }
 
 if (firebaseMode) {
-  $("#organizer-nav").hidden = false;
+  $("#sidebar-plan").hidden = false;
   organizerUI = mountOrganizer({ api, toast, getNotes:()=>state.items, navigate:changeView,
     openNote:id=>{const note=state.items.find(i=>i.id===id);if(note)openEditor(note);else toast("This note is unavailable.");},
     openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
