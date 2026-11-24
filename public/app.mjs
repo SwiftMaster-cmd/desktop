@@ -1197,3 +1197,34 @@ if (firebaseMode) {
 }
 
 if(!$("#desktop").hidden)render();
+
+const capabilities = [
+ ["Notes & shortcuts", "Built", "Read, edit, search, pin, Trash, and version history."],
+ ["Contacts & Harvest", "Built", "Saved contacts, imports, qualities, and reflections."],
+ ["Reminders & calendar", "Built", "Firebase planner with links to notes and contacts."],
+ ["ChatGPT tools", "Built · connection checked separately", "Account linking is required before tools can use your Firebase data."],
+ ["Mobile & appearance", "Built", "Reading view, simplified navigation, themes, text sizing, and Home Screen support."],
+ ["Apple / iCloud website sync", "Not connected", "The ChatGPT iCloud plugin does not automatically connect this website."],
+ ["Linux system telemetry", "Not connected", "A device reporting agent and authenticated ingestion are still needed."],
+ ["Background notifications", "Not implemented", "Reminders currently store tasks without background alerts."],
+ ["Historical analytics", "Not implemented", "No activity history or completion trend series is collected."],
+];
+for (const [name,status,description] of capabilities) {
+ const row=node("div","capability-row");row.append(node("strong","",name),node("span","source-chip",status),node("p","muted",description));$("#implementation-tracker").append(row);
+}
+$("#refresh-stats").addEventListener("click",async()=>{
+ await busy($("#refresh-stats"),async()=>{
+  $("#stats-message").textContent="Checking account data…";$("#stats-data").replaceChildren();
+  const requests=await Promise.allSettled([api("/api/items"),...(firebaseMode?[api("/api/organizer"),api("/api/contacts"),checkChatGPTConnection()]:[])]);
+  const labels=["Notes & shortcuts","Planner","Contacts","ChatGPT connection"];
+  const failures=[];
+  function metric(label,value,total){const row=node("div","stat-row");row.append(node("span","",label),node("strong","",String(value)));if(total){const bar=node("progress");bar.max=total;bar.value=value;bar.setAttribute("aria-label",label);row.append(bar);}$("#stats-data").append(row);}
+  requests.forEach((r,i)=>{if(r.status==="rejected"){failures.push(labels[i]+": "+r.reason.message);return;}const v=r.value;
+   if(i===0){const active=v.items.filter(x=>!x.archived);metric("Notes",active.filter(x=>x.kind==="note").length);metric("Shortcuts",active.filter(x=>x.kind==="link").length);metric("Pinned items",active.filter(x=>x.pinned).length);metric("In Trash",v.items.filter(x=>x.archived).length);}
+   if(i===1){const reminders=v.reminders.filter(x=>!x.archived),done=reminders.filter(x=>x.completed).length;metric("Completed reminders",done,reminders.length);metric("Open reminders",reminders.length-done);metric("Active calendar events",v.events.filter(x=>!x.archived).length);}
+   if(i===2)metric("Saved contacts",v.contacts.length);
+   if(i===3){const status=node("p","", "ChatGPT: "+$("#settings-connection-preview").textContent);$("#stats-data").append(status);}
+  });
+  $("#stats-message").textContent=(failures.length?"Partial check — "+failures.join(" · "):"Checked successfully")+" · "+new Date().toLocaleString()+". Refresh to update this snapshot.";
+ });
+});

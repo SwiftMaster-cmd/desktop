@@ -1942,3 +1942,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .reader-more>summary:hover,.reader-more[open]>summary {background:var(--tint);color:var(--action);}
 .reader-toolbar .icon-button {color:var(--text);}
+.capability-row {padding:1rem 0;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;}
+.capability-row p {width:100%;margin:0;line-height:1.6;}
+.stat-row {display:flex;flex-wrap:wrap;justify-content:space-between;gap:.6rem;padding:.75rem 0;border-bottom:1px solid var(--border);}
+.stat-row progress {width:100%;height:8px;accent-color:var(--action);}
+#stats-message {overflow-wrap:anywhere;}
