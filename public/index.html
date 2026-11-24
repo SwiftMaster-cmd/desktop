@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#f7f8f5" />
+    <meta name="theme-color" content="#f3f5f8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Desktop" />
@@ -24,7 +24,7 @@
         const root=document.documentElement;
         Object.assign(root.dataset,{theme,accent:pick('accent',['forest','ocean','plum'],'forest'),textSize:pick('textSize',['standard','larger','largest'],'standard'),density:pick('density',['comfortable','compact'],'comfortable'),motion:stored.reduceMotion===true?'reduced':'system'});
         root.style.colorScheme=theme;
-        document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#141c1b':'#f7f8f5';
+        document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#101419':'#f3f5f8';
       } catch {} })();
     </script>
     <link rel="stylesheet" href="/style.css" />
@@ -178,7 +178,7 @@
             </button>
           </section>
           <section id="settings-screen" class="settings-screen" aria-label="Settings" hidden>
-            <details class="settings-card settings-disclosure appearance-settings"><summary><strong>Appearance</strong><span id="appearance-preview">Theme, text & spacing</span></summary><div class="settings-detail">
+            <details class="settings-card settings-disclosure appearance-settings"><summary><span class="settings-row-icon" data-icon="palette" aria-hidden="true"></span><strong>Appearance</strong><span id="appearance-preview">Theme, text & spacing</span></summary><div class="settings-detail">
               <div class="appearance-sample" aria-label="Appearance preview"><span class="appearance-sample-icon">Aa</span><div><strong>Your desktop</strong><span id="appearance-preview-caption">Forest · Standard text</span></div><span class="appearance-sample-check">✓</span></div>
               <fieldset class="appearance-group"><legend>Theme</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="system" /><span>System</span></label><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="light" /><span>Light</span></label><label class="appearance-choice"><input type="radio" name="ui-theme" data-ui-pref="theme" value="dark" /><span>Dark</span></label></div></fieldset>
               <fieldset class="appearance-group"><legend>Accent color</legend><div class="appearance-choices"><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="forest" /><span>Forest</span></label><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="ocean" /><span>Ocean</span></label><label class="appearance-choice"><input type="radio" name="ui-accent" data-ui-pref="accent" value="plum" /><span>Plum</span></label></div></fieldset>
@@ -189,7 +189,7 @@
               <button id="reset-appearance" class="button secondary" type="button">Reset appearance</button><p id="appearance-status" role="status" aria-live="polite"></p>
             </div></details>
 
-            <details class="settings-card settings-disclosure"><summary><strong>ChatGPT connection</strong><span id="settings-connection-preview">Checking…</span></summary><div class="settings-detail">
+            <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="link" aria-hidden="true"></span><strong>ChatGPT connection</strong><span id="settings-connection-preview">Checking…</span></summary><div class="settings-detail">
               <div id="chatgpt-connection" hidden>
                 <p>Let ChatGPT work with your notes, contacts, and Harvest.</p>
                 <p id="chatgpt-link-status" class="connection-status" role="status" aria-live="polite">Checking connection…</p>
@@ -197,10 +197,10 @@
               </div>
               <p id="settings-local-message" hidden>ChatGPT linking is available on the hosted desktop.</p>
             </div></details>
-            <details class="settings-card settings-disclosure"><summary><strong>Mobile experience</strong><span id="settings-mobile-preview">Zoom off · Home Screen app</span></summary><div class="settings-detail"><label class="setting-toggle"><span>Allow pinch zoom</span><input id="allow-zoom" type="checkbox" /></label><p>Zoom is off by default. Enable it here when you need it.</p><button id="install-app" class="button secondary" hidden>Install Desktop</button><p id="install-help">On iPhone, open in Safari, choose Share, then Add to Home Screen and enable Open as Web App.</p></div></details>
-            <details class="settings-card settings-disclosure"><summary><strong>Apple / iCloud</strong><span id="settings-apple-preview">Sync not connected</span></summary><div class="settings-detail"><p>Calendar sync is awaiting iCloud Calendar authorization and website integration. The desktop planner currently saves to your Firebase account. Apple Notes and Apple Reminders access is not connected.</p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener" class="button secondary">Manage ChatGPT plugins</a></div></details>
-            <details class="settings-card settings-disclosure"><summary><strong>Backups & imports</strong><span id="settings-backups-preview">Export and restore your data</span></summary><div class="settings-detail"><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></div></details>
-            <details class="settings-card settings-disclosure"><summary><strong>Account</strong><span id="settings-account-preview">Sign-in and access</span></summary><div class="settings-detail"><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></div></details>
+            <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="phone" aria-hidden="true"></span><strong>Mobile experience</strong><span id="settings-mobile-preview">Zoom off · Home Screen app</span></summary><div class="settings-detail"><label class="setting-toggle"><span>Allow pinch zoom</span><input id="allow-zoom" type="checkbox" /></label><p>Zoom is off by default. Enable it here when you need it.</p><button id="install-app" class="button secondary" hidden>Install Desktop</button><p id="install-help">On iPhone, open in Safari, choose Share, then Add to Home Screen and enable Open as Web App.</p></div></details>
+            <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="cloud" aria-hidden="true"></span><strong>Apple / iCloud</strong><span id="settings-apple-preview">Sync not connected</span></summary><div class="settings-detail"><p>Calendar sync is awaiting iCloud Calendar authorization and website integration. The desktop planner currently saves to your Firebase account. Apple Notes and Apple Reminders access is not connected.</p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener" class="button secondary">Manage ChatGPT plugins</a></div></details>
+            <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="download" aria-hidden="true"></span><strong>Backups & imports</strong><span id="settings-backups-preview">Export and restore your data</span></summary><div class="settings-detail"><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></div></details>
+            <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="lock" aria-hidden="true"></span><strong>Account</strong><span id="settings-account-preview">Sign-in and access</span></summary><div class="settings-detail"><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></div></details>
           </section>
           <section
             id="workspace-cards"

@@ -15,6 +15,10 @@ let stopRealtime = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const paths = {
+  palette: '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.4-3.4 1 1 0 0 1 .7-1.6H17a4 4 0 0 0 4-4c0-5-4-9-9-9Z"/><path d="M7 10h.01M10 6h.01M15 7h.01M6 14h.01" stroke-width="3"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/>',
+  cloud: '<path d="M7 18h11a4 4 0 0 0 .4-8 6.5 6.5 0 0 0-12.6-1A4.5 4.5 0 0 0 7 18Z"/>',
+
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 4 3 2 3-1 2 4 4-1 1-3 4-1 1-4-3-2 1-3-3-2-3 1z"/>',
@@ -1086,6 +1090,7 @@ async function checkChatGPTConnection() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Could not check ChatGPT connection.");
   $("#chatgpt-link-status").textContent = result.message;
+  $("#settings-connection-preview").dataset.status = result.ready ? "ready" : result.linked ? "attention" : "inactive";
   $("#settings-connection-preview").textContent = result.ready ? "Connected" : result.linked ? "Needs attention" : "Not linked";
   $("#chatgpt-link").textContent = result.linked ? "Relink account" : "Link account";
   $("#chatgpt-unlink").hidden = !result.linked;

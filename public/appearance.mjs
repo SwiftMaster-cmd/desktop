@@ -28,7 +28,7 @@ export function mountAppearance() {
     root.dataset.motion = preferences.reduceMotion ? "reduced" : "system";
     root.style.colorScheme = theme;
     document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#141c1b" : "#f7f8f5";
+      theme === "dark" ? "#101419" : "#f3f5f8";
     for (const control of document.querySelectorAll("[data-ui-pref]"))
       control.type === "checkbox"
         ? (control.checked = preferences[control.dataset.uiPref])
