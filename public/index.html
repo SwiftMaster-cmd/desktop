@@ -166,18 +166,18 @@
             </button>
           </section>
           <section id="settings-screen" class="settings-screen" aria-label="Settings" hidden>
-            <section class="settings-card"><h2>ChatGPT connection</h2>
+            <details class="settings-card settings-disclosure"><summary><strong>ChatGPT connection</strong><span id="settings-connection-preview">Checking…</span></summary><div class="settings-detail">
               <div id="chatgpt-connection" hidden>
                 <p>Let ChatGPT work with your notes, contacts, and Harvest.</p>
                 <p id="chatgpt-link-status" class="connection-status" role="status" aria-live="polite">Checking connection…</p>
                 <div class="settings-actions"><button class="button primary" id="chatgpt-link">Link ChatGPT to this account</button><button class="button secondary" id="chatgpt-check">Check connection</button><button class="button subtle" id="chatgpt-unlink">Disconnect ChatGPT</button></div>
               </div>
               <p id="settings-local-message" hidden>ChatGPT linking is available on the hosted desktop.</p>
-            </section>
-            <section class="settings-card"><h2>Mobile experience</h2><label class="setting-toggle"><span>Allow pinch zoom</span><input id="allow-zoom" type="checkbox" /></label><p>Zoom is off by default. Enable it here when you need it.</p><button id="install-app" class="button secondary" hidden>Install Desktop</button><p id="install-help">On iPhone, open in Safari, choose Share, then Add to Home Screen and enable Open as Web App.</p></section>
-            <section class="settings-card"><h2>Apple / iCloud</h2><p>Calendar sync is awaiting iCloud Calendar authorization and website integration. The desktop planner currently saves to your Firebase account. Apple Notes and Apple Reminders access is not connected.</p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener" class="button secondary">Manage ChatGPT plugins</a></section>
-            <section class="settings-card"><h2>Backups & imports</h2><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></section>
-            <section class="settings-card"><h2>Account</h2><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></section>
+            </div></details>
+            <details class="settings-card settings-disclosure"><summary><strong>Mobile experience</strong><span id="settings-mobile-preview">Zoom off · Home Screen app</span></summary><div class="settings-detail"><label class="setting-toggle"><span>Allow pinch zoom</span><input id="allow-zoom" type="checkbox" /></label><p>Zoom is off by default. Enable it here when you need it.</p><button id="install-app" class="button secondary" hidden>Install Desktop</button><p id="install-help">On iPhone, open in Safari, choose Share, then Add to Home Screen and enable Open as Web App.</p></div></details>
+            <details class="settings-card settings-disclosure"><summary><strong>Apple / iCloud</strong><span id="settings-apple-preview">Sync not connected</span></summary><div class="settings-detail"><p>Calendar sync is awaiting iCloud Calendar authorization and website integration. The desktop planner currently saves to your Firebase account. Apple Notes and Apple Reminders access is not connected.</p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener" class="button secondary">Manage ChatGPT plugins</a></div></details>
+            <details class="settings-card settings-disclosure"><summary><strong>Backups & imports</strong><span id="settings-backups-preview">Export and restore your data</span></summary><div class="settings-detail"><p>Download your notes or restore a backup. Contact imports and Harvest backups are in Contacts.</p><div class="settings-actions"><button class="button secondary" id="sidebar-export">Export notes & shortcuts</button><button class="button secondary" id="import-button">Import notes & shortcuts</button><button class="button subtle" data-view="contacts" id="settings-contacts">Open Contacts</button></div></div></details>
+            <details class="settings-card settings-disclosure"><summary><strong>Account</strong><span id="settings-account-preview">Sign-in and access</span></summary><div class="settings-detail"><p>Lock this desktop to return to sign-in. Your saved records stay in your account.</p><button id="logout" class="button secondary">Lock desktop</button></div></details>
           </section>
           <section
             id="workspace-cards"

@@ -497,7 +497,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { home: "Home", settings: "Settings", tools:"Tools", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -1084,6 +1084,7 @@ async function checkChatGPTConnection() {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Could not check ChatGPT connection.");
   $("#chatgpt-link-status").textContent = result.message;
+  $("#settings-connection-preview").textContent = result.ready ? "Connected" : result.linked ? "Needs attention" : "Not linked";
   $("#chatgpt-link").textContent = result.linked ? "Relink account" : "Link account";
   $("#chatgpt-unlink").hidden = !result.linked;
 }
@@ -1095,7 +1096,7 @@ if (firebaseMode) {
     try { await busy($("#chatgpt-check"), checkChatGPTConnection); }
     catch (error) { $("#chatgpt-link-status").textContent = error.message; }
   });
-  checkChatGPTConnection().catch(() => { $("#chatgpt-link-status").textContent = "Use Check ChatGPT connection to verify your account link."; });
+  checkChatGPTConnection().catch(() => { $("#settings-connection-preview").textContent = "Check connection"; $("#chatgpt-link-status").textContent = "Use Check ChatGPT connection to verify your account link."; });
   $("#chatgpt-link").addEventListener("click", async () => {
     try {
       await busy($("#chatgpt-link"), () => firebaseClient.linkChatGPTAccount());

@@ -23,6 +23,7 @@ export function mountPeople({ api, toast }) {
     saving = false,
     pending = [],
     epoch = 0;
+  let detailOpen = false;
   const header = el("div", "people-toolbar");
   const picker = el("select");
   picker.setAttribute("aria-label", "Choose a contact");
@@ -46,7 +47,12 @@ export function mountPeople({ api, toast }) {
   file.type = "file";
   file.accept = ".vcf,.vcard,text/vcard,text/x-vcard";
   file.hidden = true;
-  header.append(picker, add, importButton, reload, exportButton, file);
+  const options = el("details", "tool-options");
+  options.append(el("summary", "", "Options"));
+  const optionBody = el("div", "tool-options-body");
+  optionBody.append(importButton, reload, exportButton);
+  options.append(optionBody);
+  header.append(picker, add, options, file);
   const help = el(
     "p",
     "people-help",
@@ -81,7 +87,8 @@ export function mountPeople({ api, toast }) {
     fields.append(wrap);
     inputs[name] = input;
   }
-  const intro = el("div", "harvest-intro");
+  const intro = el("details", "harvest-intro");
+  intro.append(el("summary", "", "About Harvest"));
   intro.append(
     el("h2", "", harvest.tool.name),
     el("p", "", harvest.tool.description),
@@ -95,10 +102,15 @@ export function mountPeople({ api, toast }) {
   const qualityGrid = el("div", "harvest-grid");
   const checks = {};
   for (const q of harvest.qualities) {
-    const card = el("fieldset", "quality-card");
+    const card = el("details", "quality-card");
+    const qualitySummary = el("summary", "quality-heading");
+    qualitySummary.append(
+      el("strong", "quality-name", q.name),
+      el("span", "quality-summary", "Not recorded"),
+    );
+    card.append(qualitySummary);
     card.dataset.qualityId = q.id;
     card.append(
-      el("legend", "", q.name),
       el("p", "quality-prompt", q.reflectionPrompt),
       el("p", "quality-cultivate", `Cultivate through: ${q.cultivateThrough}`),
     );
@@ -118,6 +130,7 @@ export function mountPeople({ api, toast }) {
           checks[q.id].canFind.checked = true;
         if (point.id === "canFind" && !checkbox.checked)
           checks[q.id].haveFound.checked = false;
+        updateQualitySummary(q.id);
       });
     }
     const detail = el("details");
@@ -126,9 +139,11 @@ export function mountPeople({ api, toast }) {
     notes.rows = 3;
     notes.maxLength = 4000;
     notes.setAttribute("aria-label", `${q.name} reflection notes`);
+    notes.addEventListener("input", () => updateQualitySummary(q.id));
     detail.append(summary, notes);
     checks[q.id].notes = notes;
     checks[q.id].detail = detail;
+    checks[q.id].card = card;
     card.append(row, detail);
     qualityGrid.append(card);
   }
@@ -136,8 +151,82 @@ export function mountPeople({ api, toast }) {
   save.type = "submit";
   const actions = el("div", "people-save");
   actions.append(save);
-  form.append(fields, intro, qualityGrid, actions);
-  root.append(header, help, status, review, form);
+  const contactDisclosure = el("details", "contact-info-disclosure");
+  const contactSummary = el("summary", "", "Contact details");
+  contactDisclosure.append(contactSummary, fields);
+  form.append(contactDisclosure, intro, qualityGrid, actions);
+  const contactList = el("section", "contacts-list");
+  const contactSearch = el("input", "contact-search");
+  contactSearch.type = "search";
+  contactSearch.placeholder = "Find a person";
+  contactSearch.setAttribute("aria-label", "Find a contact");
+  const contactRows = el("div", "contact-rows");
+  contactList.append(contactSearch, contactRows);
+  const back = el("button", "button subtle", "Back to contacts");
+  back.type = "button";
+  optionBody.append(help);
+  root.append(header, status, review, contactList, back, form);
+  function updateQualitySummary(id) {
+    const c = checks[id];
+    if (!c) return;
+    c.card.querySelector(".quality-summary").textContent = c.haveFound.checked
+      ? "Have found"
+      : c.canFind.checked
+        ? "Can find"
+        : c.notes.value
+          ? "Reflection notes"
+          : "Not recorded";
+  }
+  function visibility() {
+    const contactView = view === "contacts";
+    picker.hidden = contactView;
+    contactList.hidden = !contactView || detailOpen;
+    back.hidden = !contactView || !detailOpen;
+    form.hidden = contactView ? !detailOpen : !selected;
+    contactDisclosure.open = contactView;
+    contactSummary.textContent = selected?.displayName ?? "Contact details";
+  }
+  function renderContacts() {
+    const query = contactSearch.value.trim().toLowerCase();
+    const rows = contacts
+      .filter((p) =>
+        `${p.displayName} ${p.email} ${p.phone}`.toLowerCase().includes(query),
+      )
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+    contactRows.replaceChildren();
+    for (const person of rows) {
+      const button = el("button", "contact-row");
+      button.type = "button";
+      button.append(
+        el("strong", "", person.displayName),
+        el("span", "", person.email || person.phone || "Open contact"),
+      );
+      button.onclick = () => {
+        if (!confirmDiscard()) return;
+        detailOpen = true;
+        fill(person);
+        document.querySelector("#main-content").scrollTop = 0;
+      };
+      contactRows.append(button);
+    }
+    if (!rows.length)
+      contactRows.append(
+        el(
+          "p",
+          "muted",
+          query
+            ? "No matching contacts."
+            : "Add a contact or import your address book.",
+        ),
+      );
+  }
+  contactSearch.oninput = renderContacts;
+  back.onclick = () => {
+    if (!confirmDiscard()) return;
+    detailOpen = false;
+    fill(contacts.find((c) => c.id === selected?.id) ?? null);
+  };
+
   function setBusy(value) {
     saving = value;
     for (const control of [
@@ -181,9 +270,15 @@ export function mountPeople({ api, toast }) {
     }
     dirty = false;
     renderPicker();
+    renderContacts();
+    visibility();
+    for (const q of harvest.qualities) {
+      checks[q.id].card.open = false;
+      updateQualitySummary(q.id);
+    }
     status.textContent = person
-      ? "Contact loaded."
-      : "Add a contact or import a vCard to begin.";
+      ? ""
+      : view === "harvest" ? "Choose a contact to begin." : contacts.length ? `${contacts.length} ${contacts.length===1?"contact":"contacts"}` : "Add a contact or import a vCard to begin.";
   }
   async function load() {
     if (loading) return;
@@ -201,13 +296,13 @@ export function mountPeople({ api, toast }) {
           (c) => c.dataset.qualityId === q.id,
         );
         if (!card) continue;
-        card.querySelector("legend").textContent = q.name;
+        card.querySelector(".quality-name").textContent = q.name;
         card.querySelector(".quality-prompt").textContent = q.reflectionPrompt;
         card.querySelector(".quality-cultivate").textContent =
           `Cultivate through: ${q.cultivateThrough}`;
       }
       loaded = true;
-      fill(contacts.find((p) => p.id === selected?.id) ?? contacts[0] ?? null);
+      fill(contacts.find((p) => p.id === selected?.id) ?? null);
     } catch (error) {
       if (operationEpoch === epoch) status.textContent = error.message;
     } finally {
@@ -227,10 +322,12 @@ export function mountPeople({ api, toast }) {
       picker.value = selected?.id ?? "";
       return;
     }
+    detailOpen = true;
     fill(contacts.find((c) => c.id === id) ?? null);
   });
   add.addEventListener("click", () => {
     if (confirmDiscard()) {
+      detailOpen = true;
       fill(null);
       inputs.displayName.focus();
     }
@@ -380,7 +477,13 @@ export function mountPeople({ api, toast }) {
   });
   exportButton.onclick = () => {
     const blob = new Blob(
-      [JSON.stringify({ ...harvest, qualities: definitions, people: contacts }, null, 2)],
+      [
+        JSON.stringify(
+          { ...harvest, qualities: definitions, people: contacts },
+          null,
+          2,
+        ),
+      ],
       { type: "application/json" },
     );
     const url = URL.createObjectURL(blob);
@@ -397,8 +500,17 @@ export function mountPeople({ api, toast }) {
     }
   });
   return {
-    createContact(){ add.click(); },
-    async selectContact(id) { await load(); const person=contacts.find(c=>c.id===id); if(person)fill(person); },
+    createContact() {
+      add.click();
+    },
+    async selectContact(id) {
+      await load();
+      const person = contacts.find((c) => c.id === id);
+      if (person) {
+        detailOpen = true;
+        fill(person);
+      }
+    },
     setView(next) {
       view = next;
       active = ["contacts", "harvest"].includes(next);
@@ -407,6 +519,7 @@ export function mountPeople({ api, toast }) {
       qualityGrid.hidden = next !== "harvest";
       save.textContent =
         next === "harvest" ? "Save Harvest & contact" : "Save contact";
+      visibility();
       if (active && !loaded && !loading) load();
     },
     lock() {
@@ -414,6 +527,7 @@ export function mountPeople({ api, toast }) {
       loading = false;
       setBusy(false);
       contacts = [];
+      detailOpen = false;
       selected = null;
       loaded = false;
       dirty = false;

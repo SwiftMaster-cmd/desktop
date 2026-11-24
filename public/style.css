@@ -1657,3 +1657,53 @@ html.allow-zoom { touch-action:auto; }
  .auth-form-wrap { padding-bottom:calc(30px + env(safe-area-inset-bottom)); }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important;transition:none!important;animation:none!important; } }
+
+/* Preview first; open only the detail you need. */
+.settings-disclosure { padding:0; overflow:hidden; }
+.settings-disclosure>summary { list-style:none;cursor:pointer;min-height:80px;padding:1.15rem 3rem 1.15rem 1.2rem;position:relative;display:flex;flex-direction:column;gap:.4rem; }
+.settings-disclosure>summary::-webkit-details-marker,.quality-heading::-webkit-details-marker {display:none;}
+.settings-disclosure>summary::after,.quality-heading::after {content:'›';position:absolute;right:1.2rem;top:50%;transform:translateY(-50%);font-size:1.7rem;color:#70836f;}
+.settings-disclosure[open]>summary::after,.quality-card[open]>.quality-heading::after {transform:translateY(-50%) rotate(90deg);}
+.settings-disclosure>summary>strong {font-size:1.05rem;}
+.settings-disclosure>summary>span {color:var(--muted);font-size:.9rem;}
+.settings-detail {padding:0 1.2rem 1.2rem;border-top:1px solid var(--border);}
+.tool-options {position:relative;margin-left:auto;}
+.tool-options>summary {cursor:pointer;list-style:none;min-height:44px;padding:.7rem 1rem;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-size:1rem;}
+.tool-options-body {position:absolute;right:0;top:calc(100% + .4rem);z-index:10;width:min(300px,calc(100vw - 40px));max-height:60dvh;overflow:auto;padding:1rem;box-shadow:0 12px 40px #172b2625;border:1px solid var(--border);border-radius:14px;background:var(--surface);display:grid;gap:.7rem;}
+.tool-options-body .button {width:100%;justify-content:flex-start;}
+.contacts-list {margin:.8rem 0 1.5rem;}
+.contact-search {width:100%;padding:.9rem 1rem;border:1px solid var(--border);border-radius:14px;background:var(--surface);font-size:1rem;}
+.contact-rows {display:grid;margin-top:.8rem;gap:.4rem;}
+.contact-row {display:flex;flex-direction:column;align-items:flex-start;position:relative;gap:.4rem;text-align:left;width:100%;padding:1rem 2.5rem 1rem 1rem;min-height:76px;border:1px solid var(--border);border-radius:14px;background:var(--surface);}
+.contact-row::after {content:'›';position:absolute;right:1rem;top:50%;transform:translateY(-50%);color:var(--muted);font-size:1.4rem;}
+.contact-row>span {font-size:.9rem;color:var(--muted);overflow-wrap:anywhere;}
+.contact-info-disclosure,.editor-more {padding:.9rem 0;border-bottom:1px solid var(--border);margin-bottom:1rem;}
+.contact-info-disclosure>summary,.editor-more>summary,.harvest-intro>summary {cursor:pointer;min-height:44px;font-weight:600;padding:.65rem 0;}
+.quality-card {padding:0;overflow:hidden;}
+.quality-heading {position:relative;list-style:none;cursor:pointer;min-height:78px;padding:1rem 3rem 1rem 1rem;display:flex;flex-direction:column;gap:.4rem;}
+.quality-name {font-size:1.05rem;}
+.quality-summary {color:var(--muted);font-size:.9rem;}
+.quality-card>p,.quality-card>.quality-checkpoints,.quality-card>details {margin:0 1rem 1rem;}
+.quality-card .quality-prompt {padding-top:.7rem;border-top:1px solid var(--border);}
+.harvest-intro {margin:.8rem 0 1rem;}
+.record-disclosure {margin-top:.5rem;}
+.record-disclosure>summary {cursor:pointer;color:var(--muted);padding:.5rem 0;font-size:.9rem;min-height:44px;}
+.record-disclosure .record-links {margin-top:.75rem;}
+.record-location {margin:.35rem 0;color:var(--muted);font-size:.9rem;}
+.calendar-picker {margin:1rem 0;}
+.calendar-picker>summary {cursor:pointer;min-height:52px;padding:1rem;border:1px solid var(--border);border-radius:12px;background:var(--surface);font-weight:600;}
+.organizer-record {padding:1rem;}
+.organizer-record>p {margin:.4rem 0;}
+@media(max-width:650px) {
+ .harvest-grid {gap:.55rem;}
+ .people-toolbar>button:first-of-type {display:none;}
+ .tool-options {flex:0 0 auto;}
+ .people-status:empty {display:none;}
+ .organizer-list {gap:.65rem;}
+ .item-card {min-height:0;}
+ .item-card-main {padding-bottom:.6rem;}
+ .item-excerpt {-webkit-line-clamp:2;}
+ .settings-screen {gap:.7rem;}
+}
+
+.source-chip {font-size:.8rem;color:#58705c;background:#eaf0e7;border-radius:20px;padding:.35rem .65rem;}

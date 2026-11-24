@@ -30,6 +30,7 @@ export function mountOrganizer({
     selectedDay = dateKey(new Date()),
     month = new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     filter = "open";
+  let monthOpen = false;
   const toolbar = el("div", "people-toolbar");
   const add = el("button", "button primary", "New reminder");
   const refresh = el("button", "button secondary", "Refresh");
@@ -38,13 +39,22 @@ export function mountOrganizer({
     "button subtle",
     "Export Reminders & Calendar",
   );
-  toolbar.append(add, refresh, exportButton);
+  const actionOptions = el("details", "tool-options");
+  actionOptions.append(el("summary", "", "Options"));
+  const optionBody = el("div", "tool-options-body");
+  optionBody.append(refresh, exportButton);
+  actionOptions.append(optionBody);
+  const sourceChip=el("span","source-chip","Desktop");sourceChip.title="Saved to your desktop. Apple/iCloud sync is not connected.";
+  toolbar.append(add,sourceChip,actionOptions);
   const connectionNote = el(
     "p",
     "people-help",
     "Desktop planner. Apple/iCloud sync is not connected.",
   );
-  root.append(connectionNote);
+  optionBody.append(
+    connectionNote,
+    el("p", "people-help", "Background notifications are not enabled."),
+  );
   const status = el("p", "people-status");
   status.setAttribute("role", "status");
   const content = el("div");
@@ -102,6 +112,19 @@ export function mountOrganizer({
     `Times shown in ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
   );
   form.append(timezone);
+  const editorMore = el("details", "editor-more");
+  editorMore.append(el("summary", "", "Details & linked records"));
+  for (const key of [
+    "details",
+    "priority",
+    "noteId",
+    "contactId",
+    "eventId",
+    "location",
+  ])
+    editorMore.append(fields[key].parentElement);
+  editorMore.append(timezone);
+  form.append(editorMore);
   const error = el("p", "form-error");
   error.setAttribute("role", "alert");
   const actions = el("div", "settings-actions");
@@ -180,6 +203,7 @@ export function mountOrganizer({
     collection = which;
     editing = record;
     error.textContent = "";
+    editorMore.open = false;
     heading.textContent = `${record ? "Edit" : "New"} ${which === "events" ? "calendar event" : "reminder"}`;
     for (const k of ["title", "details", "location"])
       fields[k].value = record?.[k] ?? "";
@@ -231,7 +255,8 @@ export function mountOrganizer({
         ...(record ? { version: record.version } : {}),
       }),
     });
-    if(generation !== epoch) throw new Error("Your session changed. Reopen the tool.");
+    if (generation !== epoch)
+      throw new Error("Your session changed. Reopen the tool.");
     data[which] = data[which].filter((r) => r.id !== result.record.id);
     data[which].push(result.record);
     render();
@@ -307,7 +332,9 @@ export function mountOrganizer({
       top.append(check);
     }
     const title = el("button", "record-title", r.title);
-    title.onclick = () => edit(which, r);
+    title.onclick = () => {
+      disclosure.open = !disclosure.open;
+    };
     top.append(title);
     card.append(top);
     const due =
@@ -327,8 +354,15 @@ export function mountOrganizer({
     )
       info.classList.add("overdue");
     card.append(info);
-    if (r.details) card.append(el("p", "record-details", r.details));
-    if (r.location) card.append(el("p", "muted", r.location));
+    if (r.location) card.append(el("p", "record-location", r.location));
+    const disclosure = el("details", "record-disclosure");
+    const detailSummary = el("summary", "", "View details");
+    disclosure.append(detailSummary);
+    if (r.details) disclosure.append(el("p", "record-details", r.details));
+    const editButton = el("button", "button secondary", "Edit");
+    editButton.type = "button";
+    editButton.onclick = () => edit(which, r);
+    disclosure.append(editButton);
     const links = el("div", "record-links");
     if (r.noteId) {
       const note = getNotes().find((n) => n.id === r.noteId);
@@ -365,7 +399,8 @@ export function mountOrganizer({
             edit("reminders", reminder);
           }),
         );
-    card.append(links);
+    disclosure.append(links);
+    card.append(disclosure);
     return card;
   }
   function render() {
@@ -395,16 +430,34 @@ export function mountOrganizer({
     };
     content.append(filterSelect);
     if (isCalendar) {
+      const calendarPicker = el("details", "calendar-picker");
+      calendarPicker.open = monthOpen;
+      calendarPicker.append(
+        el(
+          "summary",
+          "",
+          new Date(selectedDay + "T12:00").toLocaleDateString(undefined, {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          }) + " · Choose date",
+        ),
+      );
+      calendarPicker.addEventListener("toggle", () => {
+        if (calendarPicker.isConnected) monthOpen = calendarPicker.open;
+      });
       const controls = el("div", "calendar-controls");
       const prev = el("button", "button secondary", "Previous month"),
         next = el("button", "button secondary", "Next month"),
         today = el("button", "button subtle", "Today");
       prev.onclick = () => {
+        monthOpen = true;
         month = new Date(month.getFullYear(), month.getMonth() - 1, 1);
         selectedDay = dateKey(month);
         render();
       };
       next.onclick = () => {
+        monthOpen = true;
         month = new Date(month.getFullYear(), month.getMonth() + 1, 1);
         selectedDay = dateKey(month);
         render();
@@ -427,7 +480,7 @@ export function mountOrganizer({
         next,
         today,
       );
-      content.append(controls);
+      calendarPicker.append(controls);
       const grid = el("div", "calendar-grid");
       for (const day of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
         grid.append(el("span", "calendar-weekday", day));
@@ -456,13 +509,15 @@ export function mountOrganizer({
         b.setAttribute("aria-pressed", String(selectedDay === key));
         if (count) b.append(el("span", "event-dot", "•"));
         b.onclick = () => {
+          monthOpen = false;
           selectedDay = key;
           render();
         };
         grid.append(b);
       }
+      calendarPicker.append(grid);
       content.append(
-        grid,
+        calendarPicker,
         el(
           "h3",
           "",
@@ -500,6 +555,9 @@ export function mountOrganizer({
         ),
       );
     content.append(list);
+    status.textContent = isCalendar
+      ? `${rows.length} ${rows.length === 1 ? "event" : "events"} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`
+      : `${data.reminders.filter((r) => !r.archived && !r.completed).length} open · ${data.reminders.filter((r) => !r.archived && !r.completed && r.dueAt && new Date(r.dueAt) < new Date()).length} overdue`;
   }
   async function load() {
     if (loading) return;
@@ -516,10 +574,6 @@ export function mountOrganizer({
       data = records;
       contacts = people.contacts;
       render();
-      status.textContent =
-        view === "reminders"
-          ? "Due dates and checklists are saved here. Background notifications are not enabled."
-          : `Times shown in ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`;
     } catch (e) {
       if (generation === epoch) status.textContent = e.message;
     } finally {
@@ -559,7 +613,9 @@ export function mountOrganizer({
       load();
   }, 15000);
   return {
-    create(){ add.click(); },
+    create() {
+      add.click();
+    },
     setView(next) {
       const changed = view !== next;
       view = next;
@@ -584,7 +640,11 @@ export function mountOrganizer({
       target.replaceChildren();
       try {
         const result = await api("/api/organizer");
-        if (generation !== relatedGeneration || !document.querySelector("#editor").open) return;
+        if (
+          generation !== relatedGeneration ||
+          !document.querySelector("#editor").open
+        )
+          return;
         for (const which of ["reminders", "events"])
           for (const record of result[which].filter(
             (r) => r.noteId === noteId && !r.archived,
