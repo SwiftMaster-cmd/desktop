@@ -1,3 +1,4 @@
+import { mountNoteReader } from "./note-reader.mjs";
 import { mountAppearance } from "./appearance.mjs";
 import { mountMobileShell } from "./mobile.mjs";
 let mobileShell;
@@ -15,6 +16,9 @@ let stopRealtime = null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const paths = {
+  edit: '<path d="m16 3 5 5-12 12-6 1 1-6zM14 5l5 5"/>',
+  chevronLeft: '<path d="m14 6-6 6 6 6"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.4-3.4 1 1 0 0 1 .7-1.6H17a4 4 0 0 0 4-4c0-5-4-9-9-9Z"/><path d="M7 10h.01M10 6h.01M15 7h.01M6 14h.01" stroke-width="3"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/>',
   cloud: '<path d="M7 18h11a4 4 0 0 0 .4-8 6.5 6.5 0 0 0-12.6-1A4.5 4.5 0 0 0 7 18Z"/>',
@@ -116,6 +120,9 @@ const state = {
   baseline: "",
   pendingImport: null,
 };
+let readerUI;
+let editorReturnId = null;
+let savingItem = false;
 let toastTimer;
 function toast(message) {
   $("#toast").textContent = message;
@@ -178,6 +185,8 @@ async function busy(button, fn) {
   }
 }
 function showAuth(configured) {
+  readerUI?.close();
+  editorReturnId = null;
   mobileShell?.setAuthenticated(false);
   peopleUI?.lock();
   organizerUI?.lock();
@@ -249,6 +258,7 @@ async function reload() {
 const knownViews = new Set(["home","tools","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 function changeView(view, {fromHistory=false} = {}) {
+  readerUI?.close();
   if(!knownViews.has(view))view="home";
   const main=$("#main-content");
   viewScroll.set(state.view,main.scrollTop);
@@ -379,8 +389,9 @@ function itemCard(item) {
   for (const [key, value] of Object.entries(palette))
     card.style.setProperty(`--item-${key}`, value);
   const main = node("button", "item-card-main");
-  main.setAttribute("aria-label", `Edit ${item.title}`);
-  main.addEventListener("click", () => openEditor(item));
+  main.dataset.itemId = item.id;
+  main.setAttribute("aria-label", `${item.kind === "note" ? "Read" : "Edit"} ${item.title}`);
+  main.addEventListener("click", () => item.kind === "note" ? readerUI.open(item) : openEditor(item));
   const header = node("div", "item-card-header");
   const mark = node("span", "item-kind-icon");
   mark.innerHTML = icon(item.kind === "link" ? "link" : "note");
@@ -462,6 +473,7 @@ function renderHome() {
 }
 $("#home-search").addEventListener("input", renderHome);
 function render() {
+  readerUI?.refresh();
   const homeView = state.view === "home";
   const toolsView = state.view === "tools";
   $("#tools-screen").hidden = !toolsView;
@@ -573,6 +585,8 @@ function setEditorKind(kind) {
   $$("[data-editor-kind]").forEach((button) =>
     button.classList.toggle("selected", button.dataset.editorKind === kind),
   );
+  $("#editor-kicker").textContent = kind === "link" ? "SHORTCUTS" : "NOTES";
+  $("#note-options summary").textContent = kind === "link" ? "Shortcut options" : "Note options";
   $("#editor-heading").textContent =
     `${state.editing ? "Edit" : "New"} ${kind === "link" ? "shortcut" : "note"}`;
   $("#content-label").textContent =
@@ -589,7 +603,10 @@ function setEditorKind(kind) {
     ? "Save changes"
     : `Save ${kind === "link" ? "shortcut" : "note"}`;
 }
-function openEditor(item = null, kind = "note") {
+function openEditor(item = null, kind = "note", returnToReader = false) {
+  editorReturnId = returnToReader ? item?.id : null;
+  $("#note-options").open = false;
+  $("#type-picker").hidden = Boolean(item);
   state.editing = item;
   $("#item-title").value = item?.title || "";
   $("#item-content").value = item?.content || "";
@@ -646,6 +663,7 @@ function confirmAction(
   });
 }
 async function closeEditor() {
+  if (savingItem) return;
   if (
     JSON.stringify(draft()) !== state.baseline &&
     !(await confirmAction(
@@ -655,15 +673,24 @@ async function closeEditor() {
   )
     return;
   $("#editor").close();
+  returnToNote();
+}
+function returnToNote(fallback = null) {
+  const id = editorReturnId;
+  editorReturnId = null;
+  const item = state.items.find(item=>item.id === id) ?? fallback;
+  if (item?.kind === "note") readerUI.open(item);
 }
 async function updateItem(item, patch, message) {
   try {
-    await api(`/api/items/${encodeURIComponent(item.id)}`, {
+    const {item:saved} = await api(`/api/items/${encodeURIComponent(item.id)}`, {
       method: "PUT",
       body: JSON.stringify({ ...item, ...patch }),
     });
-    await reload();
+    state.items = state.items.filter(i=>i.id !== saved.id).concat(saved);
+    render();
     if (message) toast(message);
+    return saved;
   } catch (error) {
     if (error.status === 409) await reload();
     throw error;
@@ -823,6 +850,7 @@ $$("[data-editor-kind]").forEach((button) =>
 );
 $("#editor-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (savingItem) return;
   $("#editor-error").textContent = "";
   const data = draft();
   if (!data.title) {
@@ -835,10 +863,13 @@ $("#editor-form").addEventListener("submit", async (event) => {
     return;
   }
   if (data.kind === "link") data.content = data.content.trim();
+  savingItem = true;
+  $("#editor-form").inert = true;
+  $("#content-help").textContent = "Saving…";
   try {
     await busy($("#save-item"), async () => {
       const existing = state.editing;
-      await api(
+      const {item:saved} = await api(
         existing
           ? `/api/items/${encodeURIComponent(existing.id)}`
           : "/api/items",
@@ -855,8 +886,10 @@ $("#editor-form").addEventListener("submit", async (event) => {
           ),
         },
       );
+      state.items = state.items.filter(i=>i.id !== saved.id).concat(saved);
       $("#editor").close();
-      await reload();
+      render();
+      returnToNote(saved);
       toast(
         existing
           ? "Changes saved."
@@ -869,11 +902,15 @@ $("#editor-form").addEventListener("submit", async (event) => {
         ? "This item changed elsewhere. Your draft is still here. Copy any changes, then close and reopen the item to see the latest version."
         : error.message;
     if (error.status === 409) await reload().catch(() => {});
+  } finally {
+    savingItem = false;
+    $("#editor-form").inert = false;
+    if ($("#editor").open) updateDraftStatus();
   }
 });
 $("#archive-item").addEventListener("click", async () => {
   const item = state.editing;
-  if (!item) return;
+  if (!item || savingItem) return;
   if (
     JSON.stringify(draft()) !== state.baseline &&
     !(await confirmAction(
@@ -884,6 +921,8 @@ $("#archive-item").addEventListener("click", async () => {
     ))
   )
     return;
+  savingItem = true;
+  $("#editor-form").inert = true;
   try {
     await busy($("#archive-item"), () =>
       updateItem(
@@ -895,8 +934,12 @@ $("#archive-item").addEventListener("click", async () => {
       ),
     );
     $("#editor").close();
+    returnToNote();
   } catch (error) {
     $("#editor-error").textContent = error.message;
+  } finally {
+    savingItem = false;
+    $("#editor-form").inert = false;
   }
 });
 $("#show-history").addEventListener("click", async () => {
@@ -934,6 +977,7 @@ $("#show-history").addEventListener("click", async () => {
             $("#item-color").value = revision.color;
             $("#item-pinned").checked = revision.pinned;
             setEditorKind(revision.kind);
+            updateDraftStatus();
             $("#revision-panel").hidden = true;
             toast("Previous version loaded. Review it, then save to restore.");
           });
@@ -1087,6 +1131,18 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
   else if(state.view === "contacts")peopleUI?.createContact();
 });
+readerUI = mountNoteReader({
+  getItems:()=>state.items, toast, update:updateItem,
+  edit:item=>openEditor(item,"note",true),
+  related:(id,target)=>organizerUI?.relatedNote(id,target,{dialog:$("#note-reader"),beforeNavigate:()=>readerUI.close()}),
+});
+function updateDraftStatus() {
+  $("#content-help").textContent = JSON.stringify(draft()) !== state.baseline
+    ? "Unsaved changes · Select Save to keep them."
+    : "Changes save when you select Save.";
+}
+$("#editor-form").addEventListener("input",updateDraftStatus);
+$("#editor-form").addEventListener("change",updateDraftStatus);
 mountAppearance();
 mobileShell = mountMobileShell({navigate:changeView,hosted:firebaseMode});
 const requestedView = new URL(location.href).searchParams.get("view");
@@ -1135,7 +1191,7 @@ if (firebaseMode) {
 if (firebaseMode) {
   $("#sidebar-plan").hidden = false;
   organizerUI = mountOrganizer({ api, toast, getNotes:()=>state.items, navigate:changeView,
-    openNote:id=>{const note=state.items.find(i=>i.id===id);if(note)openEditor(note);else toast("This note is unavailable.");},
+    openNote:id=>{const note=state.items.find(i=>i.id===id);if(note)readerUI.open(note);else toast("This note is unavailable.");},
     openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
   });
 }

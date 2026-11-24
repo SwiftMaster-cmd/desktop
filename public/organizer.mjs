@@ -635,14 +635,14 @@ export function mountOrganizer({
       dialog.close();
       content.replaceChildren();
     },
-    async relatedNote(noteId, target) {
+    async relatedNote(noteId, target, {dialog:sourceDialog = document.querySelector("#editor"), beforeNavigate} = {}) {
       const generation = ++relatedGeneration;
       target.replaceChildren();
       try {
         const result = await api("/api/organizer");
         if (
           generation !== relatedGeneration ||
-          !document.querySelector("#editor").open
+          !sourceDialog.open
         )
           return;
         for (const which of ["reminders", "events"])
@@ -653,8 +653,11 @@ export function mountOrganizer({
               linkButton(
                 `${which === "events" ? "Event" : "Reminder"}: ${record.title}`,
                 () => {
-                  if (!discardNoteEditor()) return;
-                  document.querySelector("#editor").close();
+                  if (beforeNavigate) beforeNavigate();
+                  else {
+                    if (!discardNoteEditor()) return;
+                    sourceDialog.close();
+                  }
                   navigate(which === "events" ? "calendar" : "reminders");
                 },
               ),

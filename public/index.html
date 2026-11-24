@@ -272,10 +272,43 @@
       <button data-view="tools"><span data-icon="grid"></span><span>Tools</span></button>
       <button data-view="settings"><span data-icon="settings"></span><span>Settings</span></button>
     </nav>
+    <dialog id="note-reader" class="note-reader" aria-labelledby="reader-title">
+      <header class="reader-toolbar">
+        <button id="reader-close" class="button subtle reader-back" autofocus><span data-icon="chevronLeft"></span>Back</button>
+        <span class="reader-kind">Note</span>
+        <div class="reader-toolbar-actions">
+          <button id="reader-edit" class="button primary"><span data-icon="edit"></span>Edit</button>
+          <details id="reader-more" class="reader-more">
+            <summary class="icon-button" aria-label="More note actions"><span data-icon="more"></span></summary>
+            <div class="reader-menu">
+              <button id="reader-pin">Pin note</button>
+              <button id="reader-copy">Copy text</button>
+              <button id="reader-download">Download text</button>
+              <button id="reader-archive" class="text-danger">Move to trash</button>
+            </div>
+          </details>
+        </div>
+      </header>
+      <article class="reader-page">
+        <p id="reader-state" class="reader-state" hidden>This note is in Trash. Restore it to keep it in your notes.</p>
+        <p id="reader-meta" class="reader-meta"></p>
+        <h1 id="reader-title" tabindex="-1"></h1>
+        <p id="reader-error" class="form-error" role="alert"></p>
+        <div id="reader-content" class="reader-content"></div>
+        <section id="reader-plans" class="reader-plans" aria-label="Linked plans" hidden>
+          <h2>Linked plans</h2>
+          <div id="reader-related" class="record-links"></div>
+        </section>
+        <details class="reader-details">
+          <summary>Note details</summary>
+          <dl><dt>Created</dt><dd id="reader-created"></dd><dt>Updated</dt><dd id="reader-updated"></dd><dt>Version</dt><dd id="reader-version"></dd></dl>
+        </details>
+      </article>
+    </dialog>
     <dialog id="editor" class="editor-dialog" aria-labelledby="editor-heading">
       <div class="dialog-header">
         <div>
-          <span class="eyebrow" id="editor-kicker">MAKE IT YOURS</span>
+          <span class="eyebrow" id="editor-kicker">NOTES</span>
           <h2 id="editor-heading">New note</h2>
         </div>
         <button class="icon-button" id="editor-close" aria-label="Close item">
@@ -297,6 +330,18 @@
           placeholder="Give it a name"
           required
         />
+        <label for="item-content" id="content-label">Your note</label
+        ><textarea
+          id="item-content"
+          rows="12"
+          maxlength="200000"
+          placeholder="Start anywhere…"
+        ></textarea>
+        <p class="field-help" id="content-help" role="status">
+          Plain text, with room to think. Changes save when you select Save.
+        </p>
+        <details id="note-options" class="editor-more">
+          <summary>Note options</summary>
         <div class="form-columns">
           <div>
             <label for="item-workspace">Workspace</label
@@ -318,16 +363,6 @@
             </select>
           </div>
         </div>
-        <label for="item-content" id="content-label">Your note</label
-        ><textarea
-          id="item-content"
-          rows="12"
-          maxlength="200000"
-          placeholder="Start anywhere…"
-        ></textarea>
-        <p class="field-help" id="content-help">
-          Plain text, with room to think. Changes save when you select Save.
-        </p>
         <label class="checkbox-label"
           ><input id="item-pinned" type="checkbox" /><span
             data-icon="pin"
@@ -335,15 +370,6 @@
           >Pin to the top</label
         >
         <div id="note-related" class="record-links" aria-label="Linked reminders and events"></div>
-        <p id="editor-error" class="form-error" role="alert"></p>
-        <div id="revision-panel" class="revision-panel" hidden>
-          <h3>Version history</h3>
-          <p class="muted">
-            Load a previous version, review it, then save to restore.
-          </p>
-          <div id="revision-list"></div>
-        </div>
-        <div class="editor-footer">
           <div>
             <button
               class="button text-danger"
@@ -361,6 +387,16 @@
               <span data-icon="history"></span>History
             </button>
           </div>
+        </details>
+        <p id="editor-error" class="form-error" role="alert"></p>
+        <div id="revision-panel" class="revision-panel" hidden>
+          <h3>Version history</h3>
+          <p class="muted">
+            Load a previous version, review it, then save to restore.
+          </p>
+          <div id="revision-list"></div>
+        </div>
+        <div class="editor-footer">
           <div>
             <button class="button secondary" id="cancel-edit" type="button">
               Cancel</button
