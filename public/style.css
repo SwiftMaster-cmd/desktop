@@ -1947,3 +1947,20 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .stat-row {display:flex;flex-wrap:wrap;justify-content:space-between;gap:.6rem;padding:.75rem 0;border-bottom:1px solid var(--border);}
 .stat-row progress {width:100%;height:8px;accent-color:var(--action);}
 #stats-message {overflow-wrap:anywhere;}
+.analytics-screen {max-width:1150px;margin:0 auto;}
+.analytics-heading {display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1rem;}
+.analytics-heading h1 {font-size:2rem;letter-spacing:-.04em;margin:.4rem 0;}
+.analytics-tabs {display:flex;gap:.4rem;overflow-x:auto;padding:.4rem;border:1px solid var(--border);border-radius:14px;background:var(--surface);margin:1.5rem 0;}
+.analytics-tabs button {padding:.8rem 1rem;min-height:44px;border-radius:10px;white-space:nowrap;font-size:.9375rem;}
+.analytics-tabs .active {background:var(--tint);color:var(--action);}
+.analytics-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem;margin:1.2rem 0;}
+.analytics-metrics .stat-row {background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:1.1rem;display:flex;flex-direction:column;justify-content:flex-start;}
+.analytics-metrics .stat-row>strong {font-size:2rem;letter-spacing:-.03em;}
+.analytics-card {background:var(--surface);padding:1.5rem;border:1px solid var(--border);border-radius:18px;margin:1rem 0;}
+.analytics-card h2,[data-analytics-panel]>h2 {font-size:1.2rem;}
+.analytics-card p,.analytics-card dd {line-height:1.6;}
+.analytics-card dd {margin:0 0 1rem;color:var(--muted);}
+.implementation-summary {display:grid;gap:.8rem;padding:1.2rem 0;}
+.implementation-summary progress {width:100%;accent-color:var(--action);}
+#analytics-connections:empty::before {content:"Refresh to check connection status.";color:var(--muted);}
+@media(max-width:650px){.analytics-heading{align-items:flex-start;flex-direction:column;}.analytics-heading h1{font-size:1.65rem;}.analytics-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}.analytics-card{padding:1rem;}.analytics-tabs button{padding:.7rem;}}
