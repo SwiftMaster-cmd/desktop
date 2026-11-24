@@ -74,6 +74,7 @@
             Open desktop
           </button>
           <div id="firebase-auth-actions" hidden>
+            <button id="google-sign-in" class="button" type="button">Continue with Google</button>
             <button id="auth-toggle" class="button subtle" type="button">
               Create an account</button
             ><button id="reset-password" class="button subtle" type="button">
@@ -115,6 +116,12 @@
           <div class="backup-card">
             <span data-icon="shield"></span><strong>Keep a copy.</strong>
             <p>Export your notes and shortcuts whenever you need.</p>
+            <div id="chatgpt-connection" hidden>
+              <p>Link this Firebase account so ChatGPT can read and update its notes and shortcuts, even when this page is closed.</p>
+              <button class="backup-link" id="chatgpt-link">Link ChatGPT to this account</button>
+              <button class="backup-link" id="chatgpt-unlink">Disconnect ChatGPT</button>
+              <p id="chatgpt-link-status" role="status" aria-live="polite"></p>
+            </div>
             <button class="backup-link" id="sidebar-export">
               Export backup <span data-icon="download"></span>
             </button>

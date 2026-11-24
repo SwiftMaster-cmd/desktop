@@ -12,14 +12,14 @@ The web configuration in `firebase.config.mjs` identifies the Firebase project. 
 
 In the [Firebase Console](https://console.firebase.google.com/project/desktop-6562f/overview), finish these settings before using hosted accounts and saved notes:
 
-1. Under **Authentication → Sign-in method**, enable **Email/Password**.
+1. Under **Authentication → Sign-in method**, enable **Email/Password** and **Google**. For Google, select the project support email and save.
 2. Under **Realtime Database → Rules**, publish the checked-in [database.rules.json](database.rules.json) for `desktop-6562f-default-rtdb`. These rules restrict each `user-desktops/{uid}` record to the Firebase account with that UID. [firebase.json](firebase.json) also points Firebase's deployment tools to this rules file.
 3. Under **Authentication → Settings → Authorized domains**, add the deployed Site's hostname if it is not listed.
 4. Confirm that Analytics is enabled for the project's web app if you want usage measurement.
 
 The Firebase plugin is not connected yet, and the account configuration remains pending. The initial Authentication configuration check returned `CONFIGURATION_NOT_FOUND`. An anonymous read of an empty database test path was allowed; the desktop deliberately blocks notes until private rules are published and anonymous access is denied. Having a project ID in the code does not enable sign-in or publish database rules.
 
-The hosted interface offers account creation, sign-in, and password-reset email. Once Firebase setup is complete, use the same Firebase account to access the same records across devices. A public Web Push VAPID key is saved in `firebase.config.mjs` for future notifications; notifications are not enabled by this version.
+The hosted interface offers **Continue with Google**, email/password account creation and sign-in, and password-reset email. Google sign-in requires popups to be allowed. Enable Google at https://console.firebase.google.com/project/desktop-6562f/authentication/providers and add `bossmans-desktop-v2-swift.violetpetal2.chatgpt.site` under Authentication → Settings → Authorized domains. Provider enablement and authorized domains are Firebase account settings; the source change alone does not apply them. Once Firebase setup is complete, use the same Firebase account to access the same records across devices. A public Web Push VAPID key is saved in `firebase.config.mjs` for future notifications; notifications are not enabled by this version.
 
 Target Site URL: <https://bossmans-desktop-v2-swift.violetpetal2.chatgpt.site>. This is the configured target; confirm deployment success before treating it as a live release.
 
@@ -100,3 +100,9 @@ test/                 Automated checks
 dist/                 Generated hosted app
 .data/                Local records and account data (ignored)
 ```
+
+## ChatGPT connection
+
+The private Site publishes a plugin with tools to list, create, update, and move desktop items to Trash. On the desktop, sign in to Firebase, then choose **Link ChatGPT to this account**. Install the Site’s plugin in ChatGPT. The plugin then uses the same Firebase records and history as the website. **Disconnect ChatGPT** removes the saved link. Signing out of the website alone does not disconnect the plugin.
+
+The Site’s private R2 binding (`BUCKET`) stores a Firebase refresh token per authenticated ChatGPT Site identity so the connection works while the page is closed. Tokens never appear in tool results, source, or browser storage added by this connection. Firebase rules still authorize every read/write as the linked Firebase user; no administrator service-account key is used. The link endpoints require ChatGPT identity and same-origin requests for changes. Updates use ETags and item versions to reject conflicting writes. The Site stays owner-private.

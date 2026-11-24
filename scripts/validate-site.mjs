@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 const manifest = JSON.parse(await readFile(".openai/hosting.json", "utf8"));
-assert.equal(manifest.static.directory, "dist");
+assert.ok(manifest.capabilities.includes("mcp"));
+assert.equal(manifest.r2.binding, "BUCKET");
+assert.ok((await stat("dist/server/index.js")).isFile());
 const html = await readFile("dist/index.html", "utf8");
 assert.ok(html.includes('src="/app.mjs"'));
 assert.ok(html.includes('id="email"'));
