@@ -9,7 +9,7 @@ async function refresh(refreshToken) {
   });
   if (!response.ok) throw new AppError(401,'Open the desktop and link your Firebase account again.');
   const value = await response.json();
-  if (value.project_id !== firebaseConfig.projectId || !value.user_id || !value.id_token || !value.refresh_token)
+  if (![firebaseConfig.projectId, firebaseConfig.messagingSenderId].includes(value.project_id) || !value.user_id || !value.id_token || !value.refresh_token)
     throw new AppError(401,'The linked account must belong to this Firebase project.');
   return value;
 }
