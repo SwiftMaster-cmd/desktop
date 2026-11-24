@@ -439,7 +439,7 @@ async function callTool(name, args, env, caller) {
     item = {
       ...old,
       ...normalizeItem({ ...old, ...changes }),
-      archived: name === "archive_desktop_item" ? true : old.archived,
+      archived: name === "archive_desktop_item" ? true : (args.archived ?? old.archived),
       updatedAt: now,
       version: old.version + 1,
     };
