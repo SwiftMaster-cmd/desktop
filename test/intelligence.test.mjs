@@ -47,7 +47,15 @@ test('Firebase CAS, account isolation, idempotency, source ownership and history
  assert.equal((await callIntelligence('get_intelligence_refresh_status',{},token,{})).backgroundRefreshConfigured,false);
 });
 test('all ten tools are advertised and web APIs reject anonymous and cross-site writes',async()=>{
- const {tools}=await import('../worker/desktop.mjs');assert.equal(intelligenceTools.length,10);for(const tool of intelligenceTools)assert.ok(tools.find(t=>t.name===tool.name));
+ const {tools}=await import('../worker/desktop.mjs');assert.equal(intelligenceTools.length,12);for(const tool of intelligenceTools)assert.ok(tools.find(t=>t.name===tool.name));
  assert.equal((await handleIntelligence(new Request('https://site.test/api/intelligence'),{})).status,401);
  assert.equal((await handleIntelligence(new Request('https://site.test/api/intelligence',{method:'POST',headers:{Origin:'https://other.test'},body:'{}'}),{})).status,403);
+});
+
+test('Radar publishing validates novelty and surfaces only recommendations',async t=>{
+ const f=fixture(t);seed(f);
+ await assert.rejects(callIntelligence('publish_discovery_radar',{insights:[op],requestId:'radar-publish-request-001'},token,{}),e=>e.status===400);
+ const insight={...sample,category:'opportunities',knowledge_type:'fact',novelty_reason:'An unfamiliar direction; prior exposure is unknown.',first_step:'Try a small sample.',radar_domain:'skill'};
+ await callIntelligence('publish_discovery_radar',{insights:[{id:'new-direction',insight}],requestId:'radar-publish-request-002'},token,{});
+ const radar=await callIntelligence('get_discovery_radar',{},token,{});assert.equal(radar.sections.length,1);assert.equal(radar.sections[0].id,'discovery');assert.equal(radar.sections[0].insights[0].knowledge_type,'recommendation');
 });
