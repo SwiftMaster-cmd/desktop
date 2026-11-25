@@ -1,3 +1,4 @@
+import {mountIntelligence} from './intelligence.mjs';
 import {categories,statuses} from '../src/living-context.mjs';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const labels=s=>s.replace(/([A-Z])/g,' $1').replace(/^./,x=>x.toUpperCase());
@@ -39,5 +40,6 @@ export function mountContext({api,toast,navigate}){
  const result=await post(r?'update_context_record':'create_context_record',r?{recordId:r.id,expectedVersion:r.version,changes,changeReason:fields.reason.value,requestId}:{record:changes,requestId});await open(result.record?.id??r?.id??'ctx_'+requestId);load();}catch(e){err.textContent=e.message;}finally{save.disabled=false;}};dialog.append(form);fields.title.focus();
  }
  refresh.onclick=()=>load();search.onchange=()=>{query=search.value;cursor=null;load();};filter.onchange=()=>{view=filter.value;cursor=null;load();};cat.onchange=()=>{category=cat.value;cursor=null;load();};more.onclick=()=>load(true);add.onclick=()=>edit();exportBtn.onclick=async()=>{const generation=epoch;try{const data=await get('get_context_export');if(!active||generation!==epoch)return;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='living-context.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){toast(e.message);}};
- return {setView(v){active=v==='context';root.hidden=!active;if(active)load();},lock(){epoch++;active=false;records=[];list.replaceChildren();message.textContent='';dialog.close();dialog.replaceChildren();}};
+ const recordsPanel=el('section');recordsPanel.setAttribute('aria-label','Context records');recordsPanel.append(...root.children);root.append(recordsPanel);const intelligence=mountIntelligence({root,recordsPanel,api,toast,onRecords:()=>load()});
+ return {setView(v){active=v==='context';root.hidden=!active;intelligence.setActive(active);if(active&&intelligence.isRaw())load();},lock(){intelligence.lock();epoch++;active=false;records=[];list.replaceChildren();message.textContent='';dialog.close();dialog.replaceChildren();}};
 }

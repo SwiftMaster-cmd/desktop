@@ -30,6 +30,7 @@ await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
   stdin: { contents: `import { tools as desktopTools, handleDesktop } from "./worker/desktop.mjs";
     import { handleSystemReport } from "./worker/system-report.mjs";
+    import { handleIntelligence } from "./worker/intelligence.mjs";
     import { handleContext } from "./worker/living-context.mjs";
     import { handleFoundations } from "./worker/foundations.mjs";
     import { handleICloud } from "./worker/icloud.mjs";
@@ -41,6 +42,7 @@ await build({
         if(request.method!=="GET")return new Response("Method not allowed",{status:405});
         return Response.json(path.endsWith("/schema")?discoverSchema(desktopTools,new URL(request.url).searchParams.get("tool")):integrationSnapshot(desktopTools),{headers:{"Cache-Control":"private, no-store"}});
       }
+      if (path === "/api/intelligence") return handleIntelligence(request,env);
       if (path === "/api/context") return handleContext(request,env);
       if (path.startsWith("/api/foundations")) return handleFoundations(request, env);
       if (path === "/api/system-report") return handleSystemReport(request, env);

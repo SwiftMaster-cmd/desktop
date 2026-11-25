@@ -583,6 +583,41 @@
           }
         }
       }
+    },
+    "user-intelligence": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid && newData.exists()",
+        ".validate": "newData.hasChildren(['operations','updated_at'])",
+        "insights": {
+          ".indexOn": [
+            "category",
+            "status",
+            "updated_at"
+          ],
+          "$id": {
+            ".validate": "newData.hasChildren(['id','category','title','summary','version','knowledge_type','updated_at']) && newData.child('id').val() == $id && newData.child('version').isNumber() && newData.child('version').val() >= 1",
+            "title": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+            },
+            "summary": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000"
+            }
+          }
+        },
+        "revisions": {
+          "$id": {
+            "$version": {
+              ".validate": "newData.child('id').val() == $id && newData.child('version').val() + '' == $version"
+            }
+          }
+        },
+        "operations": {
+          "$request": {
+            ".validate": "newData.hasChildren(['fingerprint'])"
+          }
+        }
+      }
     }
   }
 }
