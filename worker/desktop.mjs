@@ -1,3 +1,4 @@
+import {contextTools,callContext} from './living-context.mjs';
 import {discoveryTools,integrationSnapshot,discoverSchema} from '../src/integration.mjs';
 import {foundationTools,callFoundations} from "./foundations.mjs";
 import { organizerTools, callOrganizer } from "./organizer.mjs";
@@ -179,6 +180,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
 });
 export const tools = [
   ...discoveryTools,
+  ...contextTools,
   ...foundationTools,
   ...noteTools,
   ...organizerTools,
@@ -344,6 +346,7 @@ async function callTool(name, args, env, caller) {
       401,
       "The linked Firebase account changed. Relink it in the desktop.",
     );
+  if (contextTools.some(tool=>tool.name===name))return await callContext(name,args,token,env);
   if (foundationTools.some(tool=>tool.name===name))return await callFoundations(name,args,token,env);
   if (organizerTools.some((tool) => tool.name === name))
     return await callOrganizer(name, args, token);

@@ -1,0 +1,68 @@
+import {AppError} from './item.mjs';
+export const categories=['circumstances','priorities','responsibilities','relationships','employment','finances','ambitions','challenges','decisions','preferences','patterns','development','projects','openLoops'];
+export const statuses=['active','dormant','resolved','superseded','archived'];
+const fail=(message,status=400)=>{throw new AppError(status,message);};
+const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
+export const validId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+const text=(v,max,required=false)=>{if(typeof v!=='string'||v.length>max||required&&!v.trim())fail('Invalid text field (maximum '+max+' characters).');return v.trim();};
+const choice=(v,values)=>{if(!values.includes(v))fail('Choose one of: '+values.join(', '));return v;};
+const date=v=>{if(v===null||v==='')return null;if(typeof v!=='string'||!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(v)||!Number.isFinite(Date.parse(v)))fail('Use an ISO date with a timezone.');return new Date(v).toISOString();};
+export const recordFields={category:{type:'string',enum:categories},title:{type:'string',minLength:1,maxLength:160},summary:{type:'string',maxLength:2000},details:{type:'string',maxLength:10000},importance:{type:'string',enum:['low','medium','high','critical']},confidence:{type:'string',enum:['low','medium','high']},knowledgeType:{type:'string',enum:['user-statement','observation','inference','hypothesis']},status:{type:'string',enum:statuses},source:{type:'object',properties:{type:{type:'string',enum:['conversation','user-entry','desktop-record','connected-provider','assistant-analysis']},reference:{type:['string','null'],maxLength:1000},excerpt:{type:['string','null'],maxLength:4000},observedAt:{type:['string','null']}},required:['type'],additionalProperties:false},relatedRecords:{type:'array',maxItems:30,items:{type:'object',properties:{module:{type:'string',enum:['livingContext','foundations','notes','contacts','calendar','reminders','harvest']},recordId:{type:'string',pattern:'^[A-Za-z0-9_-]{1,128}$'},relationship:{type:'string',minLength:1,maxLength:160}},required:['module','recordId','relationship'],additionalProperties:false}},tags:{type:'array',maxItems:20,items:{type:'string',maxLength:60}},reviewAfter:{type:['string','null']},expiresAt:{type:['string','null']},supersededBy:{type:['string','null']}};
+export function normalizeContext(input,{user=false}={}){
+ if(!object(input))fail('Provide a record object.');const allowed=[...Object.keys(recordFields),...(user?['reviewStatus','userLocked']:[])];for(const k of Object.keys(input))if(!allowed.includes(k))fail('Unsupported context field: '+k);
+ const out={};for(const [k,v]of Object.entries(input)){
+ if(['title','summary','details'].includes(k))out[k]=text(v,{title:160,summary:2000,details:10000}[k],k==='title');
+ else if(['category','importance','confidence','knowledgeType','status'].includes(k))out[k]=choice(v,recordFields[k].enum);
+ else if(k==='reviewStatus')out[k]=choice(v,['not-required','needs-review','reviewed','disputed']);
+ else if(k==='userLocked'){if(typeof v!=='boolean')fail('userLocked must be boolean.');out[k]=v;}
+ else if(['reviewAfter','expiresAt'].includes(k))out[k]=date(v);
+ else if(k==='supersededBy'){if(v!==null&&!validId(v))fail('Invalid superseding record ID.');out[k]=v;}
+ else if(k==='tags'){if(!Array.isArray(v)||v.length>20)fail('Provide up to 20 tags.');out[k]=[...new Set(v.map(t=>text(t,60,true)))];}
+ else if(k==='source'){if(!object(v)||Object.keys(v).some(k=>!['type','reference','excerpt','observedAt'].includes(k)))fail('Invalid provenance.');out[k]={type:choice(v.type,recordFields.source.properties.type.enum),reference:v.reference==null?null:text(v.reference,1000),excerpt:v.excerpt==null?null:text(v.excerpt,4000),observedAt:v.observedAt==null?null:date(v.observedAt)};}
+ else if(k==='relatedRecords'){if(!Array.isArray(v)||v.length>30)fail('Provide up to 30 related records.');out[k]=v.map(r=>{if(!object(r)||Object.keys(r).some(k=>!['module','recordId','relationship'].includes(k))||!validId(r.recordId))fail('Invalid related record.');return {module:choice(r.module,recordFields.relatedRecords.items.properties.module.enum),recordId:r.recordId,relationship:text(r.relationship,160,true)};});}
+ }return out;
+}
+const days={circumstances:7,priorities:14,relationships:30,projects:14,preferences:90};
+export function mutateContext(root,operation,{uid,actor='chatgpt',now=new Date().toISOString()}={}){
+ const next=structuredClone(root);next.records??={};next.revisions??={};next.changes??={};const user=actor==='user';const get=id=>{if(!validId(id)||!Object.hasOwn(next.records,id))fail('Context record not found.',404);return next.records[id];};
+ const save=(id,changes,version,reason,creating=false)=>{
+ const old=creating?null:get(id);if(old){if(!Number.isSafeInteger(version)||old.version!==version)fail('Context changed. Read the latest version before saving.',409);if(!user&&old.userLocked)fail('This record is user-locked. Ask the user to correct or unlock it.',403);}
+ const clean=normalizeContext(changes,{user});const meaningful=Object.keys(clean).some(k=>['category','title','summary','details','source','knowledgeType'].includes(k)&&JSON.stringify(clean[k])!==JSON.stringify(old?.[k]));
+ const record={category:'circumstances',summary:'',details:'',importance:'medium',confidence:'medium',knowledgeType:'observation',status:'active',tags:[],relatedRecords:[],userLocked:false,reviewStatus:'needs-review',...old,...clean,id,userId:uid,createdAt:old?.createdAt??now,createdBy:old?.createdBy??actor,updatedAt:now,updatedBy:actor,version:(old?.version??0)+1};
+ if(!record.title||!record.source)fail('A title and provenance source are required.');
+ if(!user&&record.knowledgeType==='user-statement'&&(!['conversation','user-entry'].includes(record.source.type)||!record.source.excerpt||!record.source.reference))fail('User-stated facts require a conversation/user-entry reference and explicit excerpt. Otherwise save an observation or inference.');
+ if(!user&&meaningful)record.reviewStatus=record.knowledgeType==='user-statement'?'not-required':'needs-review';
+ if(!old||clean.category!==undefined&&clean.category!==old.category){if(!Object.hasOwn(clean,'reviewAfter'))record.reviewAfter=new Date(Date.parse(now)+(days[record.category]??14)*86400000).toISOString();}
+ if(user&&meaningful){record.userLocked=clean.userLocked??true;record.reviewStatus=clean.reviewStatus??(record.knowledgeType==='user-statement'?'not-required':'needs-review');record.lastConfirmedAt=null;}
+ if(user&&clean.reviewStatus==='reviewed')record.lastConfirmedAt=now;
+ if(!user&&meaningful)record.lastConfirmedAt=null;
+ if(record.supersededBy){get(record.supersededBy);if(record.supersededBy===id)fail('A record cannot supersede itself.');}
+ next.records[id]=record;next.revisions[id]??={};next.revisions[id][String(record.version)]={...record,changeReason:text(reason??'Saved context',2000,true)};
+ const seq=(next.sequence??0)+1;next.sequence=seq;next.changes[String(seq)]={cursor:String(seq),recordId:id,version:record.version,actor,action:creating?'create':record.status===old.status?'update':record.status,occurredAt:now};return record;
+ };
+ const run=op=>{if(!object(op))fail('Invalid operation.');if(op.type==='create'){if(!validId(op.id)||Object.hasOwn(next.records,op.id))fail('Record ID already exists or is invalid.',409);return save(op.id,op.record,0,op.changeReason,true);}
+ if(op.type==='delete'){if(!user)fail('Only the user can permanently delete context.',403);const r=get(op.recordId);if(r.version!==op.expectedVersion)fail('Refresh before deleting.',409);delete next.records[r.id];delete next.revisions[r.id];const seq=(next.sequence??0)+1;next.sequence=seq;next.changes[String(seq)]={cursor:String(seq),recordId:r.id,actor,action:'delete',occurredAt:now};for(const r2 of Object.values(next.records)){if(r2.relatedRecords?.some(l=>l.module==='livingContext'&&l.recordId===r.id)||r2.supersededBy===r.id)fail('Remove links to this record before deleting it.',409);}return {id:r.id,deleted:true};}
+ if(op.type==='archive')return save(op.recordId,{status:'archived'},op.expectedVersion,op.reason);
+ if(op.type==='link'){const r=get(op.recordId),link={module:op.targetModule,recordId:op.targetRecordId,relationship:op.relationship};const links=(r.relatedRecords??[]).filter(l=>l.module!==link.module||l.recordId!==link.recordId);return save(op.recordId,{relatedRecords:[...links,link]},op.expectedVersion,'Linked record');}
+ if(op.type==='update')return save(op.recordId,op.changes,op.expectedVersion,op.changeReason);
+ if(op.type==='merge'){
+ const ids=[op.primaryRecordId,...op.secondaryRecordIds];if(ids.length<2||ids.length>11||new Set(ids).size!==ids.length)fail('Choose one primary and 1–10 distinct secondary records.');const originals=ids.map(get);for(const r of originals){if(r.version!==op.expectedVersions?.[r.id])fail('Read every current version before merging.',409);if(r.userLocked&&!user)fail('Cannot merge a user-locked record.',403);}
+ // All original sources and records survive in immutable revisions and superseded records.
+ const primary=save(op.primaryRecordId,op.mergedContent,op.expectedVersions[op.primaryRecordId],op.reason);
+ for(const id of op.secondaryRecordIds)save(id,{status:'superseded',supersededBy:primary.id},op.expectedVersions[id],op.reason);return primary;
+ }fail('Unknown context operation.');};
+ const result=Array.isArray(operation)?operation.map(run):run(operation);return {root:next,result};
+}
+export function contextQuery(root,args={},mode='search',now=new Date().toISOString()){
+ const limit=args.maxRecords??args.limit??(mode==='snapshot'?30:50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Limit must be 1–100.');
+ if(args.cursor!==undefined&&!/^\d{1,12}$/.test(args.cursor))fail('Invalid cursor.');const offset=Number(args.cursor??0);
+ if(mode==='changes'){const list=Object.values(root.changes??{}).filter(r=>Number(r.cursor)>offset).sort((a,b)=>Number(a.cursor)-Number(b.cursor));const changes=list.slice(0,limit);return {changes,nextCursor:changes.at(-1)?.cursor??String(offset),hasMore:list.length>limit};}
+ const rank={critical:4,high:3,medium:2,low:1};let rows=Object.values(root.records??{}).filter(r=>!args.categories||args.categories.includes(r.category));
+ if(mode==='snapshot')rows=rows.filter(r=>(args.includeHistorical||r.status==='active'&&(!r.expiresAt||r.expiresAt>now))&&(args.includeUnconfirmed||!['needs-review','disputed'].includes(r.reviewStatus)));
+ if(mode==='review')rows=rows.filter(r=>r.status!=='archived'&&(r.reviewStatus==='needs-review'||r.reviewStatus==='disputed'||r.reviewAfter&&r.reviewAfter<=now||r.expiresAt&&r.expiresAt<=now));
+ if(args.statuses)rows=rows.filter(r=>args.statuses.includes(r.status));
+ if(args.relatedRecordIds)rows=rows.filter(r=>r.relatedRecords?.some(l=>args.relatedRecordIds.includes(l.recordId)));
+ if(args.query){const q=args.query.toLowerCase().trim();rows=rows.filter(r=>[r.title,r.summary,r.details,...(r.tags??[])].join(' ').toLowerCase().includes(q));}
+ rows.sort((a,b)=>rank[b.importance]-rank[a.importance]||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));const records=rows.slice(offset,offset+limit).map(r=>mode==='snapshot'?{id:r.id,category:r.category,title:r.title,summary:r.summary,importance:r.importance,confidence:r.confidence,knowledgeType:r.knowledgeType,reviewStatus:r.reviewStatus,updatedAt:r.updatedAt,reviewAfter:r.reviewAfter,stale:!!(r.reviewAfter&&r.reviewAfter<=now),expired:!!(r.expiresAt&&r.expiresAt<=now),version:r.version}:r);
+ return {records,nextCursor:offset+limit<rows.length?String(offset+limit):null,hasMore:offset+limit<rows.length,total:rows.length,searchMode:'keyword; semantic search is not implemented',snapshotAt:now};
+}

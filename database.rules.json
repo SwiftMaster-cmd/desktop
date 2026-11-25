@@ -523,6 +523,66 @@
           ".validate": false
         }
       }
+    },
+    "user-context": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid && newData.exists()",
+        ".validate": "newData.hasChildren(['sequence','operations','changes'])",
+        "records": {
+          ".indexOn": [
+            "status",
+            "importance",
+            "updatedAt",
+            "category",
+            "reviewAfter",
+            "reviewStatus"
+          ],
+          "$id": {
+            ".validate": "newData.hasChildren(['id','userId','category','title','source','version','createdAt','updatedAt','userLocked','reviewStatus']) && newData.child('id').val() == $id && newData.child('userId').val() == $uid && newData.child('version').isNumber() && newData.child('version').val() >= 1 && (!data.exists() || (newData.child('version').val() >= data.child('version').val() && newData.child('createdAt').val() == data.child('createdAt').val()))",
+            "title": {
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+            },
+            "userLocked": {
+              ".validate": "newData.isBoolean()"
+            },
+            "summary": {
+              ".validate": "newData.isString() && newData.val().length <= 2000"
+            },
+            "details": {
+              ".validate": "newData.isString() && newData.val().length <= 10000"
+            }
+          }
+        },
+        "sequence": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && (!data.exists() || newData.val() >= data.val())"
+        },
+        "revisions": {
+          "$id": {
+            "$version": {
+              ".validate": "newData.child('id').val() == $id && newData.child('userId').val() == $uid && newData.child('version').val() + '' == $version",
+              "$field": {
+                "$leaf": {
+                  ".validate": "!data.exists() || newData.val() == data.val()"
+                }
+              }
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        },
+        "operations": {
+          "$request": {
+            ".validate": "newData.hasChildren(['fingerprint','recordIds','versions'])"
+          }
+        },
+        "changes": {
+          "$change": {
+            ".validate": "newData.hasChildren(['cursor','recordId','actor','action','occurredAt']) && newData.child('cursor').val() == $change"
+          }
+        }
+      }
     }
   }
 }
