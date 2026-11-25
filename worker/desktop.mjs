@@ -94,13 +94,16 @@ async function connectionStatus(env, caller) {
         403,
         "Firebase denied access. Check database rules or relink your account.",
       );
+    const contextCheck=await callContext('get_living_context',{maxRecords:1},token,env);
+    await callIntelligence('get_cross_module_context',{modules:['livingContext'],limit:1,includeHistory:true},token,env);
     return {
       linked: true,
       ready: true,
+      contextReady: Array.isArray(contextCheck.records),
       uid: token.user_id,
       siteUrl,
       message:
-        "Connected to your Firebase desktop. Foundations, notes, reminders, calendar, contacts, and Harvest tools are available.",
+        "Connected to your Firebase desktop. Living Context read verified, including when no records are saved. Foundations, notes, planner, contacts and Harvest tools are available.",
     };
   } catch (error) {
     return {

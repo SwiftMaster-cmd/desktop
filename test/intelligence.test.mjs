@@ -59,3 +59,10 @@ test('Radar publishing validates novelty and surfaces only recommendations',asyn
  await callIntelligence('publish_discovery_radar',{insights:[{id:'new-direction',insight}],requestId:'radar-publish-request-002'},token,{});
  const radar=await callIntelligence('get_discovery_radar',{},token,{});assert.equal(radar.sections.length,1);assert.equal(radar.sections[0].id,'discovery');assert.equal(radar.sections[0].insights[0].knowledge_type,'recommendation');
 });
+
+test('cross-module context and insight history handle Firebase array serialization',async t=>{
+ const f=fixture(t);seed(f);f.db.get('user-context/owner-a').value.revisions={sample:[null,{id:'sample',version:1}]};
+ const context=await callIntelligence('get_cross_module_context',{modules:['livingContext'],includeHistory:true},token,{});assert.equal(context.records[0].recentRevisions.length,1);
+ f.db.set('user-intelligence/owner-a',{value:{insights:{example:{id:'example',version:2}},revisions:{example:[null,{id:'example',version:1},{id:'example',version:2}]}},etag:'insights-etag'});
+ assert.deepEqual((await callIntelligence('get_insight_history',{id:'example'},token,{})).revisions.map(r=>r.version),[2,1]);
+});

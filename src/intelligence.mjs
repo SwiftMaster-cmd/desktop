@@ -1,3 +1,4 @@
+import {normalizeArchive} from './firebase-json.mjs';
 import {AppError} from './item.mjs';
 export const sections=[['current_state','Your Life Right Now'],['opportunities',"What’s Possible"],['energy_allocation','Where Your Energy Goes'],['dead_ends','Diminishing Returns'],['connections','Things Coming Together'],['personal_evolution',"How You’re Changing"],['discovery','Discovery Radar'],['available_now','What You Could Do Right Now']].map(([id,title])=>({id,title}));
 export const modes=['auto','vent','reflect','develop','explore','entertain','rest'];
@@ -18,7 +19,7 @@ export function normalizeInsight(input){
  }return out;
 }
 export function applyIntelligence(root,operations,{actor='assistant',now=new Date().toISOString()}={}){
- const next=structuredClone(root);next.insights??={};next.revisions??={};if(!Array.isArray(operations)||!operations.length||operations.length>20)fail('Publish 1–20 insights in one operation.');const results=[];
+ const next=structuredClone(normalizeArchive(root));next.insights??={};next.revisions??={};if(!Array.isArray(operations)||!operations.length||operations.length>20)fail('Publish 1–20 insights in one operation.');const results=[];
  for(const op of operations){if(!/^[A-Za-z0-9_-]{1,128}$/.test(op.id??'')||['__proto__','constructor','prototype'].includes(op.id))fail('Invalid insight ID.');const old=next.insights[op.id];if(old){if(op.expectedVersion!==old.version)fail('Insight changed. Read the current version and retry.',409);if(actor==='assistant'&&old.userLocked)fail('This insight was corrected or disputed by the user.',403);}else if(op.expectedVersion!==undefined&&op.expectedVersion!==0)fail('New insight must have version 0.',409);
  const clean=normalizeInsight(op.insight??{});if(actor==='assistant'&&old?.status==='dismissed'&&['active','exploring'].includes(clean.status))fail('The user dismissed this idea. Do not reactivate it.',403);const r={reasoning:'',why_now:'',potential_value:'',tradeoffs:[],suggested_actions:[],alternative_directions:[],source_record_ids:[],knowledge_type:'inference',confidence:'low',priority:'medium',status:'active',...old,...clean,id:op.id,created_at:old?.created_at??now,updated_at:now,version:(old?.version??0)+1,updated_by:actor};
  if(actor==='assistant'&&old&&old.knowledge_type!=='fact'&&r.knowledge_type==='fact')fail('Do not promote an interpretation into a fact. Preserve its knowledge type or create a separately sourced factual record.',403);
@@ -33,7 +34,7 @@ export function applyIntelligence(root,operations,{actor='assistant',now=new Dat
  }next.last_successful_refresh=now;return {root:next,insights:results};
 }
 export function feedbackIntelligence(root,{id,expectedVersion,feedback,correction,snoozeUntil,mode},{now=new Date().toISOString()}={}){
- const next=structuredClone(root);if(mode!==undefined){next.mode=select(mode,modes);return {root:next};}const r=next.insights?.[id];if(!r)fail('Insight not found.',404);if(r.version!==expectedVersion)fail('Refresh before submitting feedback.',409);
+ const next=structuredClone(normalizeArchive(root));if(mode!==undefined){next.mode=select(mode,modes);return {root:next};}const r=next.insights?.[id];if(!r)fail('Insight not found.',404);if(r.version!==expectedVersion)fail('Refresh before submitting feedback.',409);
  const value=select(feedback,['useful','not_useful','incorrect','already_resolved','interested','not_interested','confirm','revisit_later','correction','already_familiar']);
  const updated={...r,version:r.version+1,updated_at:now,updated_by:'user',user_feedback:{value,at:now}};
  if(value==='confirm'){updated.review_status='reviewed';}if(['incorrect','correction'].includes(value)){updated.userLocked=true;updated.review_status='disputed';if(correction){updated.summary=str(correction,2000,true);updated.review_status='reviewed';updated.user_feedback.correction=updated.summary;}}
@@ -43,7 +44,7 @@ export function feedbackIntelligence(root,{id,expectedVersion,feedback,correctio
 export function intelligenceDashboard(root,{contextSequence=0,sourceVersions={},now=new Date().toISOString(),mode=root.mode??'auto'}={}){
  select(mode,modes);const effectiveMode=mode==='auto'?(root.detected_mode??'reflect'):mode;
  const expired=r=>r.expires_at&&r.expires_at<=now;const stale=r=>r.review_after&&r.review_after<=now||(r.source_record_ids??[]).some(id=>sourceVersions[id]!==r.source_versions?.[id]);
- let rows=Object.values(root.insights??{});const outdated=rows.filter(r=>['active','exploring'].includes(r.status)&&(expired(r)||stale(r))).length;
+ let rows=Object.values(root.insights??{}).filter(Boolean);const outdated=rows.filter(r=>['active','exploring'].includes(r.status)&&(expired(r)||stale(r))).length;
  rows=rows.filter(r=>['active','exploring'].includes(r.status)&&!expired(r)&&!stale(r)&&r.review_status!=='disputed'&&(!r.snooze_until||r.snooze_until<=now));
  if(['vent','rest'].includes(effectiveMode))rows=rows.filter(r=>r.category==='current_state'||r.interaction_mode===effectiveMode);if(effectiveMode==='entertain')rows=rows.filter(r=>['current_state','discovery','available_now'].includes(r.category)&&(!r.interaction_mode||r.interaction_mode==='entertain'));
  const rank={high:3,medium:2,low:1};rows.sort((a,b)=>rank[b.priority]-rank[a.priority]||b.updated_at.localeCompare(a.updated_at));

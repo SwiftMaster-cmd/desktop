@@ -1,3 +1,5 @@
+import {normalizeArchive} from '../src/firebase-json.mjs';
+import {captureTools,mapCapture} from '../src/capture.mjs';
 import {AppError} from '../src/item.mjs';
 import {categories,statuses,recordFields,validId,mutateContext,contextQuery} from '../src/living-context.mjs';
 import {firebaseConfig} from '../firebase.config.mjs';
@@ -21,14 +23,14 @@ const defs=[
  ['get_context_changes','Read context-only metadata changes since a monotonic cursor. Retain nextCursor even when hasMore=false; no background ingestion is implied.',schema({cursor,limit}),true],
  ['get_context_review_queue','Read uncertain, disputed, stale or expired context for review; only the user can approve interpretations.',schema({limit,categories:cats}),true]
 ];
-export const contextTools=defs.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:true}:{})}}));
+export const contextTools=[...captureTools,...defs.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:true}:{})}}))];
 const error=(status,message)=>{throw new AppError(status,message);};
 async function db(token,path='',options={}){
  if(!token?.user_id||!token.id_token)error(401,'A linked Firebase account is required.');
  const url=new URL(`${firebaseConfig.databaseURL}/user-context/${encodeURIComponent(token.user_id)}${path}.json`);url.searchParams.set('auth',token.id_token);
  const response=await fetch(url,{...options,signal:AbortSignal.timeout(15000)});
  if(response.status===412)error(409,'Context changed in another window or chat. Read the latest record before retrying.');
- if(!response.ok)error(response.status===401||response.status===403?403:503,'Firebase could not access Living Context. Check account sign-in and published database rules.');
+ if(!response.ok){console.error(JSON.stringify({event:'firebase_living_context_failed',status:response.status,operation:options.method??'GET'}));error(response.status===401||response.status===403?403:503,'Firebase could not access Living Context (HTTP '+response.status+'). '+(response.status===401||response.status===403?'The linked account was not authorized. Open Settings → ChatGPT connection and relink the signed-in Firebase account.':'The database request failed. Try again; if it persists, use Check connection for diagnostics.'));}
  return {value:await response.json(),etag:response.headers.get('etag')};
 }
 const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -51,13 +53,15 @@ function validateArgs(args){
  if(args.relatedRecordIds&&(!Array.isArray(args.relatedRecordIds)||args.relatedRecordIds.length>30||args.relatedRecordIds.some(id=>!validId(id))))error(400,'Invalid related record IDs.');
 }
 export async function callContext(name,args,token,env,{actor='chatgpt'}={}){
+ const mapped=mapCapture(name,args);name=mapped.name;args=mapped.args;
+ if(args.timeframe!==undefined&&!['past','present','future'].includes(args.timeframe))error(400,'Invalid timeframe.');if(args.recordTypes&&(!Array.isArray(args.recordTypes)||args.recordTypes.some(v=>!recordFields.recordType.enum.includes(v))))error(400,'Invalid record types.');if(args.includeArchived!==undefined&&typeof args.includeArchived!=='boolean')error(400,'includeArchived must be boolean.');
  validateArgs(args);const user=actor==='user';const read=name.startsWith('get_')||name.startsWith('search_');
  if(['get_context_record','get_context_history'].includes(name)){
  if(!validId(args.recordId))error(400,'Invalid context record ID.');const {value}=await db(token,'/records/'+args.recordId);if(!value)error(404,'Context record not found.');if(name==='get_context_record')return {record:value};
- const revisions=(await db(token,'/revisions/'+args.recordId)).value??{};const rows=Object.values(revisions).sort((a,b)=>b.version-a.version);const n=args.limit??50,offset=Number(args.cursor??0);if(!Number.isSafeInteger(n)||n<1||n>100||!/^\d{1,12}$/.test(String(offset)))error(400,'Invalid history pagination.');return {record:value,revisions:rows.slice(offset,offset+n),nextCursor:offset+n<rows.length?String(offset+n):null};
+ const revisions=(await db(token,'/revisions/'+args.recordId)).value??{};const rows=Object.values(revisions).filter(Boolean).sort((a,b)=>b.version-a.version);const n=args.limit??50,offset=Number(args.cursor??0);if(!Number.isSafeInteger(n)||n<1||n>100||!/^\d{1,12}$/.test(String(offset)))error(400,'Invalid history pagination.');return {record:value,revisions:rows.slice(offset,offset+n),nextCursor:offset+n<rows.length?String(offset+n):null};
  }
- const {value,etag}=await db(token,'',{headers:{'X-Firebase-ETag':'true'}});const root=value??{};
- if(read){if(name==='get_context_export'&&user)return {schemaVersion:1,exportedAt:new Date().toISOString(),archive:root};return contextQuery(root,args,{'get_living_context':'snapshot','get_context_changes':'changes','get_context_review_queue':'review'}[name]??'search');}
+ const {value,etag}=await db(token,'',{headers:{'X-Firebase-ETag':'true'}});const root=normalizeArchive(value);
+ if(read){if(name==='get_context_export'&&user)return {schemaVersion:1,exportedAt:new Date().toISOString(),archive:root};return contextQuery(root,args,{'get_life_timeline':'timeline','get_living_context':'snapshot','get_context_changes':'changes','get_context_review_queue':'review'}[name]??'search');}
  if(!/^[A-Za-z0-9_-]{20,80}$/.test(args.requestId??''))error(400,'Provide a stable 20–80 character requestId.');
  const fingerprint=await hash(canonical({name,args,actor}));const prior=root.operations?.[args.requestId];if(prior){if(prior.fingerprint!==fingerprint)error(409,'This requestId was used for a different operation.');return {alreadyApplied:true,recordIds:prior.recordIds,versions:prior.versions};}
  let operation;

@@ -134,6 +134,7 @@ let statsEpoch = 0;
 let foundationsUI;
 let integrationUI;
 let contextUI;
+let timelineUI;
 let connectionsUI;
 let readerUI;
 let editorReturnId = null;
@@ -202,6 +203,7 @@ async function busy(button, fn) {
 function showAuth(configured) {
   foundationsUI?.lock();
   contextUI?.lock();
+  timelineUI?.lock();
   aiSettingsUI?.lock();
   radarUI?.lock();
   connectionsUI?.lock();
@@ -280,7 +282,7 @@ async function reload() {
   state.items = result.items;
   render();
 }
-const knownViews = new Set(["home","tools","analytics","connections","context","radar","integration","foundations","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
+const knownViews = new Set(["home","tools","analytics","connections","context","timeline","radar","integration","foundations","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 function changeView(view, {fromHistory=false} = {}) {
   readerUI?.close();
@@ -314,7 +316,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["shortcuts", "harvest", "analytics", "connections", "context", "radar", "integration", "foundations"].includes(state.view))
+      (el.dataset.view === "tools" && ["shortcuts", "harvest", "analytics", "connections", "context", "timeline", "radar", "integration", "foundations"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -483,7 +485,7 @@ function itemCard(item) {
   return card;
 }
 function desktopTools() {
-  return [{view:"radar",name:"Discovery Radar",detail:"Expand your world beyond familiar interests",icon:"search"},{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+  return [{view:"timeline",name:"Life Timeline",detail:"Past experiences, present context & future intentions",icon:"history"},{view:"radar",name:"Discovery Radar",detail:"Expand your world beyond familiar interests",icon:"search"},{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
  }
 function renderToolLauncher() {
   const tools=desktopTools();
@@ -494,7 +496,7 @@ function renderHome() {
   result.replaceChildren();
   const query = $("#home-search").value.trim().toLowerCase();
   if (!query) return;
-  const tools = [{view:"radar",name:"Discovery Radar",keywords:"discover novelty unfamiliar subjects activities skills experiences horizons"},{view:"context",name:"Living Context",keywords:"memory understanding life priorities context review"},{view:"integration",name:"Integration",keywords:"roadmap capabilities schemas development inbox context"},{view:"foundations",name:"Foundations",keywords:"knowledge principles quotes tensions practices growth beliefs realizations"},{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const tools = [{view:"timeline",name:"Life Timeline",keywords:"past present future memory experiences conversation capture intentions import database"},{view:"radar",name:"Discovery Radar",keywords:"discover novelty unfamiliar subjects activities skills experiences horizons"},{view:"context",name:"Living Context",keywords:"memory understanding life priorities context review"},{view:"integration",name:"Integration",keywords:"roadmap capabilities schemas development inbox context"},{view:"foundations",name:"Foundations",keywords:"knowledge principles quotes tensions practices growth beliefs realizations"},{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
   const matches = tools.filter(tool => `${tool.name} ${tool.keywords??""}`.toLowerCase().includes(query));
   for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
   const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
@@ -515,6 +517,7 @@ function render() {
   const connectionsView = state.view === "connections";
   const radarView = state.view === "radar";
   $("#radar-screen").hidden=!radarView;radarUI?.setActive(radarView);
+  const timelineView = state.view === "timeline";timelineUI?.setView(state.view);
   const contextView = state.view === "context";
   contextUI?.setView(state.view);
   const integrationView = state.view === "integration";
@@ -528,15 +531,15 @@ function render() {
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#settings-screen").hidden = !settingsView;
-  $(".page-heading").hidden = homeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || radarView;
+  $(".page-heading").hidden = homeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || radarView;
   $("#desktop").classList.toggle("on-home", homeView);
   if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || radarView || organizerView || toolsView;
+  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || radarView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
-  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : ["analytics","connections","context","radar","integration","foundations"].includes(state.view) ? "tools" : state.view);
+  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : ["analytics","connections","context","timeline","radar","integration","foundations"].includes(state.view) ? "tools" : state.view);
   const mobileActions = {foundations:"New foundation",notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
   $("#mobile-create").hidden = !mobileActions[state.view];
   $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
@@ -567,7 +570,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -580,7 +583,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || radarView || organizerView || toolsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || radarView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -1181,6 +1184,7 @@ aiSettingsUI = mountAISettings({api,toast});
 sidebarTools = mountSidebarTools({getTools:desktopTools,navigate:changeView,icon,toast,onChange:()=>renderNav()});
 const radarRecords=document.createElement("section");$("#radar-screen").append(radarRecords);
 radarUI=mountIntelligence({root:$("#radar-screen"),recordsPanel:radarRecords,api,toast,onRecords:()=>{},radar:true});
+timelineUI=mountContext({api,toast,navigate:changeView,timeline:true});
 contextUI = mountContext({api,toast,navigate:changeView});
 integrationUI = mountIntegration({api,navigate:changeView});
 foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>state.items,

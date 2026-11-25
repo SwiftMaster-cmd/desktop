@@ -47,7 +47,30 @@ test('Firebase CAS, retries, cross-account isolation, links, histories and limit
  const deleted=await callContext('delete_context_record',{recordId:id,expectedVersion:2,requestId:'context-delete-request-001'},token,env,{actor:'user'});assert.equal(deleted.record.deleted,true);assert.equal(Object.keys(f.data.get(uid).value.revisions).length,0);
 });
 test('website authentication and origin checks; all twelve tools are discoverable',async t=>{
- fixture(t);assert.equal(contextTools.length,12);const {tools}=await import('../worker/desktop.mjs');for(const tool of contextTools)assert.ok(tools.some(t=>t.name===tool.name));assert.ok(!tools.some(t=>t.name==='delete_context_record'));
+ fixture(t);assert.equal(contextTools.length,19);const {tools}=await import('../worker/desktop.mjs');for(const tool of contextTools)assert.ok(tools.some(t=>t.name===tool.name));assert.ok(!tools.some(t=>t.name==='delete_context_record'));
  assert.equal((await handleContext(new Request('https://site.test/api/context'),{})).status,401);
  assert.equal((await handleContext(new Request('https://site.test/api/context',{method:'POST',headers:{Origin:'https://wrong.test'},body:'{}'}),{})).status,403);
+});
+
+test('Firebase numbered arrays do not break record history or incremental changes',async t=>{
+ const f=fixture(t),created=await callContext('create_context_record',{record:fact,requestId:'firebase-array-capture-001'},token,{}),id=created.record.id;
+ const root=f.data.get(uid).value;root.revisions[id]=[null,root.revisions[id][1]];root.changes=[null,root.changes[1]];
+ assert.equal((await callContext('get_context_history',{recordId:id},token,{})).revisions.length,1);
+ assert.equal((await callContext('get_context_changes',{},token,{})).changes.length,1);
+});
+test('capture tools preserve temporal meaning, provenance and atomicity',async t=>{
+ fixture(t);const env={};const past=await callContext('record_experience',{record:{...fact,dateLabel:'Last autumn'},requestId:'capture-past-record-001'},token,env);assert.equal(past.record.timeframe,'past');assert.equal(past.record.status,'dormant');assert.equal(past.record.occurredAt,undefined);
+ const future=await callContext('record_future_intention',{record:{...fact,title:'A possibility',commitment:'idea'},requestId:'capture-future-record-001'},token,env);assert.equal(future.record.timeframe,'future');assert.equal(future.record.commitment,'idea');
+ const current=await callContext('record_current_context',{record:{...fact,title:'Current circumstance'},requestId:'capture-present-record-001'},token,env);assert.equal(current.record.timeframe,'present');
+ const snapshot=await callContext('get_living_context',{},token,env);assert.deepEqual(snapshot.records.map(r=>r.id),[current.record.id]);
+ const timeline=await callContext('get_life_timeline',{timeframe:'past'},token,env);assert.equal(timeline.records[0].id,past.record.id);
+ const batch={reference:'conversation:sample',excerpt:'I want to try something different.',summary:'A conversation summary',entries:[{category:'ambitions',title:'Try something different',timeframe:'future',recordType:'idea',knowledgeType:'user-statement'}],requestId:'capture-conversation-001'};
+ const capture=await callContext('capture_conversation',batch,token,env);assert.equal(capture.records.length,2);assert.equal(capture.records[0].timeframe,'past');assert.equal(capture.records[0].reviewStatus,'needs-review');assert.equal(capture.records[1].source.reference,'conversation:sample');
+ assert.equal((await callContext('capture_conversation',batch,token,env)).alreadyApplied,true);
+ const structured=await callContext('capture_structured_data',{record:fact,data:{status:'peace_established',boundaries:{force_communication:false}},requestId:'capture-structured-001'},token,env);assert.equal(JSON.parse(structured.record.details).boundaries.force_communication,false);
+ const before=(await callContext('search_living_context',{query:''},token,env)).total;await assert.rejects(callContext('import_context_records',{records:[fact,{title:'Invalid missing source'}],requestId:'capture-invalid-import-001'},token,env));assert.equal((await callContext('search_living_context',{query:''},token,env)).total,before);
+});
+test('writing new named records after Firebase numeric-key serialization does not lose data',()=>{
+ const original={records:[null,{id:'1',category:'priorities',title:'Numeric record',source:fact.source,version:1,createdAt:opts.now,updatedAt:opts.now,status:'active'}],revisions:{1:[null,{id:'1',version:1}]},changes:[null,{cursor:'1'}],sequence:1};
+ const result=mutateContext(original,{type:'create',id:'named-record',record:fact},opts).root;const serialized=JSON.parse(JSON.stringify(result));assert.ok(serialized.records['1']);assert.ok(serialized.records['named-record']);assert.equal(serialized.revisions['1']['1'].version,1);
 });
