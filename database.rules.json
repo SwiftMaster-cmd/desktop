@@ -562,8 +562,12 @@
             "$version": {
               ".validate": "newData.child('id').val() == $id && newData.child('userId').val() == $uid && newData.child('version').val() + '' == $version",
               "$field": {
+                ".validate": "newData.hasChildren() || !data.exists() || newData.val() == data.val()",
                 "$leaf": {
-                  ".validate": "!data.exists() || newData.val() == data.val()"
+                  ".validate": "newData.hasChildren() || !data.exists() || newData.val() == data.val()",
+                  "$subleaf": {
+                    ".validate": "!data.exists() || newData.val() == data.val()"
+                  }
                 }
               }
             }

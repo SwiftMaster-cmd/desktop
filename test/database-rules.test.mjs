@@ -91,4 +91,14 @@ test('Realtime Database rules isolate accounts and preserve valid desktop transa
     assert.equal(saved.body.items[item.id].version, 4);
     assert.equal(saved.body.items[second.id].version, 1);
   });
+  await t.test('context writes preserve nested immutable history while allowing new records', async () => {
+    const base={id:'context-1',userId:uid,category:'circumstances',title:'Initial context',summary:'Source-backed record',source:{type:'user-entry',reference:'Rules test',excerpt:'Synthetic context'},version:1,createdAt:now,updatedAt:now,userLocked:false,reviewStatus:'not-required',relatedRecords:[{module:'notes',recordId:'note-1',relationship:'supporting note'}]};
+    const archive={records:{[base.id]:base},revisions:{[base.id]:{1:base}},sequence:1,changes:{1:{cursor:'1',recordId:base.id,actor:'user',action:'create',occurredAt:now}},operations:{request1:{fingerprint:'synthetic',recordIds:[base.id],versions:[1]}}};
+    assert.equal((await request(`user-context/${uid}`,{method:'PUT',data:archive,uid})).status,200);
+    const second={...base,id:'context-2',title:'Next context'};archive.records[second.id]=second;archive.revisions[second.id]={1:second};archive.sequence=2;archive.changes[2]={cursor:'2',recordId:second.id,actor:'user',action:'create',occurredAt:now};archive.operations.request2={fingerprint:'second',recordIds:[second.id],versions:[1]};
+    assert.equal((await request(`user-context/${uid}`,{method:'PUT',data:archive,uid})).status,200);
+    assert.equal((await request(`user-context/${uid}/revisions/${base.id}/1/title`,{method:'PUT',data:'Rewrite old history',uid})).status,401);
+    assert.equal((await request(`user-context/${uid}`,{uid:'another-user'})).status,401);
+  });
+
 });
