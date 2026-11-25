@@ -1,3 +1,4 @@
+import {environmentTools,mapEnvironmentCapture,environmentWall} from '../src/environments.mjs';
 import {normalizeArchive} from '../src/firebase-json.mjs';
 import {captureTools,mapCapture} from '../src/capture.mjs';
 import {AppError} from '../src/item.mjs';
@@ -23,7 +24,7 @@ const defs=[
  ['get_context_changes','Read context-only metadata changes since a monotonic cursor. Retain nextCursor even when hasMore=false; no background ingestion is implied.',schema({cursor,limit}),true],
  ['get_context_review_queue','Read uncertain, disputed, stale or expired context for review; only the user can approve interpretations.',schema({limit,categories:cats}),true]
 ];
-export const contextTools=[...captureTools,...defs.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:true}:{})}}))];
+export const contextTools=[...environmentTools,...captureTools,...defs.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:true}:{})}}))];
 const error=(status,message)=>{throw new AppError(status,message);};
 async function db(token,path='',options={}){
  if(!token?.user_id||!token.id_token)error(401,'A linked Firebase account is required.');
@@ -37,8 +38,8 @@ const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SH
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 async function verifyLinks(root,records,token,env){
  for(const r of records){if(!r||r.deleted)continue;for(const link of r.relatedRecords??[]){
- if(link.module==='livingContext'){if(!root.records?.[link.recordId])error(400,'Linked context record not found in this account.');continue;}
- if(link.module==='foundations'){if(!(await readFoundations(env,token.user_id)).root.entries?.[link.recordId])error(400,'Linked foundation not found in this account.');continue;}
+ if(link.module==='livingContext'){if(!Object.hasOwn(root.records??{},link.recordId))error(400,'Linked context record not found in this account.');continue;}
+ if(link.module==='foundations'){if(!Object.hasOwn((await readFoundations(env,token.user_id)).root.entries??{},link.recordId))error(400,'Linked foundation not found in this account.');continue;}
  const path={notes:`user-desktops/${token.user_id}/items`,contacts:`user-people/${token.user_id}/contacts`,harvest:`user-people/${token.user_id}/contacts`,reminders:`user-organizer/${token.user_id}/reminders`,calendar:`user-organizer/${token.user_id}/events`}[link.module];if(!path)error(400,'Unsupported linked module.');
  const url=new URL(`${firebaseConfig.databaseURL}/${path}/${encodeURIComponent(link.recordId)}.json`);url.searchParams.set('auth',token.id_token);const response=await fetch(url,{signal:AbortSignal.timeout(10000)});if(!response.ok)error(403,'Cannot verify linked record ownership.');const value=await response.json();if(!value||link.module==='notes'&&value.kind!=='note')error(400,'Linked record is unavailable in this account.');
  }
@@ -53,15 +54,16 @@ function validateArgs(args){
  if(args.relatedRecordIds&&(!Array.isArray(args.relatedRecordIds)||args.relatedRecordIds.length>30||args.relatedRecordIds.some(id=>!validId(id))))error(400,'Invalid related record IDs.');
 }
 export async function callContext(name,args,token,env,{actor='chatgpt'}={}){
+ const environmentCapture=mapEnvironmentCapture(name,args);name=environmentCapture.name;args=environmentCapture.args;
  const mapped=mapCapture(name,args);name=mapped.name;args=mapped.args;
  if(args.timeframe!==undefined&&!['past','present','future'].includes(args.timeframe))error(400,'Invalid timeframe.');if(args.recordTypes&&(!Array.isArray(args.recordTypes)||args.recordTypes.some(v=>!recordFields.recordType.enum.includes(v))))error(400,'Invalid record types.');if(args.includeArchived!==undefined&&typeof args.includeArchived!=='boolean')error(400,'includeArchived must be boolean.');
- validateArgs(args);const user=actor==='user';const read=name.startsWith('get_')||name.startsWith('search_');
+ validateArgs(args);const user=actor==='user';const read=name==='list_environments'||name.startsWith('get_')||name.startsWith('search_');
  if(['get_context_record','get_context_history'].includes(name)){
  if(!validId(args.recordId))error(400,'Invalid context record ID.');const {value}=await db(token,'/records/'+args.recordId);if(!value)error(404,'Context record not found.');if(name==='get_context_record')return {record:value};
  const revisions=(await db(token,'/revisions/'+args.recordId)).value??{};const rows=Object.values(revisions).filter(Boolean).sort((a,b)=>b.version-a.version);const n=args.limit??50,offset=Number(args.cursor??0);if(!Number.isSafeInteger(n)||n<1||n>100||!/^\d{1,12}$/.test(String(offset)))error(400,'Invalid history pagination.');return {record:value,revisions:rows.slice(offset,offset+n),nextCursor:offset+n<rows.length?String(offset+n):null};
  }
  const {value,etag}=await db(token,'',{headers:{'X-Firebase-ETag':'true'}});const root=normalizeArchive(value);
- if(read){if(name==='get_context_export'&&user)return {schemaVersion:1,exportedAt:new Date().toISOString(),archive:root};return contextQuery(root,args,{'get_life_timeline':'timeline','get_living_context':'snapshot','get_context_changes':'changes','get_context_review_queue':'review'}[name]??'search');}
+ if(read){if(name==='list_environments')return environmentWall(root,args);if(name==='get_environment_wall'){if(!validId(args.environmentId))error(400,'Choose an environment ID.');const wall=environmentWall(root,args);if(wall.people.length){const url=new URL(`${firebaseConfig.databaseURL}/user-people/${encodeURIComponent(token.user_id)}/contacts.json`);url.searchParams.set('auth',token.id_token);let people={};try{const response=await fetch(url,{signal:AbortSignal.timeout(10000)});if(response.ok)people=(await response.json())??{};}catch{}for(const person of wall.people)person.displayName=Object.hasOwn(people,person.contactId)?people[person.contactId]?.displayName??'Contact unavailable':'Contact unavailable';}return wall;}if(name==='get_context_export'&&user)return {schemaVersion:1,exportedAt:new Date().toISOString(),archive:root};return contextQuery(root,args,{'get_life_timeline':'timeline','get_living_context':'snapshot','get_context_changes':'changes','get_context_review_queue':'review'}[name]??'search');}
  if(!/^[A-Za-z0-9_-]{20,80}$/.test(args.requestId??''))error(400,'Provide a stable 20–80 character requestId.');
  const fingerprint=await hash(canonical({name,args,actor}));const prior=root.operations?.[args.requestId];if(prior){if(prior.fingerprint!==fingerprint)error(409,'This requestId was used for a different operation.');return {alreadyApplied:true,recordIds:prior.recordIds,versions:prior.versions};}
  let operation;
