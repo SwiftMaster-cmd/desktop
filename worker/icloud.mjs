@@ -1,3 +1,4 @@
+import {verifiedFirebaseUser} from "./firebase-identity.mjs";
 import {createDAVClient} from 'tsdav';
 import {firebaseConfig} from '../firebase.config.mjs';
 import {AppError} from '../src/item.mjs';
@@ -34,13 +35,8 @@ async function key(secret){if(!/^[a-f0-9]{64}$/.test(secret??''))throw new AppEr
 export async function seal(value,secret){const iv=crypto.getRandomValues(new Uint8Array(12));const data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(secret),new TextEncoder().encode(JSON.stringify(value))));return {iv:Array.from(iv),data:Array.from(data)};}
 export async function unseal(value,secret){return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(value.iv)},await key(secret),new Uint8Array(value.data))));}
 async function identify(request){
- if(!request.headers.get('oai-authenticated-user-id'))throw new AppError(401,'Sign in to the website first.');
- const idToken=request.headers.get('Authorization')?.replace(/^Bearer /,'');if(!idToken)throw new AppError(401,'Sign in to Firebase first.');
- let claims;try{claims=JSON.parse(atob(idToken.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));}catch{throw new AppError(401,'Sign in to Firebase again.');}
- if(claims.aud!==firebaseConfig.projectId||claims.iss!==`https://securetoken.google.com/${firebaseConfig.projectId}`)throw new AppError(401,'Use this desktop’s Firebase account.');
- const response=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken}),signal:AbortSignal.timeout(10000)});
- const user=(await response.json()).users?.[0];if(!response.ok||!user?.localId)throw new AppError(401,'Sign in to Firebase again.');
- return 'icloud-connections/'+hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.headers.get('oai-authenticated-user-id')+':'+user.localId))))+'.json';
+ const {uid,caller}=await verifiedFirebaseUser(request);
+ return 'icloud-connections/'+hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(caller+':'+uid))))+'.json';
 }
 async function clients(credentials){const transport=appleTransport();const calendar=await createDAVClient({serverUrl:'https://caldav.icloud.com',credentials,authMethod:'Basic',defaultAccountType:'caldav',fetch:transport});const contacts=await createDAVClient({serverUrl:'https://contacts.icloud.com',credentials,authMethod:'Basic',defaultAccountType:'carddav',fetch:transport});return {calendar,contacts};}
 export async function handleICloud(request,env){try{

@@ -1,3 +1,4 @@
+import {foundationTools,callFoundations} from "./foundations.mjs";
 import { organizerTools, callOrganizer } from "./organizer.mjs";
 import {
   harvest,
@@ -95,7 +96,7 @@ async function connectionStatus(env, caller) {
       uid: token.user_id,
       siteUrl,
       message:
-        "Connected to your Firebase desktop. Notes, reminders, calendar, contacts, and Harvest tools are available.",
+        "Connected to your Firebase desktop. Foundations, notes, reminders, calendar, contacts, and Harvest tools are available.",
     };
   } catch (error) {
     return {
@@ -176,6 +177,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
   ];
 });
 export const tools = [
+  ...foundationTools,
   ...noteTools,
   ...organizerTools,
   {
@@ -338,6 +340,7 @@ async function callTool(name, args, env, caller) {
       401,
       "The linked Firebase account changed. Relink it in the desktop.",
     );
+  if (foundationTools.some(tool=>tool.name===name))return await callFoundations(name,args,token,env);
   if (organizerTools.some((tool) => tool.name === name))
     return await callOrganizer(name, args, token);
   const peopleTool = [

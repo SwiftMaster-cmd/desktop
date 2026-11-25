@@ -30,10 +30,12 @@ await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
   stdin: { contents: `import { handleDesktop } from "./worker/desktop.mjs";
     import { handleSystemReport } from "./worker/system-report.mjs";
+    import { handleFoundations } from "./worker/foundations.mjs";
     import { handleICloud } from "./worker/icloud.mjs";
     const assets = ${JSON.stringify(assets)};
     export default { async fetch(request, env) {
       const path = new URL(request.url).pathname;
+      if (path.startsWith("/api/foundations")) return handleFoundations(request, env);
       if (path === "/api/system-report") return handleSystemReport(request, env);
       if (path.startsWith("/api/icloud")) return handleICloud(request, env);
       if (path === "/mcp" || path === "/api/chatgpt-link") return handleDesktop(request, env);
