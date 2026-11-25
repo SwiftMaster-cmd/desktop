@@ -1,3 +1,5 @@
+import {mountSidebarTools} from './sidebar-tools.mjs';
+let sidebarTools;
 import {mountContext} from './living-context.mjs';
 import {mountIntegration} from './integration.mjs';
 import {mountFoundations} from "./foundations.mjs";
@@ -295,6 +297,7 @@ function changeView(view, {fromHistory=false} = {}) {
 window.addEventListener("popstate",()=>{const view=new URL(location.href).searchParams.get("view")??"home";changeView(view,{fromHistory:true})});
 
 function renderNav() {
+  sidebarTools?.render();
   const active = state.items.filter((x) => !x.archived);
   $("#all-count").textContent = active.filter(i=>i.kind === "note").length;
   $("#pinned-count").textContent = active.filter((x) => x.pinned).length;
@@ -473,9 +476,12 @@ function itemCard(item) {
   card.append(main, foot);
   return card;
 }
+function desktopTools() {
+  return [{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+ }
 function renderToolLauncher() {
-  const tools=[{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
-  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));return button}));
+  const tools=desktopTools();
+  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);if(sidebarTools)item.append(sidebarTools.pinButton(tool));return item}));
 }
 function renderHome() {
   const result = $("#home-results");
@@ -1162,6 +1168,7 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
   else if(state.view === "contacts")peopleUI?.createContact();
 });
+sidebarTools = mountSidebarTools({getTools:desktopTools,navigate:changeView,icon,toast,onChange:()=>renderNav()});
 contextUI = mountContext({api,toast,navigate:changeView});
 integrationUI = mountIntegration({api,navigate:changeView});
 foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>state.items,
