@@ -28,13 +28,18 @@ for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mj
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
-  stdin: { contents: `import { handleDesktop } from "./worker/desktop.mjs";
+  stdin: { contents: `import { tools as desktopTools, handleDesktop } from "./worker/desktop.mjs";
     import { handleSystemReport } from "./worker/system-report.mjs";
     import { handleFoundations } from "./worker/foundations.mjs";
     import { handleICloud } from "./worker/icloud.mjs";
+    import {integrationSnapshot,discoverSchema} from "./src/integration.mjs";
     const assets = ${JSON.stringify(assets)};
     export default { async fetch(request, env) {
       const path = new URL(request.url).pathname;
+      if (["/api/integration", "/api/integration/schema"].includes(path)) {
+        if(request.method!=="GET")return new Response("Method not allowed",{status:405});
+        return Response.json(path.endsWith("/schema")?discoverSchema(desktopTools,new URL(request.url).searchParams.get("tool")):integrationSnapshot(desktopTools),{headers:{"Cache-Control":"private, no-store"}});
+      }
       if (path.startsWith("/api/foundations")) return handleFoundations(request, env);
       if (path === "/api/system-report") return handleSystemReport(request, env);
       if (path.startsWith("/api/icloud")) return handleICloud(request, env);

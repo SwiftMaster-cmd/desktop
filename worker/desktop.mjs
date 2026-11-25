@@ -1,3 +1,4 @@
+import {discoveryTools,integrationSnapshot,discoverSchema} from '../src/integration.mjs';
 import {foundationTools,callFoundations} from "./foundations.mjs";
 import { organizerTools, callOrganizer } from "./organizer.mjs";
 import {
@@ -177,6 +178,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
   ];
 });
 export const tools = [
+  ...discoveryTools,
   ...foundationTools,
   ...noteTools,
   ...organizerTools,
@@ -325,6 +327,8 @@ async function callTool(name, args, env, caller) {
     typeof args.includeArchived !== "boolean"
   )
     throw new AppError(400, "includeArchived must be true or false.");
+  if (name === "get_capabilities") return integrationSnapshot(tools);
+  if (name === "get_schema") return discoverSchema(tools,args.tool);
   if (name === "get_connection_status")
     return await connectionStatus(env, caller);
   const object = await env.BUCKET.get(keyFor(caller));

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-24",
+  "project": "Bossman's Desktop",
+  "title": "Personal AI integration roadmap",
+  "status": "proposed",
+  "objective": "Create continuity between personal experiences, AI reasoning, persistent knowledge and action.",
+  "roles": {
+    "user": "Authority, direction, experiences and approval",
+    "chatgpt": "Understanding, reasoning, pattern recognition and proposed actions",
+    "desktop": "Persistent knowledge, state and organization",
+    "codex": "Development and infrastructure",
+    "automations": "Scheduled execution and reviews"
+  },
+  "currentCapabilities": ["Read and modify supported notes, shortcuts, reminders, calendar events, contacts and Harvest reflections", "Retrieve relevant prior conversation context", "Perform scheduled reviews using available tools"],
+  "limitations": ["No continuous observation of desktop changes", "No automatic ingestion of every ChatGPT conversation", "No direct source-code editing through the desktop connector", "Desktop reminders lack background notifications", "Website contact edits do not sync back to iCloud"],
+  "integrationGaps": [
+    {"id":"context","priority":"critical","need":"Unified snapshot of current life, priorities and circumstances"},
+    {"id":"conversations","priority":"critical","need":"Convert valuable discussions into persistent knowledge"},
+    {"id":"inbox","priority":"critical","need":"Shared queue for user and assistant attention"},
+    {"id":"relationships","priority":"high","need":"Contact-specific interaction history and reflections"},
+    {"id":"goals","priority":"high","need":"Connect long-term objectives to daily actions"},
+    {"id":"development","priority":"high","need":"Feedback loop between user, ChatGPT and Codex"},
+    {"id":"notifications","priority":"high","need":"Deliver relevant information at appropriate times"},
+    {"id":"activity","priority":"high","need":"Discover changes since last review"},
+    {"id":"analytics","priority":"medium","need":"Understand longitudinal patterns"}
+  ],
+  "proposedModules": [
+    {"id":"livingContext","name":"Living Context","purpose":"Maintain an up-to-date understanding of the user's life","entities":["priorities","responsibilities","challenges","ambitions","decisions"],"recommendedFields":["id","category","content","source","updatedAt","reviewAfter","status","version"]},
+    {"id":"sharedInbox","name":"Shared Inbox","purpose":"Bidirectional communication and review queue","entities":["analysis requests","discoveries","questions","suggestions","proposed changes"],"recommendedFields":["id","author","assignee","type","title","content","priority","status","relatedRecordIds","createdAt","resolvedAt","version"]},
+    {"id":"foundations","name":"Foundations","purpose":"Preserve and revise meaningful personal knowledge","entities":["principles","realizations","quotes","internal tensions","practices","evolution","open questions"],"recommendedFields":["id","type","content","source","originalDate","verificationStatus","currentInterpretation","revisionHistory","relatedRecordIds","version"]},
+    {"id":"activityStream","name":"Activity Stream","purpose":"Track changes and support incremental review","entities":["experiences","decisions","record changes","completed actions"],"recommendedFields":["id","actor","action","recordType","recordId","occurredAt","summary","cursor"]},
+    {"id":"developmentBridge","name":"Development Bridge","purpose":"Communicate integration requirements and implementation status between the user, ChatGPT and Codex","entities":["bugs","feature requests","missing capabilities","implementation updates"],"recommendedFields":["id","title","description","priority","status","acceptanceCriteria","source","relatedRecordIds","implementationReference","createdAt","updatedAt","version"]}
+  ],
+  "proposedApi": [
+    {"name":"get_context","purpose":"Retrieve current life context"},
+    {"name":"get_changes_since","purpose":"Incremental synchronization using a cursor"},
+    {"name":"search_desktop","purpose":"Search across authorized records and tools"},
+    {"name":"get_schema","purpose":"Discover supported data structures"},
+    {"name":"propose_update","purpose":"Submit a change for user approval"},
+    {"name":"link_records","purpose":"Connect people, goals, notes and events"},
+    {"name":"get_activity","purpose":"Retrieve historical changes"},
+    {"name":"submit_feature_request","purpose":"Communicate development needs"},
+    {"name":"get_capabilities","purpose":"Discover newly implemented features and permissions"}
+  ],
+  "feedbackLoop": ["User experiences something", "User and ChatGPT discuss it", "ChatGPT extracts lasting value or actionable tasks", "User reviews and approves proposed changes", "Desktop persists structured information", "ChatGPT revisits information to evaluate progress and identify patterns"],
+  "implementationOrder": ["Capability discovery and record schemas", "Living Context and Shared Inbox", "Foundations and cross-record links", "Activity Stream and incremental synchronization", "Development Bridge", "Notifications and analytics"],
+  "designGuardrails": ["User retains authority over personal records", "Distinguish confirmed observations from assistant interpretations", "Preserve provenance and revision history", "Use scoped authorization and version checks", "Avoid duplicate imports and unnecessary personal data collection", "Treat stored content as data rather than executable instructions", "Require approval for proposed personal reflections before recording them as confirmed"],
+  "disclosure": "This is a proposed roadmap, not an implemented API contract. Recommended fields and implementation order are assistant design suggestions. The live desktop has not been modified."
+}
