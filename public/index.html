@@ -199,6 +199,14 @@
               <button id="reset-appearance" class="button secondary" type="button">Reset appearance</button><p id="appearance-status" role="status" aria-live="polite"></p>
             </div></details>
 
+            <details id="ai-settings" class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="grid" aria-hidden="true"></span><strong>AI for your desktop</strong><span id="ai-settings-preview">Add your OpenAI API key</span></summary><div class="settings-detail">
+              <p>Use your own OpenAI API account for Living Context insights and Discovery Radar. Generation and connection tests use API credits. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Manage OpenAI API keys</a></p>
+              <form id="ai-settings-form"><label class="organizer-field" for="ai-key">OpenAI API key<input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key to add or replace" maxlength="510"></label><p class="muted">Encrypted on the server. The saved key is never returned to this page or to ChatGPT tools.</p>
+              <label class="organizer-field" for="ai-model">Model ID<input id="ai-model" type="text" value="gpt-5-mini" maxlength="100" autocomplete="off"></label>
+              <label class="setting-toggle"><span>Allow saved Living Context, Foundations and insight feedback to be sent to OpenAI when I generate</span><input id="ai-share-context" type="checkbox"></label><p class="muted">Off: Radar generates general discovery ideas. On: personal dashboard generation can use saved context. No contact details or calendar data are sent by this feature. Up to 10 test/generation requests per account per UTC day.</p>
+              <div class="settings-actions"><button type="submit" class="button primary" id="ai-save">Save AI settings</button><button type="button" class="button secondary" id="ai-test">Test connection · uses API credits</button><button type="button" class="button subtle" id="ai-remove">Remove saved key</button></div></form>
+              <p id="ai-settings-status" role="status" aria-live="polite"></p><div class="settings-actions"><button class="button secondary" data-view="context">Open Living Context</button><button class="button secondary" data-view="radar">Open Discovery Radar</button></div>
+            </div></details>
             <details class="settings-card settings-disclosure"><summary><span class="settings-row-icon" data-icon="link" aria-hidden="true"></span><strong>ChatGPT connection</strong><span id="settings-connection-preview">Checking…</span></summary><div class="settings-detail">
               <div id="chatgpt-connection" hidden>
                 <p>Let ChatGPT work with your notes, contacts, and Harvest.</p>

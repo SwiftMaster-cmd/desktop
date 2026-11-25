@@ -1,3 +1,5 @@
+import {mountAISettings} from './ai-settings.mjs';
+let aiSettingsUI;
 import {mountIntelligence} from './intelligence.mjs';
 let radarUI;
 import {mountSidebarTools} from './sidebar-tools.mjs';
@@ -200,6 +202,7 @@ async function busy(button, fn) {
 function showAuth(configured) {
   foundationsUI?.lock();
   contextUI?.lock();
+  aiSettingsUI?.lock();
   radarUI?.lock();
   connectionsUI?.lock();
   statsEpoch++;
@@ -507,6 +510,7 @@ function render() {
   $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
   if(toolsView)renderToolLauncher();
   const settingsView = state.view === "settings";
+  aiSettingsUI?.setView(state.view);
   const analyticsView = state.view === "analytics";
   const connectionsView = state.view === "connections";
   const radarView = state.view === "radar";
@@ -1173,6 +1177,7 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(["reminders","calendar"].includes(state.view))organizerUI?.create();
   else if(state.view === "contacts")peopleUI?.createContact();
 });
+aiSettingsUI = mountAISettings({api,toast});
 sidebarTools = mountSidebarTools({getTools:desktopTools,navigate:changeView,icon,toast,onChange:()=>renderNav()});
 const radarRecords=document.createElement("section");$("#radar-screen").append(radarRecords);
 radarUI=mountIntelligence({root:$("#radar-screen"),recordsPanel:radarRecords,api,toast,onRecords:()=>{},radar:true});
