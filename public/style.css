@@ -2063,3 +2063,23 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .dev-link>summary {display:flex;align-items:center;justify-content:space-between;gap:.5rem;cursor:pointer;min-height:44px;font-weight:600;font-size:.9375rem;}
 .dev-link>summary::before {content:'+';color:var(--muted);font-weight:400;}.dev-link[open]>summary::before {content:'−';}
 .dev-link[open]>.dev-link-names {margin-top:.75rem;}.dev-action-list>summary {padding:.8rem .3rem;cursor:pointer;color:var(--muted);font-size:.875rem;}
+
+.bottom-bar-customizer {border:1px solid var(--border);border-radius:18px;background:var(--surface);padding:1.25rem;margin-bottom:1.25rem;}
+.bottom-bar-customizer h2 {margin:.35rem 0 .65rem;font-size:1.25rem;}.bottom-bar-customizer>p {line-height:1.5;}
+.bottom-tool-order {list-style:none;margin:1rem 0;padding:0;display:grid;gap:.5rem;}
+.bottom-tool-order li {display:flex;align-items:center;justify-content:space-between;gap:.75rem;border-top:1px solid var(--border);padding:.65rem 0;}
+.bottom-pinned-name {font-weight:650;overflow-wrap:anywhere;}.bottom-tool-controls {display:flex;gap:.3rem;flex-wrap:wrap;justify-content:flex-end;}
+.bottom-tool-controls .button {font-size:.875rem;min-height:44px;padding:.5rem .65rem;}
+.bottom-nav-status,.bottom-empty {font-size:.875rem;color:var(--muted);}
+.tool-pin-actions {display:flex;gap:.3rem;flex-wrap:wrap;align-items:start;margin-top:.4rem;}
+.bottom-pin-button {font-size:.875rem;padding:.6rem .65rem;min-height:44px;color:var(--muted);border:1px solid var(--border);border-radius:9px;line-height:1.35;text-align:center;}
+.bottom-pin-button.is-pinned {background:var(--tint);color:var(--action);}.bottom-pin-button:disabled {cursor:default;}
+@media(max-width:760px){
+ .mobile-nav {grid-template-columns:repeat(var(--bottom-nav-count,3),minmax(0,1fr));}
+ .mobile-nav button {min-width:0;font-size:.875rem;}
+ .mobile-nav button>span:last-child {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;}
+ .tool-pin-actions {width:100%;}.bottom-pin-button {width:100%;}
+ .tool-pin-actions .tool-pin-button {display:none;}
+ .bottom-bar-customizer {padding:1rem;}.bottom-tool-order li {align-items:flex-start;flex-direction:column;gap:.4rem;}.bottom-tool-controls {justify-content:flex-start;}
+}
+.bottom-bar-options>summary {cursor:pointer;min-height:44px;padding:.7rem 0;font-weight:600;font-size:.9375rem;}

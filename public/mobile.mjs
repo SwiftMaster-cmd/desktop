@@ -1,5 +1,7 @@
-export function mountMobileShell({ navigate, hosted }) {
+import {mountBottomNavigation} from './bottom-navigation.mjs';
+export function mountMobileShell({ getTools, icon, toast }) {
   const nav = document.querySelector("#mobile-nav");
+  const bottomBar=mountBottomNavigation({getTools,icon,toast});
   let authenticated = false,
     allowZoom = false,
     installPrompt = null,
@@ -61,7 +63,6 @@ export function mountMobileShell({ navigate, hosted }) {
   window.visualViewport?.addEventListener("resize", keyboard);
   document.addEventListener("focusin", keyboard);
   document.addEventListener("focusout", () => requestAnimationFrame(keyboard));
-  document.querySelector("#mobile-plan").hidden = !hosted;
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     installPrompt = event;
@@ -98,17 +99,8 @@ export function mountMobileShell({ navigate, hosted }) {
       authenticated = value;
       nav.hidden = !authenticated;
     },
-    render(view) {
-      nav.querySelectorAll("button[data-view]").forEach((button) => {
-        const active =
-          button.dataset.view === view ||
-          (button.id === "mobile-plan" &&
-            ["reminders", "calendar"].includes(view));
-        button.classList.toggle("active", active);
-        if (active) button.setAttribute("aria-current", "page");
-        else button.removeAttribute("aria-current");
-      });
-    },
+    render(view,noteViews) {bottomBar.render(view,noteViews);},
+    pinButton(tool) {return bottomBar.pinButton(tool);},
     transition() {
       if (
         document.documentElement.dataset.motion === "reduced" ||

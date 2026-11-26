@@ -142,7 +142,7 @@
           <div class="topbar-actions"><button id="mobile-create" class="icon-button mobile-only" aria-label="Create new" hidden><span data-icon="plus"></span></button><button class="icon-button" data-view="settings" aria-label="Open settings"><span data-icon="settings"></span></button></div>
         </header>
         <main id="main-content">
-          <section id="tools-screen" class="tools-screen" aria-label="All tools" hidden><div id="tools-grid" class="tools-grid"></div></section>
+          <section id="tools-screen" class="tools-screen" aria-label="All tools" hidden><section id="bottom-bar-customizer" class="bottom-bar-customizer" aria-label="Customize bottom bar"></section><div id="tools-grid" class="tools-grid"></div></section>
           <nav id="planner-switch" class="planner-switch" aria-label="Planning view" hidden><button data-view="reminders">Reminders</button><button data-view="calendar">Calendar</button></nav>
           <section id="home-screen" class="home-screen" aria-label="Desktop search" hidden>
             <label class="home-search-box"><span data-icon="search"></span><input id="home-search" type="search" placeholder="Search tools, notes, and shortcuts" aria-label="Search tools, notes, and shortcuts" autocomplete="off" /></label>
@@ -303,13 +303,7 @@
       </div>
     </div>
 
-    <nav id="mobile-nav" class="mobile-nav" aria-label="Main tools" hidden>
-      <button data-view="home"><span data-icon="home"></span><span>Home</span></button>
-      <button data-view="notes"><span data-icon="note"></span><span>Notes</span></button>
-      <button data-view="reminders" id="mobile-plan"><span data-icon="calendar"></span><span>Plan</span></button>
-      <button data-view="tools"><span data-icon="grid"></span><span>Tools</span></button>
-      <button data-view="settings"><span data-icon="settings"></span><span>Settings</span></button>
-    </nav>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Main tools" hidden></nav>
     <dialog id="note-reader" class="note-reader" aria-labelledby="reader-title">
       <header class="reader-toolbar">
         <button id="reader-close" class="button subtle reader-back" autofocus><span data-icon="chevronLeft"></span>Back</button>

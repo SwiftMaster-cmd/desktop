@@ -491,11 +491,11 @@ function itemCard(item) {
   return card;
 }
 function desktopTools() {
-  return [{view:"development",name:"Development",detail:"Tool hierarchy, access, connections & progress",icon:"grid"},{view:"environments",name:"Environments",detail:"Places, people, events & related records",icon:"people"},{view:"timeline",name:"Life Timeline",detail:"Past experiences, present context & future intentions",icon:"history"},{view:"radar",name:"Discovery Radar",detail:"Expand your world beyond familiar interests",icon:"search"},{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"}];
+  return [{view:"development",name:"Development",detail:"Tool hierarchy, access, connections & progress",icon:"grid"},{view:"environments",name:"Environments",detail:"Places, people, events & related records",icon:"people"},{view:"timeline",name:"Life Timeline",detail:"Past experiences, present context & future intentions",icon:"history"},{view:"radar",name:"Discovery Radar",detail:"Expand your world beyond familiar interests",icon:"search"},{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"},{view:"settings",name:"Settings",detail:"Account, appearance & connections",icon:"settings"}];
  }
 function renderToolLauncher() {
   const tools=desktopTools();
-  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);if(sidebarTools)item.append(sidebarTools.pinButton(tool));return item}));
+  $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));if(tool.view!=="settings")sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);const pins=node("div","tool-pin-actions");if(sidebarTools&&tool.view!=="settings")pins.append(sidebarTools.pinButton(tool));if(mobileShell)pins.append(mobileShell.pinButton(tool));item.append(pins);return item}));
 }
 function renderHome() {
   const result = $("#home-results");
@@ -547,7 +547,7 @@ function render() {
   $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
-  mobileShell?.render(["all","pinned","trash",...workspaces.map(space=>space.name)].includes(state.view) ? "notes" : ["analytics","connections","context","development","environments","timeline","radar","integration","foundations"].includes(state.view) ? "tools" : state.view);
+  mobileShell?.render(state.view,["all","pinned","trash",...workspaces.map(space=>space.name)]);
   const mobileActions = {foundations:"New foundation",notes:"New note",shortcuts:"New shortcut",reminders:"New reminder",calendar:"New event",contacts:"New contact"};
   $("#mobile-create").hidden = !mobileActions[state.view];
   $("#mobile-create").setAttribute("aria-label",mobileActions[state.view]??"Create new");
@@ -1189,7 +1189,7 @@ $("#mobile-create").addEventListener("click",()=>{
   else if(state.view === "contacts")peopleUI?.createContact();
 });
 aiSettingsUI = mountAISettings({api,toast});
-sidebarTools = mountSidebarTools({getTools:desktopTools,navigate:changeView,icon,toast,onChange:()=>renderNav()});
+sidebarTools = mountSidebarTools({getTools:()=>desktopTools().filter(tool=>tool.view!=="settings"),navigate:changeView,icon,toast,onChange:()=>renderNav()});
 const radarRecords=document.createElement("section");$("#radar-screen").append(radarRecords);
 radarUI=mountIntelligence({root:$("#radar-screen"),recordsPanel:radarRecords,api,toast,onRecords:()=>{},radar:true});
 developmentUI=mountDevelopment({api,navigate:changeView,toast});
@@ -1215,7 +1215,7 @@ function updateDraftStatus() {
 $("#editor-form").addEventListener("input",updateDraftStatus);
 $("#editor-form").addEventListener("change",updateDraftStatus);
 mountAppearance();
-mobileShell = mountMobileShell({navigate:changeView,hosted:firebaseMode});
+mobileShell = mountMobileShell({getTools:desktopTools,icon,toast});
 const requestedView = new URL(location.href).searchParams.get("view");
 if(knownViews.has(requestedView))state.view=requestedView;
 await boot();
