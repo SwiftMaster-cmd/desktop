@@ -1,3 +1,4 @@
+import {reviewSnapshot,applyReviewMutation} from '../src/development-review.mjs';
 import {callConnector} from './connector.mjs';
 import {AppError} from '../src/item.mjs';
 import {developmentGraph,applyDevelopmentMutation,stages} from '../src/development.mjs';
@@ -8,6 +9,9 @@ const id=str(128),requestId={type:'string',pattern:'^[A-Za-z0-9_-]{16,80}$'},ver
 const changes=schema({kind:{type:'string',enum:['tool','feature','connection']},title:str(160),summary:str(),parentId:id,from:id,to:id,status:{type:'string',enum:stages},progressNote:str(),source:str(),evidence:str()});
 const tool=(name,description,inputSchema,readOnly=true)=>({name,description,inputSchema,annotations:{readOnlyHint:readOnly,...(!readOnly?{destructiveHint:false}:{} )}});
 export const developmentTools=[
+ tool('get_development_review','Read the scheduled Codex review configuration and saved run evidence. A linked schedule or saved report does not prove a live worker process. Check enabled before reviewing or editing proposals; respect pause.',schema({limit:{type:'integer',minimum:1,maximum:50}})),
+ tool('configure_development_review','Link a saved Codex automation ID, or pause/resume proposal reviews when the owner requests it. This only controls the site-side review gate; use Codex automation tools to create/change the actual schedule. Never enable code implementation or deployment through this tool.',schema({expectedVersion:{type:'integer',minimum:0},enabled:{type:'boolean'},cadenceMinutes:{type:'integer',enum:[60,120,240,1440]},automationId:{type:['string','null'],maxLength:160},requestId},['expectedVersion','enabled','requestId']),false),
+ tool('record_development_review','After actually inspecting authorized development evidence, save an updated, no-change, blocked or failed review report. Requires reviews enabled; does not modify code, complete gaps or grant access. Evidence must contain safe source references, not personal data or credentials. Reuse the requestId on retries.',schema({outcome:{type:'string',enum:['no-change','updated','blocked','failed']},summary:str(2000),evidence:str(4000),observedCommit:str(64),proposalIds:{type:'array',maxItems:20,items:id},requestId},['outcome','summary','evidence','requestId']),false),
  tool('get_development_overview','Inspect live tool/access counts, development coverage, depth, known gaps and conversation-driven proposals. Code availability is distinct from provider authorization and reported progress. Use this before proposing tools. No personal record contents or secrets are returned.',schema()),
  tool('get_development_graph','Read the current parent/child hierarchy and directed integration links, with implemented, missing, planned and reported states. IDs can be used as parents or connection endpoints. Depth is hierarchy depth, not an evaluation of personal focus.',schema()),
  tool('get_development_item','Read a proposed development item and current version, or inspect an immutable live graph node. Live action schemas are available through get_schema.',schema({id},['id'])),
@@ -20,8 +24,10 @@ export async function readDevelopment(env,uid){const object=await env.BUCKET.get
 export async function callDevelopment(name,args,token,env,tools,actor='assistant',caller=null){
  const {root,object}=await readDevelopment(env,token.user_id);
  const items=Object.values(root.items),graph=()=>developmentGraph(tools,items);
- if(name==='get_development_graph')return {...graph(),items,runtimeAccess:await developmentAccess(token,env,caller),checkedAt:new Date().toISOString(),accessNotice:'This request authenticated your linked Firebase account. Read/write counts describe published code, not successful runtime authorization for each action. Provider authorization has not been probed.'};
- if(name==='get_development_overview'){const g=graph();return {runtimeAccess:await developmentAccess(token,env,caller),checkedAt:new Date().toISOString(),metrics:g.metrics,distribution:g.distribution,stages:Object.fromEntries(stages.map(s=>[s,items.filter(i=>i.status===s).length])),items,knownGaps:g.nodes.filter(n=>n.implementation==='gap'),accessNotice:'Published action schemas, not per-action permission probes. Use get_connection_status, get_site_ai_status and get_icloud_connection for runtime setup. No automatic access to every conversation or autonomous development.'};}
+ if(name==='get_development_review')return reviewSnapshot(root,args);
+ if(['configure_development_review','record_development_review'].includes(name)){const result=await applyReviewMutation(root,name,args,{actor});if(!result.replayed)await saveDevelopmentRoot(env,token.user_id,result.root,object);return {...reviewSnapshot(result.root),replayed:result.replayed,receipt:result.receipt};}
+ if(name==='get_development_graph')return {...graph(),items,review:reviewSnapshot(root),runtimeAccess:await developmentAccess(token,env,caller),checkedAt:new Date().toISOString(),accessNotice:'This request authenticated your linked Firebase account. Read/write counts describe published code, not successful runtime authorization for each action. Provider authorization has not been probed.'};
+ if(name==='get_development_overview'){const g=graph();return {review:reviewSnapshot(root),runtimeAccess:await developmentAccess(token,env,caller),checkedAt:new Date().toISOString(),metrics:g.metrics,distribution:g.distribution,stages:Object.fromEntries(stages.map(s=>[s,items.filter(i=>i.status===s).length])),items,knownGaps:g.nodes.filter(n=>n.implementation==='gap'),accessNotice:'Published action schemas, not per-action permission probes. Use get_connection_status, get_site_ai_status and get_icloud_connection for runtime setup. No automatic access to every conversation or autonomous code deployment.'};}
  if(name==='get_development_item'||name==='get_development_history'){
   const record=Object.hasOwn(root.items,args.id)?root.items[args.id]:null;
   if(name==='get_development_item'){const node=record??graph().nodes.find(n=>n.id===args.id);if(!node)throw new AppError(404,'Development item not found.');return {record:node,...(!record?{immutable:true,relationships:graph().edges.filter(e=>e.from===args.id||e.to===args.id)}:{})};}
@@ -32,10 +38,14 @@ export async function callDevelopment(name,args,token,env,tools,actor='assistant
  if(!['submit_feature_request','update_development_item'].includes(name))throw new AppError(404,'Unknown development action.');
  if(name==='submit_feature_request'&&args.id||name==='update_development_item'&&!args.id)throw new AppError(400,'Choose create or update correctly.');
  const result=applyDevelopmentMutation(root,args,tools,{actor});if(result.replayed)return {record:result.record,replayed:true};
- const body=JSON.stringify(result.root);if(Object.keys(result.root.items).length>300||new TextEncoder().encode(body).length>8_000_000)throw new AppError(413,'Development archive capacity reached. No history was removed; the archive needs a storage upgrade before more work can be saved.');
+ await saveDevelopmentRoot(env,token.user_id,result.root,object);return {record:result.record,replayed:false};
+}
+async function saveDevelopmentRoot(env,uid,root,object){
+ const body=JSON.stringify(root);if(Object.keys(root.items).length>300||new TextEncoder().encode(body).length>8_000_000)throw new AppError(413,'Development archive capacity reached. No history was removed; a storage upgrade is needed.');
  if(object&&!object.etag)throw new AppError(503,'Archive version could not be verified.');
- const stored=await env.BUCKET.put(key(token.user_id),body,{onlyIf:object?{etagMatches:object.etag}:new Headers({'If-None-Match':'*'}),httpMetadata:{contentType:'application/json',cacheControl:'private, no-store'}});
- if(!stored)throw new AppError(409,'Development changed in another chat/window. Refresh and retry using the same requestId.');return {record:result.record,replayed:false};
+ const stored=await env.BUCKET.put(key(uid),body,{onlyIf:object?{etagMatches:object.etag}:new Headers({'If-None-Match':'*'}),httpMetadata:{contentType:'application/json',cacheControl:'private, no-store'}});
+ if(!stored)throw new AppError(409,'Development changed in another chat/window. Refresh and retry using the same requestId.');
+
 }
 export async function developmentAccess(token,env,caller){
  if(!caller)return [];
