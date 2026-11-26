@@ -1,0 +1,13 @@
+# Development tool
+
+Open `?view=development`. The Tools launcher and Home search include it; the existing pin control can add it to the sidebar.
+
+The action registry is the source of published action names and read/write annotations. `src/development.mjs` groups those actions into a parent/child hierarchy and explicitly catalogues cross-module implementation links and documented gaps. Keep the catalogue current when changing integrations. Hierarchy depth counts parent edges; it does not measure integration reliability, implementation effort, or personal focus. Cross-links can connect branches without changing hierarchy depth.
+
+Private development proposals are stored in R2 under a verified Firebase UID. Browser requests verify Firebase identity and Site identity; MCP requests use the existing linked-account verification before dispatch. Nothing exposes API keys, passwords, refresh tokens, or personal record contents. Account setup is summarized using existing safe metadata status actions; these checks do not perform paid generation or live provider writes. A saved iCloud authorization can have expired since its original verification.
+
+Six MCP actions: `get_development_overview`, `get_development_graph`, `get_development_item`, `submit_feature_request`, `update_development_item`, `get_development_history`. Exact schemas are published by `get_schema`; the module is advertised by `get_capabilities`. Use stable request IDs for create/update retries, and read the current version before updating. Mutations use conditional R2 writes with atomic revisions and receipts. History supports version pagination. The archive is bounded to 300 proposals and 8 MB; operations fail rather than discard history at capacity.
+
+Kinds are tool, feature, and connection. A tool/feature has a parent graph node. A connection has from/to nodes. Stages are proposed, planned, in-progress, blocked, done, archived. Every item needs a source reference; reported done additionally needs evidence. Reported progress never changes the immutable code registry. A proposal for a known missing link replaces that gap's display entry while preserving the implementation-gap marker and count. Archive dependent children/connections before archiving their parent; archived records can be restored through an update.
+
+The connector instructions ask assistants to capture development requirements arising in a conversation, after inspecting existing proposals. This only operates when the connected assistant invokes the tools. There is no continuous conversation ingestion, automatic source editing, deployment, or autonomous backlog maintenance.

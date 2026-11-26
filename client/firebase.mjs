@@ -417,7 +417,7 @@ export async function firebaseApi(path, options = {}) {
     }
     const user = auth.currentUser;
     if (!user) throw new AppError(401, "Sign in to open your desktop.");
-    if(path === "/api/system-report" || path.startsWith("/api/icloud") || path.startsWith("/api/foundations") || path.startsWith("/api/context") || path.startsWith("/api/intelligence") || path.startsWith("/api/ai")) {
+    if(path === "/api/development" || path === "/api/system-report" || path.startsWith("/api/icloud") || path.startsWith("/api/foundations") || path.startsWith("/api/context") || path.startsWith("/api/intelligence") || path.startsWith("/api/ai")) {
       const response=await fetch(path,{method,headers:{"Content-Type":"application/json","Authorization":`Bearer ${await user.getIdToken()}`},...(method!=="GET"&&method!=="DELETE"?{body:JSON.stringify(body)}:{})});
       const result=await response.json().catch(()=>({error:"The connection endpoint is unavailable."}));
       if(!response.ok)throw new AppError(response.status,result.error??"Connection request failed.");

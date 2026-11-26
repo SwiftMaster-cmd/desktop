@@ -4,7 +4,8 @@ import {tools} from '../worker/desktop.mjs';
 import {integrationSnapshot,discoverSchema} from '../src/integration.mjs';
 test('discovery reflects callable actions and preserves proposed roadmap boundaries',()=>{
  const result=integrationSnapshot(tools);
- assert.equal(result.apis.filter(a=>a.status==='available').length,4);
+ assert.equal(result.apis.find(a=>a.name==='submit_feature_request').status,'available');
+ assert.equal(result.modules.find(m=>m.id==='developmentBridge').status,'available');
  assert.equal(result.modules.find(m=>m.id==='foundations').status,'available');
  assert.equal(result.modules.find(m=>m.id==='sharedInbox').status,'planned');
  assert.ok(result.tools.some(t=>t.name==='get_context'));
