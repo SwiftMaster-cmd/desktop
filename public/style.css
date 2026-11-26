@@ -2084,3 +2084,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .bottom-bar-options>summary {cursor:pointer;min-height:44px;padding:.7rem 0;font-weight:600;font-size:.9375rem;}
 .dev-review {margin-top:1.25rem;}.dev-review-heading {display:flex;justify-content:space-between;align-items:center;gap:1rem;}.dev-review-heading h2 {margin:0;}.dev-review-last {font-weight:600;}.dev-review>details>summary,.dev-review-history summary {cursor:pointer;min-height:44px;padding:.75rem 0;font-size:.9375rem;}.dev-review-history>details {border-top:1px solid var(--border);overflow-wrap:anywhere;}.dev-review>details>.button {margin:.3rem .5rem .5rem 0;}.dev-review-history {margin-top:1rem;}.dev-review-history p {white-space:pre-wrap;line-height:1.5;}
+
+/* Keep full launcher labels readable on narrow phones. */
+@media(max-width:400px){.tools-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
