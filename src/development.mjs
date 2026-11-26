@@ -16,6 +16,10 @@ const gaps=[
  ['continuousChat','Continuous chat ingestion','connector','Conversation capture can be invoked; continuous ChatGPT conversation ingestion is unavailable.']
 ];
 const missing=[['intelligence','sharedInbox','Queue uncertain discoveries for review'],['activityStream','livingContext','Include context changes in a unified stream'],['google','calendar','Provider-backed Google calendar synchronization'],['appleBridge','reminders','Connect Apple Reminders through a device bridge'],['appleBridge','notes','Connect Apple Notes through a device bridge'],['continuousChat','capture','Requires a supported conversation delivery mechanism']];
+export function connectionReach(id,edges){
+ const distances=new Map([[id,0]]),queue=[id];for(let cursor=0;cursor<queue.length;cursor++){const from=queue[cursor];for(const edge of edges.filter(e=>e.from===from&&e.state==='implemented'))if(!distances.has(edge.to)){distances.set(edge.to,distances.get(from)+1);queue.push(edge.to);}}
+ distances.delete(id);return {reachableCount:distances.size,connectionDepth:Math.max(0,...distances.values())};
+}
 export function developmentGraph(tools,items=[]){
  const nodes=groups.map(([id,title,parentId])=>({id,title,parentId,kind:'module',implementation:'code',access:'Provider authorization not checked'}));
  for(const [id,title,parentId,summary] of gaps)nodes.push({id,title,parentId,summary,kind:'module',implementation:'gap',access:'Not implemented'});
@@ -28,7 +32,7 @@ export function developmentGraph(tools,items=[]){
  for(const i of items.filter(i=>i.kind==='connection'&&i.status!=='archived')){const existing=edges.findIndex(e=>e.from===i.from&&e.to===i.to&&e.state==='missing'),edge={...i,state:i.status==='done'?'reported':'planned',implementationGap:existing>=0,evidence:i.evidence||'User/assistant report; not implementation verification'};if(existing>=0)edges.splice(existing,1,edge);else edges.push(edge);}
  const children=id=>nodes.filter(n=>n.parentId===id),walk=(id,seen=new Set())=>{if(seen.has(id))return [];const next=new Set([...seen,id]);return children(id).flatMap(n=>[n,...walk(n.id,next)]);};
  const depth=n=>{let count=0,seen=new Set([n.id]);while(n.parentId&&ids.has(n.parentId)&&!seen.has(n.parentId)){seen.add(n.parentId);count++;n=nodes.find(x=>x.id===n.parentId);}return count;};
- for(const n of nodes){n.depth=depth(n);n.childCount=children(n.id).length;n.descendantCount=new Set(walk(n.id).map(x=>x.id)).size;n.subtreeDepth=Math.max(0,...walk(n.id).map(x=>depth(x)-n.depth));n.incoming=edges.filter(e=>e.to===n.id).length;n.outgoing=edges.filter(e=>e.from===n.id).length;}
+ for(const n of nodes){Object.assign(n,connectionReach(n.id,edges));n.depth=depth(n);n.childCount=children(n.id).length;n.descendantCount=new Set(walk(n.id).map(x=>x.id)).size;n.subtreeDepth=Math.max(0,...walk(n.id).map(x=>depth(x)-n.depth));n.incoming=edges.filter(e=>e.to===n.id).length;n.outgoing=edges.filter(e=>e.from===n.id).length;}
  return {nodes,edges,metrics:{modules:nodes.filter(n=>n.kind==='module'&&n.implementation==='code').length,actions:tools.length,readActions:tools.filter(t=>t.annotations?.readOnlyHint===true).length,writeActions:tools.filter(t=>t.annotations?.readOnlyHint!==true).length,implementedConnections:edges.filter(e=>e.state==='implemented').length,missingConnections:edges.filter(e=>e.state==='missing'||e.state==='planned'||e.implementationGap).length,maxDepth:Math.max(0,...nodes.map(n=>n.depth)),proposals:items.filter(i=>i.status!=='archived').length},distribution:groups.filter(g=>!['desktop','knowledge','planning','people','platform'].includes(g[0])).map(([id,title])=>({id,title,actions:tools.filter(t=>route(t.name)===id).length,descendants:walk(id).length,depth:Math.max(0,...walk(id).map(n=>depth(n)-depth(nodes.find(n=>n.id===id))))}))};
 }
 export const stages=['proposed','planned','in-progress','blocked','done','archived'];
