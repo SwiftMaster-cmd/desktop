@@ -1,3 +1,4 @@
+import {getDesktopTools, registeredViews} from '../src/desktop-views.mjs';
 import {mountDevelopment} from './development.mjs';
 let developmentUI;
 import {mountEnvironments} from './environments.mjs';
@@ -288,7 +289,7 @@ async function reload() {
   state.items = result.items;
   render();
 }
-const knownViews = new Set(["home","tools","analytics","connections","context","development","environments","timeline","radar","integration","foundations","notes","shortcuts","reminders","calendar","contacts","harvest","settings","all","pinned","trash",...workspaces.map(s=>s.name)]);
+const knownViews = new Set([...registeredViews,...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 function changeView(view, {fromHistory=false} = {}) {
   readerUI?.close();
@@ -490,9 +491,8 @@ function itemCard(item) {
   card.append(main, foot);
   return card;
 }
-function desktopTools() {
-  return [{view:"development",name:"Development",detail:"Tool hierarchy, access, connections & progress",icon:"grid"},{view:"environments",name:"Environments",detail:"Places, people, events & related records",icon:"people"},{view:"timeline",name:"Life Timeline",detail:"Past experiences, present context & future intentions",icon:"history"},{view:"radar",name:"Discovery Radar",detail:"Expand your world beyond familiar interests",icon:"search"},{view:"context",name:"Living Context",detail:"Inspect and guide ChatGPT’s understanding",icon:"note"},{view:"integration",name:"Integration",detail:"Capabilities, roadmap & live schemas",icon:"grid"},{view:"foundations",name:"Foundations",detail:"Insights, principles & growth",icon:"note"},{view:"connections",name:"Connections",detail:"iCloud & live system reports",icon:"cloud"},{view:"analytics",name:"Analytics",detail:"Stats, connections & development",icon:"grid"},{view:"notes",name:"Notes",detail:"Write and connect ideas",icon:"note"},{view:"shortcuts",name:"Shortcuts",detail:"Saved websites",icon:"link"},...(firebaseMode?[{view:"reminders",name:"Reminders",detail:"Tasks and follow-ups",icon:"check"},{view:"calendar",name:"Calendar",detail:"Your plans and events",icon:"calendar"},{view:"contacts",name:"Contacts",detail:"The people in your life",icon:"people"},{view:"harvest",name:"Harvest",detail:"Reflect on your connections",icon:"harvest"}]:[]),{view:"pinned",name:"Pinned",detail:"Keep things close",icon:"pin"},{view:"trash",name:"Trash",detail:"Restore archived items",icon:"trash"},{view:"settings",name:"Settings",detail:"Account, appearance & connections",icon:"settings"}];
- }
+const desktopTools = () => getDesktopTools(firebaseMode);
+
 function renderToolLauncher() {
   const tools=desktopTools();
   $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));if(tool.view!=="settings")sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);const pins=node("div","tool-pin-actions");if(sidebarTools&&tool.view!=="settings")pins.append(sidebarTools.pinButton(tool));if(mobileShell)pins.append(mobileShell.pinButton(tool));item.append(pins);return item}));

@@ -2087,3 +2087,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 
 /* Keep full launcher labels readable on narrow phones. */
 @media(max-width:400px){.tools-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+.ui-registry-reference,#ui-registry-detail li{overflow-wrap:anywhere;}
+#ui-registry-panel select{width:100%;max-width:100%;margin:8px 0 16px;}
+#ui-registry-detail details{margin-top:14px;}
