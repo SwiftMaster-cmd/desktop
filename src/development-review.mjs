@@ -1,3 +1,4 @@
+import {upgradeSnapshot} from './development-upgrade.mjs';
 import {AppError} from './item.mjs';
 const fail=(s,m)=>{throw new AppError(s,m);};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -6,14 +7,14 @@ const canonical=v=>Array.isArray(v)?v.map(canonical):object(v)?Object.fromEntrie
 const hash=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(canonical(value)))))].map(v=>v.toString(16).padStart(2,'0')).join('');
 export function reviewSnapshot(root,{now=new Date().toISOString(),limit=10}={}){
  if(!Number.isInteger(limit)||limit<1||limit>50)fail(400,'Review history limit must be 1–50.');
- const config=root.reviewConfig??{version:0,enabled:false,cadenceMinutes:60,automationId:null,updatedAt:null};
+ const config={version:0,enabled:false,cadenceMinutes:60,automationId:null,updatedAt:null,mode:'review',...root.reviewConfig};
  const runs=(root.reviewRuns??[]).slice().reverse(),lastRun=runs[0]??null;
- const reference=lastRun?.recordedAt??config.updatedAt;
- const overdue=Boolean(config.enabled&&config.automationId&&reference&&Date.parse(now)-Date.parse(reference)>config.cadenceMinutes*120000+600000);
- return {config,lastRun,runs:runs.slice(0,limit),totalRetained:runs.length,checkedAt:now,overdue,state:!config.automationId?'not-linked':!config.enabled?'paused':overdue?'overdue':lastRun?.outcome==='failed'||lastRun?.outcome==='blocked'?'attention':lastRun?'scheduled':'waiting',executionNotice:'Local Codex scheduled review. Keep the computer and app running. This is saved review evidence, not a live process heartbeat. Pausing stops review work; the scheduler can still wake to check the pause state.'};
+ const upgrade=upgradeSnapshot(root,{now});const reference=Math.max(0,...[lastRun?.recordedAt,upgrade.lastRun?.finishedAt,upgrade.active?.updatedAt,config.updatedAt].filter(Boolean).map(Date.parse));
+ const overdue=Boolean(config.enabled&&config.automationId&&reference&&Date.parse(now)-reference>config.cadenceMinutes*120000+600000);
+ return {config,upgrade,lastRun,runs:runs.slice(0,limit),totalRetained:runs.length,checkedAt:now,overdue,state:!config.automationId?'not-linked':!config.enabled?'paused':upgrade.expired?'attention':upgrade.active?'working':overdue?'overdue':['failed','blocked'].includes(upgrade.lastRun?.outcome)||['failed','blocked'].includes(lastRun?.outcome)?'attention':lastRun||upgrade.lastRun?'scheduled':'waiting',executionNotice:'Local Codex automation. Keep the computer and app running. Reports and leases are saved evidence, not a live process signal. Pause blocks new claims and publication; it does not forcibly terminate an already-running Codex turn.'};
 }
 export async function applyReviewMutation(root,name,args,{actor='assistant',now=new Date().toISOString()}={}){
- const allowed=name==='configure_development_review'?['expectedVersion','enabled','cadenceMinutes','automationId','requestId']:['outcome','summary','evidence','proposalIds','observedCommit','requestId'];
+ const allowed=name==='configure_development_review'?['expectedVersion','enabled','cadenceMinutes','automationId','mode','authorizationNote','requestId']:['outcome','summary','evidence','proposalIds','observedCommit','requestId'];
  if(!object(args)||Object.keys(args).some(k=>!allowed.includes(k)))fail(400,'Unsupported review fields.');
  if(typeof args.requestId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(args.requestId))fail(400,'Supply a stable 16–80 character requestId.');
  const fingerprint=await hash({name,args,actor}),receipt=Object.hasOwn(root.reviewOperations??{},args.requestId)?root.reviewOperations[args.requestId]:null;
@@ -27,7 +28,11 @@ export async function applyReviewMutation(root,name,args,{actor='assistant',now=
   const automationId=args.automationId===undefined?old.automationId:args.automationId===null?null:text(args.automationId,'Automation ID',160,true);
   if(automationId&&!/^[A-Za-z0-9_.:-]+$/.test(automationId))fail(400,'Use the saved Codex automation ID.');
   if(args.enabled&&!automationId)fail(400,'Link a saved Codex automation before enabling reviews.');
-  next.reviewConfig={...old,enabled:args.enabled,cadenceMinutes:cadence,automationId,version:old.version+1,updatedAt:now,updatedBy:actor};result={configurationVersion:next.reviewConfig.version};
+  const mode=args.mode??old.mode;if(!['review','upgrade'].includes(mode))fail(400,'Choose review or upgrade mode.');
+  if(mode!==old.mode&&actor!=='user')fail(403,'Only the owner can change upgrade authorization in the website.');
+  const note=args.authorizationNote===undefined?old.authorizationNote??'':text(args.authorizationNote,'Authorization note',1000,mode==='upgrade');
+  if(mode==='upgrade'&&old.mode!=='upgrade'&&!note)fail(400,'Record the owner’s explicit upgrade authorization.');
+  next.reviewConfig={...old,mode,authorizationNote:note,...(mode!==old.mode?{authorizedAt:now}:{}),enabled:args.enabled,cadenceMinutes:cadence,automationId,version:old.version+1,updatedAt:now,updatedBy:actor};result={configurationVersion:next.reviewConfig.version};
  }else if(name==='record_development_review'){
   if(!reviewSnapshot(root).config.enabled)fail(409,'Reviews are paused or not configured. No review result was saved.');
   if(!['no-change','updated','blocked','failed'].includes(args.outcome))fail(400,'Choose a supported review outcome.');
