@@ -24,15 +24,16 @@ export function mountOnePay({api,toast}){
   root.replaceChildren();const header=el('header',undefined,'dev-header');header.append(el('p','ONEPAY · PRIVATE · READ ONLY','eyebrow'),el('h1','Finances'),el('p','Your financial data, together in your Desktop.'));
   if(!data){root.append(header,el('p','Loading OnePay…'));return;}
   const actions=el('div',undefined,'dev-actions');const refresh=button('Request refresh',()=>mutate('request_onepay_refresh'),true);refresh.disabled=busy||!data.enabled;actions.append(refresh,button('Check status',load));header.append(actions);root.append(header);
-  const status=el('section',undefined,'dev-panel');status.append(el('h2',!data.enabled?'Sync paused':data.lastSyncAt?'OnePay connected':'Waiting for Linux sync'),el('p','Last sync attempt · '+when(data.lastSyncAt)));
+  const status=el('section',undefined,'dev-panel');status.append(el('h2',!data.enabled?'Sync paused':data.lastSyncAt?(Object.values(data.sources??{}).some(s=>s.status==='available')?'OnePay connected':'OnePay needs attention'):'Waiting for Linux sync'),el('p','Last sync attempt · '+when(data.lastSyncAt)));
   const sources=Object.entries(data.snapshots??{}),good=sources.filter(([,s])=>s.status==='available').length;
-  status.append(el('p',sources.length?good+' of '+sources.length+' sources available. '+(sources.some(([,s])=>s.stale)?'Some data is older than 30 minutes.':''):'No snapshot has been published yet.'));
+  status.append(el('p',sources.length?good+' of '+sources.length+' sources available. '+(sources.some(([,s])=>s.stale)?'Some sources have no recent successful read.':''):'No snapshot has been published yet.'));
   if(data.refreshRequestedAt&&(!data.lastSyncAt||data.refreshRequestedAt>data.lastSyncAt))status.append(el('p','Refresh requested · waiting for the Linux worker.'));
+  if(Object.values(data.sources??{}).some(s=>s.failureReason==='reauthorize'))status.append(el('p','Reconnect OnePay in your Linux Codex client. Its login refresh failed; the site has retained any earlier data.','form-error'));
   root.append(status);
-  for(const [id,source]of sources){const card=el('section',undefined,'dev-panel finance-source');card.append(el('h2',source.title),el('p',(source.status==='available'?'Available':'Unavailable · last known data retained')+(source.stale?' · stale':'')),el('p','Last successful read · '+when(source.lastSuccessAt),'muted'),el('p',source.coverage,'muted'));
+  for(const [id,source]of sources){const card=el('section',undefined,'dev-panel finance-source');card.append(el('h2',source.title),el('p',(source.status==='available'?'Available':source.data!==null?'Unavailable · last known data retained':'Unavailable · no saved data')+(source.stale?' · stale':'')),el('p','Last successful read · '+when(source.lastSuccessAt),'muted'),el('p',source.coverage,'muted'));
    if(id==='accounts')card.append(el('p','Amounts retain OnePay’s original representation; currency and units may not be specified.','muted'));
    if(source.data!==null)card.append(detail(id==='accounts'?'View accounts':'View details',dataView(source.data,0,id),id));
-   if(source.status!=='available')card.append(el('p',source.notice,'form-error'));root.append(card);
+   if(source.status!=='available'&&source.failureReason!=='reauthorize')card.append(el('p',source.notice,'form-error'));root.append(card);
   }
   const settings=el('div');settings.append(el('p',data.notice),button(data.enabled?'Pause OnePay sync':'Resume OnePay sync',()=>mutate('configure_onepay_sync',{enabled:!data.enabled})),el('p','Pausing prevents new snapshots. It retains your saved data. No payments, trades or card credentials are accessed.','muted'));
   const receipts=el('div');for(const r of data.receipts??[])receipts.append(el('p',when(r.finishedAt)+' · '+Object.values(r.statuses).filter(s=>s==='available').length+'/5 sources · version '+r.version));settings.append(detail('Recent sync receipts',receipts));root.append(detail('Sync controls & privacy',settings));for(const d of root.querySelectorAll('details'))d.open=open.has(d.dataset.disclosure);

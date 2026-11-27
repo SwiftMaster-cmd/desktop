@@ -3,6 +3,8 @@
 import argparse, datetime, fcntl, json, os, pathlib, queue, re, shutil, subprocess, sys, threading, time, uuid
 SOURCES = {'accounts':'get_user_accounts','transactions':'get_banking_transactions','credit':'get_credit_card_summary','payLater':'get_pay_later_summary','earnings':'get_atwork_earnings'}
 class SyncError(Exception): pass
+class ProviderUnavailable(SyncError):
+    def __init__(self,reason):self.reason=reason;super().__init__('OnePay source is unavailable; a safe failure receipt will be published.')
 class Client:
     def __init__(self, codex):
         self.process=subprocess.Popen([codex,'app-server','--listen','stdio://'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
@@ -38,7 +40,10 @@ class Client:
     def tools(self,server):
         result=self.rpc('mcpServerStatus/list',{'threadId':self.thread,'serverName':server,'detail':'toolsAndAuthOnly','limit':1})
         found=next((v for v in result.get('data',[]) if v.get('name')==server),None)
-        if not found:raise SyncError('Required MCP server is not available.')
+        if not found:raise ProviderUnavailable('schema-changed')
+        if found.get('runtimeStatus')=='failed':
+            problem=found.get('toolsError') or ''
+            raise ProviderUnavailable('reauthorize' if 'OAuth token refresh failed' in problem or 'authentication' in problem.lower() else 'provider-unavailable')
         return found.get('tools',{})
     def call(self,server,tool,args):
         result=self.rpc('mcpServer/tool/call',{'threadId':self.thread,'server':server,'tool':tool,'arguments':args})
@@ -93,15 +98,20 @@ def safe_payload(value):
 def sync(client,binding,force=False):
     status=client.desktop('get_onepay_status');validate_binding(status,binding)
     if not due(status,force):return {'state':'paused' if not status.get('enabled') else 'current','version':status['version']}
-    tools=client.tools('onepay')
-    if any(tools.get(tool,{}).get('annotations',{}).get('readOnlyHint') is not True for tool in SOURCES.values()):raise SyncError('OnePay read-only tool catalogue changed; sync stopped.')
+    failure=None
+    try:
+        tools=client.tools('onepay')
+        if any(tools.get(tool,{}).get('annotations',{}).get('readOnlyHint') is not True for tool in SOURCES.values()):failure='schema-changed'
+    except ProviderUnavailable as error:failure=error.reason
     rows=[]
     for identifier,tool in SOURCES.items():
+        if failure:
+            rows.append({'id':identifier,'status':'unavailable','reason':failure});continue
         args={}
         if identifier=='transactions':
             args={'limit':50,'from_date':(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=30)).date().isoformat()}
         try:rows.append({'id':identifier,'status':'available','data':safe_payload(client.call('onepay',tool,args))})
-        except (SyncError,ValueError,TypeError):rows.append({'id':identifier,'status':'unavailable'})
+        except (SyncError,ValueError,TypeError):rows.append({'id':identifier,'status':'unavailable','reason':'provider-unavailable'})
     # Recheck account/pause after provider reads; do not replay a stale snapshot over another writer.
     current=client.desktop('get_onepay_status');validate_binding(current,binding)
     if not current.get('enabled'):return {'state':'paused','version':current['version']}

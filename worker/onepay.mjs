@@ -1,7 +1,7 @@
 import {firebaseConfig} from '../firebase.config.mjs';
 import {verifiedFirebaseUser} from './firebase-identity.mjs';
 import {fingerprint} from '../src/intelligence-heartbeat.mjs';
-import {onepaySources,financeError as fail,emptyFinance,unpackFinance,financeStatus,applyFinance} from '../src/onepay.mjs';
+import {onepaySources,onepayFailureReasons,financeError as fail,emptyFinance,unpackFinance,financeStatus,applyFinance} from '../src/onepay.mjs';
 const schema=(properties={},required=[])=>({type:'object',properties,required,additionalProperties:false});
 const requestId={type:'string',pattern:'^[A-Za-z0-9_-]{20,80}$'},expectedVersion={type:'integer',minimum:0},accountScope={type:'string',pattern:'^[a-f0-9]{64}$'};
 const base={requestId,expectedVersion,accountScope};
@@ -9,7 +9,7 @@ export const onepayTools=[
  {name:'get_onepay_status',description:'Inspect private OnePay sync state, exact account binding, freshness and execution receipts. Does not call OnePay or expose credentials.',inputSchema:schema(),annotations:{readOnlyHint:true}},
  {name:'get_onepay_snapshot',description:'Read saved OnePay source data from this linked Firebase account. Explicitly stale/failed results are not empty accounts. No payments or trades. Numeric values retain provider units.',inputSchema:schema({source:{type:'string',enum:Object.keys(onepaySources)}}),annotations:{readOnlyHint:true}},
  {name:'request_onepay_refresh',description:'Request the authorized Linux worker to refresh its fixed read-only sources. The computer must be running; this is not an immediate provider read.',inputSchema:schema(base,Object.keys(base)),annotations:{readOnlyHint:false,destructiveHint:false}},
- {name:'publish_onepay_snapshot',description:'Publish a bounded batch from the authorized Linux OnePay reader. Requires the intended Firebase binding, current version and idempotency key. Rejects credentials; preserves last known data on failures. Does not enable AI sharing.',inputSchema:schema({...base,sources:{type:'array',minItems:5,maxItems:5,items:schema({id:{type:'string',enum:Object.keys(onepaySources)},status:{type:'string',enum:['available','unavailable']},data:{type:['object','array']}},['id','status'])}},[...Object.keys(base),'sources']),annotations:{readOnlyHint:false,destructiveHint:false}}
+ {name:'publish_onepay_snapshot',description:'Publish a bounded batch from the authorized Linux OnePay reader. Requires the intended Firebase binding, current version and idempotency key. Rejects credentials; preserves last known data on failures. Does not enable AI sharing.',inputSchema:schema({...base,sources:{type:'array',minItems:5,maxItems:5,items:schema({id:{type:'string',enum:Object.keys(onepaySources)},status:{type:'string',enum:['available','unavailable']},reason:{type:'string',enum:Object.keys(onepayFailureReasons)},data:{type:['object','array']}},['id','status'])}},[...Object.keys(base),'sources']),annotations:{readOnlyHint:false,destructiveHint:false}}
 ];
 async function load(token){
  const url=new URL(firebaseConfig.databaseURL+'/user-finances/'+encodeURIComponent(token.user_id)+'/onepay.json');url.searchParams.set('auth',token.id_token);

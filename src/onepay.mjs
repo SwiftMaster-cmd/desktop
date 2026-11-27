@@ -6,6 +6,11 @@ export const onepaySources = {
  payLater: {tool:'get_pay_later_summary',title:'Pay Later',coverage:'OnePay Pay Later summary, if enrolled'},
  earnings: {tool:'get_atwork_earnings',title:'Work earnings',coverage:'Current pay period, if enrolled'}
 };
+export const onepayFailureReasons = {
+ reauthorize:'OnePay login could not be refreshed. Reconnect OnePay privately in the Linux Codex client; saved data was retained.',
+ 'provider-unavailable':'The OnePay service or product could not be read. Saved data was retained.',
+ 'schema-changed':'OnePay’s read-only tool catalogue changed or is unavailable. Sync stopped before reading; saved data was retained.'
+};
 export const financeError=(status,message)=>{throw new AppError(status,message);};
 export function cleanProviderData(value){
  let nodes=0;
@@ -22,7 +27,7 @@ export function cleanProviderData(value){
 export const emptyFinance=()=>({version:0,enabled:true,updatedAt:0,payload:JSON.stringify({sources:{},operations:{},receipts:[],refreshRequestedAt:null})});
 export function unpackFinance(root){if(!root)return emptyFinance();if(!Number.isSafeInteger(root.version)||root.version<1||typeof root.enabled!=='boolean'||typeof root.payload!=='string')financeError(503,'Unsupported finance archive. Preserve it before upgrading.');try{const p=JSON.parse(root.payload);if(!p.sources||!p.operations||!Array.isArray(p.receipts))throw Error();return root;}catch{financeError(503,'Finance archive could not be read. Do not treat it as empty.');}}
 export function financeStatus(root,accountScope,now=Date.now()){
- const payload=JSON.parse(root.payload),sources=Object.fromEntries(Object.entries(payload.sources).map(([id,s])=>[id,{...onepaySources[id],status:s.status,notice:s.notice,checkedAt:s.checkedAt,lastSuccessAt:s.lastSuccessAt??null,digest:s.digest??null,stale:!s.lastSuccessAt||now-Date.parse(s.lastSuccessAt)>1800000}]));
+ const payload=JSON.parse(root.payload),sources=Object.fromEntries(Object.entries(payload.sources).map(([id,s])=>[id,{...onepaySources[id],status:s.status,notice:s.notice,failureReason:s.failureReason??null,checkedAt:s.checkedAt,lastSuccessAt:s.lastSuccessAt??null,digest:s.digest??null,stale:!s.lastSuccessAt||now-Date.parse(s.lastSuccessAt)>1800000}]));
  return {provider:'OnePay',accountScope,version:root.version,enabled:root.enabled,updatedAt:root.updatedAt||null,sources,lastSyncAt:payload.receipts.at(-1)?.finishedAt??null,refreshRequestedAt:payload.refreshRequestedAt,receipts:payload.receipts.slice(-20).reverse(),scope:'Read-only Linux MCP → private Firebase snapshot',notice:'Linux and its sync service must be running. Polls every 15 minutes; Refresh requests are checked every minute. Sync time is a retrieval time, not proof of real-time provider updates. Numeric amounts retain provider units unless currency/units are explicitly supplied. Financial data is excluded from Site AI sharing.'};
 }
 export async function applyFinance(root,name,args,{actor='assistant',now=new Date().toISOString(),hash,hashData}){
@@ -42,12 +47,13 @@ export async function applyFinance(root,name,args,{actor='assistant',now=new Dat
   if(!Array.isArray(args.sources)||args.sources.length!==5||new Set(args.sources.map(s=>s?.id)).size!==5)financeError(400,'Publish one bounded result for each of the five supported sources.');
   const statuses={};
   for(const input of args.sources){
-   if(!input||!Object.hasOwn(onepaySources,input.id)||Object.keys(input).some(k=>!['id','status','data'].includes(k))||!['available','unavailable'].includes(input.status))financeError(400,'Use only supported source IDs, statuses and data.');
+   if(!input||!Object.hasOwn(onepaySources,input.id)||Object.keys(input).some(k=>!['id','status','data','reason'].includes(k))||!['available','unavailable'].includes(input.status))financeError(400,'Use only supported source IDs, statuses and data.');
+   if(input.reason!==undefined&&(input.status!=='unavailable'||!Object.hasOwn(onepayFailureReasons,input.reason)))financeError(400,'Use a supported unavailable-source reason.');
    const old=p.sources[input.id]??{},entry={...old,status:input.status,checkedAt:now};
    if(input.status==='available'){
     if(!input.data||typeof input.data!=='object')financeError(400,'A successful source must contain a JSON object or array.');
-    entry.data=cleanProviderData(input.data);entry.digest=await hashData(entry.data);entry.lastSuccessAt=now;entry.notice='Retrieved from the read-only OnePay tool.';
-   }else{if(input.data!==undefined)financeError(400,'Unavailable results must not contain data.');entry.notice='OnePay read failed or this product is unavailable. Previous data, if any, was retained.';}
+    delete entry.failureReason;entry.data=cleanProviderData(input.data);entry.digest=await hashData(entry.data);entry.lastSuccessAt=now;entry.notice='Retrieved from the read-only OnePay tool.';
+   }else{if(input.data!==undefined)financeError(400,'Unavailable results must not contain data.');entry.failureReason=input.reason??'provider-unavailable';entry.notice=onepayFailureReasons[entry.failureReason];}
    p.sources[input.id]=entry;statuses[input.id]=entry.status;
   }
   p.receipts.push({requestId:args.requestId,version:next.version,finishedAt:now,statuses});p.receipts=p.receipts.slice(-50);result.sources=statuses;
