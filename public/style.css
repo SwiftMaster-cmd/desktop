@@ -2090,3 +2090,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .ui-registry-reference,#ui-registry-detail li{overflow-wrap:anywhere;}
 #ui-registry-panel select{width:100%;max-width:100%;margin:8px 0 16px;}
 #ui-registry-detail details{margin-top:14px;}
+.dev-evidence-heading{margin:1rem 0;}
+.dev-receipt-facts{display:grid;grid-template-columns:minmax(120px,.6fr) minmax(0,1fr);gap:.5rem 1rem;margin:1rem 0;}
+.dev-receipt-facts dt{color:var(--muted);}.dev-receipt-facts dd{margin:0;overflow-wrap:anywhere;}
+.dev-evidence-detail{border-top:1px solid var(--border);padding-top:.85rem;margin-top:.85rem;}
+.dev-evidence-detail summary{cursor:pointer;font-weight:650;}
+.dev-check-list{padding-left:1.3rem;}.dev-check-list li{margin:.65rem 0;overflow-wrap:anywhere;}
+.dev-evidence>div>label{display:block;margin:1.25rem 0;}.dev-evidence select{display:block;max-width:100%;margin-top:.6rem;min-height:44px;font:inherit;}
+@media(max-width:500px){.dev-receipt-facts{grid-template-columns:minmax(0,1fr);gap:.25rem;}.dev-receipt-facts dd{margin-bottom:.6rem;}}
