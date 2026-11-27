@@ -92,3 +92,18 @@ The Heartbeat tool shows source coverage, queues, spending reservations, actual
 tick/publication receipts and controls. A schedule reference is configuration;
 saved receipts show which actions actually ran. Verify the connected MCP writer
 before linking the native schedule, and record the actual schedule ID and timing.
+
+## Event history filters
+
+`get_activity_stream` accepts optional `module`, `kind`, exact `reference` and
+`since` (ISO timestamp with timezone) filters. They combine with AND and use the
+server's `observedAt` time, inclusively; an event's original occurrence may be
+unknown. Module matching uses explicit module metadata, record references (with
+Harvest/insight aliases), or a registered UI page. Unattributed connector actions
+are not guessed into a module. Continue a returned cursor with the same filters.
+Filtering reads only the account's metadata archive; it never rereads sources,
+executes a model, writes a checkpoint or acknowledges hidden events.
+`get_changes_since_review` remains unfiltered. The Events view provides Apply,
+Clear and cursor-based filtered history, with the device timezone for date entry.
+Record links, transactional outboxes and provider push remain separate roadmap
+work; this component does not claim them.
