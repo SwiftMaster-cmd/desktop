@@ -1,5 +1,6 @@
 import {AppError} from './item.mjs';
 import {developmentGraph} from './development.mjs';
+import {compositionSelection} from './composition-selection.mjs';
 
 const fail=(message,status=400)=>{throw new AppError(status,message);};
 export const validCompositionId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id)&&!['prototype',...Object.getOwnPropertyNames(Object.prototype)].includes(id);
@@ -74,13 +75,14 @@ export function outputFreshness(output,observed,composition,now=new Date().toISO
  const expired=!Number.isFinite(Date.parse(output.refreshedAt))||Date.parse(now)-Date.parse(output.refreshedAt)>composition.freshness.maxAgeMinutes*60000;
  return {status:affected.length?'stale':expired?'stale':'fresh',affectedRecords:affected,ageExpired:expired};
 }
-export function applyCompositionOutputs(root,composition,cards,versions,{now=new Date().toISOString(),actor='assistant'}={}){
+export function applyCompositionOutputs(root,composition,cards,versions,{now=new Date().toISOString(),actor='assistant',inputs}={}){
  if(new Set(cards.map(card=>card.id)).size!==cards.length)fail('Output IDs must be distinct.');const next=structuredClone(root);next.outputs[composition.id]??={};next.outputRevisions[composition.id]??={};const updated=[];
  for(const card of cards){if(!validCompositionId(card.id))fail('Invalid output ID.');const old=next.outputs[composition.id][card.id];if(old?.userLocked||old?.feedback?.value==='dismiss'||old?.feedback?.value==='not-relevant')continue;
   const sourceVersions=Object.fromEntries(unique(card.sourceReferences??[]).map(ref=>{if(!validCompositionSource(ref)||versions[ref]===undefined)fail('Output source is unavailable: '+ref);return [ref,versions[ref]];}));
   if(!['recommendation','observation','inference'].includes(card.knowledgeType))fail('Composition outputs must distinguish recommendations and interpretations.');
   if(card.knowledgeType!=='recommendation'&&!Object.keys(sourceVersions).length)fail('Personal observations/interpretations require source references.');
-  const content={id:card.id,title:text(card.title,'Output title',160),summary:text(card.summary,'Output summary',3000),knowledgeType:card.knowledgeType,sourceVersions,status:'active'};
+  const scope=inputs===undefined?(old&&Object.hasOwn(old,'contextScope')?{contextScope:old.contextScope}:old?{}:{contextScope:null}):{contextScope:compositionSelection(inputs)};if(inputs!==undefined&&!scope.contextScope)fail('Valid composition inputs are required for generated output provenance.');
+  const content={...scope,id:card.id,title:text(card.title,'Output title',160),summary:text(card.summary,'Output summary',3000),knowledgeType:card.knowledgeType,sourceVersions,status:'active'};
   const unchanged=old&&JSON.stringify(canonical(content))===JSON.stringify(canonical(Object.fromEntries(Object.keys(content).map(key=>[key,old[key]]))));
   const output={...old,...content,version:unchanged?old.version:(old?.version??0)+1,createdAt:old?.createdAt??now,updatedAt:unchanged?old.updatedAt:now,refreshedAt:now,updatedBy:actor,feedback:old?.feedback??null};next.outputs[composition.id][card.id]=output;
   if(!unchanged){next.outputRevisions[composition.id][card.id]=[...(next.outputRevisions[composition.id][card.id]??[]),structuredClone(output)];updated.push(card.id);}

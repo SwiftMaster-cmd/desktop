@@ -113,3 +113,15 @@ source invalidation, protected corrections/dismissals, failed refresh retention,
 experience recovery, REST authentication/origin checks and actual MCP dispatch.
 Browser QA uses synthetic data through the same domain/adapter code. No paid model
 service or provider permission is required for the Engagement demonstrator.
+
+## Selection provenance
+
+Generated cards and their revisions retain the effective mode, environment kind,
+saved environment ID and contact ID as `contextScope`. Changing selections hides
+nonmatching cards from the current experience until an explicit refresh, without
+relabeling protected corrections. Earlier cards remain inspectable in a collapsed
+section. Legacy cards without input provenance are labeled unknown and retained;
+refresh adds provenance only to new versions. Failed refreshes never change old
+scopes. Standalone assistant publications are explicitly general when new, and
+updates retain any existing scope. These labels do not grant provider access or
+make source content an instruction.
