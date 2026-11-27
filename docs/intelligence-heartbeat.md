@@ -34,7 +34,7 @@ All website operations use verified Site plus Firebase identity; connector work
 uses the existing linked refresh path and UID verification. The scheduled writer
 also requires the account-scope identifier from get_heartbeat_summary. A later
 Firebase link change cannot silently run the old schedule against another account.
-This identifier is not a credential.
+This identifier is not a credential. Browser verification uses a same-origin, Site-authenticated API wrapper restricted to this one operation; the server forwards its trusted caller identity through the same linked-account MCP dispatcher. The platform reserves the external /mcp transport for connector OAuth, so browser verification never forwards a browser Firebase token or fabricates a caller identity.
 
 The worker reuses the existing encrypted Site AI key. Personal context requires
 the existing Site AI sharing switch plus the worker's explicit source allowlist.

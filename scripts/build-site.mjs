@@ -28,7 +28,7 @@ for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mj
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
-  stdin: { contents: `import {handleHeartbeat} from "./worker/intelligence-heartbeat.mjs";
+  stdin: { contents: `import {handleHeartbeat,handleConnectedHeartbeat} from "./worker/intelligence-heartbeat.mjs";
     import { tools as desktopTools, handleDesktop } from "./worker/desktop.mjs";
     import { handleCompositions } from "./worker/compositions.mjs";
     import { handleUIRegistry } from "./worker/ui-registry.mjs";
@@ -43,6 +43,7 @@ await build({
     const assets = ${JSON.stringify(assets)};
     export default { async fetch(request, env) {
       const path = new URL(request.url).pathname;
+      if (path === "/api/intelligence-heartbeat/verify") return handleConnectedHeartbeat(request,env,handleDesktop);
       if (path === "/api/intelligence-heartbeat") return handleHeartbeat(request,env,desktopTools);
       if (path === "/api/compositions") return handleCompositions(request,env,desktopTools);
       if (path === "/api/integration/ui") return handleUIRegistry(request,desktopTools);
