@@ -1,3 +1,4 @@
+import {onepayTools,callOnePay} from './onepay.mjs';
 import {heartbeatTools,callHeartbeat,recordSuccessfulAction} from './intelligence-heartbeat.mjs';
 import {compositionTools,callCompositions} from './compositions.mjs';
 import {uiRegistryTools,getUIRegistry} from '../src/ui-registry.mjs';
@@ -188,6 +189,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
   ];
 });
 export const tools = [
+  ...onepayTools,
   ...heartbeatTools,
   ...developmentTools,
   ...compositionTools,
@@ -365,6 +367,7 @@ async function dispatchTool(name, args, env, caller, context) {
       "The linked Firebase account changed. Relink it in the desktop.",
     );
   context.uid=token.user_id;
+  if (onepayTools.some(tool=>tool.name===name))return await callOnePay(name,args,token);
   if (heartbeatTools.some(tool=>tool.name===name))return await callHeartbeat(name,args,token,env,tools,{actor:'assistant',caller});
   if (compositionTools.some(tool=>tool.name===name))return await callCompositions(name,args,token,env,tools,{actor:'assistant',caller});
   if (developmentTools.some(tool=>tool.name===name))return await callDevelopment(name,args,token,env,tools,'assistant',caller);

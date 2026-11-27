@@ -622,6 +622,33 @@
           }
         }
       }
+    },
+    "user-finances": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        "onepay": {
+          ".write": "auth != null && auth.uid == $uid && newData.exists()",
+          ".validate": "newData.hasChildren(['version','enabled','updatedAt','payload']) && (!data.exists() ? newData.child('version').val() == 1 : newData.child('version').val() == data.child('version').val()+1)",
+          "version": {
+            ".validate": "newData.isNumber() && newData.val() % 1 == 0 && newData.val() >= 1"
+          },
+          "enabled": {
+            ".validate": "newData.isBoolean()"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now+60000"
+          },
+          "payload": {
+            ".validate": "newData.isString() && newData.val().length > 1 && newData.val().length <= 1200000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
     }
   }
 }

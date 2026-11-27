@@ -101,4 +101,18 @@ test('Realtime Database rules isolate accounts and preserve valid desktop transa
     assert.equal((await request(`user-context/${uid}`,{uid:'another-user'})).status,401);
   });
 
+  await t.test('finance snapshots isolate owners, require sequential versions and deny unknown fields or deletion', async()=>{
+    const financePath=`user-finances/${uid}/onepay`,value={version:1,enabled:true,updatedAt:Date.now(),payload:JSON.stringify({sources:{},operations:{},receipts:[]})};
+    assert.equal((await request(financePath)).status,401);
+    assert.equal((await request(financePath,{method:'PUT',data:value,uid:'another-user'})).status,401);
+    assert.equal((await request(financePath,{method:'PUT',data:value,uid})).status,200);
+    assert.equal((await request(financePath,{uid:'another-user'})).status,401);
+    assert.equal((await request(financePath,{uid})).body.version,1);
+    assert.equal((await request(financePath,{method:'PUT',data:{...value,version:3},uid})).status,401);
+    assert.equal((await request(financePath,{method:'PUT',data:{...value,version:2,oauthToken:'forbidden'},uid})).status,401);
+    assert.equal((await request(financePath,{method:'PUT',data:{...value,version:2,enabled:false},uid})).status,200);
+    assert.equal((await request(financePath,{method:'DELETE',uid})).status,401);
+    assert.equal((await request(`user-finances/${uid}/other`,{method:'PUT',data:value,uid})).status,401);
+  });
+
 });
