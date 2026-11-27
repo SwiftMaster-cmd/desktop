@@ -1,3 +1,5 @@
+import {mountCompositions} from './compositions.mjs';
+let compositionUI;
 import {getDesktopTools, registeredViews} from '../src/desktop-views.mjs';
 import {mountDevelopment} from './development.mjs';
 let developmentUI;
@@ -210,6 +212,7 @@ function showAuth(configured) {
   contextUI?.lock();
   timelineUI?.lock();
   developmentUI?.lock();
+  compositionUI?.lock();
   environmentsUI?.lock();
   aiSettingsUI?.lock();
   radarUI?.lock();
@@ -323,7 +326,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["shortcuts", "harvest", "analytics", "connections", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
+      (el.dataset.view === "tools" && ["compositions", "shortcuts", "harvest", "analytics", "connections", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -502,7 +505,7 @@ function renderHome() {
   result.replaceChildren();
   const query = $("#home-search").value.trim().toLowerCase();
   if (!query) return;
-  const tools = [{view:"development",name:"Development",keywords:"developer graph tool map parent children dependencies capability coverage progress missing connections proposals"},{view:"environments",name:"Environments",keywords:"work home people environment events wall membership coworkers relationships"},{view:"timeline",name:"Life Timeline",keywords:"past present future memory experiences conversation capture intentions import database"},{view:"radar",name:"Discovery Radar",keywords:"discover novelty unfamiliar subjects activities skills experiences horizons"},{view:"context",name:"Living Context",keywords:"memory understanding life priorities context review"},{view:"integration",name:"Integration",keywords:"roadmap capabilities schemas development inbox context"},{view:"foundations",name:"Foundations",keywords:"knowledge principles quotes tensions practices growth beliefs realizations"},{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
+  const tools = [{view:"compositions",name:"Compositions",keywords:"engagement purpose cross level tool composition connection"},{view:"development",name:"Development",keywords:"developer graph tool map parent children dependencies capability coverage progress missing connections proposals"},{view:"environments",name:"Environments",keywords:"work home people environment events wall membership coworkers relationships"},{view:"timeline",name:"Life Timeline",keywords:"past present future memory experiences conversation capture intentions import database"},{view:"radar",name:"Discovery Radar",keywords:"discover novelty unfamiliar subjects activities skills experiences horizons"},{view:"context",name:"Living Context",keywords:"memory understanding life priorities context review"},{view:"integration",name:"Integration",keywords:"roadmap capabilities schemas development inbox context"},{view:"foundations",name:"Foundations",keywords:"knowledge principles quotes tensions practices growth beliefs realizations"},{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
   const matches = tools.filter(tool => `${tool.name} ${tool.keywords??""}`.toLowerCase().includes(query));
   for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
   const items = state.items.filter(item => !item.archived && `${item.title} ${item.content} ${item.workspace}`.toLowerCase().includes(query)).slice(0,30);
@@ -523,6 +526,7 @@ function render() {
   const connectionsView = state.view === "connections";
   const radarView = state.view === "radar";
   $("#radar-screen").hidden=!radarView;radarUI?.setActive(radarView);
+  const compositionView=state.view==="compositions";compositionUI?.setView(state.view);
   const developmentView=state.view==="development";developmentUI?.setView(state.view);
   const environmentsView=state.view==="environments";environmentsUI?.setView(state.view);
   const timelineView = state.view === "timeline";timelineUI?.setView(state.view);
@@ -539,12 +543,12 @@ function render() {
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#settings-screen").hidden = !settingsView;
-  $(".page-heading").hidden = homeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView;
+  $(".page-heading").hidden = homeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView;
   $("#desktop").classList.toggle("on-home", homeView);
   if (homeView) renderHome();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || organizerView || toolsView;
+  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
   mobileShell?.render(state.view,["all","pinned","trash",...workspaces.map(space=>space.name)]);
@@ -578,7 +582,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = { development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = { compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -591,7 +595,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || organizerView || toolsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -1192,7 +1196,8 @@ aiSettingsUI = mountAISettings({api,toast});
 sidebarTools = mountSidebarTools({getTools:()=>desktopTools().filter(tool=>tool.view!=="settings"),navigate:changeView,icon,toast,onChange:()=>renderNav()});
 const radarRecords=document.createElement("section");$("#radar-screen").append(radarRecords);
 radarUI=mountIntelligence({root:$("#radar-screen"),recordsPanel:radarRecords,api,toast,onRecords:()=>{},radar:true});
-developmentUI=mountDevelopment({api,navigate:changeView,toast});
+compositionUI=mountCompositions({api,navigate:changeView,toast,openSource:row=>{if(row.module==='livingContext'){changeView('timeline');timelineUI?.openRecord(row.record.id);}else if(row.module==='contacts'||row.module==='harvest'){changeView('contacts');peopleUI?.selectContact(row.record.id);}else changeView(({insight:'radar',uiRegistry:'integration',system:'connections'})[row.module]??row.module);}});
+developmentUI=mountDevelopment({api,navigate:changeView,toast,openComposition:id=>{compositionUI.select(id);changeView('compositions');}});
 environmentsUI=mountEnvironments({api,toast,navigate:changeView,getNotes:()=>state.items,openContext:id=>{changeView("timeline");timelineUI?.openRecord(id);},openNote:id=>{const note=state.items.find(r=>r.id===id);if(note)readerUI.open(note);else toast("Note unavailable.");},openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}});
 timelineUI=mountContext({api,toast,navigate:changeView,timeline:true});
 contextUI = mountContext({api,toast,navigate:changeView});

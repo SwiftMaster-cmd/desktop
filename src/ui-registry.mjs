@@ -3,6 +3,7 @@ import {AppError} from './item.mjs';
 
 // Code metadata only. Never derive this inventory from a user's rendered records.
 const definitions = {
+ compositions: ['compositions-screen', [], ['list_compositions','get_composition','get_composition_context','execute_composition','get_composition_dependencies','get_composition_freshness','record_composition_feedback','record_composition_experience'], ['Account-scoped composition definitions, revisions and execution receipts','Original authorized data sources','Existing context capture and source-version checks']],
  home: ['home-screen', ['home-search','home-results'], [], ['Local tool catalogue','Authorized notes and shortcuts']],
  tools: ['tools-screen', ['tools-grid','bottom-bar-customizer'], [], ['Shared Desktop tool catalogue','Browser navigation preferences']],
  development: ['development-screen', ['codex-review-panel','development-evidence-panel'], ['get_development_overview','get_development_graph','get_development_item','submit_feature_request','update_development_item','get_development_history','get_development_review','get_development_upgrade_status'], ['Live MCP catalogue','Account-scoped development proposals and run receipts']],

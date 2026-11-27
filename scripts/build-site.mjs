@@ -29,6 +29,7 @@ for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mj
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
   stdin: { contents: `import { tools as desktopTools, handleDesktop } from "./worker/desktop.mjs";
+    import { handleCompositions } from "./worker/compositions.mjs";
     import { handleUIRegistry } from "./worker/ui-registry.mjs";
     import { handleSystemReport } from "./worker/system-report.mjs";
     import { handleDevelopment } from "./worker/development.mjs";
@@ -41,6 +42,7 @@ await build({
     const assets = ${JSON.stringify(assets)};
     export default { async fetch(request, env) {
       const path = new URL(request.url).pathname;
+      if (path === "/api/compositions") return handleCompositions(request,env,desktopTools);
       if (path === "/api/integration/ui") return handleUIRegistry(request,desktopTools);
       if (["/api/integration", "/api/integration/schema"].includes(path)) {
         if(request.method!=="GET")return new Response("Method not allowed",{status:405});

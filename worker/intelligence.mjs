@@ -73,3 +73,6 @@ export async function handleIntelligence(request,env){const json=(v,status=200)=
  const raw=await request.text();if(new TextEncoder().encode(raw).length>150000)fail(413,'Request too large.');let body;try{body=JSON.parse(raw);}catch{fail(400,'Send valid JSON.');}if(!['submit_intelligence_feedback','request_intelligence_refresh'].includes(body.action))fail(403,'Publishing requires an authenticated assistant tool.');return json(await callIntelligence(body.action,body.args??{},token,env,{actor:'user'}));
  }catch(e){return json({error:e instanceof AppError?e.message:'Could not complete the intelligence request. Retry after checking the connection.'},e.status??500);}}
 export {getRecord as readDesktopSource};
+
+// Composition adapters reuse the existing account-scoped archive without implicit reads of unrelated source modules.
+export async function readIntelligenceSources(token){const {value}=await firebase(token,path(token));return withRadarStarters(normalizeArchive(value));}
