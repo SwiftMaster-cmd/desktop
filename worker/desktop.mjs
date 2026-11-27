@@ -1,3 +1,4 @@
+import {heartbeatTools,callHeartbeat,recordSuccessfulAction} from './intelligence-heartbeat.mjs';
 import {compositionTools,callCompositions} from './compositions.mjs';
 import {uiRegistryTools,getUIRegistry} from '../src/ui-registry.mjs';
 import {developmentTools,callDevelopment} from './development.mjs';
@@ -187,6 +188,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
   ];
 });
 export const tools = [
+  ...heartbeatTools,
   ...developmentTools,
   ...compositionTools,
   ...discoveryTools,
@@ -310,7 +312,8 @@ export const tools = [
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
 ];
-async function callTool(name, args, env, caller) {
+async function callTool(name,args,env,caller){const context={uid:null};const result=await dispatchTool(name,args,env,caller,context);if(context.uid&&tools.find(t=>t.name===name)?.annotations?.readOnlyHint===false&&!heartbeatTools.some(t=>t.name===name)){try{await recordSuccessfulAction(env,context.uid,{action:name,requestId:args.requestId});}catch{return {...result,activityTracking:{status:'unavailable',notice:'The source action succeeded, but its event could not be recorded. Do not repeat a non-idempotent source action; source-change detection can recover its observed state.'}};}}return result;}
+async function dispatchTool(name, args, env, caller, context) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new AppError(400, "Unknown desktop tool.");
   if (
@@ -361,6 +364,8 @@ async function callTool(name, args, env, caller) {
       401,
       "The linked Firebase account changed. Relink it in the desktop.",
     );
+  context.uid=token.user_id;
+  if (heartbeatTools.some(tool=>tool.name===name))return await callHeartbeat(name,args,token,env,tools,{actor:'assistant',caller});
   if (compositionTools.some(tool=>tool.name===name))return await callCompositions(name,args,token,env,tools,{actor:'assistant',caller});
   if (developmentTools.some(tool=>tool.name===name))return await callDevelopment(name,args,token,env,tools,'assistant',caller);
   if (connectorTools.some(tool=>tool.name===name))return await callConnector(name,args,token,env,caller);

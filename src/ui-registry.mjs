@@ -3,6 +3,7 @@ import {AppError} from './item.mjs';
 
 // Code metadata only. Never derive this inventory from a user's rendered records.
 const definitions = {
+ heartbeat: ['heartbeat-screen', [], ['get_heartbeat_summary','get_activity_stream','get_intelligence_work','run_intelligence_heartbeat','get_intelligence_execution_receipts'], ['Account-scoped event history and source checkpoints','Native Sites cloud schedule','Existing Site AI key and explicit source-sharing settings']],
  compositions: ['compositions-screen', [], ['list_compositions','get_composition','get_composition_context','execute_composition','get_composition_dependencies','get_composition_freshness','record_composition_feedback','record_composition_experience'], ['Account-scoped composition definitions, revisions and execution receipts','Original authorized data sources','Existing context capture and source-version checks']],
  home: ['home-screen', ['home-search','home-results'], [], ['Local tool catalogue','Authorized notes and shortcuts']],
  tools: ['tools-screen', ['tools-grid','bottom-bar-customizer'], [], ['Shared Desktop tool catalogue','Browser navigation preferences']],

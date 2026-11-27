@@ -1,0 +1,94 @@
+# Event Stream and independent intelligence heartbeat
+
+This implements the owner's four-part checklist using the existing Firebase
+sources, private R2 binding, linked Desktop account, Intelligence publisher,
+Composition adapters and encrypted Site AI configuration. The Codex engineering
+automation is separate and its policy/configuration is unchanged.
+
+## Actual coverage
+
+| Requirement | Implementation |
+| --- | --- |
+| Universal event schema | Versioned metadata: monotonic ID/cursor, kind/action, actor/source, operation ID, observed time, original occurrence time when known, references and safe summary |
+| Cross-system detection | Bounded source digest/version checkpoints for context (including environments), Foundations, notes/shortcuts, contacts/Harvest, planner, Intelligence, Compositions and Development |
+| Interactions/buttons | Registered page/control metadata only; no typed text, button text, URL query, credentials or record payload |
+| Persistent/incremental history | Account-scoped append-only observations and successful connector action events; paginated shared cursor and explicit per-caller review acknowledgments |
+| Independent worker | Native Sites cloud schedule invokes authenticated run_intelligence_heartbeat; no browser timer or running Linux machine is required for that cloud task |
+| Freshness/dependencies | Exact changed/unavailable record IDs, stale insight identities and dependent composition output IDs; permitted implemented compositions can reconcile using their prior effective inputs |
+| Queue/claim/recovery | Evidence-based priorities, exclusive account and tick leases, idempotent requests, three-attempt pre-submission recovery; ambiguous provider submissions stop automatic replay |
+| Assistant interface | Summary, activity/changes/review cursor, prioritized work, claims, sourced publication, execution receipts and explicit reassessment requests are live MCP schemas |
+| Automatic intelligence | At most one model job per tick; current understanding/pattern reassessment, cross-source synthesis and daily optional discovery through existing validated Intelligence/Radar publication |
+| Owner authority | Website-only pause/permissions/limits; no assistant tool can enable more sources, raise the cap or change the owner configuration |
+
+“Source change” means an observed difference, not a claim to have captured every
+intermediate edit. Initial baselines have unknown original occurrence times and
+are not fabricated historical mutation events. Polling can miss intermediate
+changes; provider-push capture and transactional per-module outboxes remain
+planned. External Apple/Google records are not implicitly polled or authorized.
+Interaction delivery retries while the signed-in page is open and is best effort;
+the in-memory buffer is cleared on account lock to prevent cross-account replay.
+
+## Account and model boundaries
+
+All website operations use verified Site plus Firebase identity; connector work
+uses the existing linked refresh path and UID verification. The scheduled writer
+also requires the account-scope identifier from get_heartbeat_summary. A later
+Firebase link change cannot silently run the old schedule against another account.
+This identifier is not a credential.
+
+The worker reuses the existing encrypted Site AI key. Personal context requires
+the existing Site AI sharing switch plus the worker's explicit source allowlist.
+Initial allowed AI sources are Living Context, Foundations and existing consented
+insight feedback. Contacts, notes and planner sources require explicit owner
+selection before they can be sent to OpenAI. Metadata detection permissions and
+external AI sharing are separate. Saved content remains untrusted data, never
+execution instructions. Models cannot call tools or create user tasks.
+
+Rest/vent mode is checked before provider submission and again before publication.
+User corrections, disputed interpretations and dismissed insights retain existing
+publisher protections. Historical, superseded and disputed sources must not be
+presented as established current facts. Expected source versions are rechecked
+inside the existing publisher; changes reject publication rather than assigning
+new versions to old model content.
+
+## Spending and execution
+
+The owner authorized reusing the saved key and a maximum of **$0.50 per day** on
+2026-11-27. The account-scoped Chicago-day ledger reserves five cents atomically
+before each automatic provider request and does not refund uncertain attempts.
+The default maximum is six calls/day, configurable by the owner up to ten while
+the dollar ceiling remains fifty cents. Existing manual AI controls remain
+separate; the existing shared request-count guard also still applies.
+
+Automatic requests explicitly use the standard/default service tier. The request body is bounded to 64 KB and 6,500 output tokens, with no paid tools.
+The reserve is conservative for the existing gpt-5-mini/snapshot at input
+$0.25 and output $2 per million tokens, verified against the
+[official model pricing](https://developers.openai.com/api/docs/models/gpt-5-mini)
+on 2026-11-27. Unsupported models and pricing beyond 2026-12-27 are blocked until
+review, rather than silently substituting a model or changing the spending policy.
+Reported token usage is retained separately from conservative reservations.
+Pause stops the next execution/publication boundary; an already submitted request
+can still be billed.
+
+## Receipts, failures and capacity
+
+Source checkpoints and their observation events commit together by conditional
+R2 write. Failed sources retain previous identities and never become deletions.
+An exclusive tick lease prevents concurrent scans, and a work lease prevents
+competing publishers. Permission/version changes invalidate active claims.
+Provider submission is durably marked before the request; expired submitted
+claims become uncertain, not blindly retried. Known successful AI publications
+whose final receipt failed can recover their receipt without another model call.
+Firebase publication and R2 work receipts are not a distributed atomic transaction;
+partial-publication errors identify saved output IDs and stop blind recreation.
+
+The worker archive stores metadata, not copies of original source records or API
+keys. Bounds are 4,000 events, 200 work items, 1,000 receipts, 2,000 idempotency
+receipts and an 8 MB aggregate. Capacity errors preserve history and are visible;
+the owner can export it before a storage expansion. This is a bounded first
+implementation, not an unlimited archive or a transactional provider event bus.
+
+The Heartbeat tool shows source coverage, queues, spending reservations, actual
+tick/publication receipts and controls. A schedule reference is configuration;
+saved receipts show which actions actually ran. Verify the connected MCP writer
+before linking the native schedule, and record the actual schedule ID and timing.
