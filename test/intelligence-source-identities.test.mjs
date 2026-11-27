@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {heartbeatFixture} from '../scripts/qa/heartbeat-fixture.mjs';
+import {callIntelligence} from '../worker/intelligence.mjs';
+import {callHeartbeat} from '../worker/intelligence-heartbeat.mjs';
+import {tools} from '../worker/desktop.mjs';
+import {fingerprint} from '../src/intelligence-heartbeat.mjs';
+async function setup(t){const f=await heartbeatFixture(),old=globalThis.fetch;globalThis.fetch=f.fetch;t.after(()=>globalThis.fetch=old);await f.saveAI();await callHeartbeat('configure_intelligence_heartbeat',{expectedVersion:0,changes:{enabled:true},requestId:crypto.randomUUID()},f.token,f.env,tools,{actor:'user'});f.tick=async()=>callHeartbeat('run_intelligence_heartbeat',{requestId:crypto.randomUUID(),accountScope:await fingerprint({purpose:'heartbeat-account',uid:f.uid})},f.token,f.env,tools);return f;}
+test('cross-source identities use authoritative keys and model citations are constrained to the actual supplied references',async t=>{const f=await setup(t);f.db.get('user-context/'+f.uid).value.records.priority.id='incorrect-legacy-payload-id';const cross=await callIntelligence('get_cross_module_context',{modules:['livingContext'],limit:6},f.token,f.env);assert.ok(cross.records.some(r=>r.reference==='livingContext:priority'&&r.record.id==='priority'));assert.ok(!cross.records.some(r=>r.reference.includes('incorrect-legacy')));const run=await f.tick();assert.equal(run.receipt.status,'complete');const body=f.providerRequests[0],context=JSON.parse(body.input).context;assert.deepEqual(body.text.format.schema.properties.insights.items.properties.source_record_ids.items.enum,context.map(r=>r.reference));});
+test('freshness failures expose the affected canonical identity without publishing stale output',async t=>{const f=await setup(t);f.beforeProviderResponse=()=>{f.db.get('user-context/'+f.uid).value.records.priority.version++;};const run=await f.tick();assert.ok(run.error.includes('livingContext:priority'));assert.equal(run.receipt.status,'uncertain');assert.ok(!f.db.get('user-intelligence/'+f.uid).value.insights['ai-dashboard-fixture-dashboard']);});
