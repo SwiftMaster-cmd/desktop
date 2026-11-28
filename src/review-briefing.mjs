@@ -1,0 +1,31 @@
+import {AppError} from './item.mjs';
+import {sharedInboxPage,inboxModules} from './shared-inbox.mjs';
+
+export function validateReviewRequest(value){
+ if(value!==undefined&&typeof value!=='boolean')throw new AppError(400,'includeReview must be a boolean. Omit it for existing briefing behavior.');
+}
+const guidance=mode=>['vent','rest','entertain'].includes(mode)?'Background awareness only: do not prompt a review or turn venting, rest or enjoyment into assignments.':'Review references are optional background awareness, not required work.';
+function compact(inbox,args,scope){
+ const records=inbox.records.map(r=>{const {reference,version,title,sourceModule,originatingModule,reasons,reviewStatus,knowledgeType,confidence,userLocked,updatedAt,freshness,relatedReferences,expectedSourceVersions,readAction,historyAction,relevance}=r;return {reference,version,title,sourceModule,originatingModule,reasons,reviewStatus,knowledgeType,confidence,userLocked,updatedAt,freshness,relatedReferences,expectedSourceVersions,readAction,historyAction,...(relevance?{relevance}:{})};});
+ return {scope,status:inbox.status,records,returned:records.length,matchingCount:inbox.total,knownMatchingCount:inbox.knownMatchingCount,sourceVersions:Object.fromEntries(records.map(r=>[r.reference,r.version])),coverage:inbox.coverage,mandatoryReview:false,reviewActionsAvailable:false,guidance:guidance(args.mode),notice:'Review metadata stays separate from confirmed context. A pending or stale item is not automatically true or false. Read the full current source before edits; preserve user corrections, locks and uncertainty. Nothing is approved, assigned or saved by this read.'};
+}
+export async function snapshotReviewBriefing(args,readInbox){
+ validateReviewRequest(args.includeReview);if(!args.includeReview)return null;
+ const input={limit:Math.min(10,args.maxRecords??30),...(args.focus?.trim()?{focus:args.focus}:{} )};let inbox;
+ try{inbox=await readInbox(input);}catch{inbox={status:'unavailable',records:[],total:null,knownMatchingCount:0,nextCursor:null,hasMore:null,coverage:inboxModules.map(source=>({source,status:'unavailable',inspected:null,matching:null,notice:'Review source could not be read. Do not assume it is empty.'}))};}
+ return {...compact(inbox,args,'shared-inbox-snapshot'),pagination:{kind:'shared-inbox-snapshot',nextCursor:inbox.nextCursor,hasMore:inbox.hasMore,continuationAction:inbox.nextCursor?{name:'get_shared_inbox',arguments:{...input,cursor:inbox.nextCursor}}:null,retryAction:{name:'get_shared_inbox',arguments:input}}};
+}
+export function unavailableChangedReviews(args){
+ return {...compact({status:'unavailable',records:[],total:null,knownMatchingCount:0,coverage:inboxModules.map(source=>({source,status:'not-requested',inspected:0,matching:0}))},args,'changed-record-identities-only'),supportedChangedModules:['livingContext','foundations'],unobservedReviewModules:['intelligence'],changedIdentities:[],pagination:{kind:'parent-event-cursor',nextCursor:args.sinceCursor,hasMore:null,continuationAction:{name:'get_context',arguments:{...args}}},coverageNotice:'Observed change history is unavailable; affected review identities are unknown. No review source was assumed empty or read separately.'};
+}
+export async function changedReviewBriefing(sources,changes,args,{scope,incremental}){
+ const supported=['livingContext','foundations'],selected=changes.filter(c=>supported.includes(c.reference.split(':')[0])),modules=[...new Set(selected.map(c=>c.reference.split(':')[0]))];let inbox;
+ if(!modules.length)inbox={status:'available',records:[],total:0,knownMatchingCount:0,coverage:inboxModules.map(source=>({source,status:'not-requested',inspected:0,matching:0}))};
+ else {
+  const inputs=modules.map(module=>{const source=sources.find(s=>s.module===module);return {module,error:!source||!!source.unavailable,records:Object.fromEntries((source?.records??[]).map(row=>[row.id,row.record]))};});
+  inbox=await sharedInboxPage(inputs,{modules,limit:args.maxRecords??30,...(args.focus?.trim()?{focus:args.focus}:{})},{scope});
+ }
+ const result=compact(inbox,args,'changed-record-identities-only');
+ result.coverage=result.coverage.map(c=>({...c,scope:'selected-change-identities',requestedReferences:selected.filter(r=>r.reference.startsWith(c.source+':')).map(r=>r.reference)}));
+ return {...result,supportedChangedModules:supported,unobservedReviewModules:['intelligence'],changedIdentities:selected.map(c=>({reference:c.reference,currentVersion:c.currentVersion,readStatus:c.status==='unavailable'?'unavailable':c.status==='missing'?'missing':'read'})),pagination:{kind:'parent-event-cursor',nextCursor:incremental.nextCursor,hasMore:incremental.hasMore,continuationAction:{name:'get_context',arguments:{...args,sinceCursor:incremental.nextCursor}}},coverageNotice:'Only already-read changed Living Context/Foundation identities are inspected. Other pending reviews and Intelligence changes are not covered. Continue the parent event cursor; no subset Shared Inbox cursor is exposed. Use get_shared_inbox for the complete review queue.'};
+}

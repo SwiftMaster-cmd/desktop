@@ -1,3 +1,4 @@
+import {topicRelevance,publicRelevance} from './recall.mjs';
 import {AppError} from './item.mjs';
 import {contextReviewReasons,validId} from './living-context.mjs';
 export const inboxModules=['livingContext','foundations','intelligence'];
@@ -14,11 +15,12 @@ function cursorValue(value){
  try{const r=JSON.parse(atob(value.replace(/-/g,'+').replace(/_/g,'/')));if(!object(r)||Object.keys(r).sort().join(',')!=='offset,snapshot'||!Number.isSafeInteger(r.offset)||r.offset<1||r.offset>3000||! /^[a-f0-9]{64}$/.test(r.snapshot))throw Error();return r;}catch{fail(400,'Use the exact Shared Inbox nextCursor or omit cursor to restart.');}
 }
 export function inboxArguments(args={}){
- if(!object(args)||Object.keys(args).some(k=>!['modules','reasons','query','limit','cursor'].includes(k)))fail(400,'Use supported Shared Inbox filters.');
+ if(!object(args)||Object.keys(args).some(k=>!['modules','reasons','query','focus','limit','cursor'].includes(k)))fail(400,'Use supported Shared Inbox filters.');
  const list=(value,allowed,name)=>{if(value===undefined)return [];if(!Array.isArray(value)||!value.length||value.length>allowed.length||value.some(v=>!allowed.includes(v)))fail(400,'Choose supported Shared Inbox '+name+'.');return [...new Set(value)].sort();};
- const modules=args.modules===undefined?[...inboxModules].sort():list(args.modules,inboxModules,'modules'),reasons=list(args.reasons,inboxReasons,'reasons'),query=args.query===undefined?'':args.query,limit=args.limit===undefined?30:args.limit;
+ const modules=args.modules===undefined?[...inboxModules].sort():list(args.modules,inboxModules,'modules'),reasons=list(args.reasons,inboxReasons,'reasons'),query=args.query===undefined?'':args.query,limit=args.limit===undefined?30:args.limit,focus=args.focus===undefined?'':args.focus;
+ if(typeof focus!=='string'||focus.length>2000)fail(400,'Use a Shared Inbox focus up to 2000 characters.');
  if(typeof query!=='string'||query.length>500||!Number.isSafeInteger(limit)||limit<1||limit>100)fail(400,'Use a Shared Inbox query up to 500 characters and limit 1–100.');
- return {modules,reasons,query:query.trim().toLowerCase(),limit,cursor:cursorValue(args.cursor)};
+ return {modules,reasons,query:query.trim().toLowerCase(),focus:focus.trim().normalize('NFKC').toLowerCase(),limit,cursor:cursorValue(args.cursor)};
 }
 function reviewReasons(module,r,now){
  if(module==='livingContext')return contextReviewReasons(r,now);
@@ -37,21 +39,22 @@ function project(module,id,r,reasons,now){
 }
 export async function sharedInboxPage(sources,args={}, {scope,now=new Date().toISOString()}={}){
  const options=inboxArguments(args);if(typeof scope!=='string'||!scope)fail(401,'A linked account is required for Shared Inbox.');
- const rows=[],coverage=[];
+ const rows=[],coverage=[],scores=new Map();
  for(const module of inboxModules){
   if(!options.modules.includes(module)){coverage.push({source:module,status:'not-requested',inspected:0,matching:0});continue;}
   const source=sources.find(s=>s.module===module),container=source?.records??{};const entries=object(container)||Array.isArray(container)?Object.entries(container).filter(([,r])=>r!=null):[];
   if(!source||source.error||!object(container)&&!Array.isArray(container)||entries.length>1000||entries.some(([id,r])=>!validId(id)||!object(r))){coverage.push({source:module,status:'unavailable',inspected:null,matching:null,notice:'This review source could not be read within its supported format/capacity. Do not assume it is empty.'});continue;}
-  const selected=[];for(const [id,record]of entries){const reasons=reviewReasons(module,record,now);if(!reasons.length||options.reasons.length&&!options.reasons.some(reason=>reasons.includes(reason)))continue;if(options.query&&![record.title,record.summary,record.currentInterpretation,record.text,record.details,record.content].filter(v=>typeof v==='string').join(' ').toLowerCase().includes(options.query))continue;selected.push(project(module,id,record,reasons,now));}rows.push(...selected);coverage.push({source:module,status:entries.length?'available':'empty',inspected:entries.length,matching:selected.length});
+  const selected=[];for(const [id,record]of entries){const reasons=reviewReasons(module,record,now);if(!reasons.length||options.reasons.length&&!options.reasons.some(reason=>reasons.includes(reason)))continue;if(options.query&&![record.title,record.summary,record.currentInterpretation,record.text,record.details,record.content].filter(v=>typeof v==='string').join(' ').toLowerCase().includes(options.query))continue;const match=options.focus?topicRelevance(record,options.focus):null;if(match&&match.score===0)continue;const item=project(module,id,record,reasons,now);if(match){item.relevance=publicRelevance(match);scores.set(item.reference,match.score);}selected.push(item);}rows.push(...selected);coverage.push({source:module,status:entries.length?'available':'empty',inspected:entries.length,matching:selected.length});
  }
- rows.sort((a,b)=>String(b.updatedAt??'').localeCompare(String(a.updatedAt??''))||a.reference.localeCompare(b.reference));
+ rows.sort((a,b)=>(scores.get(b.reference)??0)-(scores.get(a.reference)??0)||String(b.updatedAt??'').localeCompare(String(a.updatedAt??''))||a.reference.localeCompare(b.reference));
+ if(options.focus)rows.forEach((r,i)=>{r.relevance.rank=i+1;});
  const failed=coverage.filter(c=>c.status==='unavailable').length,partial=failed>0;
  let snapshot=null,nextCursor=args.cursor??null,records=[];
  if(!partial){
-  const material={scope,modules:options.modules,reasons:options.reasons,query:options.query,records:rows.map(({freshness,...r})=>({...r,freshness:{...freshness,checkedAt:undefined}}))};
+  const material={scope,modules:options.modules,reasons:options.reasons,query:options.query,...(options.focus?{focus:options.focus}:{}),records:rows.map(({freshness,...r})=>({...r,freshness:{...freshness,checkedAt:undefined}}))};
   snapshot=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(material)))),v=>v.toString(16).padStart(2,'0')).join('');
   if(options.cursor&&(options.cursor.snapshot!==snapshot||options.cursor.offset>=rows.length))fail(409,'Shared Inbox sources, filters or account changed. Restart without cursor; no review state was changed.');
   const offset=options.cursor?.offset??0;records=rows.slice(offset,offset+options.limit);nextCursor=offset+records.length<rows.length?btoa(JSON.stringify({offset:offset+records.length,snapshot})).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''):null;
  }else if(!options.cursor)records=rows.slice(0,options.limit);
- return {asOf:now,status:failed===options.modules.length?'unavailable':partial?'partial':'available',scope:'read-only federation of existing source review states',records,returned:records.length,total:partial?null:rows.length,knownMatchingCount:rows.length,coverage,nextCursor,hasMore:partial?null:nextCursor!==null,snapshot,filters:{modules:options.modules,reasons:options.reasons,query:options.query},reviewActionsAvailable:false,notice:partial?'A source is unavailable. No continuation checkpoint advanced. Retry the same cursor (or omit it for the first page); missing coverage is not an empty queue.':'Items remain authoritative in their original modules. Reading does not approve, dismiss, defer or create anything. Read the full current record before editing; only the user may confirm personal interpretations. Freshness describes stored dates, not verified dependency truth. No mandatory review, tasks or notifications are created.'};
+ return {asOf:now,status:failed===options.modules.length?'unavailable':partial?'partial':'available',scope:'read-only federation of existing source review states',records,returned:records.length,total:partial?null:rows.length,knownMatchingCount:rows.length,coverage,nextCursor,hasMore:partial?null:nextCursor!==null,snapshot,filters:{modules:options.modules,reasons:options.reasons,query:options.query,...(options.focus?{focus:options.focus}:{})},reviewActionsAvailable:false,notice:partial?'A source is unavailable. No continuation checkpoint advanced. Retry the same cursor (or omit it for the first page); missing coverage is not an empty queue.':'Items remain authoritative in their original modules. Reading does not approve, dismiss, defer or create anything. Read the full current record before editing; only the user may confirm personal interpretations. Freshness describes stored dates, not verified dependency truth. No mandatory review, tasks or notifications are created.'};
 }

@@ -1,3 +1,4 @@
+import {changedReviewBriefing,unavailableChangedReviews} from './review-briefing.mjs';
 import {AppError} from './item.mjs';
 import {assembleBriefing} from './briefing.mjs';
 export const briefingModules=['livingContext','calendar','reminders','notes','foundations','contacts','harvest'];
@@ -26,11 +27,11 @@ export function planBriefingChanges(root,args){
  }
  return {changes:[...changes.values()],nextCursor,hasMore:stopped,scannedEvents:scanned,ignoredEvents:ignored,eventCursor:String(root.sequence)};
 }
-export async function incrementalBriefing(args,{readArchive,readRecord}){
+export async function incrementalBriefing(args,{readArchive,readRecord,scope}){
  // Validate every caller argument before reading either event metadata or private records.
  assembleBriefing([],args);parseBriefingCursor(args.sinceCursor);
  let root;try{root=(await readArchive()).root;}catch{
-  return {...assembleBriefing([],args),coverage:briefingModules.map(source=>({source,status:'not-requested',scope:'incremental-selected-records',inspected:0,returned:0})),hasMore:true,incremental:{status:'unavailable',sinceCursor:args.sinceCursor,nextCursor:args.sinceCursor,hasMore:null,changes:[],notice:'Observed change history could not be read. The checkpoint is preserved; no source is assumed empty. Retry without advancing the cursor.'}};
+  return {...assembleBriefing([],args),...(args.includeReview?{reviewQueue:unavailableChangedReviews(args)}:{}),coverage:briefingModules.map(source=>({source,status:'not-requested',scope:'incremental-selected-records',inspected:0,returned:0})),hasMore:true,incremental:{status:'unavailable',sinceCursor:args.sinceCursor,nextCursor:args.sinceCursor,hasMore:null,changes:[],notice:'Observed change history could not be read. The checkpoint is preserved; no source is assumed empty. Retry without advancing the cursor.'}};
  }
  const plan=planBriefingChanges(root,args),sources=new Map(),changes=[];
  // Bounded individual reads use the existing authorized source reader and its current version.
@@ -46,5 +47,6 @@ export async function incrementalBriefing(args,{readArchive,readRecord}){
  result.coverage=briefingModules.map(module=>{const source=sources.get(module);return {source:module,status:!source?'not-requested':source.unavailable===source.inspected?'unavailable':source.unavailable?'partial':'available',scope:'incremental-selected-records',inspected:source?.inspected??0,returned:result.records.filter(r=>r.reference.startsWith(module+':')).length,unavailable:source?.unavailable??0,truncated:false};});
  result.hasMore=unavailable||plan.hasMore;
  result.incremental={...plan,status:unavailable?'partial':'available',sinceCursor:args.sinceCursor,nextCursor:unavailable?args.sinceCursor:plan.nextCursor,hasMore:unavailable||plan.hasMore,changes,notice:unavailable?'A changed source is unavailable. Retry this page; its checkpoint was not advanced.':"Only current eligible records identified by observed source/action references are included. Missing and filtered records remain explicit change identities. Baselines and unrelated UI/configuration events do not imply record changes. Keep mode/focus/window options unchanged while continuing nextCursor. Observed polling can miss intermediate edits; this is not continuous conversation ingestion."};
+ if(args.includeReview)result.reviewQueue=await changedReviewBriefing([...sources.values()],changes,args,{scope,incremental:result.incremental});
  return result;
 }

@@ -1,8 +1,10 @@
+import {validateReviewRequest} from './review-briefing.mjs';
 import {briefingInteraction,briefingWeight,briefingInsightAllowed} from './briefing-modes.mjs';
 import {topicRelevance,projectRecallRecord,briefingEligible} from './recall.mjs';
 import {AppError} from './item.mjs';
 const clip=(v,n=800)=>typeof v==='string'?v.slice(0,n):'';
-export function assembleBriefing(sources,{focus='',maxRecords=30,windowDays=7,timezone=null,now=new Date().toISOString(),intelligence=null,mode}={}){
+export function assembleBriefing(sources,{focus='',maxRecords=30,windowDays=7,timezone=null,now=new Date().toISOString(),intelligence=null,mode,includeReview}={}){
+ validateReviewRequest(includeReview);
  const interaction=briefingInteraction(mode);
  if(typeof focus!=='string'||focus.length>2000||!Number.isSafeInteger(maxRecords)||maxRecords<1||maxRecords>100||!Number.isSafeInteger(windowDays)||windowDays<1||windowDays>30)throw new AppError(400,'Use focus up to 2000 characters, maxRecords 1–100 and windowDays 1–30.');
  if(timezone!==null){try{new Intl.DateTimeFormat('en',{timeZone:timezone}).format();}catch{throw new AppError(400,'Use a valid IANA timezone.');}}
