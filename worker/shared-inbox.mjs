@@ -1,8 +1,10 @@
 import {AppError} from '../src/item.mjs';
-import {inboxArguments,sharedInboxPage} from '../src/shared-inbox.mjs';
+import {inboxArguments,sharedInboxPage,inboxModules,inboxReasons} from '../src/shared-inbox.mjs';
 import {readContextArchive} from './living-context.mjs';
 import {readIntelligenceArchive} from './intelligence.mjs';
 import {readFoundations} from './foundations.mjs';
+const schema=properties=>({type:'object',properties,required:[],additionalProperties:false});
+export const sharedInboxTools=[{name:'get_shared_inbox',description:'Read-only Shared Inbox: federate existing Living Context, Foundations and Intelligence/Radar review records without copying or changing sources. Filter before limits; continue exact snapshot-bound cursors or restart after 409. Partial/unavailable coverage never means empty and does not advance checkpoints. Returns current versions, real review reasons, uncertainty and existing full-record/history actions. No approval, deferral, task creation, AI or notifications. Dedicated workflow/UI and proposed-action storage remain planned.',inputSchema:schema({modules:{type:'array',items:{type:'string',enum:inboxModules},minItems:1,maxItems:3},reasons:{type:'array',items:{type:'string',enum:inboxReasons},minItems:1,maxItems:4},query:{type:'string',maxLength:500},limit:{type:'integer',minimum:1,maximum:100},cursor:{type:'string',pattern:'^[A-Za-z0-9_-]{1,240}$'}}),annotations:{readOnlyHint:true}}];
 export async function readSharedInbox(args,token,env){
  const options=inboxArguments(args); // Validate before any account archive reads.
  if(!token?.user_id||!token.id_token)throw new AppError(401,'A linked account is required for Shared Inbox.');

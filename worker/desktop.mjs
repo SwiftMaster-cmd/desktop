@@ -1,3 +1,4 @@
+import {sharedInboxTools,readSharedInbox} from './shared-inbox.mjs';
 import {dataHubTools,callDataHub} from './data-hub.mjs';
 import {onepayTools,callOnePay} from './onepay.mjs';
 import {heartbeatTools,callHeartbeat,recordSuccessfulAction} from './intelligence-heartbeat.mjs';
@@ -198,6 +199,7 @@ export const tools = [
   ...discoveryTools,
   ...uiRegistryTools,
   ...connectorTools,
+  ...sharedInboxTools,
   ...contextTools,
   ...intelligenceTools,
   ...foundationTools,
@@ -374,6 +376,7 @@ async function dispatchTool(name, args, env, caller, context) {
   if (heartbeatTools.some(tool=>tool.name===name))return await callHeartbeat(name,args,token,env,tools,{actor:'assistant',caller});
   if (compositionTools.some(tool=>tool.name===name))return await callCompositions(name,args,token,env,tools,{actor:'assistant',caller});
   if (developmentTools.some(tool=>tool.name===name))return await callDevelopment(name,args,token,env,tools,'assistant',caller);
+  if (sharedInboxTools.some(tool=>tool.name===name))return await readSharedInbox(args,token,env);
   if (connectorTools.some(tool=>tool.name===name))return await callConnector(name,args,token,env,caller);
   if (intelligenceTools.some(tool=>tool.name===name))return await callIntelligence(name,args,token,env);
   if (contextTools.some(tool=>tool.name===name))return await callContext(name,args,token,env);
