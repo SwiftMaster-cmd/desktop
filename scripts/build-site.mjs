@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { mkdir, rm, cp, readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import {createHash} from 'node:crypto';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
 await rm(dist, { recursive: true, force: true });
@@ -23,8 +24,15 @@ await build({
   minify: true,
   logLevel: "info",
 });
+await mkdir(resolve(dist,'presence'),{recursive:true});
+for(const name of ['index.html','style.css','app.webmanifest','sw.mjs'])await cp(resolve(root,'public/presence',name),resolve(dist,'presence',name));
+await build({entryPoints:[resolve(root,'public/presence/app.mjs')],outfile:resolve(dist,'presence/app.mjs'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
+const shellVersion=createHash('sha256');
+for(const name of ['index.html','style.css','app.mjs'])shellVersion.update(await readFile(resolve(dist,'presence',name)));
+const {writeFile}=await import('node:fs/promises');
+await writeFile(resolve(dist,'presence/sw.mjs'),(await readFile(resolve(dist,'presence/sw.mjs'),'utf8')).replace('__PRESENCE_ASSET_VERSION__',shellVersion.digest('hex').slice(0,20)));
 const assets = {};
-for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"]])
+for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json']])
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
@@ -63,7 +71,7 @@ await build({
       if (path === "/api/system-report") return handleSystemReport(request, env);
       if (path.startsWith("/api/icloud")) return handleICloud(request, env);
       if (path === "/mcp" || path === "/api/chatgpt-link") return handleDesktop(request, env);
-      const asset = assets[path === "/" ? "/index.html" : path];
+      const asset = assets[path === "/" ? "/index.html" : ["/presence","/presence/"].includes(path) ? "/presence/index.html" : path];
       if (!asset) return new Response("Not found", {status:404});
       if (!["GET", "HEAD"].includes(request.method)) return new Response("Method not allowed", {status:405});
       return new Response(request.method === "HEAD" ? null : asset.binary ? Uint8Array.from(atob(asset.body), c => c.charCodeAt(0)) : asset.body, { headers: {"Content-Type":asset.type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"} });

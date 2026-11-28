@@ -385,6 +385,11 @@ export async function signInWithGoogle() {
   }
 }
 
+// Identity changes let alternate same-origin interfaces clear their own in-memory views.
+// No tokens or provider credentials are exposed by this subscription.
+export function subscribeToIdentity(onIdentity) {
+  return onAuthStateChanged(auth, user => onIdentity(user?.uid ?? null));
+}
 export async function firebaseApi(path, options = {}) {
   try {
     await authReady;
