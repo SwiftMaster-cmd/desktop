@@ -107,3 +107,15 @@ executes a model, writes a checkpoint or acknowledges hidden events.
 Clear and cursor-based filtered history, with the device timezone for date entry.
 Record links, transactional outboxes and provider push remain separate roadmap
 work; this component does not claim them.
+
+## Deterministic executive coordination
+
+Verify, Reconcile and Prioritize now execute technical registered contracts inside
+this same worker. Explicit-topic Recall jobs reuse the original briefing/receipt
+path. The existing queue retains stale-output identities with deferral reasons,
+even when a previous general generation completed. Configuration and source
+freshness are independent; no stale insight is silently marked fresh. See
+[Executive coordination](executive-function.md) for actual scope, receipts,
+bounded coverage, deterministic-only diagnostics and the remaining synthesis and
+adaptive-relevance phases. No schedule, spending limit or source permission was
+changed. Consolidation remains owner-confirmed.

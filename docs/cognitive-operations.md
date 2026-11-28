@@ -1,6 +1,6 @@
 # Cognitive Operation Registry
 
-The registry describes intelligence capabilities and associates their evidence with **existing** execution receipts. Recall now has an explicit algorithmic runner through the existing briefing and receipt services; see [Recall](recall.md). The other eight entries remain contracts without runners. There is no generic executor, model router, provider installation or new scheduler.
+The registry describes intelligence capabilities and associates their evidence with **existing** execution receipts. Recall now has an explicit algorithmic runner through the existing briefing and receipt services; see [Recall](recall.md). Verify, Reconcile and Prioritize now execute technical algorithms inside the existing heartbeat; Recall can also service explicit permitted topic jobs there. The other five entries remain contracts without execution adapters. See [Executive coordination](executive-function.md). There is no generic executor, model router, provider installation or new scheduler.
 
 Open Desktop → Tools → **Cognitive Operations**, or `/?view=cognitive`. The catalogue supports search, declared-method and priority filters. Open a card for its input/output contracts, evidence requirements, referenced capabilities, cost assumptions and versioned history. Priority and estimate metadata can be edited on demand. Evidence history is inspected rather than manually maintained by the user.
 
@@ -18,7 +18,7 @@ Open Desktop → Tools → **Cognitive Operations**, or `/?view=cognitive`. The 
 | `consolidate` | Use the existing history-preserving duplicate merge workflow | Algorithm | Low | Medium |
 | `reflect` | Offer tentative, sourced understanding appropriate to conversational mode | External AI | Low | Medium |
 
-`algorithm`, `local-llm` and `external-ai` are the method vocabulary. No initial operation is assigned a local LLM because none is configured by this feature. A method declaration describes the intended work; it neither selects a provider nor proves that an operation runner exists. Recall returns `runner.enabled: true` when its installed `run_cognitive_recall` action is available. The other eight entries return `runner.enabled: false`.
+`algorithm`, `local-llm` and `external-ai` are the method vocabulary. No initial operation is assigned a local LLM because none is configured by this feature. A method declaration describes the intended work; it neither selects a provider nor proves that an operation runner exists. Recall returns `runner.enabled: true` when its installed `run_cognitive_recall` action is available. All other entries retain `runner.enabled: false` because that field describes a standalone action. The additive `heartbeatRunner` advertises Verify, Reconcile, Prioritize and conditional Recall within the existing heartbeat; it does not grant new permissions or create a schedule.
 
 Each definition contains a stable ID/name/purpose, definition version, JSON Schema input/output contracts, default priority, resource estimate with rationale, evidence requirements, identified validation checks and existing action references. Discovery resolves those references against the live tool catalogue. References do not imply adapter compatibility: inspect each existing action’s actual `get_schema` contract before using it.
 
@@ -62,7 +62,7 @@ A metadata update uses the version just read and a stable retry key:
 }
 ```
 
-The metadata calls above do not enqueue or execute work. `run_cognitive_recall` is the separate, manually invoked retrieval action. There is intentionally no `execute_cognitive_operation`, routing, provider setup or registry schedule action.
+The metadata calls above do not enqueue or execute work. The existing heartbeat performs its own deterministic coordination, and `request_intelligence_work` can queue an explicit `recall` topic. `run_cognitive_recall` is the separate, manually invoked retrieval action. There is intentionally no `execute_cognitive_operation`, routing, provider setup or registry schedule action.
 
 ## Execution evidence and validation
 
@@ -72,7 +72,7 @@ Use `get_intelligence_execution_receipts` to inspect an existing receipt before 
 
 `validationStatus` is `unreviewed`, `passed` or `failed`. A reported pass requires every declared check to be present and passed, plus an existing successful receipt. For reconciliation aggregates every component must have succeeded or remained unchanged. Failed validation requires a failed check. Failed, deferred, retry or uncertain executions cannot be promoted to successful validation.
 
-Externally linked validation remains explicitly **provider-reported**. Native Recall links are labeled **server-checked retrieval contract** and validate source identities/output shape, not factual truth. The server enforces identity/version consistency and these status/check rules; it does not independently verify reasoning, semantically validate arbitrary operation outputs, confirm inferences as personal facts, or infer that every operation happened merely because a broad intelligence run completed. Existing source-editing tools retain their own validation, lock and interpretation-review protections.
+Externally linked validation remains explicitly **provider-reported**. Native technical stages are labeled **server-checked algorithm** and expose their registered output plus source/dependency evidence in the original receipt. Reconcile completion means dependency identification, not semantic resolution or content changes. Native Recall links are labeled **server-checked retrieval contract** and validate source identities/output shape, not factual truth. The server enforces identity/version consistency and these status/check rules; it does not independently verify reasoning, semantically validate arbitrary operation outputs, confirm inferences as personal facts, or infer that every operation happened merely because a broad intelligence run completed. Existing source-editing tools retain their own validation, lock and interpretation-review protections.
 
 Execution status starts as `not-recorded`; successful native Recall uses `executed`. Legacy receipts are never automatically attributed. Other states distinguish reported validation, awaiting validation, source failures/retries/uncertainty and unavailable receipts. Evidence attached to a previous definition version is labeled `previous-version-evidence`, retaining its original version rather than validating the new version by implication. History exposes both the link time and the original receipt’s execution times. Missing original receipts remain visible as unavailable rather than disappearing or becoming a success.
 
@@ -105,4 +105,4 @@ The focused test suite covers all nine contracts, no provider/source calls on re
 
 The synthetic browser fixture uses the real UI and authenticated handler with mocked identity/storage. Check search/filter empty states, contracts, evidence/revision history, metadata editing, failed read retention/retry, and mobile layout. It contains no personal records, real credentials or model requests. Publication verification should use the actual private route and live MCP read schemas; do not create fictitious production executions just to populate history.
 
-Autonomous execution, model routing, additional providers and scheduling are future scope and are not implemented or enabled here.
+The installed heartbeat coordinates deterministic technical algorithms and explicit-topic Recall. Model-backed Connect/Discover/Compress/Reflect adapters and adaptive presentation remain planned; no new provider, routing system or scheduler was added. Consolidation is always deferred for owner confirmation.
