@@ -1,6 +1,6 @@
-# Cognitive Operation Registry, initial implementation
+# Cognitive Operation Registry
 
-The registry describes intelligence capabilities and associates their evidence with **existing** execution receipts. It is not an executor, planner, model router, provider installation or scheduler. Existing intelligence execution and its controls remain separate.
+The registry describes intelligence capabilities and associates their evidence with **existing** execution receipts. Recall now has an explicit algorithmic runner through the existing briefing and receipt services; see [Recall](recall.md). The other eight entries remain contracts without runners. There is no generic executor, model router, provider installation or new scheduler.
 
 Open Desktop → Tools → **Cognitive Operations**, or `/?view=cognitive`. The catalogue supports search, declared-method and priority filters. Open a card for its input/output contracts, evidence requirements, referenced capabilities, cost assumptions and versioned history. Priority and estimate metadata can be edited on demand. Evidence history is inspected rather than manually maintained by the user.
 
@@ -18,7 +18,7 @@ Open Desktop → Tools → **Cognitive Operations**, or `/?view=cognitive`. The 
 | `consolidate` | Use the existing history-preserving duplicate merge workflow | Algorithm | Low | Medium |
 | `reflect` | Offer tentative, sourced understanding appropriate to conversational mode | External AI | Low | Medium |
 
-`algorithm`, `local-llm` and `external-ai` are the method vocabulary. No initial operation is assigned a local LLM because none is configured by this feature. A method declaration describes the intended work; it neither selects a provider nor proves that an operation runner exists. All registry entries return `runner.enabled: false`.
+`algorithm`, `local-llm` and `external-ai` are the method vocabulary. No initial operation is assigned a local LLM because none is configured by this feature. A method declaration describes the intended work; it neither selects a provider nor proves that an operation runner exists. Recall returns `runner.enabled: true` when its installed `run_cognitive_recall` action is available. The other eight entries return `runner.enabled: false`.
 
 Each definition contains a stable ID/name/purpose, definition version, JSON Schema input/output contracts, default priority, resource estimate with rationale, evidence requirements, identified validation checks and existing action references. Discovery resolves those references against the live tool catalogue. References do not imply adapter compatibility: inspect each existing action’s actual `get_schema` contract before using it.
 
@@ -28,7 +28,7 @@ Estimates are qualitative defaults, **not measurements**. Tokens, duration and U
 
 ## MCP interface
 
-The five actions are exposed directly by the Desktop MCP server, through `get_capabilities`/`get_schema`, and through the existing `manage_desktop` wrapper. All registry data operations require the existing linked Firebase identity and account scope.
+The five registry metadata actions and the explicit Recall runner are exposed directly by the Desktop MCP server, through `get_capabilities`/`get_schema`, and through the existing `manage_desktop` wrapper. All registry data operations require the existing linked Firebase identity and account scope.
 
 | Action | Behavior |
 | --- | --- |
@@ -37,6 +37,7 @@ The five actions are exposed directly by the Desktop MCP server, through `get_ca
 | `get_cognitive_operation_history` | Definition revisions and cursor-paginated associations with original execution receipts |
 | `update_cognitive_operation` | Version-checked updates to priority/resource estimates only |
 | `link_cognitive_operation_receipt` | Idempotently associate evidence from an existing account-owned execution receipt after work was actually performed elsewhere |
+| `run_cognitive_recall` | Manually retrieve topic-relevant saved records through `get_context` and atomically record its original intelligence receipt and registry association |
 
 First discover the live schema:
 
@@ -61,19 +62,19 @@ A metadata update uses the version just read and a stable retry key:
 }
 ```
 
-These calls do not enqueue or execute work. There is intentionally no `execute_cognitive_operation`, routing, provider setup or registry schedule action.
+The metadata calls above do not enqueue or execute work. `run_cognitive_recall` is the separate, manually invoked retrieval action. There is intentionally no `execute_cognitive_operation`, routing, provider setup or registry schedule action.
 
 ## Execution evidence and validation
 
 Use `get_intelligence_execution_receipts` to inspect an existing receipt before linking it. The registry stores an association, **not a duplicate execution record**. Original receipts remain authoritative and unchanged. An association identifies its exact operation definition version, original receipt ID, selected source/output identities, reported checks, actor and server-generated link time.
 
-`sourceReferences` and `outputIds` must be unique bounded subsets of identities already in that receipt; at least one is required. Reconciliation aggregates may cite the exact affected record identities in their existing composition results. Arbitrary references, another account’s receipt, missing/ambiguous receipt IDs, duplicate associations and stale definition versions are rejected.
+`sourceReferences` and `outputIds` must be unique bounded subsets of identities already in that receipt; at least one is required for externally linked evidence. Native Recall permits zero record identities when its actual receipt retains explicit source coverage for a no-match or unavailable-source attempt. Reconciliation aggregates may cite the exact affected record identities in their existing composition results. Arbitrary references, another account’s receipt, missing/ambiguous receipt IDs, duplicate associations and stale definition versions are rejected.
 
 `validationStatus` is `unreviewed`, `passed` or `failed`. A reported pass requires every declared check to be present and passed, plus an existing successful receipt. For reconciliation aggregates every component must have succeeded or remained unchanged. Failed validation requires a failed check. Failed, deferred, retry or uncertain executions cannot be promoted to successful validation.
 
-Validation remains explicitly **provider-reported**. The server enforces identity/version consistency and these status/check rules; it does not independently verify reasoning, semantically validate arbitrary operation outputs, confirm inferences as personal facts, or infer that every operation happened merely because a broad intelligence run completed. Existing source-editing tools retain their own validation, lock and interpretation-review protections.
+Externally linked validation remains explicitly **provider-reported**. Native Recall links are labeled **server-checked retrieval contract** and validate source identities/output shape, not factual truth. The server enforces identity/version consistency and these status/check rules; it does not independently verify reasoning, semantically validate arbitrary operation outputs, confirm inferences as personal facts, or infer that every operation happened merely because a broad intelligence run completed. Existing source-editing tools retain their own validation, lock and interpretation-review protections.
 
-Execution status starts as `not-recorded`. Legacy receipts are never automatically attributed. Other states distinguish reported validation, awaiting validation, source failures/retries/uncertainty and unavailable receipts. Evidence attached to a previous definition version is labeled `previous-version-evidence`, retaining its original version rather than validating the new version by implication. History exposes both the link time and the original receipt’s execution times. Missing original receipts remain visible as unavailable rather than disappearing or becoming a success.
+Execution status starts as `not-recorded`; successful native Recall uses `executed`. Legacy receipts are never automatically attributed. Other states distinguish reported validation, awaiting validation, source failures/retries/uncertainty and unavailable receipts. Evidence attached to a previous definition version is labeled `previous-version-evidence`, retaining its original version rather than validating the new version by implication. History exposes both the link time and the original receipt’s execution times. Missing original receipts remain visible as unavailable rather than disappearing or becoming a success.
 
 ## Storage, concurrency and privacy
 
@@ -100,7 +101,7 @@ npm run validate:site
 node scripts/qa/cognitive-server.mjs . 8968
 ```
 
-The focused test suite covers all nine contracts, no provider/source calls on registry operations, version/idempotency/concurrency behavior, cross-account isolation, immutable original receipts, rejected unsupported references and success claims, sparse history pagination, missing/uncertain receipts, version-specific evidence, reconciliation aggregates, export and actual HTTP/MCP dispatch/discovery. The existing test baseline remains intact.
+The focused test suite covers all nine contracts, no provider/source calls on registry operations, version/idempotency/concurrency behavior, cross-account isolation, immutable original receipts, rejected unsupported references and success claims, sparse history pagination, missing/uncertain receipts, version-specific evidence, reconciliation aggregates, export and actual HTTP/MCP dispatch/discovery. The current suite also checks that only Recall has an installed runner; existing source-version and permission protections remain enforced.
 
 The synthetic browser fixture uses the real UI and authenticated handler with mocked identity/storage. Check search/filter empty states, contracts, evidence/revision history, metadata editing, failed read retention/retry, and mobile layout. It contains no personal records, real credentials or model requests. Publication verification should use the actual private route and live MCP read schemas; do not create fictitious production executions just to populate history.
 

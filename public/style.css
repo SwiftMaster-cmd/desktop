@@ -2152,7 +2152,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 
 #cognitive-screen{max-width:1100px;margin:0 auto;padding:clamp(16px,3vw,32px);min-width:0;}
 .cognitive-filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:24px 0;}
-.cognitive-filters input,.cognitive-filters select,.cognitive-editor select,.cognitive-editor textarea{width:100%;min-width:0;min-height:46px;font:inherit;font-size:1rem;}
+.cognitive-filters input,.cognitive-filters select,.cognitive-editor input,.cognitive-editor select,.cognitive-editor textarea{width:100%;min-width:0;min-height:46px;font:inherit;font-size:1rem;}
 .cognitive-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px;}
 .cognitive-card{display:flex;flex-direction:column;gap:12px;align-items:flex-start;text-align:left;padding:22px;border:1px solid var(--border,#334454);border-radius:18px;background:var(--surface,#1b2630);color:inherit;min-width:0;cursor:pointer;}
 .cognitive-card:hover,.cognitive-card:focus-visible{border-color:var(--accent,#9ddbc6);}

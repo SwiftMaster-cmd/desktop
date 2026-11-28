@@ -1,3 +1,5 @@
+import {executeRecall} from './recall-execution.mjs';
+import {callConnector} from './connector.mjs';
 import {cognitiveTools,readCognitive,mutateCognitive} from '../src/cognitive-operations.mjs';
 import {activityPage,eventKinds} from '../src/activity-stream.mjs';
 import {readCompositionArchive,callCompositions} from './compositions.mjs';
@@ -5,7 +7,7 @@ import {affectedCompositionRecords,validCompositionSource} from '../src/composit
 import {verifiedFirebaseUser} from './firebase-identity.mjs';
 import {firebaseConfig} from '../firebase.config.mjs';
 import {readFoundations} from './foundations.mjs';
-import {callIntelligence,readIntelligenceSources} from './intelligence.mjs';
+import {callIntelligence,readIntelligenceSources,readDesktopSource} from './intelligence.mjs';
 import {callSiteAI,readAIConfiguration,generateAI,recoverPublishedAIReceipt} from './ai.mjs';
 import {getUIRegistry} from '../src/ui-registry.mjs';
 import {emptyHeartbeat,heartbeatModules,aiModules,validRequest,fingerprint,fail,appendEvent,queueWork,reconcileSnapshots,claimWork,recoverWork,reserveAutomatic,assertClaim,heartbeatSummary,chicagoDay} from '../src/intelligence-heartbeat.mjs';
@@ -15,6 +17,7 @@ const accountScope={type:'string',pattern:'^[a-f0-9]{64}$'};
 const claim={jobId:id,workerId:id,expectedVersion:version,requestId};
 const eventSchema={type:'object',required:['schemaVersion','id','sequence','observedAt','occurredAt','operationId','kind','action','actor','source','references','summary'],properties:{schemaVersion:{const:1},id:{type:'string',pattern:'^event_[0-9]+$'},sequence:{type:'integer',minimum:1},observedAt:{type:'string',format:'date-time'},occurredAt:{type:['string','null']},operationId:{type:['string','null']},kind:{enum:['baseline','source-change','interaction','execution','configuration','action']},action:{type:'string',maxLength:160},actor:{enum:['worker','website','connector']},source:{type:'string'},references:{type:'array',items:{type:'string'}},summary:{type:'string'},previousVersion:{type:['string','number','null']},currentVersion:{type:['string','number','null']}},additionalProperties:true};
 const definitions=[
+ ['run_cognitive_recall','Explicitly execute only the algorithmic Recall operation through get_context. Query saved knowledge by topic; return source references, versions, freshness and transparent lexical relevance. Saves one actual execution receipt and registry evidence in the existing account archive. No source edits, model calls, provider routing or scheduling. Reuse requestId on retries; replay rehydrates only unchanged source versions.',schema({query:{type:'string',minLength:1,maxLength:2000},limit,expectedVersion:{type:'integer',minimum:1},requestId},['query','expectedVersion','requestId']),false],
  ['get_event_schema','Inspect the universal versioned event envelope and timestamp/cursor/provenance fields. Observations are distinct from original mutations.',schema(),true],
  ['get_heartbeat_summary','Inspect independent intelligence heartbeat status, source coverage, queue, budgets and execution receipts. Configuration is not proof that a cloud schedule ran.',schema(),true],
  ['get_activity_stream','Read persistent observed changes with optional module, kind, exact reference and inclusive observed-since filters. Retain the same filters when continuing its cursor; this never advances the unfiltered review checkpoint. Baselines are labeled, source failures never become deletions, and event summaries contain no personal payloads.',schema({cursor:{type:'string',pattern:'^\\d{1,12}$'},limit,module:{type:'string',enum:heartbeatModules},kind:{type:'string',enum:eventKinds},reference:{type:'string',maxLength:160},since:{type:'string',format:'date-time'} }),true],
@@ -60,6 +63,7 @@ async function publishClaim(env,token,args){
 }
 export async function callHeartbeat(name,args,token,env,tools,{actor='assistant',caller=null}={}){
  if(!token?.user_id||!token.id_token)fail(401,'A linked account is required.');const tool=heartbeatTools.find(t=>t.name===name),special={configure_intelligence_heartbeat:['expectedVersion','changes','requestId'],record_desktop_interactions:['events','requestId'],get_heartbeat_export:[]};if(!args||typeof args!=='object'||Array.isArray(args)||!tool&&!special[name]||Object.keys(args).some(k=>!(tool?Object.keys(tool.inputSchema.properties):special[name]).includes(k))||tool&&tool.inputSchema.required?.some(k=>args[k]===undefined))fail(400,'Use the live heartbeat schema.');if(args.limit!==undefined&&(!Number.isInteger(args.limit)||args.limit<1||args.limit>100)||args.cursor!==undefined&&(typeof args.cursor!=='string'||!/^\d{1,12}$/.test(args.cursor)))fail(400,'Invalid pagination.');const uid=token.user_id,scope=await fingerprint({purpose:'heartbeat-account',uid});if(args.accountScope!==undefined&&args.accountScope!==scope)fail(403,'The linked Firebase account does not match this worker. Relink the intended account before running.');const {root}=await load(env,uid);
+ if(name==='run_cognitive_recall')return executeRecall(args,{transact:change=>transact(env,uid,change),readBriefing:input=>callConnector('get_context',input,token,env,caller),readRecord:reference=>readDesktopSource(reference,token,env),tools,actor});
  if(cognitiveTools.some(t=>t.name===name)){
   if(tool.annotations.readOnlyHint)return readCognitive(root,name,args,tools);
   return idempotent(env,uid,name,args,state=>{const result=mutateCognitive(state,name,args,{actor});appendEvent(state,{kind:'action',action:name,actor:actor==='user'?'website':'connector',module:'intelligence',source:'cognitive-registry',references:['cognitive:'+args.operationId],summary:'Cognitive registry metadata or an existing receipt association was recorded; no work was executed.'});return result;});
