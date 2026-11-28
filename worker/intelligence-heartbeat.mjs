@@ -1,3 +1,4 @@
+import {cognitiveTools,readCognitive,mutateCognitive} from '../src/cognitive-operations.mjs';
 import {activityPage,eventKinds} from '../src/activity-stream.mjs';
 import {readCompositionArchive,callCompositions} from './compositions.mjs';
 import {affectedCompositionRecords,validCompositionSource} from '../src/compositions.mjs';
@@ -27,7 +28,7 @@ const definitions=[
  ['request_intelligence_work','Queue an explicit dashboard or discovery reassessment without creating a user obligation. No model call occurs until enabled, claimed and within limits.',schema({type:{type:'string',enum:['dashboard','radar']},requestId},['type','requestId']),false],
  ['run_intelligence_heartbeat','Run one bounded cloud-compatible tick: observe permitted source changes, reconcile dependencies, recover expired claims and process at most one eligible intelligence job. Honors owner pause, sharing, $0.50/day maximum, configured daily call limits and uncertain-call recovery. No access to external chat history.',schema({requestId,accountScope},['requestId','accountScope']),false]
 ];
-export const heartbeatTools=definitions.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:false}:{})}}));
+export const heartbeatTools=[...cognitiveTools,...definitions.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:false}:{})}}))];
 const key=uid=>'user-intelligence-heartbeat/'+encodeURIComponent(uid)+'.json';
 async function load(env,uid){const object=await env.BUCKET.get(key(uid));const root=object?await object.json():emptyHeartbeat();if(root.format!=='desktop-intelligence-heartbeat'||root.version!==1)fail(503,'Heartbeat archive format is unavailable; preserve it before upgrading.');return {root,object};}
 async function save(env,uid,root,object){const body=JSON.stringify(root);if(root.runs.length>1000||Object.keys(root.operations).length>2000||new TextEncoder().encode(body).length>8_000_000)fail(413,'Heartbeat history capacity reached. No history was discarded; export before expansion.');if(!await env.BUCKET.put(key(uid),body,{onlyIf:object?{etagMatches:object.etag}:new Headers({'If-None-Match':'*'}),httpMetadata:{contentType:'application/json',cacheControl:'private, no-store'}}))fail(409,'Heartbeat changed concurrently. Retry the identical request.');}
@@ -59,6 +60,10 @@ async function publishClaim(env,token,args){
 }
 export async function callHeartbeat(name,args,token,env,tools,{actor='assistant',caller=null}={}){
  if(!token?.user_id||!token.id_token)fail(401,'A linked account is required.');const tool=heartbeatTools.find(t=>t.name===name),special={configure_intelligence_heartbeat:['expectedVersion','changes','requestId'],record_desktop_interactions:['events','requestId'],get_heartbeat_export:[]};if(!args||typeof args!=='object'||Array.isArray(args)||!tool&&!special[name]||Object.keys(args).some(k=>!(tool?Object.keys(tool.inputSchema.properties):special[name]).includes(k))||tool&&tool.inputSchema.required?.some(k=>args[k]===undefined))fail(400,'Use the live heartbeat schema.');if(args.limit!==undefined&&(!Number.isInteger(args.limit)||args.limit<1||args.limit>100)||args.cursor!==undefined&&(typeof args.cursor!=='string'||!/^\d{1,12}$/.test(args.cursor)))fail(400,'Invalid pagination.');const uid=token.user_id,scope=await fingerprint({purpose:'heartbeat-account',uid});if(args.accountScope!==undefined&&args.accountScope!==scope)fail(403,'The linked Firebase account does not match this worker. Relink the intended account before running.');const {root}=await load(env,uid);
+ if(cognitiveTools.some(t=>t.name===name)){
+  if(tool.annotations.readOnlyHint)return readCognitive(root,name,args,tools);
+  return idempotent(env,uid,name,args,state=>{const result=mutateCognitive(state,name,args,{actor});appendEvent(state,{kind:'action',action:name,actor:actor==='user'?'website':'connector',module:'intelligence',source:'cognitive-registry',references:['cognitive:'+args.operationId],summary:'Cognitive registry metadata or an existing receipt association was recorded; no work was executed.'});return result;});
+ }
  if(name==='get_event_schema')return {schemaVersion:1,eventSchema,notice:'observedAt is the server observation time. occurredAt=null means the original mutation/interaction time is unknown. Metadata history is not a copy of source records.'};
  if(name==='get_heartbeat_export'){if(actor!=='user')fail(403,'Export requires the owner website.');return {exportedAt:new Date().toISOString(),archive:root};}
  if(name==='get_heartbeat_summary')return {...heartbeatSummary(root),accountScope:scope,ai:await callSiteAI('get_site_ai_status',{},token,env),scheduler:{kind:'native Sites cloud task',scheduleId:root.config.scheduleId??null,verifiedWriterAt:root.verifiedWriterAt??null,lastTickAt:root.lastTickAt??null}};
