@@ -1,3 +1,4 @@
+import {readHeartbeatArchive} from './heartbeat-archive.mjs';
 import {executeRecall} from './recall-execution.mjs';
 import {callConnector} from './connector.mjs';
 import {cognitiveTools,readCognitive,mutateCognitive} from '../src/cognitive-operations.mjs';
@@ -33,7 +34,7 @@ const definitions=[
 ];
 export const heartbeatTools=[...cognitiveTools,...definitions.map(([name,description,inputSchema,readOnlyHint])=>({name,description,inputSchema,annotations:{readOnlyHint,...(!readOnlyHint?{destructiveHint:false}:{})}}))];
 const key=uid=>'user-intelligence-heartbeat/'+encodeURIComponent(uid)+'.json';
-async function load(env,uid){const object=await env.BUCKET.get(key(uid));const root=object?await object.json():emptyHeartbeat();if(root.format!=='desktop-intelligence-heartbeat'||root.version!==1)fail(503,'Heartbeat archive format is unavailable; preserve it before upgrading.');return {root,object};}
+const load=readHeartbeatArchive;
 async function save(env,uid,root,object){const body=JSON.stringify(root);if(root.runs.length>1000||Object.keys(root.operations).length>2000||new TextEncoder().encode(body).length>8_000_000)fail(413,'Heartbeat history capacity reached. No history was discarded; export before expansion.');if(!await env.BUCKET.put(key(uid),body,{onlyIf:object?{etagMatches:object.etag}:new Headers({'If-None-Match':'*'}),httpMetadata:{contentType:'application/json',cacheControl:'private, no-store'}}))fail(409,'Heartbeat changed concurrently. Retry the identical request.');}
 async function transact(env,uid,change){for(let attempt=0;attempt<4;attempt++){const {root,object}=await load(env,uid);const result=await change(root);try{await save(env,uid,root,object);return result;}catch(error){if(error.status!==409||attempt===3)throw error;}}}
 function page(rows,args){const cursor=Number(args.cursor??0),n=args.limit??30;if(!Number.isSafeInteger(cursor)||cursor<0||!Number.isInteger(n)||n<1||n>100)fail(400,'Use a valid cursor and limit1–100.');const records=rows.filter(row=>row.sequence>cursor).slice(0,n);return {records,nextCursor:String(records.at(-1)?.sequence??cursor),hasMore:rows.some(row=>row.sequence>Number(records.at(-1)?.sequence??cursor))};}
