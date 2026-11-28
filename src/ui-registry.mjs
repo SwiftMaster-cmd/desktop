@@ -3,7 +3,7 @@ import {AppError} from './item.mjs';
 
 // Code metadata only. Never derive this inventory from a user's rendered records.
 const definitions = {
- photos: ['photos-screen',['photo-search-form','photo-results','photo-health'],['search_photo_metadata','get_photo_search','get_data_hub_status'],['Private Firebase search requests and bounded metadata receipts','Restricted Immich key on the Linux laptop','Original photos remain in private Tailscale Immich']],
+ photos: ['photos-screen',['photo-search-form','photo-results','photo-health'],['search_photo_metadata','get_photo_search','get_photo_capabilities','request_photo_operation','get_photo_operation','get_data_hub_status'],['Private Firebase search requests and bounded metadata receipts','Restricted Immich key on the Linux laptop','Original photos remain in private Tailscale Immich']],
  cognitive: ['cognitive-screen', [], ['run_cognitive_recall','get_cognitive_operation_registry','get_cognitive_operation','get_cognitive_operation_history','update_cognitive_operation','link_cognitive_operation_receipt'], ['Existing account-scoped intelligence heartbeat archive','Versioned contracts and original receipts; explicit algorithmic Recall only']],
  finance: ["finance-screen", [], ["get_onepay_status","get_onepay_snapshot","request_onepay_refresh","publish_onepay_snapshot"], ["Owner-scoped Firebase finance snapshots","Authorized Linux OnePay MCP client; host must be running"]],
  heartbeat: ['heartbeat-screen', [], ['get_heartbeat_summary','get_activity_stream','get_intelligence_work','run_intelligence_heartbeat','get_intelligence_execution_receipts'], ['Account-scoped event history and source checkpoints','Native Sites cloud schedule','Existing Site AI key and explicit source-sharing settings']],

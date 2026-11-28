@@ -1,3 +1,4 @@
+import {expirePhotoOperations,queuePhotoOperation} from './photo-operations.mjs';
 import {expirePhotoSearches,queuePhotoSearch,acceptPhotoReport} from './photo-search.mjs';
 import sourceList from './connection-sources.json' with {type:'json'};
 import {AppError} from './item.mjs';
@@ -12,9 +13,9 @@ export function unpackHub(value){
  try{const p=JSON.parse(value.payload);if(p.schemaVersion!==1||!p.sources||!p.refreshRequests||!p.operations||!Array.isArray(p.receipts))throw Error();}catch{hubFail(503,'Unsupported connection archive. Preserve it before migration.');}return value;
 }
 export function hubStatus(root,accountScope,financeAccountScope,uid,{includeSystemReport=false,now=Date.now()}={}){
- const p=JSON.parse(root.payload);expirePhotoSearches(p,new Date(now).toISOString());const hub=p.hub,online=!!hub&&now-Date.parse(hub.lastSeenAt)<90000;
+ const p=JSON.parse(root.payload);expirePhotoSearches(p,new Date(now).toISOString());expirePhotoOperations(p,new Date(now).toISOString());const hub=p.hub,online=!!hub&&now-Date.parse(hub.lastSeenAt)<90000;
  const sources=sourceList.map(def=>{const saved=p.sources[def.id]??{},lastSuccessAt=saved.lastSuccessAt??null;return {...def,...saved,id:def.id,status:saved.status??'not-reported',lastSuccessAt,stale:!lastSuccessAt||now-Date.parse(lastSuccessAt)>def.freshnessSeconds*1000,canonicalReference:def.id==='onepay'?`user-finances/${uid}/onepay`:`user-connections/${uid}/hub#${def.id==='immich'?'photoSearches':'system'}`,refreshRequest:p.refreshRequests[def.id]??null};});
- return {photoSearchRequests:Object.values(p.photoSearches??{}).filter(r=>r.status==='pending').map(r=>({searchId:r.searchId,query:r.query,expiresAt:r.expiresAt})),schemaVersion:1,accountScope,financeAccountScope,version:root.version,hub:hub?{...hub,online,state:online?hub.runtimeState:'offline',localUrl:'http://127.0.0.1:'+hub.localPort}:null,sources,receipts:p.receipts.slice(-12).reverse(),firebaseReference:`user-connections/${uid}/hub`,...(includeSystemReport?{systemReport:p.system??{latest:null,history:[]}}:{}),notice:'The laptop hosts source adapters and local APIs; private Firebase reports are the cross-device data path. Source authorization and freshness are separate from hub availability. Local controls open only on the Linux laptop.'};
+ return {photoOperationReceiptIds:Object.values(p.photoOperations??{}).filter(r=>['pending','expired'].includes(r.status)&&r.write).map(r=>r.operationId),photoOperationRequests:Object.values(p.photoOperations??{}).filter(r=>r.status==='pending').map(r=>({operationId:r.operationId,operation:r.operation,input:r.input,expiresAt:r.expiresAt})),photoSearchRequests:Object.values(p.photoSearches??{}).filter(r=>r.status==='pending').map(r=>({searchId:r.searchId,query:r.query,expiresAt:r.expiresAt})),schemaVersion:1,accountScope,financeAccountScope,version:root.version,hub:hub?{...hub,online,state:online?hub.runtimeState:'offline',localUrl:'http://127.0.0.1:'+hub.localPort}:null,sources,receipts:p.receipts.slice(-12).reverse(),firebaseReference:`user-connections/${uid}/hub`,...(includeSystemReport?{systemReport:p.system??{latest:null,history:[]}}:{}),notice:'The laptop hosts source adapters and local APIs; private Firebase reports are the cross-device data path. Source authorization and freshness are separate from hub availability. Local controls open only on the Linux laptop.'};
 }
 export function onepayHubObservation(status,now){
  const sources=Object.values(status.sources??{}),available=sources.filter(s=>s.status==='available').length,lastSuccessAt=sources.map(s=>s.lastSuccessAt).filter(Boolean).sort().at(-1)??null;
@@ -25,8 +26,9 @@ export function applyHub(root,name,args,{now=new Date().toISOString(),hash,onepa
  const p=JSON.parse(root.payload),prior=p.operations[args.requestId];if(prior){if(prior.hash!==hash)hubFail(409,'This request ID belongs to different connection data.');return {root,result:{...prior.result,replayed:true},changed:false};}
  if(args.expectedVersion!==root.version)hubFail(409,'Connections changed. Read the current version and retry.');
  const next={...root,version:root.version+1,updatedAt:Date.parse(now)};let result={version:next.version};
- expirePhotoSearches(p,now);
- if(name==='search_photo_metadata'){result={...result,...queuePhotoSearch(p,args.requestId,args.query,now)};
+ expirePhotoSearches(p,now);expirePhotoOperations(p,now);
+ if(name==='request_photo_operation'){result={...result,...queuePhotoOperation(p,args.requestId,args.operation,args.input,now)};
+ }else if(name==='search_photo_metadata'){result={...result,...queuePhotoSearch(p,args.requestId,args.query,now)};
  }else if(name==='request_connection_source_refresh'){
   if(!Object.hasOwn(hubSources,args.providerId))hubFail(400,'Choose an installed source.');if(!p.hub)hubFail(409,'Start and link the laptop hub first.');
   p.refreshRequests[args.providerId]={requestId:args.requestId,requestedAt:now};result.notice='Refresh requested. The laptop will attempt it when running; this is not a successful source read.';

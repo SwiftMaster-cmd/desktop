@@ -6,10 +6,12 @@ def call(path,key,body=None):
     if path=='/api-keys/me':return {'permissions':['asset.read','apiKey.read']}
     return {'assets':{'items':[copy.deepcopy(ASSET)],'nextCursor':None}}
 class Tests(unittest.TestCase):
-    def test_rejects_all_write_download_and_unrelated_permissions(self):
-        for permissions in [['all'],['asset.read','asset.delete'],['asset.read','asset.download'],['asset.read','person.read'],[]]:
+    def test_capabilities_follow_the_key_and_unused_scopes_do_not_expand_the_fixed_adapter(self):
+        for permissions in [[],['album.read']]:
             with self.assertRaises(ImmichError):verify_key(KEY,lambda *a:{'permissions':permissions})
-        verify_key(KEY,call)
+        value=verify_key(KEY,lambda *a:{'permissions':['asset.read','asset.update','album.read']})
+        self.assertTrue(value['capabilities']['update_asset']);self.assertFalse(value['capabilities']['create_album'])
+        self.assertTrue(verify_key(KEY,lambda *a:{'permissions':['all']})['broadKey'])
     def test_private_storage_binding_permissions_and_no_symlinks(self):
         with tempfile.TemporaryDirectory() as d:
             path=pathlib.Path(d)/'immich-key.json';store_key(path,KEY,SCOPE,call);self.assertEqual(path.stat().st_mode&0o777,0o600);self.assertEqual(load_key(path,SCOPE),KEY)

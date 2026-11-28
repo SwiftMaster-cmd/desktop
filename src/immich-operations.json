@@ -1,0 +1,363 @@
+[
+  {
+    "id": "get_asset",
+    "title": "Photo details",
+    "permissions": [
+      "asset.read"
+    ],
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "assetId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "list_albums",
+    "title": "Browse owned albums",
+    "permissions": [
+      "album.read"
+    ],
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "get_album",
+    "title": "Album details",
+    "permissions": [
+      "album.read"
+    ],
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "albumId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "list_tags",
+    "title": "Browse tags",
+    "permissions": [
+      "tag.read"
+    ],
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "create_album",
+    "title": "Create private album",
+    "permissions": [
+      "album.read",
+      "album.create"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "update_album",
+    "title": "Rename or describe album",
+    "permissions": [
+      "album.read",
+      "album.update"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "changes": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "albumId",
+        "expectedSourceVersion",
+        "changes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "update_asset",
+    "title": "Edit favorite or description",
+    "permissions": [
+      "asset.read",
+      "asset.update"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "changes": {
+          "type": "object",
+          "properties": {
+            "favorite": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "assetId",
+        "expectedSourceVersion",
+        "changes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "create_tag",
+    "title": "Create tag",
+    "permissions": [
+      "tag.read",
+      "tag.create"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[^/]+$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "add_album_asset",
+    "title": "Add photo to album",
+    "permissions": [
+      "asset.read",
+      "album.read",
+      "albumAsset.create"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "albumId",
+        "assetId",
+        "expectedSourceVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "remove_album_asset",
+    "title": "Remove photo from album",
+    "permissions": [
+      "asset.read",
+      "album.read",
+      "albumAsset.delete"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "albumId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "albumId",
+        "assetId",
+        "expectedSourceVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "tag_asset",
+    "title": "Tag photo",
+    "permissions": [
+      "asset.read",
+      "tag.read",
+      "tag.asset"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tagId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tagId",
+        "assetId",
+        "expectedSourceVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "id": "untag_asset",
+    "title": "Remove photo tag",
+    "permissions": [
+      "asset.read",
+      "tag.read",
+      "tag.asset"
+    ],
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tagId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedSourceVersion": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tagId",
+        "assetId",
+        "expectedSourceVersion"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

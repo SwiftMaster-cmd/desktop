@@ -1,14 +1,21 @@
 """Fixed local Immich metadata adapter. No images, remote URLs, credentials or raw errors leave this module."""
+from photo_operations import DEFINITIONS,execute,OperationError,journal
 import datetime,json,os,pathlib,re,urllib.request,urllib.error
 BASE='http://127.0.0.1:2283/api'
-ALLOWED={'asset.read','apiKey.read'}
+ALLOWED={'asset.read','apiKey.read'}|{p for d in DEFINITIONS.values() for p in d['permissions']}
 class ImmichError(Exception):
     def __init__(self,state):self.state=state;super().__init__(state)
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
-def api(path,key,body=None):
-    if path not in ('/api-keys/me','/search/metadata'):raise ImmichError('unavailable')
-    request=urllib.request.Request(BASE+path,data=json.dumps(body).encode() if body is not None else None,headers={'x-api-key':key,'Content-Type':'application/json','Accept':'application/json'})
+def api(path,key,body=None,method=None):
+    method=method or ('POST' if body is not None else 'GET')
+    uid=r'[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}'
+    fixed=(method,path) in {('GET','/api-keys/me'),('POST','/search/metadata'),('GET','/albums?isOwned=true'),('POST','/albums'),('GET','/tags'),('POST','/tags')}
+    asset_album=method=='GET' and re.fullmatch(r'/albums\?assetId='+uid,path)
+    entity=re.fullmatch(r'/(assets|albums)/('+uid+')',path)
+    membership=re.fullmatch(r'/(albums|tags)/('+uid+r')/assets',path)
+    if not (fixed or asset_album or entity and (method=='GET' or method==('PUT' if entity[1]=='assets' else 'PATCH')) or membership and method in ('PUT','DELETE')):raise ImmichError('unavailable')
+    request=urllib.request.Request(BASE+path,data=json.dumps(body).encode() if body is not None else None,headers={'x-api-key':key,'Content-Type':'application/json','Accept':'application/json'},method=method)
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=8) as response:
             raw=response.read(2_000_001)
@@ -20,7 +27,8 @@ def verify_key(key,call=api):
     if not isinstance(key,str) or not 20<=len(key)<=256 or not key.isascii() or any(c.isspace() for c in key):raise ImmichError('authorization-required')
     value=call('/api-keys/me',key)
     permissions=value.get('permissions') if isinstance(value,dict) else None
-    if not isinstance(permissions,list) or 'asset.read' not in permissions or not set(permissions)<=ALLOWED:raise ImmichError('permission-required')
+    if not isinstance(permissions,list) or not all(isinstance(p,str) for p in permissions) or not ('asset.read' in permissions or 'all' in permissions):raise ImmichError('permission-required')
+    return {'permissions':permissions,'capabilities':{id:'all' in permissions or set(d['permissions'])<=set(permissions) for id,d in DEFINITIONS.items()},'unusedPermissionCount':len(set(permissions)-ALLOWED-{'all'}),'broadKey':'all' in permissions}
 def store_key(path,key,scope,call=api):
     verify_key(key,call)
     path=pathlib.Path(path);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -44,7 +52,7 @@ def load_key(path,scope):
     except (FileNotFoundError,KeyError):raise ImmichError('authorization-required') from None
     except (OSError,ValueError):raise ImmichError('unavailable') from None
 def query_body(query):
-    if not isinstance(query,dict) or set(query)-{'text','takenAfter','takenBefore','type','favorite','limit','cursor'}:raise ImmichError('unavailable')
+    if not isinstance(query,dict) or set(query)-{'text','takenAfter','takenBefore','type','favorite','limit','cursor','albumId','tagId'}:raise ImmichError('unavailable')
     size=query.get('limit',20)
     if type(size) is not int or not 1<=size<=20:raise ImmichError('unavailable')
     filters={'visibility':{'eq':'timeline'},'trashedAt':{'eq':None}}
@@ -68,6 +76,10 @@ def query_body(query):
     if 'favorite' in query:
         if type(query['favorite']) is not bool:raise ImmichError('unavailable')
         filters['isFavorite']={'eq':query['favorite']}
+    for key in ('albumId','tagId'):
+        if key in query:
+            if not isinstance(query[key],str) or not re.fullmatch(r'[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}',query[key]):raise ImmichError('unavailable')
+            filters['albumIds' if key=='albumId' else 'tagIds']={'any':[query[key]]}
     body={'filter':filters,'size':size,'withExif':False,'withPeople':False,'withStacked':False,'orderBy':{'field':'fileCreatedAt','direction':'desc'}}
     if 'cursor' in query:
         if not isinstance(query['cursor'],str) or not 1<=len(query['cursor'])<=2048:raise ImmichError('unavailable')
@@ -91,13 +103,25 @@ def search(key,query,call=api):
     cursor=assets.get('nextCursor')
     if cursor is not None and (not isinstance(cursor,str) or len(cursor)>2048):raise ImmichError('unavailable')
     return {'records':records,'nextCursor':cursor}
-def collect(path,scope,requests,call=api):
-    results=[]
+def collect(path,scope,requests,call=api,operations=None,receipt_ids=None):
+    results=[];operation_results=[];capabilities={}
     try:
-        key=load_key(path,scope);verify_key(key,call);state='available'
+        key=load_key(path,scope);access=verify_key(key,call);capabilities=access['capabilities'];state='available'
         for request in requests[:2]:
             try:results.append({'searchId':request['searchId'],'status':'succeeded',**search(key,request['query'],call)})
             except ImmichError as e:state=e.state;results.append({'searchId':request['searchId'],'status':state})
+        for task in (operations or [])[:1]:
+            try:operation_results.append(execute(key,task,access['permissions'],pathlib.Path(path).with_name('immich-operations.json'),scope,call))
+            except Exception as e:operation_results.append({'operationId':task['operationId'],'status':getattr(e,'state','unavailable')})
     except ImmichError as e:
-        state=e.state;results=[{'searchId':r['searchId'],'status':state} for r in requests[:2]]
-    return {'id':'immich','status':state,'results':results}
+        state=e.state;operation_results=[{'operationId':task['operationId'],'status':state} for task in (operations or [])[:1]];results=[{'searchId':r['searchId'],'status':state} for r in requests[:2]]
+    if receipt_ids:
+        try:
+            saved=journal(pathlib.Path(path).with_name('immich-operations.json'),scope)
+            for id in receipt_ids:
+                if id in saved['receipts']:
+                    prior=next((i for i,r in enumerate(operation_results) if r['operationId']==id),None)
+                    if prior is not None:operation_results[prior]=saved['receipts'][id]['result']
+                    elif len(operation_results)<2:operation_results.append(saved['receipts'][id]['result'])
+        except Exception:pass
+    return {'id':'immich','status':state,'results':results,'capabilities':capabilities,'operationResults':operation_results}

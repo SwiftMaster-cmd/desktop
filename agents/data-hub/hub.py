@@ -34,9 +34,9 @@ class Hub:
             return json.loads(json.dumps({**self.state,'paused':self.config.get('paused',False),'onepayBusy':self.busy,'localUrl':f"http://127.0.0.1:{self.config['port']}",'siteUrl':SITE,'sources':self.state['sources'],'catalogue':CATALOG}))
     def configure_immich(self,key):
         try:immich.store_key(self.immich_path,key,self.config['accountScope'])
-        except immich.ImmichError as e:raise HubError('Use an Immich key with only asset.read and optionally apiKey.read.' if e.state=='permission-required' else 'Immich key could not be verified on this laptop. Check the key and local Immich server.') from None
+        except immich.ImmichError as e:raise HubError('This key needs asset.read to connect Photos. Other permissions enable the supported organization features.' if e.state=='permission-required' else 'Immich key could not be verified on this laptop. Check the key and local Immich server.') from None
         with self.lock:self.next_immich=0;self.wake.set()
-        return {'accepted':True,'notice':'Restricted key verified and saved privately on this laptop. It is never sent to Firebase.'}
+        return {'accepted':True,'notice':'Immich key verified and saved privately on this laptop. Supported features follow its permissions. It is never sent to Firebase.'}
     def control(self,action,source=None):
         with self.lock:
             if action in ('pause','resume'):
@@ -91,7 +91,7 @@ class Hub:
         by_id={s['id']:s for s in current['sources']}
         with self.lock:
             paused=self.config.get('paused',False);done=self.onepay_done
-            self.state['sources']=[{k:s.get(k) for k in ('id','name','status','stale','lastSuccessAt','lastAttemptAt','notice','refreshRequest')} for s in current['sources']]
+            self.state['sources']=[{k:s.get(k) for k in ('id','name','status','stale','lastSuccessAt','lastAttemptAt','notice','refreshRequest','capabilities')} for s in current['sources']]
             legacy=by_id['onepay'].get('financeRefreshRequestedAt')
             if legacy and by_id['onepay'].get('lastAttemptAt') and legacy<=by_id['onepay']['lastAttemptAt']:legacy=None
             if not paused and (self.force_onepay or time.monotonic()>=self.next_onepay or (by_id['onepay'].get('refreshRequest') or {}).get('requestId') not in (None,self.last_onepay_request) or legacy not in (None,self.last_legacy_request)):
@@ -102,12 +102,12 @@ class Hub:
             if by_id['system'].get('refreshRequest'):acks['system']=by_id['system']['refreshRequest']['requestId']
             # Observing OnePay reads only its existing Firebase metadata. Raw financial snapshots are not copied here.
             reports.append({'id':'onepay'})
-            requests=current.get('photoSearchRequests',[])[:2]
+            requests=current.get('photoSearchRequests',[])[:2];operations=current.get('photoOperationRequests',[])[:1];receipt_ids=current.get('photoOperationReceiptIds',[])
             refresh=by_id.get('immich',{}).get('refreshRequest')
-            if requests or refresh or time.monotonic()>=self.next_immich:
-                if self.photo_report is None:self.photo_report=immich.collect(self.immich_path,self.config['accountScope'],requests)
-                pending_ids={r['searchId'] for r in requests}
-                reports.append({**self.photo_report,'results':[r for r in self.photo_report['results'] if r['searchId'] in pending_ids]})
+            if requests or operations or receipt_ids or refresh or time.monotonic()>=self.next_immich:
+                if self.photo_report is None:self.photo_report=immich.collect(self.immich_path,self.config['accountScope'],requests,operations=operations,receipt_ids=receipt_ids)
+                pending_ids={r['searchId'] for r in requests};pending_ops={r['operationId'] for r in operations}|set(receipt_ids)
+                reports.append({**self.photo_report,'results':[r for r in self.photo_report['results'] if r['searchId'] in pending_ids],'operationResults':[r for r in self.photo_report.get('operationResults',[]) if r['operationId'] in pending_ops]})
                 if refresh:acks['immich']=refresh['requestId']
             if done and done.get('ack'):acks['onepay']=done['ack']
         args={'expectedVersion':current['version'],'requestId':str(uuid.uuid4()),'accountScope':self.config['accountScope'],'hubId':self.config['hubId'],'runtimeState':'paused' if paused else 'running','localPort':self.config['port'],'reports':reports,'acknowledgeRefresh':acks}

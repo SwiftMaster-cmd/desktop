@@ -24,11 +24,11 @@
     "id": "immich",
     "name": "Immich Photos",
     "adapter": "immich-metadata",
-    "transport": "Local read-only HTTP API",
+    "transport": "Fixed local Immich API",
     "dataMode": "on-demand-metadata",
     "pollSeconds": 900,
     "freshnessSeconds": 1800,
     "endpoint": "https://pop-os.tail9425a0.ts.net/photos",
-    "description": "Search filenames, descriptions, capture dates, type and favorites through the laptop. Photo files remain in Immich."
+    "description": "Browse and search photos, albums and tags; manage favorites, descriptions and organization through the laptop. Originals remain in Immich."
   }
 ]
