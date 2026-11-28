@@ -3,19 +3,20 @@ const stop=new Set('a an and are as at be can did do does for from had has have 
 export const words=value=>String(value??'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)??[];
 const stem=w=>w.endsWith('ies')&&w.length>4?w.slice(0,-3)+'y':w.endsWith('s')&&!w.endsWith('ss')&&w.length>3?w.slice(0,-1):w;
 const groups=[['grooming','groom','shave','shaving','razor','beard','goatee','mustache','skincare','haircare','hair','scalp','skin','fragrance','cologne'],['routine','ritual','habit','regimen'],['product','brand','shampoo','conditioner','cleanser','moisturizer','sunscreen','razor','fragrance','cologne','deodorant'],['preference','prefer','preferred','favorite','favourite','choice'],['shave','shaving','shaved','shaver'],['moisturizer','moisturiser','moisturizing','moisturising','hydration'],['sunscreen','spf','sun','protection']].map(g=>g.map(stem));
+const qualifiers=new Set(['routine','ritual','habit','regimen','preference','prefer','preferred','favorite','favourite','choice','current','recent','detail','information','about'].map(stem));
 export function queryTerms(query){return [...new Set(words(query).filter(w=>!stop.has(w)).map(stem).filter(w=>w.length>1&&!stop.has(w)))];}
 export const firstText=(...values)=>values.find(v=>typeof v==='string'&&v.trim())??'';
 const humanKeys=['title','displayName','name','summary','currentInterpretation','text','details','content','practice','tags','category','description','notes','qualities','reflections','personalReflection','location'];
 function strings(value,depth=0){if(depth>5)return '';if(typeof value==='string')return value.slice(0,16000);if(Array.isArray(value))return value.slice(0,100).map(v=>strings(v,depth+1)).join(' ');if(value&&typeof value==='object')return Object.entries(value).filter(([k])=>!/(?:id|version|timestamp|token|password|credential|secret|createdAt|updatedAt)$/i.test(k)).slice(0,100).map(([,v])=>strings(v,depth+1)).join(' ');return '';}
 export function topicRelevance(record,query){
- const terms=queryTerms(query);if(!terms.length)return {score:0,matchedTerms:[],expandedConcepts:[],matchedFields:[],exactPhrase:false,method:'deterministic-keyword-concept-v1',notice:'No meaningful topic terms.'};const fields=humanKeys.map(key=>({key,text:strings(record[key]),weight:key==='title'||key==='displayName'?8:key==='tags'?7:4})).filter(f=>f.text).map(f=>{const tokens=words(f.text);return {...f,tokens:new Set(tokens.map(stem)),normalized:tokens.join(' ')};});
+ const terms=queryTerms(query);if(!terms.length)return {score:0,matchedTerms:[],expandedConcepts:[],matchedFields:[],exactPhrase:false,method:'deterministic-keyword-concept-v2',notice:'No meaningful topic terms.'};const fields=humanKeys.map(key=>({key,text:strings(record[key]),weight:key==='title'||key==='displayName'?8:key==='tags'?7:4})).filter(f=>f.text).map(f=>{const tokens=words(f.text);return {...f,tokens:new Set(tokens.map(stem)),normalized:tokens.join(' ')};});
  const exact=[],expanded=[],matchedFields=new Set();let score=0;
  for(const term of terms){let direct=0,related=0;const alternatives=new Set(groups.filter(g=>g.includes(term)).flat());alternatives.delete(term);
   for(const field of fields){const tokens=field.tokens;if(tokens.has(term)){direct=Math.max(direct,field.weight);matchedFields.add(field.key);}else if([...alternatives].some(w=>tokens.has(w))){related=Math.max(related,field.weight*.45);matchedFields.add(field.key);}}
   if(direct){exact.push(term);score+=direct;}else if(related){expanded.push(term);score+=related;}
  }
- const phrase=words(query).join(' '),exactPhrase=!!phrase&&fields.some(f=>f.normalized.includes(phrase));if(exactPhrase)score+=12;
- return {score,matchedTerms:exact,expandedConcepts:expanded,matchedFields:[...matchedFields],exactPhrase,method:'deterministic-keyword-concept-v1',notice:'Keyword and small vocabulary matches explain ordering; they do not establish truth or semantic certainty.'};
+ const anchors=terms.filter(t=>!qualifiers.has(t));if(anchors.length&&!anchors.some(t=>exact.includes(t)||expanded.includes(t)))score=0;const phrase=words(query).join(' '),exactPhrase=!!phrase&&fields.some(f=>f.normalized.includes(phrase));if(exactPhrase)score+=12;
+ return {score,matchedTerms:exact,expandedConcepts:expanded,matchedFields:[...matchedFields],exactPhrase,method:'deterministic-keyword-concept-v2',notice:'Keyword and small vocabulary matches explain ordering; they do not establish truth or semantic certainty.'};
 }
 export function publicRelevance(match,rank){const {score,...evidence}=match;return {...evidence,...(rank?{rank}:{})};}
 export function briefingEligible(module,r,{now=new Date().toISOString(),windowDays=7}={}){
