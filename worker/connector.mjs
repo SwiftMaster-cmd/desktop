@@ -1,3 +1,4 @@
+import {callDataHub} from './data-hub.mjs';
 import {AppError} from '../src/item.mjs';
 import {assembleBriefing} from '../src/briefing.mjs';
 import {callIntelligence,readDesktopSource} from './intelligence.mjs';
@@ -33,7 +34,7 @@ export async function callConnector(name,args,token,env,caller){
  if(name==='search_desktop'){if(typeof args.query!=='string'||!args.query.trim())throw new AppError(400,'Enter a search query.');return callIntelligence('get_cross_module_context',{modules:args.modules??['livingContext','foundations','notes','contacts','harvest','calendar','reminders'],query:args.query,limit:args.limit??20},token,env);}
  if(name==='get_desktop_record'){if(typeof args.reference!=='string'||!new RegExp(reference.pattern).test(args.reference))throw new AppError(400,'Use a valid module:id reference.');if(args.reference.startsWith('insight:'))return {record:(await callIntelligence('get_insight_history',{id:args.reference.slice(8),limit:1},token,env)).insight};const record=await readDesktopSource(args.reference,token,env);if(!record)throw new AppError(404,'Record not found in this account.');return {reference:args.reference,record};}
  if(name==='get_site_ai_status'||name==='generate_desktop_insights')return callSiteAI(name,args,token,env);
- if(name==='get_system_report')return internal(handleSystemReport,'/api/system-report','GET',{},token,env,caller);
+ if(name==='get_system_report'){const hub=await callDataHub('get_data_hub_status',{includeSystemReport:true},token);if(hub?.systemReport?.latest)return {...hub.systemReport,origin:'Firebase laptop data hub',hub:hub.hub};return internal(handleSystemReport,'/api/system-report','GET',{},token,env,caller);}
  if(name==='get_icloud_connection')return internal(handleICloud,'/api/icloud','GET',{},token,env,caller);
  if(name==='read_icloud_data')return internal(handleICloud,'/api/icloud/refresh','POST',{},token,env,caller);
  if(name==='get_icloud_record')return internal(handleICloud,'/api/icloud/edit-info','POST',args,token,env,caller);

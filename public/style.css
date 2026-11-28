@@ -2169,3 +2169,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .cognitive-editor{display:grid;gap:16px;margin-top:16px;}.cognitive-editor label{display:grid;gap:8px;}.cognitive-editor textarea{min-height:100px;}
 @media(max-width:900px){.cognitive-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:540px){#cognitive-screen{padding:16px 8px;}.cognitive-grid{grid-template-columns:1fr;}.cognitive-filters{grid-template-columns:1fr;}.cognitive-card{padding:18px;}.cognitive-fields{grid-template-columns:1fr;gap:6px}.cognitive-fields dd{margin-bottom:12px}}
+
+.data-hub-sources{display:grid;gap:1rem;margin:1rem 0}.data-hub-source{min-width:0;padding:1rem;border:1px solid var(--border);border-radius:1rem}.data-hub-source h3{margin:0;font-size:1.05rem}.data-hub-source p{overflow-wrap:anywhere}.data-hub-source .connection-card-heading{align-items:flex-start;gap:.75rem}.data-hub-source .connection-card-heading span{text-align:right;font-size:.85rem}.data-hub-source .settings-actions{flex-wrap:wrap}

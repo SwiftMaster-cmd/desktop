@@ -115,4 +115,16 @@ test('Realtime Database rules isolate accounts and preserve valid desktop transa
     assert.equal((await request(`user-finances/${uid}/other`,{method:'PUT',data:value,uid})).status,401);
   });
 
+  await t.test('hub intake isolates owners, requires sequential versions and prevents unknown roots or deletion',async()=>{
+    const p=`user-connections/${uid}/hub`,v={version:1,updatedAt:Date.now(),payload:JSON.stringify({schemaVersion:1,sources:{}})};
+    assert.equal((await request(p)).status,401);assert.equal((await request(p,{method:'PUT',data:v,uid:'another-user'})).status,401);
+    assert.equal((await request(p,{method:'PUT',data:v,uid})).status,200);assert.equal((await request(p,{uid:'another-user'})).status,401);
+    assert.equal((await request(p,{method:'PUT',data:{...v,version:3},uid})).status,401);
+    assert.equal((await request(p,{method:'PUT',data:{...v,version:2,token:'forbidden'},uid})).status,401);
+    assert.equal((await request(p,{method:'PUT',data:{...v,version:2},uid})).status,200);
+    assert.equal((await request(p,{method:'DELETE',uid})).status,401);
+    assert.equal((await request(`user-connections/${uid}/other`,{method:'PUT',data:v,uid})).status,401);
+    assert.equal((await request(p,{method:'PUT',data:{...v,version:3,updatedAt:Date.now()+3600000},uid})).status,401);
+  });
+
 });

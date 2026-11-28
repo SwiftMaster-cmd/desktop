@@ -417,7 +417,7 @@ export async function firebaseApi(path, options = {}) {
     }
     const user = auth.currentUser;
     if (!user) throw new AppError(401, "Sign in to open your desktop.");
-    if(path.split("?")[0] === "/api/onepay" || path.split("?")[0] === "/api/intelligence-heartbeat" || path.split("?")[0] === "/api/compositions" || ["/api/integration","/api/integration/schema","/api/integration/ui"].includes(path.split("?")[0]) || path.split("?")[0] === "/api/development" || path === "/api/system-report" || path.startsWith("/api/icloud") || path.startsWith("/api/foundations") || path.startsWith("/api/context") || path.startsWith("/api/intelligence") || path.startsWith("/api/ai")) {
+    if(path.split("?")[0] === "/api/data-hub" || path.split("?")[0] === "/api/onepay" || path.split("?")[0] === "/api/intelligence-heartbeat" || path.split("?")[0] === "/api/compositions" || ["/api/integration","/api/integration/schema","/api/integration/ui"].includes(path.split("?")[0]) || path.split("?")[0] === "/api/development" || path === "/api/system-report" || path.startsWith("/api/icloud") || path.startsWith("/api/foundations") || path.startsWith("/api/context") || path.startsWith("/api/intelligence") || path.startsWith("/api/ai")) {
       const response=await fetch(path,{method,headers:{"Content-Type":"application/json","Authorization":`Bearer ${await user.getIdToken()}`},...(method!=="GET"&&method!=="DELETE"?{body:JSON.stringify(body)}:{})});
       const result=await response.json().catch(()=>({error:"The connection endpoint is unavailable."}));
       if(!response.ok)throw new AppError(response.status,result.error??"Connection request failed.");

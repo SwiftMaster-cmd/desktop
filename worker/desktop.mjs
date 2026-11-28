@@ -1,3 +1,4 @@
+import {dataHubTools,callDataHub} from './data-hub.mjs';
 import {onepayTools,callOnePay} from './onepay.mjs';
 import {heartbeatTools,callHeartbeat,recordSuccessfulAction} from './intelligence-heartbeat.mjs';
 import {compositionTools,callCompositions} from './compositions.mjs';
@@ -189,6 +190,7 @@ const noteTools = ["note", "shortcut"].flatMap((kind) => {
   ];
 });
 export const tools = [
+  ...dataHubTools,
   ...onepayTools,
   ...heartbeatTools,
   ...developmentTools,
@@ -314,7 +316,7 @@ export const tools = [
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
 ];
-async function callTool(name,args,env,caller){const context={uid:null};const result=await dispatchTool(name,args,env,caller,context);if(context.uid&&tools.find(t=>t.name===name)?.annotations?.readOnlyHint===false&&!heartbeatTools.some(t=>t.name===name)){try{await recordSuccessfulAction(env,context.uid,{action:name,requestId:args.requestId});}catch{return {...result,activityTracking:{status:'unavailable',notice:'The source action succeeded, but its event could not be recorded. Do not repeat a non-idempotent source action; source-change detection can recover its observed state.'}};}}return result;}
+async function callTool(name,args,env,caller){const context={uid:null};const result=await dispatchTool(name,args,env,caller,context);if(context.uid&&tools.find(t=>t.name===name)?.annotations?.readOnlyHint===false&&!heartbeatTools.some(t=>t.name===name)&&name!=='publish_data_hub_report'){try{await recordSuccessfulAction(env,context.uid,{action:name,requestId:args.requestId});}catch{return {...result,activityTracking:{status:'unavailable',notice:'The source action succeeded, but its event could not be recorded. Do not repeat a non-idempotent source action; source-change detection can recover its observed state.'}};}}return result;}
 async function dispatchTool(name, args, env, caller, context) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new AppError(400, "Unknown desktop tool.");
@@ -367,6 +369,7 @@ async function dispatchTool(name, args, env, caller, context) {
       "The linked Firebase account changed. Relink it in the desktop.",
     );
   context.uid=token.user_id;
+  if(dataHubTools.some(t=>t.name===name))return callDataHub(name,args,token);
   if (onepayTools.some(tool=>tool.name===name))return await callOnePay(name,args,token);
   if (heartbeatTools.some(tool=>tool.name===name))return await callHeartbeat(name,args,token,env,tools,{actor:'assistant',caller});
   if (compositionTools.some(tool=>tool.name===name))return await callCompositions(name,args,token,env,tools,{actor:'assistant',caller});

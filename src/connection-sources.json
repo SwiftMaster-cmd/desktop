@@ -1,0 +1,4 @@
+[
+  {"id":"system","name":"Laptop system","adapter":"linux-metrics","transport":"local Linux metrics","dataMode":"snapshot","pollSeconds":20,"freshnessSeconds":90,"description":"Aggregate CPU, memory, storage, uptime and battery reports from this laptop."},
+  {"id":"onepay","name":"OnePay","adapter":"onepay-mcp","transport":"native MCP","dataMode":"canonical-reference","pollSeconds":900,"freshnessSeconds":1800,"endpoint":"https://mcp.onepay.com","description":"Read-only accounts, bounded spending and financing summaries. Financial snapshots keep their existing Firebase location."}
+]

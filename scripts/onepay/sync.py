@@ -6,8 +6,11 @@ class SyncError(Exception): pass
 class ProviderUnavailable(SyncError):
     def __init__(self,reason):self.reason=reason;super().__init__('OnePay source is unavailable; a safe failure receipt will be published.')
 class Client:
-    def __init__(self, codex):
-        self.process=subprocess.Popen([codex,'app-server','--listen','stdio://'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+    def __init__(self, codex, disabled_servers=()):
+        # Per-process overrides only; never rewrite saved MCP configuration.
+        if any(server != "onepay" for server in disabled_servers):raise SyncError("Unsupported transient MCP override.")
+        command=[codex]+[part for server in disabled_servers for part in ("-c", "mcp_servers."+server+".enabled=false")]+["app-server","--listen","stdio://"]
+        self.process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
         self.messages=queue.Queue();self.identifier=0
         def reader():
             for line in self.process.stdout:
