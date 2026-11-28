@@ -1,3 +1,4 @@
+import {timelineFilters,contextOperationReceipt,sourceObservationMatches} from './capture-retrieval.mjs';
 import {normalizeArchive} from './firebase-json.mjs';
 import {AppError} from './item.mjs';
 export const categories=['circumstances','priorities','responsibilities','relationships','employment','finances','ambitions','challenges','decisions','preferences','patterns','development','projects','openLoops'];
@@ -65,12 +66,15 @@ export function contextReviewReasons(r,now=new Date().toISOString()){
  return [...(r.reviewStatus==='needs-review'?['needs-review']:[]),...(r.reviewStatus==='disputed'?['disputed']:[]),...(r.reviewAfter&&r.reviewAfter<=now?['review-due']:[]),...(r.expiresAt&&r.expiresAt<=now?['expired']:[])];
 }
 export function contextQuery(root,args={},mode='search',now=new Date().toISOString()){
+ const filters=mode==='timeline'?timelineFilters(args):null,receipt=filters?.operationRequestId?contextOperationReceipt(root,filters.operationRequestId):null;
  const limit=args.maxRecords??args.limit??(mode==='snapshot'?30:50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Limit must be 1–100.');
  if(args.cursor!==undefined&&!/^\d{1,12}$/.test(args.cursor))fail('Invalid cursor.');const offset=Number(args.cursor??0);
  if(mode==='changes'){const list=Object.values(root.changes??{}).filter(Boolean).filter(r=>Number(r.cursor)>offset).sort((a,b)=>Number(a.cursor)-Number(b.cursor));const changes=list.slice(0,limit);return {changes,nextCursor:changes.at(-1)?.cursor??String(offset),hasMore:list.length>limit};}
- const rank={critical:4,high:3,medium:2,low:1};let rows=Object.values(root.records??{}).filter(Boolean).filter(r=>!args.categories||args.categories.includes(r.category));
+ const rank={critical:4,high:3,medium:2,low:1};let rows=(receipt?[...new Map(receipt.records.flatMap(row=>{const id=row.reference.slice('livingContext:'.length),record=root.records?.[id];return record&&typeof record==='object'&&!Array.isArray(record)?[[id,{...record,id}]]:[];})).values()]:Object.values(root.records??{})).filter(Boolean).filter(r=>!args.categories||args.categories.includes(r.category));
  if(mode==='snapshot')rows=rows.filter(r=>(args.includeHistorical||r.status==='active'&&(r.timeframe??'present')==='present'&&(!r.validFrom||r.validFrom<=now)&&(!r.validUntil||r.validUntil>now)&&(!r.expiresAt||r.expiresAt>now))&&(args.includeUnconfirmed||!['needs-review','disputed'].includes(r.reviewStatus)));
  if(mode==='review')rows=rows.filter(r=>contextReviewReasons(r,now).length);
+ if(filters?.sourceReference!==undefined)rows=rows.filter(r=>r.source?.reference===filters.sourceReference);
+ if(filters?.observedFrom||filters?.observedUntil)rows=rows.filter(r=>sourceObservationMatches(r,filters));
  if(args.timeframe)rows=rows.filter(r=>(r.timeframe??'present')===args.timeframe);
  if(args.recordTypes)rows=rows.filter(r=>args.recordTypes.includes(r.recordType??'circumstance'));
  if(mode==='timeline'&&!args.includeArchived)rows=rows.filter(r=>r.status!=='archived');
@@ -78,5 +82,5 @@ export function contextQuery(root,args={},mode='search',now=new Date().toISOStri
  if(args.relatedRecordIds)rows=rows.filter(r=>r.relatedRecords?.some(l=>args.relatedRecordIds.includes(l.recordId)));
  if(args.query){const q=args.query.toLowerCase().trim();rows=rows.filter(r=>[r.title,r.summary,r.details,...(r.tags??[])].join(' ').toLowerCase().includes(q));}
  rows.sort((a,b)=>mode==='timeline'?(b.occurredAt??b.targetAt??b.validFrom??b.updatedAt).localeCompare(a.occurredAt??a.targetAt??a.validFrom??a.updatedAt)||a.id.localeCompare(b.id):rank[b.importance]-rank[a.importance]||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));const records=rows.slice(offset,offset+limit).map(r=>mode==='snapshot'?{id:r.id,timeframe:r.timeframe??'present',recordType:r.recordType??'circumstance',category:r.category,title:r.title,summary:r.summary,importance:r.importance,confidence:r.confidence,knowledgeType:r.knowledgeType,reviewStatus:r.reviewStatus,updatedAt:r.updatedAt,reviewAfter:r.reviewAfter,stale:!!(r.reviewAfter&&r.reviewAfter<=now),expired:!!(r.expiresAt&&r.expiresAt<=now||r.validUntil&&r.validUntil<=now),version:r.version}:r);
- return {records,nextCursor:offset+limit<rows.length?String(offset+limit):null,hasMore:offset+limit<rows.length,total:rows.length,searchMode:'keyword; semantic search is not implemented',snapshotAt:now};
+ return {...(receipt?{operationReceipt:receipt}:{}),...(filters&&Object.values(filters).some(v=>v!==undefined)?{retrievalScope:{...filters,filterTarget:'current records and their current source metadata',notice:'Source observation time is distinct from occurrence, creation and update time. Unknown observedAt values do not match date filters. Numeric pagination reads live records, not a fixed snapshot; concurrent edits can change later pages.'}}:{}),records,nextCursor:offset+limit<rows.length?String(offset+limit):null,hasMore:offset+limit<rows.length,total:rows.length,searchMode:'keyword; semantic search is not implemented',snapshotAt:now};
 }

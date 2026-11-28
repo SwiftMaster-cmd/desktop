@@ -1,3 +1,4 @@
+import {timelineFilters} from '../src/capture-retrieval.mjs';
 import {environmentTools,mapEnvironmentCapture,environmentWall} from '../src/environments.mjs';
 import {normalizeArchive} from '../src/firebase-json.mjs';
 import {captureTools,mapCapture} from '../src/capture.mjs';
@@ -58,6 +59,7 @@ export async function callContext(name,args,token,env,{actor='chatgpt',includeCo
  const environmentCapture=mapEnvironmentCapture(name,args);name=environmentCapture.name;args=environmentCapture.args;
  const mapped=mapCapture(name,args);name=mapped.name;args=mapped.args;
  if(args.timeframe!==undefined&&!['past','present','future'].includes(args.timeframe))error(400,'Invalid timeframe.');if(args.recordTypes&&(!Array.isArray(args.recordTypes)||args.recordTypes.some(v=>!recordFields.recordType.enum.includes(v))))error(400,'Invalid record types.');if(args.includeArchived!==undefined&&typeof args.includeArchived!=='boolean')error(400,'includeArchived must be boolean.');
+ if(name==='get_life_timeline')timelineFilters(args);
  validateArgs(args);const user=actor==='user';const read=name==='list_environments'||name.startsWith('get_')||name.startsWith('search_');
  if(['get_context_record','get_context_history'].includes(name)){
  if(!validId(args.recordId))error(400,'Invalid context record ID.');const {value}=await db(token,'/records/'+args.recordId);if(!value)error(404,'Context record not found.');if(name==='get_context_record')return {record:value};
