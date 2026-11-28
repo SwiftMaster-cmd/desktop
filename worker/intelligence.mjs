@@ -45,6 +45,7 @@ async function cross(args,token,env,options={}){const modules=args.modules;if(!A
 const sourceEntries=records=>Object.entries(records??{}).filter(([,record])=>record&&typeof record==='object'&&!Array.isArray(record)).map(([id,record])=>({...record,id}));
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(canonical(v))))),x=>x.toString(16).padStart(2,'0')).join('');
+export async function readInsightRecord(id,token){if(typeof id!=='string'||! /^[A-Za-z0-9_-]{1,128}$/.test(id))fail(400,'Use a valid insight ID.');const {value}=await firebase(token,path(token)+'/insights/'+encodeURIComponent(id));if(value!==null&&(!value||typeof value!=='object'||Array.isArray(value)))fail(503,'The changed insight has an unsupported record format. Retry after checking the source.');return value;}
 export async function readIntelligenceArchive(token){const {value,etag}=await firebase(token,path(token),{headers:{'X-Firebase-ETag':'true'}});return {root:normalizeArchive(value),etag};}
 export async function callIntelligence(name,args,token,env,{actor='assistant',expectedSourceVersions=null,beforeCommit=null}={}){
  if(name==='get_cross_module_context')return cross(args,token,env);
