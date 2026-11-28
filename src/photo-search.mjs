@@ -16,7 +16,8 @@ export function expirePhotoSearches(p,now){
  p.photoSearches??={};
  for(const row of Object.values(p.photoSearches)){
   if(row.status==='pending'&&Date.parse(row.expiresAt)<=Date.parse(now)){row.status='expired';row.notice='The laptop did not finish before this request expired. Start a new search when the hub is online.';}
-  if(row.result&&Date.parse(row.completedAt)+86400000<=Date.parse(now)){delete row.result;row.status='expired';row.notice='Cached photo metadata expired. Run a new search for current results.';}
+  if(row.completedAt&&Date.parse(row.completedAt)+86400000<=Date.parse(now)){delete row.result;row.status='expired';row.notice='Cached photo metadata expired. Run a new search for current results.';}
+  if(row.status!=='succeeded')delete row.result;
  }
 }
 export function queuePhotoSearch(p,id,q,now){
@@ -48,7 +49,7 @@ export function acceptPhotoReport(p,row,now){
    if(!obj(asset,['id','fileName','type','takenAt','updatedAt','favorite'])||typeof asset.id!=='string'||!/^([a-f0-9]{8}-){1}[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(asset.id)||ids.has(asset.id)||typeof asset.fileName!=='string'||asset.fileName.length>240||!['IMAGE','VIDEO'].includes(asset.type)||!date(asset.takenAt)||!date(asset.updatedAt)||typeof asset.favorite!=='boolean')fail('Photo metadata must contain only unique IDs, filenames, type, dates and favorite state.');ids.add(asset.id);
   }
   request.status=item.status;request.completedAt=now;
-  request.result={records:records.map(a=>({...a,reference:'immich:'+a.id,version:a.updatedAt,url:immichUrl+'/photos/'+a.id})),nextCursor:item.nextCursor??null,returned:records.length,observedAt:now};
+  if(item.status==='succeeded')request.result={records:records.map(a=>({...a,reference:'immich:'+a.id,version:a.updatedAt,url:immichUrl+'/photos/'+a.id})),nextCursor:item.nextCursor??null,returned:records.length,observedAt:now};
   request.notice=item.status==='succeeded'?'Metadata read completed on the laptop. These are saved results, not a live photo feed.':'Immich could not be read. Check private laptop authorization and source health; do not assume no photos.';
  }
  const prior=p.sources.immich??{};
