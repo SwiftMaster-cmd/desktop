@@ -6,6 +6,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[2]
 def module(name,path):
     spec=importlib.util.spec_from_file_location(name,path); value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
 onepay=module('onepay_sync',ROOT/'scripts/onepay/sync.py')
+immich=module('immich_metadata',ROOT/'agents/data-hub/immich.py')
 metrics=module('linux_metrics',ROOT/'agents/linux-reporter.py')
 CATALOG=json.loads((ROOT/'src/connection-sources.json').read_text())
 SCOPES='oai_mcp_agent,atwork:read,banking-accounts:read,banking-transactions:read,credit-card:read,credit-score:read,identity:read,posloan:read,user:read,offline_access'
@@ -23,7 +24,7 @@ def check_binding(status,config):
     if status.get('hub') and status['hub']['id']!=config['hubId']:raise HubError('Another laptop owns this account hub.')
 class Hub:
     def __init__(self,config,path,client_factory=onepay.Client,collect=metrics.collect):
-        self.config=config;self.path=path;self.client_factory=client_factory;self.collect=collect
+        self.config=config;self.path=path;self.immich_path=pathlib.Path(path).with_name('immich-key.json');self.next_immich=0;self.photo_report=None;self.client_factory=client_factory;self.collect=collect
         self.lock=threading.RLock();self.wake=threading.Event();self.stop=threading.Event();self.client=None;self.previous_cpu=None
         self.busy=False;self.force_onepay=True;self.force_system=True;self.onepay_done=None;self.next_onepay=0;self.last_onepay_request=None;self.last_legacy_request=None;self.login_process=None
         self.nonce=secrets.token_urlsafe(32);self.state={'startedAt':stamp(),'firebase':{'state':'starting','lastSuccessAt':None},'sources':[], 'authorization':{'state':'idle'}}
@@ -31,16 +32,24 @@ class Hub:
         with self.lock:
             # Local API exposes metadata and aggregate metrics only, never raw financial data or native errors.
             return json.loads(json.dumps({**self.state,'paused':self.config.get('paused',False),'onepayBusy':self.busy,'localUrl':f"http://127.0.0.1:{self.config['port']}",'siteUrl':SITE,'sources':self.state['sources'],'catalogue':CATALOG}))
+    def configure_immich(self,key):
+        try:immich.store_key(self.immich_path,key,self.config['accountScope'])
+        except immich.ImmichError as e:raise HubError('Use an Immich key with only asset.read and optionally apiKey.read.' if e.state=='permission-required' else 'Immich key could not be verified on this laptop. Check the key and local Immich server.') from None
+        with self.lock:self.next_immich=0;self.wake.set()
+        return {'accepted':True,'notice':'Restricted key verified and saved privately on this laptop. It is never sent to Firebase.'}
     def control(self,action,source=None):
         with self.lock:
             if action in ('pause','resume'):
                 self.config['paused']=action=='pause';save_config(self.path,self.config)
                 if action=='resume':self.force_system=True;self.force_onepay=True
             elif action=='refresh':
-                if source not in ('system','onepay'):raise HubError('Choose an installed source.')
+                if source not in ('system','onepay','immich'):raise HubError('Choose an installed source.')
                 if self.config.get('paused'):raise HubError('Resume the local hub before refreshing.')
                 if source=='system':self.force_system=True
+                elif source=='immich':self.next_immich=0
                 else:self.force_onepay=True
+            elif action=='disconnect-immich':
+                self.immich_path.unlink(missing_ok=True);self.next_immich=0
             elif action=='authorize':
                 if source!='onepay':raise HubError('Only native OnePay authorization is supported.')
                 if self.busy or self.login_process and self.login_process.poll() is None:raise HubError('Wait for the current OnePay operation to finish.')
@@ -93,6 +102,13 @@ class Hub:
             if by_id['system'].get('refreshRequest'):acks['system']=by_id['system']['refreshRequest']['requestId']
             # Observing OnePay reads only its existing Firebase metadata. Raw financial snapshots are not copied here.
             reports.append({'id':'onepay'})
+            requests=current.get('photoSearchRequests',[])[:2]
+            refresh=by_id.get('immich',{}).get('refreshRequest')
+            if requests or refresh or time.monotonic()>=self.next_immich:
+                if self.photo_report is None:self.photo_report=immich.collect(self.immich_path,self.config['accountScope'],requests)
+                pending_ids={r['searchId'] for r in requests}
+                reports.append({**self.photo_report,'results':[r for r in self.photo_report['results'] if r['searchId'] in pending_ids]})
+                if refresh:acks['immich']=refresh['requestId']
             if done and done.get('ack'):acks['onepay']=done['ack']
         args={'expectedVersion':current['version'],'requestId':str(uuid.uuid4()),'accountScope':self.config['accountScope'],'hubId':self.config['hubId'],'runtimeState':'paused' if paused else 'running','localPort':self.config['port'],'reports':reports,'acknowledgeRefresh':acks}
         # Unknown outcomes receive one identical retry (the server checks idempotency before version).
@@ -103,6 +119,7 @@ class Hub:
         with self.lock:
             if done is self.onepay_done:self.onepay_done=None
             self.force_system=False
+            if self.photo_report is not None:self.photo_report=None;self.next_immich=time.monotonic()+900
             self.state['firebase']={'state':'connected','lastSuccessAt':stamp(),'version':result['version'],'notice':'Private Firebase acknowledged this hub report.'}
             if reports:self.state['system']={'latest':{**report,'receivedAt':stamp()},'history':(current.get('systemReport') or {}).get('history',[])}
     def loop(self):
@@ -135,11 +152,14 @@ def make_handler(hub):
             name,kind=files[self.path];return self.reply(200,(ROOT/'agents/data-hub'/name).read_bytes(),kind)
         def do_POST(self):
             if not self.allowed() or self.headers.get('Origin')!=f"http://127.0.0.1:{hub.config['port']}" or self.headers.get('X-Hub-CSRF')!=hub.nonce:return self.reply(403,{'error':'Local origin and CSRF protection required.'})
-            if self.path!='/api/control':return self.reply(404,{'error':'No such local endpoint.'})
+            if self.path not in ('/api/control','/api/immich-key'):return self.reply(404,{'error':'No such local endpoint.'})
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if size<2 or size>1000:raise HubError('Use a bounded local control request.')
                 data=json.loads(self.rfile.read(size))
+                if self.path=='/api/immich-key':
+                    if not isinstance(data,dict) or set(data)!={'apiKey'}:raise HubError('Send only the private Immich key.')
+                    return self.reply(200,hub.configure_immich(data['apiKey']))
                 if not isinstance(data,dict) or set(data)-{'action','providerId'}:raise HubError('Use a fixed local action and installed provider.')
                 return self.reply(200,hub.control(data.get('action'),data.get('providerId')))
             except (ValueError,HubError) as error:return self.reply(409,{'error':str(error) if isinstance(error,HubError) else 'Invalid local control JSON.'})

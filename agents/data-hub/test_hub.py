@@ -1,6 +1,6 @@
 import copy,http.client,json,pathlib,tempfile,threading,time,unittest,subprocess,shutil
 from unittest.mock import patch
-from hub import Hub,HubError,check_binding,make_handler,save_config,onepay
+from hub import Hub,HubError,check_binding,make_handler,save_config,onepay,immich
 from http.server import ThreadingHTTPServer
 from install import service_unit
 CONFIG={'schemaVersion':1,'accountScope':'a'*64,'financeAccountScope':'b'*64,'hubId':'test-hub-identity-123456','codex':'/bin/false','port':41820,'paused':False}
@@ -57,8 +57,23 @@ class Tests(unittest.TestCase):
             self.assertEqual(request('GET','/api/status',{'Host':'evil.test'})[0],403);self.assertEqual(request('GET','/api/status',{'Origin':'https://evil.test'})[0],403);self.assertEqual(request('OPTIONS','/api/control')[0],403)
             code,raw=request('GET','/api/status');self.assertEqual(code,200);status=json.loads(raw);self.assertNotIn('accountScope',status);self.assertNotIn('financeAccountScope',status)
             self.assertEqual(request('POST','/api/control',{'Origin':'http://'+host},'{"action":"pause"}')[0],403)
+            self.assertEqual(request('POST','/api/immich-key',{'Origin':'http://'+host},'{"apiKey":"synthetic-key"}')[0],403)
+            with patch.object(self.hub,'configure_immich',return_value={'accepted':True,'notice':'Saved privately'}) as configure:
+                code,raw=request('POST','/api/immich-key',{'Origin':'http://'+host,'X-Hub-CSRF':status['csrf']},'{"apiKey":"synthetic-not-real-key"}')
+                self.assertEqual(code,200);configure.assert_called_once_with('synthetic-not-real-key');self.assertNotIn(b'synthetic-not-real-key',raw)
             code,raw=request('POST','/api/control',{'Origin':'http://'+host,'X-Hub-CSRF':status['csrf']},'{"action":"pause"}');self.assertEqual(code,200);self.assertTrue(self.hub.config['paused'])
         finally:server.shutdown();server.server_close()
+    def test_photo_requests_reuse_completed_attempt_on_retry_and_pause_blocks_reads(self):
+        status={**copy.deepcopy(STATUS),'photoSearchRequests':[{'searchId':'synthetic-search-identity','query':{'text':'sample'},'expiresAt':'2099-01-01T00:00:00Z'}]}
+        report={'id':'immich','status':'available','results':[{'searchId':'synthetic-search-identity','status':'succeeded','records':[]}]}
+        self.hub.client=Mock();self.hub.client.fail_always=True
+        with patch.dict(STATUS,status),patch.object(immich,'collect',return_value=report) as collect:
+            with self.assertRaises(onepay.SyncError):self.hub.step()
+            self.hub.client.fail_always=False;self.hub.step();self.assertEqual(collect.call_count,1)
+            self.assertIsNone(self.hub.photo_report)
+            self.hub.control('pause');self.hub.step();self.assertEqual(collect.call_count,1)
+        with patch.object(immich,'store_key') as store:
+            self.hub.configure_immich('synthetic-key');store.assert_called_once_with(self.hub.immich_path,'synthetic-key',CONFIG['accountScope'])
     def test_failure_is_redacted_and_retry_preserves_the_last_acknowledged_state(self):
         self.hub.client=Mock();self.hub.step();previous=self.hub.status()['firebase']['lastSuccessAt'];self.hub.client.fail_always=True
         with self.assertRaises(onepay.SyncError):self.hub.step()

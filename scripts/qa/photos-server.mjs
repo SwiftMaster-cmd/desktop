@@ -1,0 +1,20 @@
+// Deterministic owner-free browser fixture. Exercises the real queue, receipt, validation and presentation.
+import http from 'node:http';import {readFile} from 'node:fs/promises';import {resolve} from 'node:path';
+import {emptyHub,applyHub,hubStatus} from '../../src/data-hub.mjs';import {photoSearchResult} from '../../src/photo-search.mjs';
+const project=resolve(process.argv[2]??'.'),port=Number(process.argv[3]??8972);let root=emptyHub(),mode='success';
+const mutate=(name,args)=>{const result=applyHub(root,name,args,{hash:JSON.stringify({name,args})});root=result.root;return result.result;};
+const publish=reports=>mutate('publish_data_hub_report',{expectedVersion:root.version,requestId:crypto.randomUUID(),hubId:'synthetic-photos-hub-identity',runtimeState:'running',localPort:41820,reports,acknowledgeRefresh:{}});
+publish([{id:'immich',status:'available',results:[]}]);
+const html=`<!doctype html><html data-theme="dark" data-accent="forest"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Photos synthetic QA</title><link rel="stylesheet" href="/public/style.css"></head><body><main style="max-width:960px;padding:24px;margin:auto"><p>Synthetic Photos QA · no real provider data</p><section id="photos-screen"></section><footer><button id="qa-auth">Simulate missing authorization</button><button id="qa-success">Simulate available source</button><button id="qa-lock">Lock Desktop</button></footer></main><script type="module">import {mountPhotos} from '/public/photos.mjs';const api=async(path,options={})=>{const r=await fetch(path,{...options,headers:{'Content-Type':'application/json'},body:options.body?JSON.stringify(options.body):undefined});const v=await r.json();if(!r.ok)throw Error(v.error);return v;};const ui=mountPhotos({api,toast:()=>{}});ui.setView('photos');document.querySelector('#qa-auth').onclick=()=>fetch('/qa/auth',{method:'POST'});document.querySelector('#qa-success').onclick=()=>fetch('/qa/success',{method:'POST'});document.querySelector('#qa-lock').onclick=()=>ui.lock();</script></body></html>`;
+http.createServer(async(req,res)=>{try{const u=new URL(req.url,'http://127.0.0.1:'+port);let v;
+ if(u.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;}
+ if(u.pathname.startsWith('/qa/')){mode=u.pathname.endsWith('/auth')?'auth':'success';publish([{id:'immich',status:mode==='auth'?'authorization-required':'available',results:[]}]);res.writeHead(204);res.end();return;}
+ if(u.pathname==='/api/data-hub'){
+  let action=u.searchParams.get('action')??'get_data_hub_status',args=JSON.parse(u.searchParams.get('args')??'{}');if(req.method==='POST'){let b='';for await(const c of req)b+=c;({action,args}=JSON.parse(b));}
+  if(action==='get_data_hub_status')v=hubStatus(root,'synthetic-account','synthetic-finance','synthetic-owner');
+  else if(action==='search_photo_metadata'){v=mutate(action,args);const searchId=v.searchId;setTimeout(()=>{const now=new Date().toISOString();publish([{id:'immich',status:mode==='auth'?'authorization-required':'available',results:[mode==='auth'?{searchId,status:'authorization-required'}:{searchId,status:'succeeded',records:args.query.text==='nomatch'?[]:[{id:'abcd1234-1234-4234-8234-123456789abc',fileName:'Synthetic '+(args.query.text??'moment')+'.jpg',type:'IMAGE',takenAt:now,updatedAt:now,favorite:true}],nextCursor:args.query.cursor?null:'synthetic-next-page'}]}]);},300);}
+  else v=photoSearchResult(JSON.parse(root.payload),args.searchId);
+  res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(v));return;
+ }
+ if(/^\/public\/[a-z0-9-]+\.(mjs|css)$/.test(u.pathname)){res.writeHead(200,{'Content-Type':u.pathname.endsWith('.css')?'text/css':'text/javascript'});res.end(await readFile(project+u.pathname));return;}res.writeHead(404);res.end();
+ }catch(e){res.writeHead(e.status??500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}}).listen(port,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:'+port));

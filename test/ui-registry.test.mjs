@@ -21,7 +21,7 @@ test('registry covers the shared launcher routes with resolvable IDs and navigat
 });
 
 test('every component selector resolves to an actual static or mounted DOM ID',async()=>{
- const files=['public/index.html','public/development.mjs','public/integration.mjs'];
+ const files=['public/index.html','public/development.mjs','public/integration.mjs','public/photos.mjs'];
  const source=(await Promise.all(files.map(path=>readFile(new URL('../'+path,import.meta.url),'utf8')))).join('\n');
  for(const page of getUIRegistry(tools).pages)for(const component of page.components){
   assert.match(component.selector,/^#[a-z][a-z0-9-]*$/);
