@@ -39,4 +39,4 @@ test('site and connector expose bounded installed adapters and reject cross-orig
  assert.equal((await handleDataHub(new Request('https://site.test/api/data-hub'))).status,401);assert.equal((await handleDataHub(new Request('https://site.test/api/data-hub',{method:'POST',headers:{origin:'https://evil.test'},body:'{}'}))).status,403);
  for(const t of dataHubTools)assert.ok(tools.some(v=>v.name===t.name));assert.equal(dataHubTools.length,5);
 });
-test('local hub security and worker lifecycle contracts',()=>{const r=spawnSync('python3',['agents/data-hub/test_hub.py'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.match(r.stderr,/Ran 7 tests/);});
+test('local hub security and worker lifecycle contracts',()=>{const r=spawnSync('python3',['agents/data-hub/test_hub.py'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);assert.match(r.stderr,/Ran 8 tests/);});

@@ -1,7 +1,8 @@
-import copy,http.client,json,pathlib,tempfile,threading,time,unittest
+import copy,http.client,json,pathlib,tempfile,threading,time,unittest,subprocess,shutil
 from unittest.mock import patch
 from hub import Hub,HubError,check_binding,make_handler,save_config,onepay
 from http.server import ThreadingHTTPServer
+from install import service_unit
 CONFIG={'schemaVersion':1,'accountScope':'a'*64,'financeAccountScope':'b'*64,'hubId':'test-hub-identity-123456','codex':'/bin/false','port':41820,'paused':False}
 STATUS={'version':0,'accountScope':'a'*64,'financeAccountScope':'b'*64,'hub':None,'sources':[{'id':'system','name':'System','status':'not-reported','refreshRequest':{'requestId':'observed-system-request'}},{'id':'onepay','name':'OnePay','status':'unavailable','refreshRequest':None}]}
 SAMPLE={'cpuPercent':12,'memoryUsed':10,'memoryTotal':100,'diskUsed':10,'diskTotal':100,'uptimeSeconds':1,'batteryPercent':None,'charging':False,'powerOnline':True}
@@ -42,6 +43,12 @@ class Tests(unittest.TestCase):
         self.hub.start_onepay=start
         with patch.dict(STATUS,{'sources':sources}):self.hub.step();self.hub.step()
         self.assertEqual(starts,[('new-onepay-request','2026-11-28T02:00:00Z')])
+    def test_installed_unit_passes_real_systemd_validation(self):
+        unit=pathlib.Path(self.tmp.name)/'bossmans-data-hub.service';unit.write_text(service_unit(self.path,CONFIG))
+        self.assertIn('WorkingDirectory=/',unit.read_text());self.assertNotIn('WorkingDirectory="',unit.read_text())
+        if shutil.which('systemd-analyze'):
+            result=subprocess.run(['systemd-analyze','--user','verify',str(unit)],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
     def test_local_api_rejects_dns_rebinding_cors_and_missing_csrf(self):
         server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.hub));self.hub.config['port']=server.server_port;threading.Thread(target=server.serve_forever,daemon=True).start();host='127.0.0.1:'+str(server.server_port)
         def request(method,path,headers={},body=None):
