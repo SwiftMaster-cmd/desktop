@@ -60,13 +60,17 @@ export function mutateContext(root,operation,{uid,actor='chatgpt',now=new Date()
  }fail('Unknown context operation.');};
  const result=Array.isArray(operation)?operation.map(run):run(operation);return {root:next,result};
 }
+export function contextReviewReasons(r,now=new Date().toISOString()){
+ if(!r||r.status==='archived')return [];
+ return [...(r.reviewStatus==='needs-review'?['needs-review']:[]),...(r.reviewStatus==='disputed'?['disputed']:[]),...(r.reviewAfter&&r.reviewAfter<=now?['review-due']:[]),...(r.expiresAt&&r.expiresAt<=now?['expired']:[])];
+}
 export function contextQuery(root,args={},mode='search',now=new Date().toISOString()){
  const limit=args.maxRecords??args.limit??(mode==='snapshot'?30:50);if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('Limit must be 1–100.');
  if(args.cursor!==undefined&&!/^\d{1,12}$/.test(args.cursor))fail('Invalid cursor.');const offset=Number(args.cursor??0);
  if(mode==='changes'){const list=Object.values(root.changes??{}).filter(Boolean).filter(r=>Number(r.cursor)>offset).sort((a,b)=>Number(a.cursor)-Number(b.cursor));const changes=list.slice(0,limit);return {changes,nextCursor:changes.at(-1)?.cursor??String(offset),hasMore:list.length>limit};}
  const rank={critical:4,high:3,medium:2,low:1};let rows=Object.values(root.records??{}).filter(Boolean).filter(r=>!args.categories||args.categories.includes(r.category));
  if(mode==='snapshot')rows=rows.filter(r=>(args.includeHistorical||r.status==='active'&&(r.timeframe??'present')==='present'&&(!r.validFrom||r.validFrom<=now)&&(!r.validUntil||r.validUntil>now)&&(!r.expiresAt||r.expiresAt>now))&&(args.includeUnconfirmed||!['needs-review','disputed'].includes(r.reviewStatus)));
- if(mode==='review')rows=rows.filter(r=>r.status!=='archived'&&(r.reviewStatus==='needs-review'||r.reviewStatus==='disputed'||r.reviewAfter&&r.reviewAfter<=now||r.expiresAt&&r.expiresAt<=now));
+ if(mode==='review')rows=rows.filter(r=>contextReviewReasons(r,now).length);
  if(args.timeframe)rows=rows.filter(r=>(r.timeframe??'present')===args.timeframe);
  if(args.recordTypes)rows=rows.filter(r=>args.recordTypes.includes(r.recordType??'circumstance'));
  if(mode==='timeline'&&!args.includeArchived)rows=rows.filter(r=>r.status!=='archived');

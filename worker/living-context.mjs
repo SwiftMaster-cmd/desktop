@@ -53,6 +53,7 @@ function validateArgs(args){
  if(args.query!==undefined&&(typeof args.query!=='string'||args.query.length>500))error(400,'Query must be at most 500 characters.');
  if(args.relatedRecordIds&&(!Array.isArray(args.relatedRecordIds)||args.relatedRecordIds.length>30||args.relatedRecordIds.some(id=>!validId(id))))error(400,'Invalid related record IDs.');
 }
+export async function readContextArchive(token){const {value,etag}=await db(token,'',{headers:{'X-Firebase-ETag':'true'}});return {root:normalizeArchive(value),etag};}
 export async function callContext(name,args,token,env,{actor='chatgpt',includeContactNames=true}={}){
  const environmentCapture=mapEnvironmentCapture(name,args);name=environmentCapture.name;args=environmentCapture.args;
  const mapped=mapCapture(name,args);name=mapped.name;args=mapped.args;
@@ -62,7 +63,7 @@ export async function callContext(name,args,token,env,{actor='chatgpt',includeCo
  if(!validId(args.recordId))error(400,'Invalid context record ID.');const {value}=await db(token,'/records/'+args.recordId);if(!value)error(404,'Context record not found.');if(name==='get_context_record')return {record:value};
  const revisions=(await db(token,'/revisions/'+args.recordId)).value??{};const rows=Object.values(revisions).filter(Boolean).sort((a,b)=>b.version-a.version);const n=args.limit??50,offset=Number(args.cursor??0);if(!Number.isSafeInteger(n)||n<1||n>100||!/^\d{1,12}$/.test(String(offset)))error(400,'Invalid history pagination.');return {record:value,revisions:rows.slice(offset,offset+n),nextCursor:offset+n<rows.length?String(offset+n):null};
  }
- const {value,etag}=await db(token,'',{headers:{'X-Firebase-ETag':'true'}});const root=normalizeArchive(value);
+ const {root,etag}=await readContextArchive(token);
  if(read){if(name==='list_environments')return environmentWall(root,args);if(name==='get_environment_wall'){if(!validId(args.environmentId))error(400,'Choose an environment ID.');const wall=environmentWall(root,args);if(includeContactNames&&wall.people.length){const url=new URL(`${firebaseConfig.databaseURL}/user-people/${encodeURIComponent(token.user_id)}/contacts.json`);url.searchParams.set('auth',token.id_token);let people={};try{const response=await fetch(url,{signal:AbortSignal.timeout(10000)});if(response.ok)people=(await response.json())??{};}catch{}for(const person of wall.people)person.displayName=Object.hasOwn(people,person.contactId)?people[person.contactId]?.displayName??'Contact unavailable':'Contact unavailable';}return wall;}if(name==='get_context_export'&&user)return {schemaVersion:1,exportedAt:new Date().toISOString(),archive:root};return contextQuery(root,args,{'get_life_timeline':'timeline','get_living_context':'snapshot','get_context_changes':'changes','get_context_review_queue':'review'}[name]??'search');}
  if(!/^[A-Za-z0-9_-]{20,80}$/.test(args.requestId??''))error(400,'Provide a stable 20–80 character requestId.');
  const fingerprint=await hash(canonical({name,args,actor}));const prior=root.operations?.[args.requestId];if(prior){if(prior.fingerprint!==fingerprint)error(409,'This requestId was used for a different operation.');return {alreadyApplied:true,recordIds:prior.recordIds,versions:prior.versions};}
