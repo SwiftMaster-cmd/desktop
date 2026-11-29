@@ -23,6 +23,10 @@ import {mountContext} from './living-context.mjs';
 import {mountIntegration} from './integration.mjs';
 import {mountFoundations} from "./foundations.mjs";
 import { mountConnections } from "./connections.mjs";
+import { mountHome } from "./home-dashboard.mjs";
+let homeUI;
+import { mountClaudeTerminal } from "./claude-terminal.mjs";
+let claudeUI;
 import { mountNoteReader } from "./note-reader.mjs";
 import { mountAppearance } from "./appearance.mjs";
 import { mountMobileShell } from "./mobile.mjs";
@@ -229,6 +233,8 @@ function showAuth(configured) {
   aiSettingsUI?.lock();
   radarUI?.lock();
   connectionsUI?.lock();
+  homeUI?.lock();
+  claudeUI?.lock();
   statsEpoch++;
   $("#stats-data").replaceChildren();
   $("#analytics-connections").replaceChildren();
@@ -339,7 +345,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
+      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "search", "claude", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -513,11 +519,11 @@ function renderToolLauncher() {
   const tools=desktopTools();
   $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));if(tool.view!=="settings")sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);const pins=node("div","tool-pin-actions");if(sidebarTools&&tool.view!=="settings")pins.append(sidebarTools.pinButton(tool));if(mobileShell)pins.append(mobileShell.pinButton(tool));item.append(pins);return item}));
 }
-function renderHome() {
+function renderSearch() {
   const result = $("#home-results");
   result.replaceChildren();
   const query = $("#home-search").value.trim().toLowerCase();
-  if (!query) return;
+  if (!query) { result.append(node("p", "muted", "Start typing to search your tools, notes and shortcuts.")); return; }
   const tools = [{view:"compositions",name:"Compositions",keywords:"engagement purpose cross level tool composition connection"},{view:"development",name:"Development",keywords:"developer graph tool map parent children dependencies capability coverage progress missing connections proposals"},{view:"environments",name:"Environments",keywords:"work home people environment events wall membership coworkers relationships"},{view:"timeline",name:"Life Timeline",keywords:"past present future memory experiences conversation capture intentions import database"},{view:"radar",name:"Discovery Radar",keywords:"discover novelty unfamiliar subjects activities skills experiences horizons"},{view:"context",name:"Living Context",keywords:"memory understanding life priorities context review"},{view:"integration",name:"Integration",keywords:"roadmap capabilities schemas development inbox context"},{view:"foundations",name:"Foundations",keywords:"knowledge principles quotes tensions practices growth beliefs realizations"},{view:"connections",name:"Connections & system reports",keywords:"icloud apple linux cpu memory disk battery"},{view:"analytics",name:"Status & Analytics",keywords:"stats development connections"},{view:"notes",name:"Notes"},{view:"shortcuts",name:"Shortcuts"},{view:"pinned",name:"Pinned"},{view:"settings",name:"Settings"},...(firebaseMode ? [{view:"reminders",name:"Reminders"},{view:"calendar",name:"Calendar"},{view:"contacts",name:"Contacts"},{view:"harvest",name:"Harvest"}] : [])];
   const matches = tools.filter(tool => `${tool.name} ${tool.keywords??""}`.toLowerCase().includes(query));
   for (const tool of matches) { const button = node("button", "home-tool-result", tool.name); button.dataset.view = tool.view; result.append(button); }
@@ -525,10 +531,12 @@ function renderHome() {
   if (items.length) { const grid = node("div", "item-grid"); grid.append(...items.map(itemCard)); result.append(grid); }
   if (!matches.length && !items.length) result.append(node("p", "muted", "No matching tools or saved items."));
 }
-$("#home-search").addEventListener("input", renderHome);
+$("#home-search").addEventListener("input", renderSearch);
 function render() {
   readerUI?.refresh();
   const homeView = state.view === "home";
+  const searchView = state.view === "search";
+  const claudeView = state.view === "claude";
   const toolsView = state.view === "tools";
   $("#tools-screen").hidden = !toolsView;
   $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
@@ -559,13 +567,17 @@ function render() {
   const organizerView = ["reminders","calendar"].includes(state.view);
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
+  $("#search-screen").hidden = !searchView;
+  $("#claude-screen").hidden = !claudeView;
+  claudeUI?.setView(state.view);
   $("#settings-screen").hidden = !settingsView;
-  $(".page-heading").hidden = homeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView;
+  $(".page-heading").hidden = homeView || searchView || claudeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView;
   $("#desktop").classList.toggle("on-home", homeView);
-  if (homeView) renderHome();
+  if (homeView) homeUI?.render();
+  if (searchView) renderSearch();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
+  $(".library").hidden = peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
   mobileShell?.render(state.view,["all","pinned","trash",...workspaces.map(space=>space.name)]);
@@ -599,7 +611,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = {photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = {claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -612,7 +624,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -1190,7 +1202,8 @@ document.addEventListener("keydown", (event) => {
     return;
   if (event.key === "/") {
     event.preventDefault();
-    $(state.view === "home" ? "#home-search" : "#search").focus();
+    if (["home", "search"].includes(state.view)) { if (state.view !== "search") changeView("search"); $("#home-search").focus(); }
+    else $("#search").focus();
   }
   if (event.key.toLowerCase() === "n") {
     event.preventDefault();
@@ -1227,7 +1240,9 @@ foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>sta
  openNote:id=>{const note=state.items.find(r=>r.id===id);if(note)readerUI.open(note);else toast("This note is unavailable.");},
  openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}
 });
-connectionsUI = mountConnections({api,toast});
+connectionsUI = mountConnections({api,toast,navigate:changeView});
+claudeUI = mountClaudeTerminal({toast});
+homeUI = mountHome({api,firebaseMode,icon,navigate:changeView,getItems:()=>state.items,getTools:desktopTools,openEditor:(item,kind)=>openEditor(item,kind),openItem:item=>item.kind==="note"?readerUI.open(item):openEditor(item)});
 readerUI = mountNoteReader({
   getItems:()=>state.items, toast, update:updateItem,
   edit:item=>openEditor(item,"note",true),

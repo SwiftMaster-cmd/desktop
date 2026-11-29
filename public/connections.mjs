@@ -1,8 +1,10 @@
 import {mountDataHub} from "./data-hub.mjs";
 import {mountICloudEditor} from "./icloud-editor.mjs";
+import {mountConnectionsOverview} from "./connections-overview.mjs";
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
-export function mountConnections({api,toast}){
+export function mountConnections({api,toast,navigate}){
  const hub=mountDataHub({api,toast});let reportOrigin='';
+ const overview=mountConnectionsOverview({api,navigate,onRefreshAll:()=>Promise.allSettled([loadSystem(),checkApple()])});
  const $=s=>document.querySelector(s);let active=false,epoch=0,loading=false,last=null,appleData=null,authorized=false,appleLoading=false,copying=false,lastAppleAttempt=0;
  const listState={events:{open:false,query:""},contacts:{open:false,query:""}};
  const identity=(kind,r)=>kind+"|"+(r.ref??r.sourceUid??r.displayName)+"|"+(kind==="events"?(r.sourceUid??"")+"|"+r.startText:"");
@@ -14,8 +16,9 @@ export function mountConnections({api,toast}){
  async function loadSystem(){
   if(loading)return;loading=true;const generation=epoch;$('#system-refresh').disabled=true;
   try{
-   const intake=await hub.load();if(generation!==epoch)return;const result=intake.systemReport?.latest?intake.systemReport:await api('/api/system-report');reportOrigin=intake.systemReport?.latest?'Private Firebase · laptop hub':'Legacy reporter · site storage';if(generation!==epoch)return;last=result.latest;
+   let intake;try{intake=await hub.load();}catch(error){if(generation===epoch)overview.hubError(error.message);throw error;}if(generation!==epoch)return;overview.hub(intake);const result=intake.systemReport?.latest?intake.systemReport:await api('/api/system-report');reportOrigin=intake.systemReport?.latest?'Private Firebase · laptop hub':'Legacy reporter · site storage';if(generation!==epoch)return;last=result.latest;
    const target=$('#system-metrics');target.replaceChildren();
+   overview.system(last,reportOrigin);
    if(!last){$('#system-status').textContent='Waiting for the first report from your computer.';return;}
    const card=(label,value,detail)=>{const c=el('div','system-metric');c.append(el('span','muted',label),el('strong','',value),el('span','muted',detail));target.append(c);};
    card('CPU',last.cpuPercent.toFixed(1)+'%','Current utilization');
@@ -26,16 +29,16 @@ export function mountConnections({api,toast}){
    const history=result.history??[];const graph=$('#system-cpu-chart');graph.replaceChildren();
    if(history.length>1){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 300 80');svg.setAttribute('role','img');svg.setAttribute('aria-label','Recent CPU usage, from 0 to 100 percent');const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',history.map((r,i)=>`${i*300/(history.length-1)},${80-Math.min(100,Math.max(0,r.cpuPercent))*.8}`).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');svg.append(line);graph.append(svg,el('p','muted',`${history.length} recent samples · 0–100% CPU · Latest at ${new Date(last.receivedAt).toLocaleTimeString()}`));}
    ageStatus();
-  }catch(error){if(generation===epoch)$('#system-status').textContent='Report check failed. '+error.message+(last?' Last displayed report: '+new Date(last.receivedAt).toLocaleString():'');}
+  }catch(error){if(generation===epoch){overview.systemError(error.message);}if(generation===epoch)$('#system-status').textContent='Report check failed. '+error.message+(last?' Last displayed report: '+new Date(last.receivedAt).toLocaleString():'');}
   finally{if(generation===epoch){loading=false;$('#system-refresh').disabled=false;}}
  }
  function appleState(result){
-  authorized=!!result.connected;if(!authorized)clearApple();
+  authorized=!!result.connected;if(!authorized)clearApple();overview.icloud(result);
   $('#icloud-status').textContent=authorized?`Calendar & Contacts connected · Editing enabled · Last verified ${new Date(result.verifiedAt??result.checkedAt).toLocaleString()}`:'Not connected. Authorize iCloud below.';
   $('#icloud-form').hidden=authorized;$('#icloud-controls').hidden=!authorized;
   $('#settings-apple-preview').textContent=authorized?'Calendar & Contacts connected':'Website sync not connected';
  }
- async function checkApple(){const generation=epoch;try{const result=await api('/api/icloud');if(generation===epoch){appleState(result);if(authorized)loadApple();}}catch(error){if(generation===epoch)$('#icloud-status').textContent=error.message;}}
+ async function checkApple(){const generation=epoch;try{const result=await api('/api/icloud');if(generation===epoch){appleState(result);if(authorized)loadApple();}}catch(error){if(generation===epoch){$('#icloud-status').textContent=error.message;overview.icloud({error:error.message});}}}
  $('#system-refresh').onclick=loadSystem;
  $('#icloud-form').onsubmit=async event=>{
   event.preventDefault();const button=$('#icloud-connect');if(button.disabled)return;button.disabled=true;$('#icloud-status').textContent='Verifying Calendar & Contacts access…';const generation=epoch;
@@ -104,5 +107,5 @@ export function mountConnections({api,toast}){
  const refreshIfDue=()=>{if(active&&!document.hidden&&authorized&&$('#icloud-auto-refresh').checked&&Date.now()-lastAppleAttempt>=60000)loadApple({automatic:true});};
  const timer=setInterval(()=>{if(active&&!document.hidden)loadSystem();refreshIfDue();},10000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active){loadSystem();refreshIfDue();}});
- return {setView(view){const next=view==='connections';if(next&&!active){active=true;loadSystem();checkApple();}else active=next;},lock(){hub.lock();epoch++;active=false;loading=false;appleLoading=false;copying=false;authorized=false;last=null;for(const state of Object.values(listState)){state.open=false;state.query='';}editor.lock();clearApple();$('#system-metrics').replaceChildren();$('#system-cpu-chart').replaceChildren();$('#system-status').textContent='Sign in to view your computer.';$('#system-refresh').disabled=false;$('#icloud-load').disabled=false;$('#icloud-email').value='';appleState({connected:false});},loadSystem};
+ return {setView(view){const next=view==='connections';if(next&&!active){active=true;overview.activate();loadSystem();checkApple();}else active=next;},lock(){hub.lock();overview.lock();epoch++;active=false;loading=false;appleLoading=false;copying=false;authorized=false;last=null;for(const state of Object.values(listState)){state.open=false;state.query='';}editor.lock();clearApple();$('#system-metrics').replaceChildren();$('#system-cpu-chart').replaceChildren();$('#system-status').textContent='Sign in to view your computer.';$('#system-refresh').disabled=false;$('#icloud-load').disabled=false;$('#icloud-email').value='';appleState({connected:false});},loadSystem};
 }

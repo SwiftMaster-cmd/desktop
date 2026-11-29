@@ -8,7 +8,9 @@ const definitions = {
  finance: ["finance-screen", [], ["get_onepay_status","get_onepay_snapshot","request_onepay_refresh","publish_onepay_snapshot"], ["Owner-scoped Firebase finance snapshots","Authorized Linux OnePay MCP client; host must be running"]],
  heartbeat: ['heartbeat-screen', [], ['get_heartbeat_summary','get_activity_stream','get_intelligence_work','run_intelligence_heartbeat','get_intelligence_execution_receipts'], ['Account-scoped event history and source checkpoints','Native Sites cloud schedule','Existing Site AI key and explicit source-sharing settings']],
  compositions: ['compositions-screen', [], ['list_compositions','get_composition','get_composition_context','execute_composition','get_composition_dependencies','get_composition_freshness','record_composition_feedback','record_composition_experience'], ['Account-scoped composition definitions, revisions and execution receipts','Original authorized data sources','Existing context capture and source-version checks']],
- home: ['home-screen', ['home-search','home-results'], [], ['Local tool catalogue','Authorized notes and shortcuts']],
+ home: ['home-screen', ['home-dashboard'], ['list_reminders','list_calendar_events','get_data_hub_status','get_icloud_connection'], ['Authorized notes and shortcuts','Firebase Desktop reminders and events','Connection status checks']],
+ claude: ['claude-screen', [], [], ['Laptop local host, owner-only over Tailscale','Claude Code CLI on the laptop','Login shell on the laptop']],
+ search: ['search-screen', ['home-search','home-results'], [], ['Local tool catalogue','Authorized notes and shortcuts']],
  tools: ['tools-screen', ['tools-grid','bottom-bar-customizer'], [], ['Shared Desktop tool catalogue','Browser navigation preferences']],
  development: ['development-screen', ['codex-review-panel','development-evidence-panel'], ['get_development_overview','get_development_graph','get_development_item','submit_feature_request','update_development_item','get_development_history','get_development_review','get_development_upgrade_status'], ['Live MCP catalogue','Account-scoped development proposals and run receipts']],
  environments: ['environments-screen', [], ['list_environments','get_environment_wall','create_environment','add_person_to_environment','record_environment_event','link_record_to_environment'], ['Firebase environments','Explicit record and contact links']],
@@ -33,7 +35,7 @@ const definitions = {
 const pageId = view => `ui.page.${view}`;
 const componentId = id => `ui.component.${id}`;
 const components = {
- 'home-search':'Search tools, notes and shortcuts', 'home-results':'Open matching tools and saved items',
+ 'home-dashboard':'Read today, pinned and recent items, connection health and favourite tools', 'home-search':'Search tools, notes and shortcuts', 'home-results':'Open matching tools and saved items',
  'tools-grid':'Open tools; customize sidebar and bottom-bar pins', 'bottom-bar-customizer':'Choose and reorder bottom-bar tools',
  'codex-review-panel':'Inspect upgrade status, run evidence and owner controls',
  'development-evidence-panel':'Inspect reported run timing, source, checks and publication receipts',
