@@ -3226,3 +3226,289 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .ct-choice:hover {box-shadow:var(--ct-lift);}
 .ct-list>li:not(.ct-task):not(.ct-kv)::before {box-shadow:none;}
 .ct-step-n {box-shadow:0 0 0 3px var(--surface);}
+
+/* ---------- Terminal on phones: command box, paste/copy, smart chips ---------- */
+.ct-terminal {position:relative;}
+.ct-cmd {flex:none;display:flex;gap:.35rem;align-items:center;padding:.3rem .3rem .3rem .8rem;border:1px solid var(--ct-line);border-radius:16px;background:var(--surface);transition:border-color .2s,box-shadow .3s;}
+.ct-cmd:focus-within {border-color:var(--focus-line,var(--border));box-shadow:0 8px 22px -14px #00000040;}
+.ct-cmd-input {flex:1;min-width:0;min-height:38px;border:0!important;background:none;color:var(--text);font:15px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;box-shadow:none!important;}
+.ct-cmd-input:focus {outline:none;}
+.ct-cmd-send {flex:none;width:38px;height:38px;min-height:0;border:0;border-radius:12px;background:var(--text);color:var(--surface);font-size:1.1rem;cursor:pointer;transition:transform .25s var(--ct-spring);}
+.ct-cmd-send:active {transform:scale(.9);}
+.ct-key-wide {font-family:system-ui,sans-serif;font-size:.85rem;padding:0 .8rem;background:var(--ct-soft);border-color:transparent;}
+.ct-key {transition:transform .2s var(--ct-spring),background-color .15s;}
+.ct-key:active {transform:scale(.92);}
+@media (pointer:fine) and (min-width:900px) {.ct-keys {display:flex;} .ct-keys .ct-key:not(.ct-key-wide) {display:none;}}
+
+.ct-smart {flex:none;display:flex;gap:.4rem;overflow-x:auto;scrollbar-width:none;}
+.ct-smart[hidden] {display:none;}
+.ct-chip {flex:none;display:flex;align-items:center;gap:.45rem;max-width:80%;min-height:38px;padding:0 .8rem;border:1px solid var(--ct-line);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;cursor:pointer;box-shadow:var(--ct-lift);transition:transform .2s var(--ct-spring);}
+.ct-chip:active {transform:scale(.95);}
+.ct-chip-kind {font-size:.75rem;font-weight:700;color:var(--muted);}
+.ct-chip-val {font:600 .9rem ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ct-chip-code .ct-chip-val {letter-spacing:.06em;}
+.ct-chip-new {animation:ct-bubble .55s cubic-bezier(.3,.7,.4,1) both;}
+
+.ct-textview {position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;border-radius:16px;background:var(--surface);box-shadow:0 1px 2px #0000000d,0 18px 50px -12px #00000040;transform-origin:50% 100%;animation:ct-bubble .5s cubic-bezier(.3,.7,.4,1) both;overflow:hidden;}
+.ct-textview[hidden] {display:none;}
+.ct-textview.ct-leaving {animation:ct-bubble-out .16s ease-in forwards;}
+.ct-textview-head {display:flex;align-items:center;gap:.4rem;padding:.5rem .5rem .5rem .9rem;border-bottom:1px solid var(--ct-line);}
+.ct-textview-title {flex:1;font-size:.82rem;font-weight:600;color:var(--muted);}
+.ct-textview-btn {min-height:34px;padding:0 .8rem;border:0;border-radius:10px;background:var(--ct-soft);color:var(--text);font:600 .85rem system-ui,sans-serif;cursor:pointer;}
+.ct-textview-btn:last-child {background:var(--text);color:var(--surface);}
+.ct-textview-pre {flex:1;margin:0;padding:.8rem .9rem;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text);white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;}
+
+/* ---------- The pond, game edition ---------- */
+.ct-pond {height:184px;touch-action:manipulation;cursor:pointer;-webkit-user-select:none;user-select:none;}
+.ct-pond-far {position:absolute;inset:0;will-change:transform;pointer-events:none;}
+.ct-far-pad {position:absolute;width:var(--sz);height:calc(var(--sz) * .5);border-radius:50%;background:#5aa76a;opacity:.28;}
+:root[data-theme=dark] .ct-far-pad {background:#2f7a52;opacity:.35;}
+.ct-pond-air {position:absolute;inset:0;pointer-events:none;z-index:4;}
+.ct-reeds {position:absolute;bottom:-6px;width:58px;height:88px;z-index:5;pointer-events:none;transform-origin:50% 100%;animation:ct-sway 5s ease-in-out infinite;}
+.ct-reeds svg {width:100%;height:100%;display:block;}
+.ct-reeds-l {left:-10px;}
+.ct-reeds-r {right:-14px;transform:scaleX(-1);animation-name:ct-sway-r;animation-duration:6s;height:72px;width:50px;}
+@keyframes ct-sway {50%{transform:rotate(2.5deg);}}
+@keyframes ct-sway-r {0%,100%{transform:scaleX(-1) rotate(0);}50%{transform:scaleX(-1) rotate(-2.5deg);}}
+.ct-pond-hud {position:absolute;left:12px;right:12px;top:10px;z-index:6;display:flex;justify-content:space-between;pointer-events:none;}
+.ct-pond-badge {position:static;}
+.ct-pond-flies {display:flex;align-items:center;gap:.3rem;}
+.ct-pond-flies[hidden] {display:none;}
+.ct-pond-flies svg {width:16px;height:12px;}
+.ct-pop {animation:ct-badge-pop .45s var(--ct-spring);}
+@keyframes ct-badge-pop {40%{transform:scale(1.22);}100%{transform:none;}}
+
+/* frog: eyes follow flies; gulp and croak */
+.ct-frog {will-change:transform;}
+.ct-frog-body {width:100%;height:100%;transform-origin:50% 90%;animation:ct-breathe 2.4s ease-in-out infinite;}
+.ct-frog-body svg {animation:none;}
+.ct-pupils {transform:translate(calc(var(--ex,0) * 1.6px),calc(var(--ey,0) * 1.3px));transition:transform .25s ease-out;}
+.ct-frog-body.ct-gulp {animation:ct-gulp .3s ease-out;}
+@keyframes ct-gulp {40%{transform:scale(1.08,.9);}100%{transform:none;}}
+.ct-frog-body.ct-croak .ct-frog-mouth {animation:ct-croak .7s ease-in-out;}
+@keyframes ct-croak {30%,70%{d:path("M19 26q5 6.5 10 0");}}
+.ct-airborne .ct-frog-body {animation:none;}
+.ct-tongue {position:absolute;z-index:3;height:3px;border-radius:3px;background:linear-gradient(90deg,#e86b7d,#ff8fa3);transform-origin:0 50%;pointer-events:none;transform:scaleX(0);}
+.ct-tongue::after {content:"";position:absolute;right:-3px;top:-2.5px;width:8px;height:8px;border-radius:50%;background:#ff8fa3;}
+
+/* flies */
+.ct-fly {position:absolute;left:-8px;top:-6px;width:16px;height:12px;will-change:transform;filter:drop-shadow(0 6px 3px #13403a33);}
+.ct-fly svg {width:100%;height:100%;display:block;overflow:visible;}
+.ct-wing {transform-origin:8px 6px;transform-box:view-box;animation:ct-wing .08s linear infinite alternate;}
+.ct-wing-b {animation-delay:.04s;}
+@keyframes ct-wing {to{transform:scaleY(.35);}}
+
+/* effects */
+.ct-step-tag {position:absolute;z-index:3;transform:translate(-50%,0);padding:.1rem .45rem;border-radius:999px;background:#ffffffd9;color:#1d4f45;font:700 .68rem/1.4 system-ui,sans-serif;white-space:nowrap;pointer-events:none;animation:ct-tag 1.3s ease-out forwards;}
+:root[data-theme=dark] .ct-step-tag {background:#0b1f1ccc;color:#bfeee0;}
+@keyframes ct-tag {0%{opacity:0;transform:translate(-50%,8px) scale(.8);}15%{opacity:1;transform:translate(-50%,0) scale(1);}75%{opacity:1;}100%{opacity:0;transform:translate(-50%,-16px);}}
+.ct-yum,.ct-ribbit {position:absolute;transform:translate(-50%,0);padding:.15rem .5rem;border-radius:10px;background:#fff;color:#2c6a33;font:800 .72rem/1.3 system-ui,sans-serif;box-shadow:0 2px 8px #00000026;white-space:nowrap;animation:ct-bubble-say 1.6s var(--ct-spring) forwards;}
+.ct-ribbit::after {content:"";position:absolute;left:10px;bottom:-5px;border:5px solid transparent;border-top-color:#fff;border-bottom:0;}
+.ct-yum {color:#c2416a;animation-duration:.9s;}
+@keyframes ct-bubble-say {0%{opacity:0;transform:translate(-50%,6px) scale(.5);}18%{opacity:1;transform:translate(-50%,0) scale(1);}80%{opacity:1;}100%{opacity:0;transform:translate(-50%,-10px);}}
+.ct-splash-tap {border-color:#ffffffaa;}
+.ct-spark {position:absolute;width:6px;height:6px;margin:-3px;border-radius:50%;background:#ffd66b;box-shadow:0 0 6px #ffd66b;pointer-events:none;z-index:3;animation:ct-spark .9s ease-out forwards;}
+.ct-spark:nth-child(3n) {background:#ff9dbb;box-shadow:0 0 6px #ff9dbb;}
+@keyframes ct-spark {from{transform:rotate(var(--a)) translateX(0) scale(1);opacity:1;}to{transform:rotate(var(--a)) translateX(var(--d)) scale(.3);opacity:0;}}
+.ct-pad-lotus {filter:drop-shadow(0 3px 2px #1c5a4f40) drop-shadow(0 0 10px #ffd6e3aa);}
+.ct-pad-bloom {position:absolute;left:50%;top:22%;width:30px;height:23px;transform:translate(-50%,-50%) scaleY(1.72) rotate(calc(var(--r) * -1));animation:ct-bloom .7s .15s var(--ct-spring) both;}
+.ct-pad-bloom svg {width:100%;height:100%;display:block;}
+@keyframes ct-bloom {from{opacity:0;transform:translate(-50%,-50%) scaleY(1.72) rotate(calc(var(--r) * -1)) scale(.2);}to{opacity:1;}}
+.ct-pond-score {position:absolute;left:50%;bottom:10px;z-index:6;transform:translateX(-50%);padding:.25rem .7rem;border-radius:999px;background:#ffffffcc;color:#1d4f45;font:600 .72rem/1.4 system-ui,sans-serif;white-space:nowrap;backdrop-filter:blur(6px);animation:ct-pop .5s var(--ct-spring) both;}
+:root[data-theme=dark] .ct-pond-score {background:#0b1f1ccc;color:#bfeee0;}
+@media (prefers-reduced-motion: reduce) {.ct-reeds,.ct-wing {animation:none;}}
+.ct-pond-score {left:0;right:0;margin:0 auto;width:fit-content;max-width:calc(100% - 24px);transform:none;overflow:hidden;text-overflow:ellipsis;}
+
+/* ---------- The pond, storybook edition ---------- */
+.ct-pond {height:200px;background:#9fd6cc;}
+.ct-sky {position:absolute;left:0;right:0;top:0;height:64px;background:linear-gradient(180deg,#ffe2c2 0%,#fdeedd 55%,#e7f4ec 100%);overflow:hidden;pointer-events:none;}
+.ct-sun {position:absolute;right:16%;top:12px;width:30px;height:30px;border-radius:50%;background:radial-gradient(circle,#fff7d6 0 45%,#ffd98a 70%,#ffd98a00 72%);box-shadow:0 0 30px 12px #ffe3a466;animation:ct-sun 6s ease-in-out infinite;}
+@keyframes ct-sun {50%{box-shadow:0 0 38px 16px #ffe3a477;}}
+.ct-star {position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;opacity:0;}
+.ct-hills {position:absolute;left:0;top:30px;height:36px;width:200%;display:flex;pointer-events:none;will-change:transform;}
+.ct-hills svg {flex:1;height:100%;}
+.ct-hill-far {fill:#bcdcc8;}
+.ct-hill-near {fill:#93c5a6;}
+.ct-water {position:absolute;left:0;right:0;top:62px;bottom:0;overflow:hidden;pointer-events:none;
+ background:linear-gradient(180deg,#cdeee6 0%,#a8ddd2 22%,#8fcfc4 60%,#79c0b6 100%);}
+.ct-water::before {content:"";position:absolute;inset:-20px 0;opacity:.55;background:repeating-linear-gradient(180deg,transparent 0 9px,#ffffff40 9px 10px,transparent 10px 23px);-webkit-mask:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent);mask:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent);animation:ct-streaks 7s ease-in-out infinite alternate;}
+.ct-water::after {content:"";position:absolute;left:0;right:0;top:0;height:14px;background:linear-gradient(180deg,#ffffff66,transparent);}
+@keyframes ct-streaks {from{transform:translate(-6%,0) scaleX(1.1);}to{transform:translate(6%,6px) scaleX(1.25);}}
+.ct-petal {position:absolute;left:-20px;width:9px;height:6px;border-radius:70% 20% 70% 20%;background:#ffc4d3;box-shadow:0 2px 2px #2d7f7326;animation:ct-petal 24s linear infinite;}
+@keyframes ct-petal {from{transform:translateX(0) rotate(0);}to{transform:translateX(calc(100vw + 40px)) rotate(540deg);}}
+.ct-far-pad {background:radial-gradient(ellipse at 40% 35%,#7fc28a,#4e9d63);opacity:.45;}
+.ct-pond-ripples {top:44%!important;}
+
+/* pads: shadow on the water + a gentle idle bob */
+.ct-pad {filter:none;}
+.ct-pad-bob {position:absolute;inset:0;animation:ct-bob 3.6s ease-in-out infinite;animation-delay:calc(var(--i) * -.7s);}
+.ct-pad-bob svg {width:100%;height:100%;display:block;}
+@keyframes ct-bob {50%{transform:translateY(-2.5px) rotate(3deg);}}
+.ct-pad-shade {position:absolute;width:52px;height:20px;border-radius:50%;transform:translate(-50%,-50%) scale(var(--s));background:radial-gradient(ellipse,#1d5f5450,#1d5f5400 70%);pointer-events:none;}
+.ct-shade-in {animation:ct-fade .5s ease-out both;}
+.ct-pad-lotus .ct-pad-bob {filter:drop-shadow(0 0 8px #ffd6e3cc);}
+
+/* frog: two poses, and a shadow that follows it along the water */
+.ct-frog {left:-24px;top:-36px;width:48px;height:40px;filter:drop-shadow(0 2px 1px #13403a40);}
+.ct-frog-body {position:relative;}
+.ct-frog-body svg {position:absolute;inset:0;width:100%;height:100%;transition:opacity .08s;}
+.ct-frog-jump {opacity:0;}
+.ct-airborne .ct-frog-sit {opacity:0;}
+.ct-airborne .ct-frog-jump {opacity:1;}
+.ct-frog-shadow {position:absolute;left:-17px;top:-6px;width:34px;height:12px;border-radius:50%;background:radial-gradient(ellipse,#0f4a4066,#0f4a4000 70%);pointer-events:none;will-change:transform;}
+@keyframes ct-croak {30%,70%{d:path("M22 29.5q6 7.5 12 0");}}
+
+/* landing droplets */
+.ct-drop {position:absolute;width:4px;height:5px;margin:-2px;border-radius:50% 50% 50% 50% / 60% 60% 40% 40%;background:#ffffffdd;pointer-events:none;z-index:3;animation:ct-drop .65s cubic-bezier(.3,.6,.5,1) forwards;}
+@keyframes ct-drop {0%{transform:translate(0,0);opacity:1;}50%{transform:translate(calc(var(--dx) * .6),calc(var(--h) * -1));}100%{transform:translate(var(--dx),6px);opacity:0;}}
+
+/* night: moon, stars, fireflies */
+:root[data-theme=dark] .ct-pond {background:#0c2a2a;}
+:root[data-theme=dark] .ct-sky {background:linear-gradient(180deg,#0b1626 0%,#13263a 60%,#1b3a45 100%);}
+:root[data-theme=dark] .ct-sun {background:radial-gradient(circle at 60% 40%,#fdfbea 0 50%,#e9e4c4 62%,#e9e4c400 66%);box-shadow:0 0 24px 8px #f6f1d033;width:24px;height:24px;animation:none;}
+:root[data-theme=dark] .ct-star {animation:ct-twinkle 3s ease-in-out infinite;}
+@keyframes ct-twinkle {50%{opacity:.9;}}
+:root[data-theme=dark] .ct-hill-far {fill:#1b3b3e;}
+:root[data-theme=dark] .ct-hill-near {fill:#12302f;}
+:root[data-theme=dark] .ct-water {background:linear-gradient(180deg,#1f4a4c 0%,#16393b 25%,#0f2b2c 70%,#0b2223 100%);}
+:root[data-theme=dark] .ct-water::before {opacity:.25;}
+:root[data-theme=dark] .ct-water::after {background:linear-gradient(180deg,#f6f1d01f,transparent);}
+:root[data-theme=dark] .ct-petal {background:#e7a9bb;opacity:.7;}
+:root[data-theme=dark] .ct-fly svg {display:none;}
+:root[data-theme=dark] .ct-fly::before {content:"";position:absolute;left:4px;top:3px;width:7px;height:7px;border-radius:50%;background:#fff6a8;box-shadow:0 0 8px 4px #ffe96a99,0 0 18px 8px #ffe96a33;animation:ct-glow 1.6s ease-in-out infinite;}
+@keyframes ct-glow {50%{opacity:.55;transform:scale(.8);}}
+@media (prefers-reduced-motion: reduce) {.ct-pad-bob,.ct-water::before,.ct-petal,.ct-sun,.ct-star {animation:none;} .ct-petal {display:none;}}
+
+/* ---------- Fit one exchange on screen ---------- */
+.ct-turn.ct-tight {gap:.5rem;}
+.ct-tight .ct-user.ct-long .ct-text {-webkit-line-clamp:2;}
+.ct-tight .ct-user.ct-long::after {display:none;}
+.ct-tight .ct-text p {margin-bottom:.4rem;}
+.ct-tight .ct-text ul.ct-list {gap:4px;margin:.25rem 0 .5rem;}
+.ct-tight .ct-list>li {padding:.5rem .8rem;}
+.ct-tight .ct-tier {margin-top:.45rem;}
+.ct-tight .ct-tier>summary {min-height:48px;padding-top:.55rem;padding-bottom:.55rem;}
+.ct-li-hide {display:none!important;}
+.ct-text ul .ct-more-items,.ct-text ol .ct-more-items {display:block;padding:0!important;background:none!important;box-shadow:none!important;border:0!important;}
+.ct-more-items::before,.ct-more-items::after {display:none!important;}
+.ct-more-items button {width:100%;min-height:36px;border:1px dashed var(--ct-line);border-radius:12px;background:none;color:var(--muted);font:600 .82rem system-ui,sans-serif;cursor:pointer;transition:background-color .15s;}
+.ct-more-items button:hover {background:var(--ct-softer);}
+.ct-auto-more>summary::before {content:"+";font-size:1.1rem;}
+
+/* ---------- One-row header: title ▾ + pager ---------- */
+.ct-head {justify-content:flex-start;gap:.35rem;min-height:40px;}
+.ct-top {flex:1;min-width:0;justify-content:center;padding:0 .6rem;}
+.ct-head .ct-pager {flex:none;align-self:center;margin:0;}
+.ct-page-btn {width:28px;height:28px;}
+.ct-page-label {min-width:2.6rem;font-size:.74rem;}
+.ct-top[data-danger=true]::before {display:none;}
+.ct-mode-tag {flex:none;padding:.1rem .45rem;border-radius:999px;background:color-mix(in srgb,#d93025 14%,var(--surface));color:color-mix(in srgb,#b3261e 80%,var(--text));font-size:.66rem;font-weight:700;letter-spacing:.02em;}
+.ct-mode-tag[hidden] {display:none;}
+
+/* ---------- Tight mode: compact rows (bold label, then the text) ---------- */
+.ct-tight .ct-text ul.ct-list {gap:0;background:var(--ct-tile);border-radius:14px;box-shadow:var(--ct-lift);overflow:hidden;}
+.ct-tight .ct-list>li {box-shadow:none;border-radius:0;background:none;padding:.5rem .85rem;border-top:1px solid var(--ct-line)!important;}
+.ct-tight .ct-list>li:first-child {border-top:0!important;}
+.ct-tight .ct-list>li.ct-kv {padding-left:.85rem;}
+.ct-tight .ct-list>li.ct-kv::before {display:none;}
+.ct-tight .ct-kv .ct-li {display:block;}
+.ct-tight .ct-kv .ct-k {display:inline;font-size:inherit;letter-spacing:0;color:var(--text);font-weight:650;}
+.ct-tight .ct-kv .ct-k::after {content:" — ";font-weight:400;color:var(--muted);}
+.ct-tight .ct-kv .ct-v {display:inline;font-size:inherit;}
+.ct-tight .ct-clamp .ct-li {display:block;-webkit-line-clamp:unset;max-height:4.5em;overflow:hidden;line-height:1.5;}
+.ct-tight .ct-clamp.ct-expanded .ct-li {max-height:none;}
+.ct-tight .ct-clamp::after {background:linear-gradient(90deg,transparent,var(--ct-tile) 35%);border-radius:0;}
+.ct-tight .ct-tier-body .ct-list {background:var(--ct-softer);box-shadow:none;}
+
+/* ---------- Long opening folds to 4 lines ---------- */
+.ct-lead-clamp {display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;position:relative;}
+.ct-lead-clamp::after {content:"more";position:absolute;right:0;bottom:0;padding-left:1.6rem;font-size:.8rem;font-weight:650;color:var(--ct-accent-ink);background:linear-gradient(90deg,transparent,var(--canvas) 40%);}
+.ct-lead-clamp.ct-expanded {display:block;-webkit-line-clamp:unset;}
+.ct-lead-clamp.ct-expanded::after {content:none;}
+/* tight mode: choices sit in one swipeable row */
+.ct-tight .ct-choices {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:.4rem -.3rem 0;padding:.15rem .3rem .3rem;-webkit-mask:linear-gradient(90deg,#000 85%,transparent);mask:linear-gradient(90deg,#000 85%,transparent);}
+.ct-tight .ct-choices::-webkit-scrollbar {display:none;}
+.ct-tight .ct-choice {flex:none;white-space:nowrap;min-height:36px;}
+
+/* ---------- Refinements ---------- */
+/* the top fade only appears once you've scrolled, so your message isn't dimmed */
+.ct-log {-webkit-mask-image:none;mask-image:none;touch-action:pan-y;}
+.ct-log.ct-scrolled {-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 18px);mask-image:linear-gradient(to bottom,transparent 0,#000 18px);}
+.ct-turn {will-change:auto;}
+/* quiet action row under a finished answer */
+.ct-actions {display:flex;gap:.3rem;margin-top:-.3rem;animation:ct-fade .4s .1s both;}
+.ct-actions[hidden],.ct-assistant.ct-streaming~.ct-actions,.ct-assistant.ct-pending~.ct-actions,.ct-assistant[hidden]~.ct-actions {display:none;}
+.ct-action {min-height:28px;padding:0 .6rem;border:0;border-radius:8px;background:none;color:var(--muted);font:600 .75rem system-ui,sans-serif;cursor:pointer;transition:background-color .15s,color .15s;}
+.ct-action::before {content:"";display:inline-block;width:10px;height:11px;margin-right:.35rem;vertical-align:-1px;border:1.5px solid currentColor;border-radius:2.5px;box-shadow:2px -2px 0 -.5px var(--canvas),2px -2px 0 1px currentColor;}
+.ct-action:hover {background:var(--ct-soft);color:var(--text);}
+.ct-tight .ct-actions {margin-top:-.2rem;}
+/* title gets more room on narrow phones */
+.ct-top-title {font-size:.95rem;}
+@media (max-width:420px) {.ct-mode-tag-more {display:none;} .ct-top {padding:0 .3rem;gap:.3rem;}}
+.ct-action::before {content:none;}
+.ct-action {display:inline-flex;align-items:center;gap:.35rem;}
+.ct-action svg {width:13px;height:13px;}
+.ct-user-files {display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.4rem;}
+.ct-user-file {display:inline-flex;align-items:center;gap:.3rem;max-width:100%;padding:.15rem .55rem;border-radius:999px;background:color-mix(in srgb,var(--on-action) 18%,transparent);font-size:.78rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ct-user-file::before {content:"📎";font-size:.75rem;}
+
+/* exchanges you've already seen don't replay their entrance animations when swiped back into view */
+.ct-turn.ct-seen > :not(.ct-pond),
+.ct-turn.ct-seen > :not(.ct-pond) *:not(.ct-streaming *):not(.ct-tier-body):not(.ct-work-body) {animation:none!important;}
+.ct-log {touch-action:auto;}
+/* sliding exchanges never make the chat scroll sideways (no wobble, and fitting measures correctly) */
+.ct-log {overflow-x:hidden;overscroll-behavior-x:none;}
+/* when an exchange had to be tightened, drop the bottom padding so nothing is left to scroll */
+.ct-log:has(> .ct-turn.ct-tight:not([hidden])) {padding-bottom:0;}
+
+/* ---------- Worked: a tidy timeline of steps ---------- */
+.ct-work-body {gap:.15rem;padding-left:.6rem;}
+.ct-step {position:relative;}
+.ct-step>summary {list-style:none;display:flex;align-items:center;gap:.55rem;min-height:34px;padding:.15rem .4rem .15rem 0;border-radius:10px;cursor:pointer;transition:background-color .15s;}
+.ct-step>summary::-webkit-details-marker {display:none;}
+.ct-step>summary:hover {background:var(--ct-softer);}
+.ct-step-ico {flex:none;width:24px;height:24px;display:grid;place-items:center;border-radius:8px;background:hsl(var(--h) 45% 92%);color:hsl(var(--h) 45% 32%);}
+:root[data-theme=dark] .ct-step-ico {background:hsl(var(--h) 30% 20%);color:hsl(var(--h) 55% 72%);}
+.ct-step-ico svg {width:14px;height:14px;}
+.ct-step-label {flex:none;font-size:.84rem;font-weight:650;color:var(--text);}
+.ct-step-detail {flex:1;min-width:0;font:.8rem ui-monospace,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ct-step-dur {flex:none;font-size:.72rem;font-variant-numeric:tabular-nums;color:var(--muted);}
+.ct-step-dur:empty {display:none;}
+.ct-step pre {margin:.15rem 0 .4rem 2rem;padding:.55rem .7rem;border-radius:10px;background:var(--ct-softer);border:1px solid var(--ct-line);font-size:.74rem;max-height:220px;overflow:auto;animation:ct-rise .25s var(--ct-ease);}
+/* a thin line joins the icons */
+.ct-step:not(:last-child)::after {content:"";position:absolute;left:11px;top:30px;height:calc(100% - 26px);width:2px;border-radius:2px;background:var(--ct-line);}
+.ct-step[open]::after {display:none;}
+.ct-work-body .ct-note {margin:.15rem 0 .15rem 2.1rem;font-size:.82rem;}
+.ct-work-body {border-left:0;margin-left:.2rem;}
+
+/* ---------- Conversations: search and rename ---------- */
+.ct-convo-search {width:100%;min-height:38px;padding:0 .8rem 0 2rem;border:1px solid transparent;border-radius:11px;background:var(--ct-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23889' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.2'/%3E%3Cpath d='M10.2 10.2l3.4 3.4'/%3E%3C/svg%3E") no-repeat .65rem 50%/14px;color:var(--text);font:inherit;font-size:.9rem;}
+.ct-convo-row {display:flex;align-items:center;gap:.2rem;border-radius:10px;}
+.ct-convo-row[hidden] {display:none;}
+.ct-convo-row .ct-convo {flex:1;min-width:0;}
+.ct-convo-edit {flex:none;width:34px;height:34px;min-height:0;border:0;border-radius:9px;background:none;color:var(--muted);font-size:.95rem;cursor:pointer;opacity:.55;transition:opacity .15s,background-color .15s;}
+.ct-convo-row:hover .ct-convo-edit,.ct-convo-edit:focus-visible {opacity:1;}
+.ct-convo-edit:hover {background:var(--ct-soft);color:var(--text);}
+@media (pointer:coarse) {.ct-convo-edit {opacity:.8;}}
+.ct-renaming .ct-convo-edit {visibility:hidden;}
+.ct-convo-rename {width:100%;min-height:30px;padding:0 .45rem;border:1px solid var(--focus-line,var(--border));border-radius:8px;background:var(--surface);color:var(--text);font:inherit;font-size:.92rem;font-weight:550;}
+.ct-convo-group[hidden] {display:none;}
+
+/* ---------- Update pill ---------- */
+.ct-update {position:absolute;top:46px;left:50%;transform:translateX(-50%);z-index:25;min-height:34px;padding:0 .95rem;border:0;border-radius:999px;background:var(--text);color:var(--surface);font:600 .82rem system-ui,sans-serif;box-shadow:0 8px 24px -8px #00000059;cursor:pointer;animation:ct-update-in .5s var(--ct-spring) both;}
+.ct-update[hidden] {display:none;}
+.ct-update.ct-leaving {animation:ct-fade .15s reverse forwards;}
+@keyframes ct-update-in {from{opacity:0;transform:translate(-50%,-10px) scale(.9);}to{opacity:1;transform:translateX(-50%);}}
+
+/* ---------- Title panel: a calm sheet under the header ---------- */
+.ct-panel {left:0;right:0;width:auto;top:46px;transform:none;max-height:calc(100% - 64px);transform-origin:50% 0;animation:ct-sheet-in .3s cubic-bezier(.2,.8,.2,1) both;overscroll-behavior:contain;}
+.ct-panel.ct-leaving {animation:ct-sheet-out .16s ease-in forwards;}
+@keyframes ct-sheet-in {from{opacity:0;transform:translateY(-10px) scale(.985);}to{opacity:1;transform:none;}}
+@keyframes ct-sheet-out {to{opacity:0;transform:translateY(-8px) scale(.985);}}
+.ct-panel>*,.ct-panel .ct-convo {animation:ct-fade .3s .06s both;}
+.ct-panel .ct-convo:nth-child(n) {animation-delay:.06s;}
+.ct-backdrop {position:absolute;left:-100vw;right:-100vw;top:42px;bottom:-100vh;z-index:19;background:#0f172a26;animation:ct-fade .25s both;}
+:root[data-theme=dark] .ct-backdrop {background:#00000066;}
+.ct-backdrop[hidden] {display:none;}
+.ct-backdrop.ct-leaving {animation:ct-fade .16s reverse forwards;}
+.claude-screen {isolation:isolate;}

@@ -68,7 +68,7 @@ function listItemHtml(it, ordered, n) {
   const task = t.match(/^\[( |x|X)\]\s+(.*)$/);
   if (task) { cls.push("ct-task"); if (task[1] !== " ") cls.push("ct-done"); t = task[2]; lead = `<span class="ct-check" aria-hidden="true"></span>`; }
   else if (ordered) lead = `<span class="ct-step-n">${n}</span>`;
-  const kv = t.match(/^\*\*([^*]{1,70}?):?\*\*:?\s*[—–:-]?\s*(.+)$/) || (!ordered && t.match(/^([A-Z][\w /&()'-]{1,28}):\s+(.+)$/));
+  const kv = t.match(/^\*\*([^*]{1,70}?):\*\*\s*(.+)$/) || t.match(/^\*\*([^*]{1,70}?)\*\*\s*[:—–]\s*(.+)$/) || (!ordered && t.match(/^([A-Z][\w /&()'-]{1,28}):\s+(.+)$/));
   let body = kv ? `<span class="ct-k">${fmt(kv[1])}</span><span class="ct-v">${fmt(kv[2])}</span>` : `<span class="ct-v">${fmt(t)}</span>`;
   if (kv) cls.push("ct-kv");
   if (plain(t).length > 130) cls.push("ct-clamp");
@@ -146,91 +146,228 @@ function renderInto(node, src, render = rich) {
 }
 
 // ---------- The pond: a frog hops one lily pad per step while Claude works ----------
-const FROG_SVG = `<svg viewBox="0 0 48 40" aria-hidden="true">
- <ellipse cx="10" cy="33" rx="7.5" ry="4.2" fill="#3f9a48"/><ellipse cx="38" cy="33" rx="7.5" ry="4.2" fill="#3f9a48"/>
- <ellipse cx="24" cy="27" rx="17" ry="11.5" fill="#5bbd5f"/><ellipse cx="24" cy="30.5" rx="11" ry="6.5" fill="#c5eaa9"/>
- <circle cx="15.5" cy="15" r="7.2" fill="#5bbd5f"/><circle cx="32.5" cy="15" r="7.2" fill="#5bbd5f"/>
- <g class="ct-frog-eyes"><circle cx="15.5" cy="14.2" r="4.4" fill="#fff"/><circle cx="32.5" cy="14.2" r="4.4" fill="#fff"/>
- <circle cx="16.6" cy="14.6" r="2.3" fill="#1b2a20"/><circle cx="33.6" cy="14.6" r="2.3" fill="#1b2a20"/>
- <circle cx="17.3" cy="13.7" r=".8" fill="#fff"/><circle cx="34.3" cy="13.7" r=".8" fill="#fff"/></g>
- <circle cx="12.5" cy="25" r="2.1" fill="#ff8fa3" opacity=".55"/><circle cx="35.5" cy="25" r="2.1" fill="#ff8fa3" opacity=".55"/>
- <path d="M18.5 26.5q5.5 4 11 0" stroke="#2c6a33" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>`;
-const PAD_SVG = (hue) => `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 24 L29.7 2.75 A22 22 0 1 1 18.3 2.75 Z" fill="hsl(${hue} 52% 46%)"/>
- <path d="M24 24 L29.7 2.75 A22 22 0 1 1 18.3 2.75 Z" fill="none" stroke="hsl(${hue} 55% 34%)" stroke-width="1.4"/>
- <path d="M24 24 L8 18 M24 24 L10 36 M24 24 L24 45 M24 24 L38 36 M24 24 L40 18" stroke="hsl(${hue} 60% 62%)" stroke-width="1.1" stroke-linecap="round" opacity=".7"/></svg>`;
-const FLOWER_SVG = `<svg viewBox="0 0 20 20" aria-hidden="true"><g fill="#ffb3c7"><ellipse cx="10" cy="5" rx="3" ry="5"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(72 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(144 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(216 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(288 10 10)"/></g><circle cx="10" cy="10" r="2.6" fill="#ffd66b"/></svg>`;
+// Tap a fly to have the frog catch it; tap the water and it bounces. Pads are tinted by the kind of step.
+const FROG_SVG = `<svg class="ct-frog-sit" viewBox="0 0 56 46" aria-hidden="true"><defs>
+ <radialGradient id="ctfb" cx="40%" cy="28%" r="78%"><stop offset="0" stop-color="#9be894"/><stop offset=".55" stop-color="#52b65c"/><stop offset="1" stop-color="#2c8541"/></radialGradient>
+ <radialGradient id="ctfe" cx="38%" cy="32%" r="72%"><stop offset="0" stop-color="#9be894"/><stop offset="1" stop-color="#3c9c4c"/></radialGradient></defs>
+ <path d="M6 41l-3 3M9 42l-1 4M50 41l3 3M47 42l1 4" stroke="#2c8541" stroke-width="2.2" stroke-linecap="round"/>
+ <ellipse cx="11" cy="39.5" rx="9" ry="4.6" fill="#2f8a43"/><ellipse cx="45" cy="39.5" rx="9" ry="4.6" fill="#2f8a43"/>
+ <ellipse cx="28" cy="31" rx="20" ry="13.5" fill="url(#ctfb)"/><ellipse cx="28" cy="35.5" rx="12.5" ry="7.2" fill="#dcf4c4"/>
+ <circle cx="19.5" cy="26.5" r="1.7" fill="#2c8541" opacity=".45"/><circle cx="37.5" cy="25" r="2.2" fill="#2c8541" opacity=".4"/><circle cx="33" cy="29" r="1.2" fill="#2c8541" opacity=".4"/>
+ <circle cx="18.5" cy="17" r="8.2" fill="url(#ctfe)"/><circle cx="37.5" cy="17" r="8.2" fill="url(#ctfe)"/>
+ <g class="ct-frog-eyes"><circle cx="18.5" cy="16.4" r="5.3" fill="#fff"/><circle cx="37.5" cy="16.4" r="5.3" fill="#fff"/>
+ <g class="ct-pupils"><circle cx="19.6" cy="16.9" r="2.9" fill="#15231a"/><circle cx="38.6" cy="16.9" r="2.9" fill="#15231a"/>
+ <circle cx="20.6" cy="15.7" r="1.05" fill="#fff"/><circle cx="39.6" cy="15.7" r="1.05" fill="#fff"/></g></g>
+ <ellipse cx="14.5" cy="28.5" rx="2.7" ry="1.7" fill="#ff8fa3" opacity=".55"/><ellipse cx="41.5" cy="28.5" rx="2.7" ry="1.7" fill="#ff8fa3" opacity=".55"/>
+ <path class="ct-frog-mouth" d="M21.5 29.5q6.5 4.5 13 0" stroke="#1d5a2a" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+ <ellipse cx="22" cy="21.5" rx="6" ry="2.2" fill="#fff" opacity=".2"/></svg>
+<svg class="ct-frog-jump" viewBox="0 0 56 46" aria-hidden="true">
+ <path d="M19 33Q9 39 3 45M37 33q10 6 16 12" stroke="#2f8a43" stroke-width="5" stroke-linecap="round" fill="none"/>
+ <path d="M18 27q-8-2-11-9M38 27q8-2 11-9" stroke="#3c9c4c" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+ <ellipse cx="28" cy="26" rx="14.5" ry="15.5" fill="url(#ctfb)"/><ellipse cx="28" cy="30.5" rx="8.5" ry="8.5" fill="#dcf4c4"/>
+ <circle cx="20" cy="12.5" r="7.4" fill="url(#ctfe)"/><circle cx="36" cy="12.5" r="7.4" fill="url(#ctfe)"/>
+ <circle cx="20" cy="11.8" r="4.8" fill="#fff"/><circle cx="36" cy="11.8" r="4.8" fill="#fff"/>
+ <circle cx="20.6" cy="10.6" r="2.6" fill="#15231a"/><circle cx="36.6" cy="10.6" r="2.6" fill="#15231a"/>
+ <ellipse cx="28" cy="24" rx="2.6" ry="2.1" fill="#1d5a2a"/></svg>`;
+const PAD_SVG = (hue, sat = 52) => { const id = `ctpad-${hue}-${sat}`; return `<svg viewBox="0 0 48 48" aria-hidden="true"><defs><radialGradient id="${id}" cx="42%" cy="38%" r="68%"><stop offset="0" stop-color="hsl(${hue} ${sat}% 60%)"/><stop offset=".65" stop-color="hsl(${hue} ${sat}% 45%)"/><stop offset="1" stop-color="hsl(${hue} ${sat}% 33%)"/></radialGradient></defs>
+ <path d="M24 24 L29.7 2.75 A22 22 0 1 1 18.3 2.75 Z" fill="url(#${id})"/>
+ <path d="M24 24 L29.7 2.75 A22 22 0 1 1 18.3 2.75 Z" fill="none" stroke="hsl(${hue} ${sat + 4}% 29%)" stroke-width="1.2"/>
+ <path d="M24 24 L7 17 M24 24 L9 35 M24 24 L24 45 M24 24 L39 35 M24 24 L41 17" stroke="hsl(${hue} 62% 66%)" stroke-width="1" stroke-linecap="round" opacity=".6"/>
+ <path d="M9 30a16 16 0 0 1 4-15" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none" opacity=".28"/></svg>`; };
+const FLOWER_SVG = (c1 = "#ffb3c7", c2 = "#ffd66b") => `<svg viewBox="0 0 20 20" aria-hidden="true"><g fill="${c1}"><ellipse cx="10" cy="5" rx="3" ry="5"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(72 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(144 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(216 10 10)"/><ellipse cx="10" cy="5" rx="3" ry="5" transform="rotate(288 10 10)"/></g><circle cx="10" cy="10" r="2.6" fill="${c2}"/></svg>`;
+const LOTUS_SVG = `<svg viewBox="0 0 40 30" aria-hidden="true"><g fill="#ff9dbb" stroke="#e8628c" stroke-width=".8"><path d="M20 27C10 26 4 20 3 12c6 1 12 5 17 15z"/><path d="M20 27c10-1 16-7 17-15-6 1-12 5-17 15z"/></g><g fill="#ffc2d4" stroke="#e8628c" stroke-width=".8"><path d="M20 27c-7-3-10-11-8-20 5 3 8 11 8 20z"/><path d="M20 27c7-3 10-11 8-20-5 3-8 11-8 20z"/></g><path d="M20 27c-3-6-3-14 0-23 3 9 3 17 0 23z" fill="#ffe1ea" stroke="#e8628c" stroke-width=".8"/></svg>`;
+const TREES_SVG = `<svg viewBox="0 0 600 40" preserveAspectRatio="none" aria-hidden="true"><path class="ct-hill-far" d="M0 28 C40 14 80 24 120 16 S200 10 240 20 320 8 380 18 460 12 520 20 580 14 600 18 V40 H0Z"/><path class="ct-hill-near" d="M0 34 q12-14 24-2 q10-16 22-1 q14-12 26 0 q8-18 20-2 q16-10 28 1 q10-14 24 0 q12-16 26-1 q8-12 20 0 q14-18 28-1 q10-10 22 1 q12-16 26-1 q10-12 22 0 q12-18 26-1 q10-12 22 1 q14-14 26-1 q10-16 24 0 q12-10 22 1 q10-16 24-1 q12-12 26 0 q10-14 22 1 q12-16 24-1 q10-10 20 1 V40 H0Z"/></svg>`;
+const REEDS_SVG = `<svg viewBox="0 0 60 90" aria-hidden="true"><g stroke="#3e7d4a" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M12 90C12 60 8 40 6 18"/><path d="M24 90c0-30 2-50 6-74"/><path d="M38 90c0-24-3-40-8-56"/><path d="M48 90c0-20 4-34 9-48"/></g>
+ <g fill="#8a5a33"><rect x="2.5" y="10" width="7" height="20" rx="3.5" transform="rotate(-6 6 20)"/><rect x="26.5" y="6" width="7" height="22" rx="3.5" transform="rotate(8 30 17)"/></g>
+ <g fill="#5aa35f"><path d="M18 90c-2-18-10-28-16-34 8 4 14 14 16 34z"/><path d="M44 90c2-16 8-26 14-30-7 3-12 12-14 30z"/></g></svg>`;
+const FLY_SVG = `<svg viewBox="0 0 16 12" aria-hidden="true"><ellipse class="ct-wing" cx="5.5" cy="3.5" rx="3.5" ry="2.4" fill="#ffffffcc" stroke="#9fb6b0" stroke-width=".5"/><ellipse class="ct-wing ct-wing-b" cx="10.5" cy="3.5" rx="3.5" ry="2.4" fill="#ffffffcc" stroke="#9fb6b0" stroke-width=".5"/><ellipse cx="8" cy="7" rx="3.2" ry="2.6" fill="#2a3530"/><circle cx="10.6" cy="6.4" r="1.3" fill="#b3261e"/></svg>`;
+const TOOL_HUE = { Bash: [168, 48], Read: [112, 52], Edit: [78, 58], Write: [78, 58], MultiEdit: [78, 58], NotebookEdit: [78, 58], Grep: [140, 45], Glob: [140, 45], WebFetch: [262, 30], WebSearch: [262, 30], Task: [28, 50], Agent: [28, 50] };
 const GAP = 64;
-const padPos = (i) => ({ x: 44 + i * GAP, y: 88 + Math.sin(i * 0.95) * 26 - Math.cos(i * 0.4) * 8 });
+const padPos = (i) => ({ x: 46 + i * GAP, y: 122 + Math.sin(i * 0.95) * 24 - Math.cos(i * 0.4) * 8 });
 const rand = (i, n) => { const v = Math.sin(i * 9301 + n * 49297) * 233280; return v - Math.floor(v); };
+const frogStats = () => { try { return JSON.parse(localStorage.getItem("ct.frog") || "{}"); } catch { return {}; } };
+const saveStats = (s) => { try { localStorage.setItem("ct.frog", JSON.stringify(s)); } catch {} };
 
 function createPond(start = 0) {
   const root = el("div", "ct-pond"); root.setAttribute("role", "img");
-  const track = el("div", "ct-pond-track");
-  const frog = el("div", "ct-frog"); frog.innerHTML = FROG_SVG;
-  const badge = el("div", "ct-pond-badge");
-  track.append(frog);
-  root.append(el("div", "ct-pond-ripples"), track, badge);
-  let at = 0, target = 0, busy = false, done = false;
-  const pads = [];
-  function addPad(i, animate) {
-    const p = padPos(i), pad = el("div", "ct-pad" + (i === 0 ? " ct-pad-start" : ""));
-    pad.innerHTML = PAD_SVG(110 + Math.round(rand(i, 1) * 24));
-    pad.style.cssText = `left:${p.x}px;top:${p.y}px;--r:${Math.round(rand(i, 2) * 360)}deg;--s:${(0.88 + rand(i, 3) * 0.24).toFixed(2)}`;
-    if (i > 0) pad.append(el("span", "ct-pad-n", String(i)));
-    if (i > 0 && i % 5 === 0) { const f = el("span", "ct-pad-flower"); f.innerHTML = FLOWER_SVG; pad.append(f); }
+  const sky = el("div", "ct-sky"), hills = el("div", "ct-hills"), water = el("div", "ct-water");
+  const far = el("div", "ct-pond-far"), track = el("div", "ct-pond-track"), air = el("div", "ct-pond-air");
+  sky.append(el("div", "ct-sun"));
+  for (let k = 0; k < 14; k++) { const s = el("span", "ct-star"); s.style.cssText = `left:${rand(k, 11) * 100}%;top:${4 + rand(k, 12) * 40}px;animation-delay:${(-rand(k, 13) * 3).toFixed(2)}s`; sky.append(s); }
+  hills.innerHTML = TREES_SVG + TREES_SVG;
+  for (let k = 0; k < 3; k++) { const p = el("span", "ct-petal"); p.style.cssText = `top:${70 + k * 34}px;animation-duration:${22 + k * 7}s;animation-delay:${-k * 9}s`; water.append(p); }
+  const frogShadow = el("div", "ct-frog-shadow");
+  const frog = el("div", "ct-frog"), body = el("div", "ct-frog-body"), tongue = el("div", "ct-tongue");
+  body.innerHTML = FROG_SVG; frog.append(body);
+  const hud = el("div", "ct-pond-hud"), badge = el("div", "ct-pond-badge"), flyBadge = el("div", "ct-pond-badge ct-pond-flies");
+  hud.append(badge, flyBadge);
+  const reedsL = el("div", "ct-reeds ct-reeds-l"), reedsR = el("div", "ct-reeds ct-reeds-r");
+  reedsL.innerHTML = reedsR.innerHTML = REEDS_SVG;
+  track.append(frogShadow, frog);
+  root.append(sky, hills, water, el("div", "ct-pond-ripples"), far, track, air, tongue, reedsL, reedsR, hud);
+  // Distant pads drift slower than the frog (depth).
+  for (let k = 0; k < 40; k++) { const d = el("span", "ct-far-pad"); d.style.cssText = `left:${k * 70 + rand(k, 7) * 40}px;top:${58 + rand(k, 8) * 20}px;--sz:${8 + rand(k, 9) * 10}px`; far.append(d); }
+
+  const stats = frogStats(); stats.hops ??= 0; stats.best ??= 0; stats.flies ??= 0;
+  let at = 0, target = 0, busy = false, done = false, cam = 0, caught = 0, lastAct = performance.now(), lastAuto = performance.now(), ribbitAt = 0;
+  const names = [], pads = [];
+  const motion = !reduceMotion();
+
+  function addPad(i, animate, name) {
+    const p = padPos(i), milestone = i > 0 && i % 10 === 0;
+    const [hue, sat] = TOOL_HUE[name] ?? [110 + Math.round(rand(i, 1) * 24), 52];
+    const pad = el("div", "ct-pad" + (i === 0 ? " ct-pad-start" : "") + (milestone ? " ct-pad-lotus" : ""));
+    const bob = el("div", "ct-pad-bob"); bob.innerHTML = PAD_SVG(hue, sat); pad.append(bob);
+    pad.style.cssText = `left:${p.x}px;top:${p.y}px;--r:${Math.round(rand(i, 2) * 360)}deg;--s:${(milestone ? 1.12 : 0.88 + rand(i, 3) * 0.24).toFixed(2)};--i:${i}`;
+    if (i > 0) bob.append(el("span", "ct-pad-n", String(i)));
+    if (milestone) { const f = el("span", "ct-pad-bloom"); f.innerHTML = LOTUS_SVG; bob.append(f); }
+    else if (i > 0 && i % 5 === 0) { const f = el("span", "ct-pad-flower"); f.innerHTML = FLOWER_SVG(); bob.append(f); }
     if (!animate) pad.classList.add("ct-pad-still");
-    track.insertBefore(pad, frog); pads[i] = pad;
+    const shade = el("div", "ct-pad-shade"); shade.style.cssText = `left:${p.x + 3}px;top:${p.y + 6}px;--s:${pad.style.getPropertyValue("--s")}`;
+    if (animate) shade.classList.add("ct-shade-in");
+    track.insertBefore(shade, frogShadow); track.insertBefore(pad, frogShadow); pads[i] = pad;
   }
-  const place = (i) => { const p = padPos(i); frog.style.transform = `translate(${p.x}px,${p.y}px)`; };
+  const place = (i) => { const p = padPos(i); frog.style.transform = `translate(${p.x}px,${p.y}px)`; frogShadow.style.transform = `translate(${p.x}px,${p.y + 3}px)`; };
   function camera(i, smooth) {
-    const w = root.clientWidth || 320, x = Math.max(0, padPos(i).x - w * 0.42);
-    track.style.transition = smooth ? "transform .6s cubic-bezier(.3,.7,.3,1)" : "none";
-    track.style.transform = `translateX(${-x}px)`;
+    const w = root.clientWidth || 320; cam = Math.max(0, padPos(i).x - w * 0.42);
+    const t = smooth ? "transform .6s cubic-bezier(.3,.7,.3,1)" : "none";
+    track.style.transition = far.style.transition = hills.style.transition = t;
+    track.style.transform = `translateX(${-cam}px)`; far.style.transform = `translateX(${-cam * 0.35}px)`; hills.style.transform = `translateX(${-cam * 0.12}px)`;
   }
-  const paintBadge = () => { badge.textContent = `${at} hop${at === 1 ? "" : "s"}`; root.setAttribute("aria-label", `Claude has taken ${at} step${at === 1 ? "" : "s"}`); };
-  function splash(i) { const p = padPos(i), s = el("span", "ct-splash"); s.style.cssText = `left:${p.x}px;top:${p.y}px`; track.append(s); setTimeout(() => s.remove(), 800); }
-  async function hop(i, ms) {
-    const a = padPos(at), b = padPos(i), top = Math.min(a.y, b.y) - 44;
-    addPad(i, true);
-    camera(i, true);
-    if (reduceMotion()) { at = i; place(i); paintBadge(); return; }
+  const frogXY = () => { const p = padPos(at); return { x: p.x - cam, y: p.y }; };
+  function paintHud(pop) {
+    badge.textContent = `${at} hop${at === 1 ? "" : "s"}`;
+    flyBadge.innerHTML = `${FLY_SVG}<span>${caught}</span>`; flyBadge.hidden = !caught;
+    root.setAttribute("aria-label", `Claude has taken ${at} step${at === 1 ? "" : "s"}`);
+    if (pop) { badge.classList.remove("ct-pop"); void badge.offsetWidth; badge.classList.add("ct-pop"); }
+  }
+  function fx(cls, x, y, text, life = 900, layer = track) { const s = el("span", cls, text); s.style.cssText = `left:${x}px;top:${y}px`; layer.append(s); setTimeout(() => s.remove(), life); return s; }
+  function sparkle(x, y) { for (let k = 0; k < 10; k++) { const s = fx("ct-spark", x, y, undefined, 900); s.style.setProperty("--a", `${k * 36}deg`); s.style.setProperty("--d", `${26 + rand(k, at) * 18}px`); } }
+
+  async function hop(i, ms, name) {
+    const a = padPos(at), b = padPos(i), top = Math.min(a.y, b.y) - 46;
+    addPad(i, true, name); camera(i, true); lastAct = performance.now();
+    if (!motion) { at = i; place(i); paintHud(); return; }
     await new Promise((r) => setTimeout(r, Math.min(180, ms * 0.3)));
-    const anim = frog.animate([
+    frog.classList.add("ct-airborne");
+    frogShadow.animate([
+      { transform: `translate(${a.x}px,${a.y + 3}px) scale(1)`, opacity: 1 },
+      { transform: `translate(${(a.x + b.x) / 2}px,${(a.y + b.y) / 2 + 3}px) scale(.55)`, opacity: .45, offset: 0.55 },
+      { transform: `translate(${b.x}px,${b.y + 3}px) scale(1)`, opacity: 1 },
+    ], { duration: ms, easing: "cubic-bezier(.35,.1,.3,1)" });
+    await frog.animate([
       { transform: `translate(${a.x}px,${a.y}px) scale(1,1)` },
       { transform: `translate(${a.x}px,${a.y + 3}px) scale(1.16,.8)`, offset: 0.16 },
       { transform: `translate(${(a.x + b.x) / 2}px,${top}px) scale(.88,1.16) rotate(-6deg)`, offset: 0.55 },
       { transform: `translate(${b.x}px,${b.y + 3}px) scale(1.2,.8)`, offset: 0.86 },
       { transform: `translate(${b.x}px,${b.y}px) scale(1,1)` },
-    ], { duration: ms, easing: "cubic-bezier(.35,.1,.3,1)" });
-    await anim.finished.catch(() => {});
-    at = i; place(i); paintBadge(); splash(i);
-    pads[i]?.animate([{ transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }, { transform: "translate(-50%,-46%) rotate(var(--r)) scale(calc(var(--s) * .9)) scaleY(.58)" }, { transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }], { duration: 380, easing: "ease-out" });
+    ], { duration: ms, easing: "cubic-bezier(.35,.1,.3,1)" }).finished.catch(() => {});
+    frog.classList.remove("ct-airborne");
+    at = i; place(i); stats.hops++;
+    fx("ct-splash", b.x, b.y, undefined, 800);
+    for (let k = 0; k < 7; k++) { const d = fx("ct-drop", b.x, b.y, undefined, 700); d.style.setProperty("--dx", `${(k - 3) * 7 + (rand(k, i) - 0.5) * 6}px`); d.style.setProperty("--h", `${14 + rand(k, i + 1) * 18}px`); }
+    if (name) fx("ct-step-tag", b.x, b.y - 30, name, 1300);
+    if (i % 10 === 0) { sparkle(b.x, b.y - 8); paintHud(true); } else paintHud();
+    pads[i]?.animate([{ transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }, { transform: "translate(-50%,-45%) rotate(var(--r)) scale(calc(var(--s) * .9)) scaleY(.58)" }, { transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }], { duration: 380, easing: "ease-out" });
   }
   async function run() {
     if (busy) return; busy = true;
-    while (at < target && !done) { const backlog = target - at; await hop(at + 1, backlog > 5 ? 260 : backlog > 2 ? 380 : 540); }
+    while (at < target && !done) { const backlog = target - at; await hop(at + 1, backlog > 5 ? 260 : backlog > 2 ? 380 : 540, names[at + 1]); }
     busy = false;
   }
+
+  // ----- flies -----
+  const flies = [];
+  function spawnFly(delay = 0) {
+    setTimeout(() => {
+      if (done || flies.length >= 2 || !motion) return;
+      const w = root.clientWidth || 320;
+      const f = { el: el("div", "ct-fly"), ax: w * (0.45 + Math.random() * 0.45), ay: 30 + Math.random() * 60, tx: 0, ty: 0, ph: Math.random() * 6, x: 0, y: 0 };
+      f.tx = f.ax; f.ty = f.ay; f.el.innerHTML = FLY_SVG; air.append(f.el); flies.push(f);
+    }, delay);
+  }
+  async function catchFly(f) {
+    if (f.caught || busy) return;
+    f.caught = true; lastAct = performance.now();
+    const m = frogXY(), mx = m.x + 2, my = m.y - 12, dx = f.x - mx, dy = f.y - my, len = Math.hypot(dx, dy);
+    tongue.style.cssText = `left:${mx}px;top:${my}px;width:${len}px;transform:rotate(${Math.atan2(dy, dx)}rad) scaleX(0)`;
+    body.classList.add("ct-gulp");
+    await tongue.animate([{ transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(0)` }, { transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(1)`, offset: 0.45 }, { transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(0)` }], { duration: 300, easing: "ease-in-out" }).finished.catch(() => {});
+    f.el.remove(); flies.splice(flies.indexOf(f), 1);
+    caught++; stats.flies++; paintHud();
+    flyBadge.classList.remove("ct-pop"); void flyBadge.offsetWidth; flyBadge.classList.add("ct-pop");
+    fx("ct-yum", m.x, m.y - 40, "yum!", 900, air);
+    setTimeout(() => body.classList.remove("ct-gulp"), 250);
+    spawnFly(1500 + Math.random() * 2500);
+  }
+  root.addEventListener("pointerdown", (e) => {
+    const r = root.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const f = flies.filter((q) => !q.caught).sort((p, q) => Math.hypot(p.x - px, p.y - py) - Math.hypot(q.x - px, q.y - py))[0];
+    if (f && Math.hypot(f.x - px, f.y - py) < 44) return catchFly(f);
+    if (busy || !motion) return;
+    // Tap the water: a ripple, and the frog bounces in place.
+    fx("ct-splash ct-splash-tap", px, py, undefined, 800, air);
+    const p = padPos(at); lastAct = performance.now();
+    frog.animate([{ transform: `translate(${p.x}px,${p.y}px)` }, { transform: `translate(${p.x}px,${p.y - 22}px) scale(.92,1.1)`, offset: 0.45 }, { transform: `translate(${p.x}px,${p.y}px) scale(1.12,.88)`, offset: 0.85 }, { transform: `translate(${p.x}px,${p.y}px)` }], { duration: 420, easing: "ease-out" });
+  });
+  let raf = 0;
+  function tick(now) {
+    if (done && !root.isConnected) return;
+    const w = root.clientWidth || 320, m = frogXY();
+    let nearest = null, nd = 1e9;
+    for (const f of flies) {
+      if (f.caught) continue;
+      if (Math.hypot(f.tx - f.ax, f.ty - f.ay) < 4) { f.tx = Math.min(w - 20, Math.max(20, m.x - 40 + Math.random() * 220)); f.ty = 24 + Math.random() * 70; }
+      f.ax += (f.tx - f.ax) * 0.012; f.ay += (f.ty - f.ay) * 0.012; f.ph += 0.05;
+      f.x = f.ax + Math.sin(f.ph * 1.7) * 16; f.y = f.ay + Math.cos(f.ph * 2.3) * 9;
+      f.el.style.transform = `translate(${f.x}px,${f.y}px) rotate(${Math.sin(f.ph * 3) * 14}deg)`;
+      const d = Math.hypot(f.x - m.x, f.y - m.y); if (d < nd) { nd = d; nearest = f; }
+    }
+    // The frog's eyes follow the nearest fly.
+    if (nearest) { const ex = Math.max(-1.2, Math.min(1.2, (nearest.x - m.x) / 60)), ey = Math.max(-1, Math.min(1, (nearest.y - (m.y - 14)) / 60)); body.style.setProperty("--ex", ex.toFixed(2)); body.style.setProperty("--ey", ey.toFixed(2)); }
+    // Now and then it snacks on its own; if it waits a long time, it says ribbit.
+    if (!busy && nearest && nd < 130 && now - lastAuto > 9000 && now - lastAct > 2500) { lastAuto = now; catchFly(nearest); }
+    if (!busy && now - lastAct > 9000 && now - ribbitAt > 12000) { ribbitAt = now; fx("ct-ribbit", m.x + 18, m.y - 44, "ribbit", 1700, air); body.classList.add("ct-croak"); setTimeout(() => body.classList.remove("ct-croak"), 700); }
+    raf = requestAnimationFrame(tick);
+  }
+
   for (let i = 0; i <= start; i++) addPad(i, false);
-  at = target = start; place(start); paintBadge();
+  at = target = start; place(start); paintHud();
   requestAnimationFrame(() => camera(start, false));
+  if (motion) { spawnFly(1200); spawnFly(4000); raf = requestAnimationFrame(tick); }
   return {
     el: root,
-    hopTo(n) { if (n > target) { target = n; run(); } },
-    // Finished: a happy jump, then the pond tucks away so the answer has the space.
+    hopTo(n, name) { if (name) names[n] = name; if (n > target) { target = n; run(); } },
+    // Finished: a happy jump, the score, then the pond tucks away so the answer has the space.
     async finish() {
       while (busy && at < target) await new Promise((r) => setTimeout(r, 120));
       done = true;
-      if (!root.isConnected) return;
-      if (!reduceMotion()) {
-        const p = padPos(at);
-        await frog.animate([{ transform: `translate(${p.x}px,${p.y}px)` }, { transform: `translate(${p.x}px,${p.y - 34}px) rotate(-12deg) scale(1.1)`, offset: 0.45 }, { transform: `translate(${p.x}px,${p.y}px) scale(1.15,.85)`, offset: 0.85 }, { transform: `translate(${p.x}px,${p.y}px)` }], { duration: 600, easing: "ease-in-out" }).finished.catch(() => {});
+      const best = at > stats.best && at >= 3; if (at > stats.best) stats.best = at; saveStats(stats);
+      if (!root.isConnected) { cancelAnimationFrame(raf); return; }
+      if (motion) {
+        const p = padPos(at); sparkle(p.x, p.y - 10);
+        await frog.animate([{ transform: `translate(${p.x}px,${p.y}px)` }, { transform: `translate(${p.x}px,${p.y - 36}px) rotate(-12deg) scale(1.1)`, offset: 0.45 }, { transform: `translate(${p.x}px,${p.y}px) scale(1.15,.85)`, offset: 0.85 }, { transform: `translate(${p.x}px,${p.y}px)` }], { duration: 620, easing: "ease-in-out" }).finished.catch(() => {});
       }
-      badge.textContent = `${at} hop${at === 1 ? "" : "s"} · done`;
+      badge.textContent = best ? `${at} hops · new best!` : `${at} hop${at === 1 ? "" : "s"} · done`;
+      root.append(el("div", "ct-pond-score", `Lifetime ${stats.hops} hops · best ${stats.best}${stats.flies ? ` · ${stats.flies} flies` : ""}`));
+      await new Promise((r) => setTimeout(r, motion ? 1100 : 0));
       root.classList.add("ct-pond-done");
-      setTimeout(() => root.remove(), reduceMotion() ? 0 : 900);
+      setTimeout(() => { cancelAnimationFrame(raf); root.remove(); }, motion ? 900 : 0);
     },
   };
+}
+
+const STEP_KIND = { Bash: ["Ran", "cmd", 168], Read: ["Read", "doc", 112], Edit: ["Edited", "pen", 78], MultiEdit: ["Edited", "pen", 78], Write: ["Wrote", "pen", 78], NotebookEdit: ["Edited", "pen", 78], Grep: ["Searched", "find", 140], Glob: ["Found files", "find", 140], WebFetch: ["Fetched", "web", 262], WebSearch: ["Searched the web", "web", 262], Task: ["Agent", "agent", 28], Agent: ["Agent", "agent", 28], TodoWrite: ["Planned", "list", 205] };
+const STEP_STATUS = { Bash: "Running a command…", Read: "Reading…", Edit: "Editing…", MultiEdit: "Editing…", Write: "Writing…", Grep: "Searching…", Glob: "Finding files…", WebFetch: "Fetching a page…", WebSearch: "Searching the web…", Task: "Working with an agent…", Agent: "Working with an agent…", TodoWrite: "Planning…" };
+const STEP_ICON = { cmd: '<path d="M3 4.5l3.5 3.5L3 11.5M8.5 12h4.5"/>', doc: '<path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/>', pen: '<path d="M3 13l.8-3.2 7.4-7.4 2.4 2.4-7.4 7.4z"/>', find: '<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.6 3.6"/>', web: '<circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c2.2 2.4 2.2 9.2 0 11.6M8 2.2c-2.2 2.4-2.2 9.2 0 11.6"/>', agent: '<circle cx="8" cy="5.8" r="2.6"/><path d="M3.2 13.8c.6-3 2.4-4.6 4.8-4.6s4.2 1.6 4.8 4.6"/>', list: '<path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.01M3 8h.01M3 11.5h.01"/>', tool: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2.4M8 11.8v2.4M1.8 8h2.4M11.8 8h2.4"/>' };
+function stepDetail(name, i) {
+  if (name === "Bash") return i.description || i.command || "";
+  const file = i.file_path || i.notebook_path; if (file) return String(file).split("/").pop();
+  if (i.pattern) return i.pattern + (i.path ? ` · ${String(i.path).split("/").pop()}` : "");
+  if (i.url) { try { return new URL(i.url).host + new URL(i.url).pathname.replace(/\/$/, ""); } catch { return i.url; } }
+  if (i.query) return i.query;
+  if (Array.isArray(i.todos)) return `${i.todos.length} item${i.todos.length === 1 ? "" : "s"}`;
+  return i.description || i.prompt || "";
 }
 
 export function mountClaudeTerminal({ toast }) {
@@ -243,13 +380,15 @@ export function mountClaudeTerminal({ toast }) {
   const h1 = el("h1", "ct-visually-hidden", "Claude & Terminal");
   const topBtn = el("button", "ct-top"); topBtn.type = "button"; topBtn.setAttribute("aria-expanded", "false"); topBtn.setAttribute("aria-haspopup", "true");
   const topTitle = el("span", "ct-top-title", "New conversation");
-  topBtn.append(topTitle, el("span", "ct-top-caret", "▾"));
+  const modeTag = el("span", "ct-mode-tag"); modeTag.append(el("span", "", "Full"), el("span", "ct-mode-tag-more", " access")); modeTag.hidden = true;
+  topBtn.append(modeTag, topTitle, el("span", "ct-top-caret", "▾"));
   head.append(h1, topBtn);
   const panel = el("div", "ct-panel"); panel.hidden = true;
+  const backdrop = el("div", "ct-backdrop"); backdrop.hidden = true;
   const notice = el("div", "ct-notice"); notice.hidden = true;
   const claudePane = el("section", "ct-pane ct-claude");
   const termPane = el("section", "ct-pane ct-terminal");
-  root.replaceChildren(head, panel, notice, claudePane, termPane);
+  root.replaceChildren(head, backdrop, panel, notice, claudePane, termPane);
 
   const tabs = el("div", "ct-tabs"); tabs.setAttribute("role", "tablist");
   const tabBtn = (id, label) => { const b = el("button", "ct-tab", label); b.type = "button"; b.setAttribute("role", "tab"); b.onclick = () => { setTab(id); openPanel(false); }; b.dataset.tab = id; return b; };
@@ -259,8 +398,8 @@ export function mountClaudeTerminal({ toast }) {
   const panelTop = el("div", "ct-panel-top"); panelTop.append(tabs, newChat);
 
   function openPanel(open = !isOpen(panel)) {
-    reveal(panel, open); topBtn.setAttribute("aria-expanded", String(open));
-    if (open) { loadSessions(); (convoList.querySelector("[aria-current=true]") ?? newChat).focus({ preventScroll: true }); }
+    reveal(panel, open); reveal(backdrop, open); topBtn.setAttribute("aria-expanded", String(open));
+    if (open) { loadSessions(); if (matchMedia("(pointer:fine)").matches) (convoList.querySelector("[aria-current=true]") ?? newChat).focus({ preventScroll: true }); }
   }
   topBtn.onclick = (e) => { e.stopPropagation(); openPanel(); };
   document.addEventListener("click", (e) => { if (isOpen(panel) && !panel.contains(e.target) && !topBtn.contains(e.target)) openPanel(false); });
@@ -272,13 +411,13 @@ export function mountClaudeTerminal({ toast }) {
     claudePane.hidden = id !== "claude"; termPane.hidden = id !== "terminal";
     (id === "claude" ? claudePane : termPane).classList.remove("ct-fade"); void claudePane.offsetWidth;
     (id === "claude" ? claudePane : termPane).classList.add("ct-fade");
-    paintTitle();
+    paintTitle(); paintPager?.();
     if (id === "terminal" && available) openTerminal();
     if (id === "claude") setTimeout(() => { if (matchMedia("(pointer:fine)").matches) input.focus({ preventScroll: true }); scroll(); }, 0);
   }
 
   // ---------- Claude chat ----------
-  let sessionId = pref("session") || null, running = null, controller = null, poll = null, lastSig = "", knownSessions = [];
+  let sessionId = pref("session") || null, running = null, controller = null, poll = null, lastSig = "", knownSessions = [], convoSig = "";
   function paintTitle() {
     if (tab === "terminal") { topTitle.textContent = "Terminal"; return; }
     topTitle.textContent = knownSessions.find((s) => s.id === sessionId)?.title ?? "New conversation";
@@ -354,7 +493,18 @@ export function mountClaudeTerminal({ toast }) {
   const cwdLabel = el("label", "ct-field ct-field-grow"); cwdLabel.append(el("span", "", "Folder"), cwdInput);
   const modeHelp = el("p", "ct-mode-help");
   settings.append(modeLabel, cwdLabel, modeHelp);
-  panel.append(panelTop, el("p", "ct-panel-label", "Conversations"), convoList, el("p", "ct-panel-label", "Settings"), settings);
+  const convoSearch = el("input", "ct-convo-search"); convoSearch.type = "search"; convoSearch.placeholder = "Search conversations"; convoSearch.setAttribute("aria-label", "Search conversations"); convoSearch.autocapitalize = "off";
+  convoSearch.oninput = () => filterConvos();
+  function filterConvos() {
+    const q = convoSearch.value.trim().toLowerCase(); let shown = 0;
+    for (const n of convoList.children) {
+      if (n.classList.contains("ct-convo-row")) { const hit = !q || n.dataset.title.toLowerCase().includes(q); n.hidden = !hit; if (hit) shown++; }
+    }
+    for (const g of convoList.querySelectorAll(".ct-convo-group")) { let sib = g.nextElementSibling, any = false; while (sib && !sib.classList.contains("ct-convo-group")) { if (!sib.hidden) any = true; sib = sib.nextElementSibling; } g.hidden = !any && !!q; }
+    convoList.querySelector(".ct-convo-none")?.remove();
+    if (q && !shown) convoList.append(el("p", "ct-convo-group ct-convo-none", "No matches."));
+  }
+  panel.append(panelTop, el("p", "ct-panel-label", "Conversations"), convoSearch, convoList, el("p", "ct-panel-label", "Settings"), settings);
 
   // Pager: one exchange (your message + the reply) at a time; swipe or tap ‹ › for earlier ones.
   const pager = el("div", "ct-pager"); pager.hidden = true;
@@ -364,14 +514,15 @@ export function mountClaudeTerminal({ toast }) {
   pager.append(prevBtn, pageLabel, nextBtn);
   const jump = el("button", "ct-jump", "↓"); jump.type = "button"; jump.hidden = true; jump.setAttribute("aria-label", "Jump to the end of this reply");
   jump.onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
-  claudePane.append(pager, log, jump, form);
-  log.addEventListener("scroll", () => { jump.hidden = nearBottom(); }, { passive: true });
+  head.append(pager);
+  claudePane.append(log, jump, form);
+  log.addEventListener("scroll", () => { jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
   function paintSettings() {
     const m = MODES.find((x) => x[0] === modeSelect.value);
     modeHelp.textContent = m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
-    topBtn.dataset.danger = modeHelp.dataset.danger;
+    topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = m[0] !== "bypassPermissions";
   }
   modeSelect.onchange = () => { pref("mode", modeSelect.value); paintSettings(); };
   cwdInput.onchange = () => pref("cwd", cwdInput.value.trim());
@@ -412,14 +563,29 @@ export function mountClaudeTerminal({ toast }) {
   function makeTurn(userText) {
     const t = { el: el("section", "ct-turn"), steps: 0, notes: "", status: "" };
     if (userText != null) {
-      const u = el("div", "ct-msg ct-user"), body = el("div", "ct-text", userText);
-      if (userText.length > 220 || userText.split("\n").length > 4) u.classList.add("ct-long");
-      u.append(body); t.el.append(u);
+      // Attachments arrive as a list of laptop paths; show them as small chips instead.
+      const m = userText.match(/\n*Attached files \(on this laptop\):\n((?:- .+\n?)+)\s*$/);
+      const text = m ? userText.slice(0, m.index).trim() : userText;
+      const files = m ? m[1].trim().split("\n").map((l) => l.replace(/^- /, "").trim()) : [];
+      const u = el("div", "ct-msg ct-user"), body = el("div", "ct-text", text);
+      if (text.length > 220 || text.split("\n").length > 4) u.classList.add("ct-long");
+      u.append(body);
+      if (files.length) {
+        const row = el("div", "ct-user-files");
+        for (const f of files) { const chip = el("span", "ct-user-file", f.split("/").pop().replace(/^[0-9a-f]{8}-/, "")); chip.title = f; row.append(chip); }
+        u.append(row);
+      }
+      t.el.append(u);
     }
     t.work = el("details", "ct-work"); t.workSum = el("summary"); t.workBody = el("div", "ct-work-body");
     t.work.append(t.workSum, t.workBody); t.work.hidden = true;
     t.answer = el("div", "ct-msg ct-assistant"); t.answerText = el("div", "ct-text"); t.answer.append(t.answerText); t.answer.hidden = true;
-    t.el.append(t.work, t.answer);
+    t.actions = el("div", "ct-actions"); t.actions.hidden = true;
+    const copyBtn = el("button", "ct-action");
+    const copyLabel = el("span", "", "Copy"); copyBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 10.5h-.5A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'; copyBtn.append(copyLabel); copyBtn.type = "button"; copyBtn.setAttribute("aria-label", "Copy this answer");
+    copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(t.answerText.dataset.raw || t.answerText.textContent); copyLabel.textContent = "Copied"; } catch { copyLabel.textContent = "Can't copy"; } setTimeout(() => (copyLabel.textContent = "Copy"), 1500); };
+    t.actions.append(copyBtn);
+    t.el.append(t.work, t.answer, t.actions);
     t.el.hidden = true;
     turns.push(t); log.append(t.el);
     return t;
@@ -433,20 +599,26 @@ export function mountClaudeTerminal({ toast }) {
     if (!live && t.ms) bits.push(dur(t.ms));
     t.workSum.replaceChildren(el("span", "ct-work-label", live ? (t.status || "Thinking…") : "Worked"), el("span", "ct-work-count", bits.join(" · ")));
   }
-  function addTool(t, name, inputObj) {
-    let group = t.workBody.lastElementChild;
-    if (!group?.classList.contains("ct-tools")) {
-      group = el("details", "ct-tools"); group.append(el("summary"), el("div", "ct-tools-list")); t.workBody.append(group);
-    }
-    const list = group.lastElementChild, d = el("details", "ct-tool"), summary = el("summary");
-    const detail = inputObj?.command ?? inputObj?.file_path ?? inputObj?.pattern ?? inputObj?.path ?? inputObj?.url ?? inputObj?.description ?? "";
-    summary.append(el("span", "ct-tool-name", name), el("span", "ct-tool-arg", String(detail).slice(0, 120)));
-    d.append(summary, el("pre", "", JSON.stringify(inputObj ?? {}, null, 2).slice(0, 4000)));
-    list.append(d);
-    const names = [...new Set([...list.querySelectorAll(".ct-tool-name")].map((n) => n.textContent))];
-    const n = list.children.length;
-    group.firstElementChild.textContent = `${n} tool${n === 1 ? "" : "s"} · ${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}`;
+  // Each step is one timeline row: icon, plain label, the file/command, and (live) how long it took.
+  function addTool(t, name, inputObj, live = false) {
+    closeStep(t);
+    const [label, icon, hue] = STEP_KIND[name] ?? [name.replace(/^mcp__\w+?__/, ""), "tool", 200];
+    const row = el("details", "ct-step"), sum = el("summary");
+    const ico = el("span", "ct-step-ico"); ico.style.setProperty("--h", hue);
+    ico.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${STEP_ICON[icon]}</svg>`;
+    const detail = stepDetail(name, inputObj ?? {});
+    sum.append(ico, el("span", "ct-step-label", label), el("span", "ct-step-detail", String(detail).slice(0, 140)), el("span", "ct-step-dur"));
+    sum.title = String(detail);
+    row.append(sum, el("pre", "", JSON.stringify(inputObj ?? {}, null, 2).slice(0, 4000)));
+    t.workBody.append(row);
+    if (live) t.lastStep = { row, start: performance.now() };
     t.steps++;
+  }
+  function closeStep(t) {
+    if (!t?.lastStep) return;
+    const ms = performance.now() - t.lastStep.start;
+    t.lastStep.row.querySelector(".ct-step-dur").textContent = ms < 950 ? `${Math.round(ms / 100) / 10}s` : dur(ms);
+    t.lastStep = null;
   }
   function addNote(t, text) {
     if (!text.trim()) return;
@@ -456,6 +628,7 @@ export function mountClaudeTerminal({ toast }) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
     renderInto(t.answerText, text);
+    t.actions.hidden = !text.trim();
   }
   function pending(t, label) { t.answer.hidden = false; t.answer.classList.add("ct-pending"); t.answerText.replaceChildren(); t.answerText.dataset.label = label; }
   // The pond survives history refreshes (every 3s while a run is going) so the frog keeps hopping.
@@ -470,29 +643,148 @@ export function mountClaudeTerminal({ toast }) {
 
   function paintPager() {
     const n = turns.length;
-    pager.hidden = n < 2;
+    pager.hidden = n < 2 || tab !== "claude";
     prevBtn.disabled = view <= 0; nextBtn.disabled = view >= n - 1;
-    pageLabel.textContent = view >= n - 1 ? `Latest · ${n}` : `${view + 1} of ${n}`;
+    pageLabel.textContent = `${view + 1}/${n}`; pageLabel.title = view >= n - 1 ? "Latest exchange" : `Exchange ${view + 1} of ${n}`;
   }
+  // ----- fit one exchange to the screen -----
+  // Keeps the opening of the answer in view; extra blocks move into a "More detail" card and long
+  // lists show their first items + "N more". Re-runs on swipe, resize and when the pond tucks away.
+  const overflows = () => log.scrollHeight - log.clientHeight > 2;
+  function unfit(t) {
+    t.el.classList.remove("ct-tight");
+    t.answerText.querySelectorAll(".ct-lead-clamp").forEach((n) => n.classList.remove("ct-lead-clamp"));
+    const ans = t.answerText, card = ans.querySelector(":scope > .ct-auto-more");
+    if (card) { const body = card.querySelector(".ct-tier-body"); while (body.firstChild) card.before(body.firstChild); card.remove(); }
+    ans.querySelectorAll(".ct-li-hide").forEach((n) => n.classList.remove("ct-li-hide"));
+    ans.querySelectorAll(".ct-more-items").forEach((n) => n.remove());
+  }
+  function fitTurn(t = turns[view]) {
+    if (!t || t.el.hidden || running && t === turns.at(-1) || !t.answerText.children.length) return;
+    if (t.answerText.querySelector("details.ct-tier[open]") || t.userOpened) return;
+    unfit(t);
+    if (!overflows()) return;
+    t.el.classList.add("ct-tight");
+    if (!overflows()) return;
+    const ans = t.answerText;
+    const lead = ans.firstElementChild;
+    if (lead?.matches("p") && lead.offsetHeight > parseFloat(getComputedStyle(lead).lineHeight) * 4.5) { lead.classList.add("ct-lead-clamp"); if (!overflows()) return; }
+    const blocks = [...ans.children].filter((n) => !n.matches(".ct-tier, .ct-choices"));
+    if (blocks.length > 1) {
+      const card = el("details", "ct-tier ct-tier-can ct-auto-more"), sum = el("summary"), body = el("div", "ct-tier-body");
+      const name = el("span", "ct-tier-name", "More detail"), peek = el("span", "ct-tier-peek");
+      sum.append(name, peek); card.append(sum, body);
+      blocks.at(-1).after(card);
+      for (let k = blocks.length - 1; k >= 1 && overflows(); k--) {
+        const b = blocks[k], lis = b.matches("ul, ol") ? [...b.children].filter((n) => n.tagName === "LI") : [];
+        if (lis.length > 2) {
+          // Split a long list: keep what fits on screen, fold the rest (as a continuation of the same list).
+          const rest = document.createElement(b.tagName); rest.className = b.className;
+          if (b.tagName === "OL") rest.start = lis.length;
+          body.prepend(rest);
+          for (let j = lis.length - 1; j >= 1 && overflows(); j--) { rest.prepend(lis[j]); if (b.tagName === "OL") rest.start = j + 1; }
+          if (overflows()) { rest.prepend(lis[0]); b.remove(); }
+          else continue;
+        } else body.prepend(b);
+      }
+      // Don't leave a heading stranded right above the card.
+      let last = card.previousElementSibling;
+      while (last && last.matches(".ct-h") && last !== ans.firstElementChild) { const prev = last.previousElementSibling; body.prepend(last); last = prev; }
+      if (!body.children.length) card.remove();
+      else {
+        const items = body.querySelectorAll("li").length;
+        const bits = [...body.querySelectorAll(":scope > p, :scope > ul > li, :scope > ol > li")].slice(0, 3)
+          .map((n) => (n.querySelector(".ct-k")?.textContent ?? n.textContent).trim().replace(/\s+/g, " ")).filter(Boolean);
+        peek.textContent = (bits.join(" · ").slice(0, 80) || "Details") + (items ? ` · ${items} item${items === 1 ? "" : "s"}` : "");
+      }
+    }
+    // Backfill: if folding freed more room than needed, bring things back while they still fit.
+    if (!overflows()) {
+      const leadC = ans.querySelector(":scope > .ct-lead-clamp");
+      if (leadC) { leadC.classList.remove("ct-lead-clamp"); if (overflows()) leadC.classList.add("ct-lead-clamp"); }
+      const card = ans.querySelector(":scope > .ct-auto-more"), body = card?.querySelector(".ct-tier-body");
+      while (body?.firstElementChild) {
+        const first = body.firstElementChild, prev = card.previousElementSibling;
+        // Folded list items return to the list they came from, one at a time.
+        if (first.matches("ul, ol") && prev?.matches("ul, ol") && prev.className === first.className && first.firstElementChild) {
+          const li = first.firstElementChild; prev.append(li);
+          if (overflows()) { first.prepend(li); break; }
+          if (!first.children.length) first.remove();
+          if (first.tagName === "OL") first.start = prev.children.length + 1;
+          continue;
+        }
+        card.before(first);
+        if (overflows()) { body.prepend(first); break; }
+      }
+      if (body && !body.children.length) card.remove();
+    }
+    // Still too tall: shorten the longest visible list.
+    for (const list of ans.querySelectorAll(":scope > ul, :scope > ol")) {
+      const items = [...list.children].filter((li) => li.tagName === "LI");
+      let hidden = 0;
+      for (let k = items.length - 1; k >= 2 && overflows(); k--) { items[k].classList.add("ct-li-hide"); hidden++; }
+      if (hidden) {
+        const more = el("li", "ct-more-items"), btn = el("button", "", `+ ${hidden} more`); btn.type = "button";
+        btn.onclick = () => { list.querySelectorAll(".ct-li-hide").forEach((n) => n.classList.remove("ct-li-hide")); more.classList.add("ct-open"); more.remove(); t.userOpened = true; };
+        more.append(btn); list.append(more);
+      }
+      if (!overflows()) break;
+    }
+  }
+  let fitTimer;
+  const refit = (delay = 60) => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitTurn(), delay); };
+  new ResizeObserver(() => refit(150)).observe(log);
+  log.addEventListener("toggle", (e) => { if (e.target.matches?.(".ct-auto-more") && !e.target.open) refit(); }, true);
+
   function showTurn(i, dir = 0) {
     if (!turns.length) { view = -1; paintPager(); return; }
     i = Math.max(0, Math.min(turns.length - 1, i));
     turns.forEach((t, k) => { t.el.hidden = k !== i; });
-    const shown = turns[i].el;
+    // An exchange plays its entrance animations once; after that, swiping only slides the page.
+    const tt = turns[i], live = running && tt === turns.at(-1);
+    tt.el.classList.toggle("ct-seen", !!tt.seenOnce && !live);
+    tt.seenOnce = true;
+    const shown = tt.el;
     shown.classList.remove("ct-in-left", "ct-in-right");
     if (dir && !reduceMotion()) { void shown.offsetWidth; shown.classList.add(dir > 0 ? "ct-in-right" : "ct-in-left"); }
     view = i; paintPager();
     // Default to the top of the exchange (your question, then the answer) unless it's the live one.
-    log.scrollTop = 0; jump.hidden = nearBottom();
+    log.scrollTop = 0;
+    fitTurn(turns[i]); jump.hidden = nearBottom();
+    // Measure again once the slide-in has settled.
+    if (dir) setTimeout(() => { if (view === i) { fitTurn(turns[i]); log.scrollTop = 0; jump.hidden = nearBottom(); } }, 380);
   }
   prevBtn.onclick = () => showTurn(view - 1, -1);
   nextBtn.onclick = () => showTurn(view + 1, 1);
   // Swipe left/right through exchanges (vertical scrolling inside one still works normally).
+  // Swipe follows the finger, resists at the ends, and springs back if it doesn't go far enough.
   let touch = null;
-  log.addEventListener("touchstart", (e) => { const p = e.touches[0]; touch = { x: p.clientX, y: p.clientY, t: Date.now() }; }, { passive: true });
-  log.addEventListener("touchend", (e) => {
-    if (!touch) return; const p = e.changedTouches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y; touch = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6 && !e.target.closest(".ct-code pre,.ct-table")) dx > 0 ? showTurn(view - 1, -1) : showTurn(view + 1, 1);
+  log.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1 || e.target.closest(".ct-code pre,.ct-table,.ct-choices")) { touch = null; return; }
+    const p = e.touches[0]; touch = { x: p.clientX, y: p.clientY, t: performance.now(), mode: null, dx: 0 };
+  }, { passive: true });
+  log.addEventListener("touchmove", (e) => {
+    if (!touch || turns.length < 2) return;
+    const p = e.touches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y;
+    if (!touch.mode) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; touch.mode = Math.abs(dx) > Math.abs(dy) * 1.3 ? "x" : "y"; }
+    if (touch.mode !== "x") return;
+    const atEnd = (dx > 0 && view <= 0) || (dx < 0 && view >= turns.length - 1);
+    touch.dx = atEnd ? dx * 0.25 : dx * 0.9;
+    const shown = turns[view]?.el; if (!shown) return;
+    shown.style.transition = "none"; shown.style.transform = `translateX(${touch.dx}px)`; shown.style.opacity = String(1 - Math.min(0.35, Math.abs(touch.dx) / 900));
+  }, { passive: true });
+  log.addEventListener("touchend", () => {
+    if (!touch) return;
+    const { mode, dx, t: t0 } = touch; touch = null;
+    const shown = turns[view]?.el; if (!shown || mode !== "x") return;
+    const fast = Math.abs(dx) > 30 && performance.now() - t0 < 250, dir = dx > 0 ? -1 : 1;
+    const can = dir < 0 ? view > 0 : view < turns.length - 1;
+    if (can && (Math.abs(dx) > 70 || fast) && !reduceMotion()) {
+      shown.style.transition = "transform .18s ease-in, opacity .18s ease-in";
+      shown.style.transform = `translateX(${dx > 0 ? 60 : -60}%)`; shown.style.opacity = "0";
+      setTimeout(() => { shown.style.cssText = ""; showTurn(view + dir, dir); }, 170);
+    } else if (can && (Math.abs(dx) > 70 || fast)) { shown.style.cssText = ""; showTurn(view + dir, dir); }
+    else { shown.style.transition = "transform .35s cubic-bezier(.34,1.56,.64,1), opacity .25s"; shown.style.transform = ""; shown.style.opacity = ""; setTimeout(() => (shown.style.transition = ""), 360); }
   }, { passive: true });
 
   // Taps inside replies: choices send, Copy copies, long items/code/your long messages expand.
@@ -503,6 +795,8 @@ export function mountClaudeTerminal({ toast }) {
     if (copy) { try { await navigator.clipboard.writeText(copy.closest(".ct-code").querySelector("pre").textContent); copy.textContent = "Copied"; } catch { copy.textContent = "Can't copy"; } setTimeout(() => (copy.textContent = "Copy"), 1500); return; }
     const more = e.target.closest(".ct-code-more");
     if (more) { const c = more.closest(".ct-code"); c.classList.toggle("ct-expanded"); more.textContent = c.classList.contains("ct-expanded") ? "Show less" : `Show all ${c.querySelector("pre").textContent.split("\n").length} lines`; return; }
+    const leadEl = e.target.closest(".ct-lead-clamp");
+    if (leadEl && !e.target.closest("a")) { leadEl.classList.toggle("ct-expanded"); const tt = turns[view]; if (tt) tt.userOpened = leadEl.classList.contains("ct-expanded"); return; }
     const clamp = e.target.closest(".ct-clamp, .ct-user.ct-long");
     if (clamp && !e.target.closest("a")) clamp.classList.toggle("ct-expanded");
   });
@@ -540,6 +834,7 @@ export function mountClaudeTerminal({ toast }) {
         else t.notes = t.notes ? `${t.notes}\n\n${m.text}` : m.text;
       }
       finish();
+      turns.forEach((x) => { x.seenOnce = true; });
       if (!messages.length) log.append(el("p", "ct-hint", "Continuing this conversation."));
       if (turns.length) showTurn(wasLatest ? turns.length - 1 : keep);
       if (stillRunning) {
@@ -561,19 +856,45 @@ export function mountClaudeTerminal({ toast }) {
       const r = await fetch("/local/claude/sessions", { cache: "no-store" });
       const { sessions = [] } = await r.json();
       knownSessions = sessions;
+      const sig = JSON.stringify([sessionId, sessions.map((x) => [x.id, x.title, x.running, x.updatedAt])]);
+      if (sig === convoSig && convoList.children.length) { paintTitle(); return; }
+      convoSig = sig;
       convoList.replaceChildren();
       const when = (d) => { const t = new Date(d); return t.toDateString() === new Date().toDateString() ? t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : t.toLocaleDateString([], { month: "short", day: "numeric" }); };
       const item = (s) => {
-        const b = el("button", "ct-convo"); b.type = "button"; b.setAttribute("role", "listitem");
+        const rowEl = el("div", "ct-convo-row"); rowEl.setAttribute("role", "listitem"); rowEl.dataset.title = s.title;
+        const b = el("button", "ct-convo"); b.type = "button";
         if (s.id === sessionId) b.setAttribute("aria-current", "true");
-        b.append(el("span", "ct-convo-title", s.title), el("span", "ct-convo-meta", `${s.running ? "● working · " : ""}${when(s.updatedAt)}`));
+        const titleEl = el("span", "ct-convo-title", s.title);
+        b.append(titleEl, el("span", "ct-convo-meta", `${s.running ? "● working · " : ""}${when(s.updatedAt)}`));
         b.onclick = () => { if (running && s.id !== sessionId) return toast?.("Stop the current reply first."); setTab("claude"); selectSession(s.id); openPanel(false); };
-        return b;
+        const edit = el("button", "ct-convo-edit", "✎"); edit.type = "button"; edit.setAttribute("aria-label", `Rename “${s.title}”`); edit.title = "Rename";
+        edit.onclick = (e) => {
+          e.stopPropagation();
+          const field = el("input", "ct-convo-rename"); field.value = s.title; field.maxLength = 80; field.setAttribute("aria-label", "New name");
+          rowEl.classList.add("ct-renaming"); b.replaceChild(field, titleEl); field.focus(); field.select();
+          let done = false;
+          const finish = async (save) => {
+            if (done) return; done = true; rowEl.classList.remove("ct-renaming");
+            const name = field.value.trim();
+            if (!save || !name || name === s.title) { b.replaceChild(titleEl, field); return; }
+            titleEl.textContent = name; b.replaceChild(titleEl, field); rowEl.dataset.title = name;
+            const r = await post("/local/claude/rename", { id: s.id, title: name }).catch(() => null);
+            if (!r?.ok) { titleEl.textContent = s.title; rowEl.dataset.title = s.title; toast?.("Couldn't rename that one."); return; }
+            s.title = name; if (s.id === sessionId) paintTitle(); loadSessions();
+          };
+          field.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Enter") { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") { ev.preventDefault(); finish(false); } };
+          field.onclick = (ev) => ev.stopPropagation();
+          field.onblur = () => finish(true);
+        };
+        rowEl.append(b, edit);
+        return rowEl;
       };
       const mine = sessions.filter((s) => !s.external), older = sessions.filter((s) => s.external);
       for (const s of mine) convoList.append(item(s));
       if (older.length) { convoList.append(el("p", "ct-convo-group", "Other Claude Code chats")); for (const s of older) convoList.append(item(s)); }
       if (!sessions.length) convoList.append(el("p", "ct-convo-group", "No conversations yet."));
+      filterConvos();
       if (!sessions.some((s) => s.id === sessionId) && !running) sessionId = null;
       paintTitle();
     } catch {}
@@ -639,14 +960,14 @@ export function mountClaudeTerminal({ toast }) {
           if (ev.type === "local_run") running.runId = ev.runId;
           else if (ev.type === "system" && ev.session_id) { if (sessionId !== ev.session_id) { sessionId = ev.session_id; pref("session", sessionId); loadSessions(); } }
           else if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta") {
-            current += ev.event.delta.text; t.answer.classList.add("ct-streaming");
+            closeStep(t); current += ev.event.delta.text; t.answer.classList.add("ct-streaming");
             if (!frame) frame = requestAnimationFrame(paint);
           } else if (ev.type === "assistant") {
             for (const block of ev.message?.content ?? []) if (block.type === "tool_use") {
               // Text before a tool call is narration: it moves into the collapsed "work" row.
               flush(); addNote(t, current); current = ""; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
-              addTool(t, block.name, block.input); t.status = `Running ${block.name}…`; paintWork(t, true);
-              t.pond?.hopTo(t.steps);
+              addTool(t, block.name, block.input, true); t.status = STEP_STATUS[block.name] ?? `Running ${block.name}…`; paintWork(t, true);
+              t.pond?.hopTo(t.steps, block.name);
             }
           } else if (ev.type === "result") {
             flush();
@@ -660,10 +981,12 @@ export function mountClaudeTerminal({ toast }) {
       if (err.name !== "AbortError") addError(t, err.message);
       else t.el.append(el("p", "ct-meta", "Stopped."));
     } finally {
-      flush();
+      flush(); closeStep(t);
       t.answer.classList.remove("ct-streaming");
       if (t.answer.classList.contains("ct-pending")) { t.answer.classList.remove("ct-pending"); t.answer.hidden = !t.answerText.textContent.trim(); }
       paintWork(t, false); endPond(t);
+      // Fit the finished answer now, and again once the pond has tucked away.
+      requestAnimationFrame(() => { fitTurn(t); log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
       running = null; controller = null; lastSig = ""; setBusy(false);
       loadSessions();
     }
@@ -678,17 +1001,101 @@ export function mountClaudeTerminal({ toast }) {
   const termBox = el("div", "ct-term");
   const keys = el("div", "ct-keys");
   let ctrl = false;
-  const KEYS = [["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"], ["^C", "\x03"], ["|", "|"], ["~", "~"], ["/", "/"], ["-", "-"]];
+  const KEYS = [["Paste", "paste"], ["Copy", "copy"], ["⏎", "\r"], ["Esc", "\x1b"], ["Tab", "\t"], ["Ctrl", null], ["↑", "\x1b[A"], ["↓", "\x1b[B"], ["←", "\x1b[D"], ["→", "\x1b[C"], ["^C", "\x03"], ["|", "|"], ["~", "~"], ["/", "/"], ["-", "-"]];
   for (const [label, seq] of KEYS) {
-    const k = el("button", "ct-key", label); k.type = "button";
+    const k = el("button", "ct-key" + (seq === "paste" || seq === "copy" ? " ct-key-wide" : ""), label); k.type = "button";
     k.onpointerdown = (e) => e.preventDefault();
     k.onclick = () => {
       if (seq === null) { ctrl = !ctrl; k.classList.toggle("on", ctrl); return; }
-      sendInput(seq); term?.focus();
+      if (seq === "paste") return pasteClipboard();
+      if (seq === "copy") return openTextView();
+      sendInput(seq); if (matchMedia("(pointer:fine)").matches) term?.focus();
     };
     keys.append(k);
   }
-  termPane.append(termTools, termBox, keys);
+  // A normal text box under the terminal: native paste, phone keyboard, ↵ runs it.
+  const cmdBar = el("form", "ct-cmd");
+  const cmd = el("input", "ct-cmd-input"); cmd.type = "text"; cmd.placeholder = "Type or paste a command…"; cmd.setAttribute("aria-label", "Command to send to the terminal");
+  cmd.autocapitalize = "off"; cmd.autocomplete = "off"; cmd.spellcheck = false; cmd.setAttribute("autocorrect", "off"); cmd.enterKeyHint = "send";
+  const cmdSend = el("button", "ct-cmd-send", "↵"); cmdSend.type = "submit"; cmdSend.setAttribute("aria-label", "Run");
+  cmdBar.append(cmd, cmdSend);
+  const cmdHistory = []; let histAt = -1;
+  cmdBar.onsubmit = (e) => {
+    e.preventDefault();
+    const v = cmd.value;
+    if (!termId) { toast?.("Open a shell first."); return; }
+    sendInput(v + "\r");
+    if (v.trim()) { cmdHistory.unshift(v); cmdHistory.length = Math.min(cmdHistory.length, 50); }
+    histAt = -1; cmd.value = "";
+  };
+  cmd.onkeydown = (e) => {
+    if (e.key === "ArrowUp" && cmdHistory.length) { e.preventDefault(); histAt = Math.min(histAt + 1, cmdHistory.length - 1); cmd.value = cmdHistory[histAt]; }
+    else if (e.key === "ArrowDown") { e.preventDefault(); histAt = Math.max(histAt - 1, -1); cmd.value = histAt < 0 ? "" : cmdHistory[histAt]; }
+  };
+  // Smart chips: links and one-time codes that appear in the output, one tap to open or copy.
+  const smart = el("div", "ct-smart"); smart.hidden = true;
+  termPane.append(termTools, termBox, smart, cmdBar, keys);
+
+  async function copyText(text, label) {
+    try { await navigator.clipboard.writeText(text); toast?.(`Copied ${label}`); return true; }
+    catch { toast?.("Couldn't copy here. Use Copy to select it."); return false; }
+  }
+  async function pasteClipboard() {
+    if (!termId) return toast?.("Open a shell first.");
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) return toast?.("The clipboard is empty.");
+      sendInput(text.replace(/\r?\n/g, "\r"));
+    } catch {
+      // Some phones only allow pasting into a text box: put the cursor in the command box instead.
+      cmd.focus(); toast?.("Long-press the box below and choose Paste.");
+    }
+  }
+  function bufferLines(limit = 400) {
+    if (!term) return [];
+    const b = term.buffer.active, out = [];
+    // Rejoin lines the terminal wrapped, so long links and commands stay whole.
+    for (let i = Math.max(0, b.length - limit); i < b.length; i++) {
+      const line = b.getLine(i); if (!line) continue;
+      const text = line.translateToString(true);
+      if (line.isWrapped && out.length) out[out.length - 1] += text; else out.push(text);
+    }
+    while (out.length && !out.at(-1).trim()) out.pop();
+    return out;
+  }
+  // Copy view: recent output as plain, selectable text.
+  const textView = el("div", "ct-textview"); textView.hidden = true;
+  const tvHead = el("div", "ct-textview-head"), tvPre = el("pre", "ct-textview-pre");
+  const tvCopy = el("button", "ct-textview-btn", "Copy all"), tvClose = el("button", "ct-textview-btn", "Done");
+  tvCopy.type = tvClose.type = "button";
+  tvHead.append(el("span", "ct-textview-title", "Terminal text · select or copy"), tvCopy, tvClose);
+  textView.append(tvHead, tvPre); termPane.append(textView);
+  function openTextView() { tvPre.textContent = bufferLines().join("\n") || "(no output yet)"; reveal(textView, true); requestAnimationFrame(() => (tvPre.scrollTop = tvPre.scrollHeight)); }
+  tvCopy.onclick = () => copyText(tvPre.textContent, "terminal text");
+  tvClose.onclick = () => reveal(textView, false);
+
+  let smartTimer, smartSeen = new Set();
+  function scanSmart() {
+    clearTimeout(smartTimer);
+    smartTimer = setTimeout(() => {
+      const recent = bufferLines(40).join("\n"), found = [];
+      for (const m of recent.matchAll(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/g)) found.push({ kind: "code", value: m[0] });
+      for (const m of recent.matchAll(/https?:\/\/[^\s'"<>)\]]+/g)) found.push({ kind: "link", value: m[0].replace(/[.,;:]+$/, "") });
+      const uniq = []; for (const f of found.reverse()) if (!uniq.some((u) => u.value === f.value)) uniq.push(f);
+      const items = uniq.slice(0, 3).reverse();
+      const key = items.map((i) => i.value).join("|");
+      if (key === smart.dataset.key) return;
+      smart.dataset.key = key; smart.replaceChildren();
+      for (const it of items) {
+        const b = el("button", `ct-chip ct-chip-${it.kind}`); b.type = "button";
+        b.append(el("span", "ct-chip-kind", it.kind === "code" ? "Copy code" : "Open"), el("span", "ct-chip-val", it.kind === "code" ? it.value : it.value.replace(/^https?:\/\//, "")));
+        if (!smartSeen.has(it.value)) { b.classList.add("ct-chip-new"); smartSeen.add(it.value); }
+        b.onclick = () => it.kind === "code" ? copyText(it.value, it.value) : window.open(it.value, "_blank", "noopener");
+        smart.append(b);
+      }
+      smart.hidden = !items.length;
+    }, 250);
+  }
 
   let inputQueue = "", flushing = false;
   async function sendInput(data) {
@@ -725,7 +1132,7 @@ export function mountClaudeTerminal({ toast }) {
     termId = id; pref("term", id);
     source = new EventSource(`/local/term/${id}/stream`);
     termStatus.textContent = "Connected"; termStatus.dataset.state = "on";
-    source.onmessage = (e) => { const bin = atob(e.data), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); term.write(bytes); };
+    source.onmessage = (e) => { const bin = atob(e.data), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); term.write(bytes, scanSmart); };
     source.addEventListener("exit", () => { termStatus.textContent = "Shell ended"; termStatus.dataset.state = "off"; source.close(); termId = null; pref("term", ""); term.write("\r\n\x1b[2m[shell ended — press New shell]\x1b[0m\r\n"); });
     source.onerror = () => { if (source.readyState === EventSource.CLOSED) { termStatus.textContent = "Disconnected"; termStatus.dataset.state = "off"; } else { termStatus.textContent = "Reconnecting…"; termStatus.dataset.state = "wait"; } };
     setTimeout(doFit, 50);
@@ -749,6 +1156,32 @@ export function mountClaudeTerminal({ toast }) {
   }
   newTerm.onclick = () => { if (termId) post(`/local/term/${termId}/close`); termId = null; openTerminal(true); };
 
+  // ---------- automatic updates ----------
+  // The laptop's server gets a new version id each time it restarts with a new build. When that
+  // happens, offer a one-tap reload, and reload on our own when it can't interrupt anything.
+  let bootVersion = null, updateReady = false, lastTouch = Date.now();
+  const updatePill = el("button", "ct-update", "Updated · tap to reload"); updatePill.type = "button"; updatePill.hidden = true;
+  updatePill.onclick = () => location.reload();
+  root.append(updatePill);
+  // Only real interaction counts (the screen's own scroll adjustments don't).
+  for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "touchmove"]) root.addEventListener(ev, () => (lastTouch = Date.now()), { passive: true, capture: true });
+  // Watching a run (poll) is fine to reload — it picks the run back up; a reply streaming to this page isn't.
+  const quiet = () => !running && !input.value.trim() && !attachments.length && !isOpen(panel) && document.activeElement !== cmd && !String(getSelection?.() ?? "").trim();
+  function maybeReload(force) {
+    if (!updateReady) return;
+    if (document.hidden || (quiet() && (force || Date.now() - lastTouch > 20000))) location.reload();
+  }
+  async function checkVersion() {
+    if (!active || !bootVersion) return;
+    try {
+      const d = await (await fetch("/local/status", { cache: "no-store" })).json();
+      if (d.version && d.version !== bootVersion && !updateReady) { updateReady = true; reveal(updatePill, true); }
+    } catch {}
+    maybeReload();
+  }
+  setInterval(checkVersion, 15000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion().then(() => maybeReload(true)); else maybeReload(); });
+
   // ---------- availability ----------
   async function check() {
     try {
@@ -756,6 +1189,7 @@ export function mountClaudeTerminal({ toast }) {
       const data = await r.json().catch(() => ({}));
       if (r.status === 404 || !data.available) throw Object.assign(new Error(data.error ?? "This only works on your laptop's Tailscale address."), { hard: r.status === 404 });
       available = true; notice.hidden = true; claudePane.classList.remove("ct-disabled"); termPane.classList.remove("ct-disabled");
+      if (data.version && !bootVersion) bootVersion = data.version;
       loadSessions().then(() => { if (!running) loadHistory(sessionId); });
     } catch (e) {
       available = false; notice.hidden = false;
