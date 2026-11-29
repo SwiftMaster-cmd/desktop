@@ -53,11 +53,12 @@ new versions to old model content.
 
 ## Spending and execution
 
-The owner authorized reusing the saved key and a maximum of **$0.50 per day** on
-2026-11-27. The account-scoped Chicago-day ledger reserves five cents atomically
+The owner authorized reusing the saved key at **$0.50 per day** on
+2026-11-27, then explicitly increased automatic intelligence to **$1 per day** on
+2026-11-28. Existing/other accounts retain the50-cent authorization until a version-checked owner website save explicitly sets `authorizedDailyLimitCents:100` together with the selected limit. MCP and automatic callers cannot change either authorization or the selected cap. No account is silently migrated or enabled. The account-scoped Chicago-day ledger reserves five cents atomically
 before each automatic provider request and does not refund uncertain attempts.
 The default maximum is six calls/day, configurable by the owner up to ten while
-the dollar ceiling remains fifty cents. Existing manual AI controls remain
+the selected dollar ceiling remains authoritative (up to the explicitly authorized maximum of one dollar). Existing manual AI controls remain
 separate; the existing shared request-count guard also still applies.
 
 Automatic requests explicitly use the standard/default service tier. The request body is bounded to 64 KB and 6,500 output tokens, with no paid tools.
@@ -119,3 +120,5 @@ freshness are independent; no stale insight is silently marked fresh. See
 bounded coverage, deterministic-only diagnostics and the remaining synthesis and
 adaptive-relevance phases. No schedule, spending limit or source permission was
 changed. Consolidation remains owner-confirmed.
+
+The runtime projection distinguishes paused, not-linked, unverified, overdue and recent-tick states using actual saved tick times. It never labels a linked schedule or a manual tick as proof of continuous uptime. Desktop is the canonical Firebase data/connection hub; the existing cloud Worker/native task is the intelligence backend; `/presence/` is the independent user-facing PWA. The cloud task does not need an open browser or awake laptop, but Linux provider adapters do need their host/source. This is scheduled serverless work, not a new continuously executing daemon.

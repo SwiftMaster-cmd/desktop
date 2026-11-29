@@ -1,11 +1,13 @@
 // Projections only. Desktop records and their existing publishers remain authoritative.
+import {presenceSuitability} from './presence-relevance.mjs';
 const timestamp=value=>typeof value==='string'?Date.parse(value):NaN;
-export function selectPresenceInsight(dashboard,radar,{quiet=false,skipped=[],now=Date.now()}={}){
+export function selectPresenceInsight(dashboard,radar,{quiet=false,skipped=[],now=Date.now(),surface='library'}={}){
  const mode=dashboard?.effectiveMode??radar?.effectiveMode;
  if(quiet||['rest','vent'].includes(mode))return null;
  const skip=new Set(skipped),rank={current_state:0,personal_evolution:1,connections:2,discovery:3};
  return [dashboard,radar].flatMap((data,index)=>(data?.sections??[]).flatMap(section=>(section.insights??[]).map(record=>({record,origin:index?'radar':'context',lastRefresh:data.lastSuccessfulRefresh??null,category:section.id}))))
   .filter(({record:r})=>r&&typeof r.id==='string'&&!skip.has(r.id)&&['active','exploring'].includes(r.status??'active')&&r.review_status!=='disputed'&&!['incorrect','not_interested','already_resolved','already_familiar'].includes(r.user_feedback?.value)&&(!r.expires_at||timestamp(r.expires_at)>now)&&(!r.review_after||timestamp(r.review_after)>now)&&(!r.snooze_until||timestamp(r.snooze_until)<=now))
+  .filter(candidate=>surface!=='now'||presenceSuitability(candidate,{mode,now}).eligible)
   .sort((a,b)=>(rank[a.category]??4)-(rank[b.category]??4))[0]??null;
 }
 export function presenceAgenda(data,{now=Date.now(),limit=8}={}){

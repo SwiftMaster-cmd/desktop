@@ -19,10 +19,11 @@ export function normalizeInsight(input){
  }return out;
 }
 export function applyIntelligence(root,operations,{actor='assistant',now=new Date().toISOString()}={}){
- const next=structuredClone(normalizeArchive(root));next.insights??={};next.revisions??={};if(!Array.isArray(operations)||!operations.length||operations.length>20)fail('Publish 1–20 insights in one operation.');const results=[];
+ const next=structuredClone(normalizeArchive(root));next.insights??={};next.revisions??={};if(!Array.isArray(operations)||!operations.length||operations.length>20)fail('Publish 1–20 insights in one operation.');const results=[];let synthesized=false;
  for(const op of operations){if(!/^[A-Za-z0-9_-]{1,128}$/.test(op.id??'')||['__proto__','constructor','prototype'].includes(op.id))fail('Invalid insight ID.');const old=next.insights[op.id];if(old){if(op.expectedVersion!==old.version)fail('Insight changed. Read the current version and retry.',409);if(actor==='assistant'&&old.userLocked)fail('This insight was corrected or disputed by the user.',403);}else if(op.expectedVersion!==undefined&&op.expectedVersion!==0)fail('New insight must have version 0.',409);
  const clean=normalizeInsight(op.insight??{});if(actor==='assistant'&&old?.status==='dismissed'&&['active','exploring'].includes(clean.status))fail('The user dismissed this idea. Do not reactivate it.',403);const r={reasoning:'',why_now:'',potential_value:'',tradeoffs:[],suggested_actions:[],alternative_directions:[],source_record_ids:[],knowledge_type:'inference',confidence:'low',priority:'medium',status:'active',...old,...clean,id:op.id,created_at:old?.created_at??now,updated_at:now,version:(old?.version??0)+1,updated_by:actor};
  if(actor==='assistant'&&old&&old.knowledge_type!=='fact'&&r.knowledge_type==='fact')fail('Do not promote an interpretation into a fact. Preserve its knowledge type or create a separately sourced factual record.',403);
+ if(Object.keys(clean).some(k=>k!=='status')){r.synthesized_at=now;synthesized=true;}else if(old)r.synthesized_at=old.synthesized_at??old.created_at??null;
  if(!r.title||!r.summary||!r.category)fail('An insight requires category, title and summary.');
  const material=Object.keys(clean).some(k=>k!=='status'&&JSON.stringify(clean[k])!==JSON.stringify(old?.[k]));
  if(material||!old){r.review_status=r.knowledge_type==='fact'?'source-stated':'unconfirmed';r.user_feedback=old?.user_feedback??null;}
@@ -31,7 +32,7 @@ export function applyIntelligence(root,operations,{actor='assistant',now=new Dat
  r.related_module_ids=[...new Set(r.source_record_ids.map(s=>s.split(':')[0]))];
  const duplicate=Object.values(next.insights).find(x=>x.id!==r.id&&['active','exploring','dismissed','resolved'].includes(x.status)&&x.category===r.category&&x.title.trim().toLowerCase()===r.title.toLowerCase());if(duplicate)fail('A matching active insight exists. Update '+duplicate.id+' instead.',409);
  next.insights[r.id]=r;next.revisions[r.id]??={};next.revisions[r.id][String(r.version)]={...r,change_reason:str(op.reason??'Assistant publication',2000,true)};results.push(r);
- }next.last_successful_refresh=now;return {root:next,insights:results};
+ }if(synthesized)next.last_successful_refresh=now;return {root:next,insights:results};
 }
 export function feedbackIntelligence(root,{id,expectedVersion,feedback,correction,snoozeUntil,mode},{now=new Date().toISOString()}={}){
  const next=structuredClone(normalizeArchive(root));if(mode!==undefined){next.mode=select(mode,modes);return {root:next};}const r=next.insights?.[id];if(!r)fail('Insight not found.',404);if(r.version!==expectedVersion)fail('Refresh before submitting feedback.',409);
