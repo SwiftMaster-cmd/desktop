@@ -26,9 +26,10 @@ export function reconcileSnapshots(root,scan,now=new Date().toISOString()){
   }root.snapshots[module]=current;
  }root.lastScan={checkedAt:now,coverage:scan.coverage,changedReferences:changed};return changed;
 }
-export function claimWork(root,{jobId,workerId},now=new Date().toISOString()){
+export function claimWork(root,{jobId,workerId,tickId},now=new Date().toISOString()){
  if(!root.config.enabled)fail(403,'Intelligence heartbeat is paused.');
  if(typeof workerId!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(workerId))fail(400,'Supply a safe worker ID.');
+ if(root.tickLease?.expiresAt>now&&root.tickLease.id!==tickId)fail(409,'Another intelligence execution holds the account lease.');
  const active=Object.values(root.jobs).find(job=>job.state==='claimed'&&job.leaseExpiresAt>now);if(active)fail(409,'Another intelligence work item holds the account lease.');
  const job=root.jobs[jobId];if(!job||!['queued','retry'].includes(job.state)||job.nextAttemptAt>now)fail(409,'This work item is not ready to claim.');
  if(job.attempts>=3)fail(409,'Work item reached its retry limit.');

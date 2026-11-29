@@ -1,4 +1,5 @@
 import {mountPresenceLayout} from './layout.mjs';
+import {mountPresenceChat} from './chat.mjs';
 import {selectPresenceInsight,presenceAgenda,presenceLibrary,presenceHost,presenceSource,presenceFeedback} from '../../src/presence.mjs';
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const label=value=>String(value??'unknown').replaceAll('_',' ').replaceAll('-',' ');
@@ -7,7 +8,8 @@ const getIntelligence=(api,action)=>api('/api/intelligence?action='+action);
 export function mountPresence({api,google,now=()=>Date.now(),layout=mountPresenceLayout}){
  const $=s=>document.querySelector(s),sheet=$('#presence-sheet'),body=$('#presence-sheet-body'),pager=layout();
  let account=null,epoch=0,active=false,quiet=false,current=null,skipped=[],resources={},refreshing=false,timer=null,clockTimer=null,sheetEpoch=0,sheetKind='',photoTimer=null,installPrompt=null,feedbackRequest=null,photoPoll=null,readingInsight=null,loginStep='email',reassessmentRequest=null;
- const transport=api;api=async(...args)=>{try{return await transport(...args);}catch(error){if(error.status===401&&account)lock('Your session ended. Sign in again.');throw error;}};
+ const transport=api;api=async(...args)=>{const generation=epoch;try{return await transport(...args);}catch(error){if(error.status===401&&account&&generation===epoch)lock('Your session ended. Sign in again.');throw error;}};
+ const chat=mountPresenceChat({api,body,composer:$('#presence-chat-composer'),pager,isActive:()=>!!account&&sheetKind==='chat',onOpen:()=>openSheet('Talk with your AI','chat')});
  try{quiet=localStorage.getItem('presence.quiet')==='true';}catch{}
  const message=text=>{$('#presence-message').textContent=text;$('#presence-notice').hidden=!text;};
  function button(text,action,cls=''){const b=node('button',text,cls);b.type='button';b.onclick=action;return b;}
@@ -16,9 +18,9 @@ export function mountPresence({api,google,now=()=>Date.now(),layout=mountPresenc
  function selectCurrent(){return selectPresenceInsight(resources.dashboard?.error||!navigator.onLine?null:resources.dashboard?.data,resources.radar?.error||!navigator.onLine?null:resources.radar?.data,{quiet,skipped,now:now(),surface:'now'});}
  function recheckCurrent(){const previous=current,next=selectCurrent(),same=previous?.record.id===next?.record.id&&previous?.record.version===next?.record.version;if(!same)render();return !!previous&&same;}
  function parkLogin(){const form=$('#presence-login');if(body.contains(form)){$('#presence-login-store').append(form);$('#presence-password').value='';}}
- function closeSheet(){parkLogin();pager.reset();readingInsight=null;sheetEpoch++;sheetKind='';photoPoll=null;clearTimeout(photoTimer);photoTimer=null;sheet.close();body.replaceChildren();}
+ function closeSheet(){chat.hide();parkLogin();pager.reset();readingInsight=null;sheetEpoch++;sheetKind='';photoPoll=null;clearTimeout(photoTimer);photoTimer=null;sheet.close();body.replaceChildren();}
  $('#presence-sheet-close').onclick=closeSheet;sheet.addEventListener('cancel',event=>{event.preventDefault();closeSheet();});
- function openSheet(title,kind,back=null){parkLogin();pager.reset();readingInsight=null;const previous=$('#presence-sheet-back');previous.hidden=!back;previous.onclick=back;sheetEpoch++;sheetKind=kind;photoPoll=null;clearTimeout(photoTimer);body.replaceChildren();$('#presence-sheet-title').textContent=title;if(!sheet.open)sheet.showModal();return sheetEpoch;}
+ function openSheet(title,kind,back=null){chat.hide();parkLogin();pager.reset();readingInsight=null;const previous=$('#presence-sheet-back');previous.hidden=!back;previous.onclick=back;sheetEpoch++;sheetKind=kind;photoPoll=null;clearTimeout(photoTimer);body.replaceChildren();$('#presence-sheet-title').textContent=title;if(!sheet.open)sheet.showModal();return sheetEpoch;}
  $('#presence-message-more').onclick=()=>{const text=$('#presence-message').textContent;openSheet('Status','status');body.append(node('p',text,'sheet-note'));};
  function resourceMessage(key,target=body){const r=resources[key];if(r?.error)target.append(node('p','Could not update this source. '+(r.at?'Showing the last successful view from '+date(r.at)+'. ':'')+r.error,'message'));else if(!r?.data)target.append(node('p','Waiting for this source. Refresh to try again.','message'));}
  function render(){
@@ -63,10 +65,10 @@ export function mountPresence({api,google,now=()=>Date.now(),layout=mountPresenc
    }catch(error){if(e===sheetEpoch&&accountEpoch===epoch){submit.disabled=false;status.textContent=error.message;}}
   };if(kind==='notes'){input.addEventListener('input',showNotes);showNotes();}else status.textContent='Metadata search uses the existing laptop hub and its saved Immich permissions. The laptop must be online.';
  }
- $('#presence-today').onclick=()=>{openSheet('Today, at your pace','today');renderToday();};$('#presence-library').onclick=()=>showLibrary();$('#presence-sources').onclick=()=>{openSheet('Your connections','sources');renderSources();};
+ $('#presence-talk').onclick=()=>chat.open();$('#presence-today').onclick=()=>{openSheet('Today, at your pace','today');renderToday();};$('#presence-library').onclick=()=>showLibrary();$('#presence-sources').onclick=()=>{openSheet('Your connections','sources');renderSources();};
  $('#presence-quiet').onclick=()=>{quiet=!quiet;try{localStorage.setItem('presence.quiet',String(quiet));}catch{}render();message(quiet?'Quiet on this device. Background service settings are unchanged.':'Perspectives are visible again.');};
  function lock(text='Sign in to open your space.'){
-  epoch++;account=null;active=false;document.body.classList.remove('presence-signed-in');resources={};skipped=[];current=null;feedbackRequest=null;reassessmentRequest=null;refreshing=false;clearInterval(timer);timer=null;closeSheet();$('#presence-content').hidden=true;$('#presence-auth').hidden=false;$('#presence-quiet').hidden=true;$('#presence-sources').hidden=true;$('#presence-perspective').replaceChildren();$('#presence-freshness').textContent='';$('#presence-password').value='';message(text);
+  epoch++;chat.reset();account=null;active=false;document.body.classList.remove('presence-signed-in');resources={};skipped=[];current=null;feedbackRequest=null;reassessmentRequest=null;refreshing=false;clearInterval(timer);timer=null;closeSheet();$('#presence-content').hidden=true;$('#presence-auth').hidden=false;$('#presence-quiet').hidden=true;$('#presence-sources').hidden=true;$('#presence-perspective').replaceChildren();$('#presence-freshness').textContent='';$('#presence-password').value='';message(text);
  }
  async function login(action){const e=epoch;const controls=document.querySelectorAll('#presence-auth button,#presence-login button');$('#presence-login-message').textContent='';controls.forEach(b=>b.disabled=true);message('Signing in…');try{await action();if(e===epoch&&!account){const state=await api('/api/auth');if(!state.authenticated)message('Sign-in did not finish. Try again.');}}catch(error){if(e===epoch){message(error.message);$('#presence-login-message').textContent=error.message;pager.refresh();}}finally{controls.forEach(b=>b.disabled=false);$('#presence-password').value='';}}
  function setLoginStep(step){loginStep=step;const password=step==='password';$('#presence-email-field').hidden=password;$('#presence-password-field').hidden=!password;$('#presence-password').required=password;$('#presence-login-back').hidden=!password;$('#presence-reset').hidden=password;$('#presence-login-step').textContent=password?'Password · step 2 of 2':'Email · step 1 of 2';$('#presence-login-submit').textContent=password?'Sign in':'Next';pager.reset();}

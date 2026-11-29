@@ -36,7 +36,8 @@ for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mj
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
-  stdin: { contents: `import {handleDataHub} from "./worker/data-hub.mjs";
+  stdin: { contents: `import {handlePresenceChat} from "./worker/presence-chat.mjs";
+    import {handleDataHub} from "./worker/data-hub.mjs";
     import {handleOnePay} from "./worker/onepay.mjs";
     import {handleHeartbeat,handleConnectedHeartbeat} from "./worker/intelligence-heartbeat.mjs";
     import { tools as desktopTools, handleDesktop } from "./worker/desktop.mjs";
@@ -64,6 +65,7 @@ await build({
         return Response.json(path.endsWith("/schema")?discoverSchema(desktopTools,new URL(request.url).searchParams.get("tool")):integrationSnapshot(desktopTools),{headers:{"Cache-Control":"private, no-store"}});
       }
       if (path === "/api/development") return handleDevelopment(request,env,desktopTools);
+      if (path === "/api/ai/chat") return handlePresenceChat(request,env);
       if (path.startsWith("/api/ai")) return handleAI(request,env);
       if (path === "/api/intelligence") return handleIntelligence(request,env);
       if (path === "/api/context") return handleContext(request,env);

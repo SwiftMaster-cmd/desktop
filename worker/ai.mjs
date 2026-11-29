@@ -78,5 +78,10 @@ export async function callSiteAI(name,args,token,env){const {config,object}=awai
 
 // Server-only metadata/credential access for the separately authorized intelligence worker.
 export {read as readAIConfiguration};
+// Server-only saved-key request; never return the decrypted credential to callers.
+export async function requestSavedAI(env,uid,body,{expectedEtag,beforeProvider}={}){
+ const {config,object}=await read(env,uid);if(!config?.credential||object.etag!==expectedEtag)fail(409,'AI settings changed. Check Settings before sending another message.');
+ await reserveAI(env,uid);await beforeProvider?.();const credential=await unsealAI(config.credential,env.AI_ENCRYPTION_KEY,uid);return provider(credential.key,body);
+}
 
 export async function recoverPublishedAIReceipt(env,uid,requestId){if(!/^[A-Za-z0-9_-]{20,100}$/.test(requestId??''))return null;const location='ai-runs/'+encodeURIComponent(uid)+'/'+requestId+'.json',object=await env.BUCKET.get(location);if(!object)return null;const run=await object.json();if(!['complete','publication-pending'].includes(run.state))return null;const result=run.state==='publication-pending'?{...run,...run.publication,state:'complete',completedAt:new Date().toISOString()}:run;if(run.state==='publication-pending')await env.BUCKET.put(location,JSON.stringify(result));return {count:result.count??0,outputIds:result.outputIds??[],sourceVersions:result.sourceVersions??{},usage:result.usage??null,relevanceReview:result.relevanceReview??null,cognitive:result.cognitive??null};}
