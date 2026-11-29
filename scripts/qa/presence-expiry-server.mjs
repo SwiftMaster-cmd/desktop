@@ -1,0 +1,22 @@
+// Synthetic browser fixture: real shell/controller, controlled clock/network, no providers.
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {build} from 'esbuild';
+const project=resolve(process.argv[2]??'.'),port=Number(process.argv[3]??8991),html=await readFile(resolve(project,'public/presence/index.html'),'utf8');
+const bootstrap=`import {mountPresence} from './public/presence/interface.mjs';
+let time=Date.now(),online=true,held=false,waiters=[],reads=0,writes=0;const at=new Date(time-60000).toISOString();
+Object.defineProperty(navigator,'onLine',{get:()=>online,configurable:true});
+const record={id:'synthetic-expiry',version:1,title:'A current synthetic perspective',summary:'An optional saved reflection for testing local freshness.',reasoning:'Synthetic source evidence. No personal records or model calls.',why_now:'A current saved observation, offered without an obligation.',status:'active',knowledge_type:'inference',review_status:'unconfirmed',synthesized_at:at,source_record_ids:['livingContext:synthetic'],source_versions:{'livingContext:synthetic':1}},dashboard={effectiveMode:'reflect',sections:[{id:'current_state',insights:[record]}]};
+const status=()=>document.querySelector('#qa-state').textContent=JSON.stringify({time:new Date(time).toISOString(),held,online,reads,writes});
+const api=async(path,options)=>{if(options?.method==='POST'){writes++;status();throw Error('Synthetic fixture disallows mutations.');}reads++;status();if(held)await new Promise(r=>waiters.push(r));if(path.includes('/api/intelligence?'))return path.includes('radar')?{effectiveMode:'reflect',sections:[]}:dashboard;if(path==='/api/intelligence-heartbeat')return {config:{enabled:false},scheduler:{},budget:{}};if(path.startsWith('/api/data-hub'))return {sources:[]};if(path==='/api/organizer')return {events:[],reminders:[]};if(path==='/api/items')return {items:[]};if(path==='/api/icloud')return {connected:false};throw Error('Unknown synthetic source');};
+const ui=mountPresence({api,google:async()=>{},now:()=>time});ui.setAccount('synthetic-owner');
+document.querySelector('#qa-hold').onclick=()=>{held=true;ui.refresh();status();};
+document.querySelector('#qa-advance').onclick=()=>{time+=7*3600000;document.dispatchEvent(new Event('visibilitychange'));status();};
+document.querySelector('#qa-offline').onclick=()=>{online=false;window.dispatchEvent(new Event('offline'));status();};
+document.querySelector('#qa-release').onclick=()=>{held=false;waiters.splice(0).forEach(r=>r());status();};
+document.querySelector('#qa-hide').onclick=()=>document.querySelector('#qa-controls').hidden=true;
+document.addEventListener('click',()=>{const sheet=document.querySelector('#presence-sheet');(sheet.open?sheet:document.body).append(document.querySelector('#qa-controls'));});status();`;
+const bundle=(await build({stdin:{contents:bootstrap,resolveDir:project,sourcefile:'presence-expiry-fixture.mjs'},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'})).outputFiles[0].text;
+const controls='<aside id="qa-controls" style="position:fixed;inset:8px 8px auto;padding:8px;background:#182126;color:#dce8e3;z-index:50;max-height:45vh;overflow:auto;font:14px sans-serif;border:1px solid #9aa"><strong>Synthetic QA · no personal data / paid calls</strong><p><button id="qa-hold">Hold source reads</button><button id="qa-advance">Advance clock seven hours</button><button id="qa-offline">Simulate offline</button><button id="qa-release">Release source reads</button><button id="qa-hide">Hide QA controls</button></p><output id="qa-state"></output></aside>';
+http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://127.0.0.1:'+port);if(url.pathname==='/presence/'){res.writeHead(200,{'Content-Type':'text/html'});res.end(html.replace('<script type="module" src="/presence/app.mjs"></script>',controls+'<script type="module" src="/presence/app.mjs"></script>'));return;}if(url.pathname==='/presence/app.mjs'){res.writeHead(200,{'Content-Type':'text/javascript'});res.end(bundle);return;}if(/^\/presence\/[a-z-]+\.(css|mjs|webmanifest)$/.test(url.pathname)){res.writeHead(200,{'Content-Type':url.pathname.endsWith('.css')?'text/css':'text/javascript'});res.end(await readFile(project+'/public'+url.pathname));return;}res.writeHead(404);res.end();}catch{res.writeHead(500);res.end('Synthetic fixture unavailable.');}}).listen(port,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:'+port+'/presence/'));
