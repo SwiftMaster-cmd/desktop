@@ -44,7 +44,7 @@ export function recoverWork(root,now=new Date().toISOString()){
 export function reserveAutomatic(root,job,now=new Date().toISOString()){
  const day=chicagoDay(now),budget=root.budgets[day]??={reservedCents:0,reportedMicroDollars:0,count:0};
  if(budget.reservedCents+5>root.config.dailyLimitCents||budget.count>=root.config.maxRunsPerDay)fail(429,'Automatic intelligence reached its daily spending/execution limit.');
- budget.reservedCents+=5;budget.count++;job.providerStarted=true;job.budgetDay=day;job.reservedCents=5;
+ budget.reservedCents+=5;budget.count++;job.providerStarted=true;job.budgetDay=day;job.reservedCents=(job.reservedCents??0)+5;
  return {day,reservedCents:5};
 }
 export function assertClaim(root,args,now=new Date().toISOString()){
