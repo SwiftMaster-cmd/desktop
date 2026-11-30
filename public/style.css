@@ -3991,6 +3991,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
   animation:ct-aurora 10s ease-in-out infinite alternate,ct-breathe 4.8s ease-in-out infinite!important;
 }
 .ct-streaming>.ct-text>p.ct-lead {animation:none!important;background:none;-webkit-text-fill-color:currentColor;}
+.ct-assistant>.ct-text>p.ct-lead code {-webkit-text-fill-color:var(--text);color:var(--text);}
 @keyframes ct-aurora {from {background-position:100% 0;} to {background-position:0 0;}}
 @keyframes ct-breathe {0%,100% {filter:drop-shadow(0 0 0 transparent);} 50% {filter:drop-shadow(0 0 7px var(--aur-glow));}}
 .ct-turn[hidden] * {animation-play-state:paused!important;}

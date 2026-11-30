@@ -39,7 +39,7 @@ export function kitMain() {
   .k-line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;animation:k-draw 1.1s cubic-bezier(.45,.05,.3,1) both}
   .k-has-on .k-barm:not(.on),.k-has-on .k-slice:not(.on){opacity:.4}
   .k-slice{transform-origin:90px 90px;animation:k-slice .7s cubic-bezier(.34,1.3,.64,1) both;cursor:pointer}
-  .k-hbars{display:grid;gap:7px}.k-hbar{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12.5px;cursor:pointer;animation:k-rise .4s both}.k-hbar span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-hbar b{font-variant-numeric:tabular-nums}.k-hbar i{grid-column:1/-1;height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-hbar s{display:block;height:100%;border-radius:inherit;background:var(--s1);transform-origin:left;animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
+  .k-fold{border-radius:14px;background:var(--tile);margin-top:6px}.k-fold>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;font-size:13px;font-weight:650}.k-fold>summary::-webkit-details-marker{display:none}.k-fold>summary em{flex:1;min-width:0;font-style:normal;font-weight:500;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-fold>summary b{font-size:11px;color:var(--muted);background:var(--soft);border-radius:9px;padding:1px 7px}.k-fold[open]>summary{border-bottom:1px solid var(--soft)}.k-fold-body{display:grid;gap:8px;padding:8px}.k-hbars{display:grid;gap:7px}.k-hbar{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12.5px;cursor:pointer;animation:k-rise .4s both}.k-hbar span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-hbar b{font-variant-numeric:tabular-nums}.k-hbar i{grid-column:1/-1;height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-hbar s{display:block;height:100%;border-radius:inherit;background:var(--s1);transform-origin:left;animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
   .k-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted);margin:2px 0 6px}.k-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
   .k-tip{position:fixed;z-index:9;padding:5px 9px;border-radius:9px;background:var(--text);color:var(--canvas);font:600 12px system-ui;pointer-events:none;transform:translate(-50%,-120%);white-space:nowrap;animation:k-in .2s both}
   .k-node rect{fill:var(--soft);stroke:color-mix(in srgb,var(--aur1) 50%,transparent)}.k-node text{font:600 11px system-ui;fill:var(--text)}
@@ -424,6 +424,24 @@ export function kitMain() {
     hand().classList.remove("on");
   }
   addEventListener("load", present);
+  // Fit one screen: if a non-board view runs taller than the room it has, later pieces fold into "More" (in order).
+  let fitted = false;
+  const fitView = () => {
+    const max = window.__VIEW_MAX; if (fitted || !max || document.querySelector(".k-board, .k-fold")) return;
+    const H = () => Math.ceil(document.body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom || 0)); if (H() <= max + 4) return;
+    const info = document.querySelector(".k-info-row");
+    const pieces = [...document.body.children].filter((n) => n !== info && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName) && !["fixed", "absolute"].includes(getComputedStyle(n).position) && !n.matches(".k-title"));
+    if (pieces.length < 2) return;
+    fitted = true;
+    const fold = document.createElement("details"); fold.className = "k-fold";
+    const sum = document.createElement("summary"), box = document.createElement("div"); box.className = "k-fold-body";
+    fold.append(sum, box); info ? info.before(fold) : document.body.append(fold);
+    for (let k = pieces.length - 1; k >= 1 && H() > max + 4; k--) box.prepend(pieces[k]);
+    if (!box.children.length) { fold.remove(); return; }
+    const names = [...box.children].map((n) => (n.querySelector("h3")?.textContent || n.querySelector("b, span, p")?.textContent || "").trim()).filter(Boolean).slice(0, 2);
+    sum.innerHTML = `<span>More</span><em>${esc(names.join(" · ").slice(0, 60))}</em><b>${box.children.length}</b>`;
+  };
+  setTimeout(fitView, 0); addEventListener("load", fitView);
   // Grow the chat bubble to fit the view.
   let last = 0; const report = () => { const h = Math.ceil(document.documentElement.scrollHeight); if (Math.abs(h - last) > 2) { last = h; parent.postMessage({ ctView: ID, h }, "*"); } };
   new ResizeObserver(report).observe(document.documentElement); addEventListener("load", report); setTimeout(report, 50); setTimeout(report, 600);
