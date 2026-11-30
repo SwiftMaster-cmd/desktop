@@ -11,7 +11,7 @@ export function kitMain() {
   .k-card{position:relative;background:var(--tile);border-radius:16px;padding:10px 12px;box-shadow:0 1px 2px #0000001a;animation:k-in .55s cubic-bezier(.22,1,.36,1) both}
   .k-card h3{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
   .k-glow{border:1px solid transparent;background:linear-gradient(var(--tile),var(--tile)) padding-box,conic-gradient(from var(--r,0deg),var(--aur1),var(--aur2),var(--aur3),var(--aur4),var(--aur1)) border-box;animation:k-in .55s both,k-spin 7s linear infinite}
-  .k-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px}
+  .k-stats{display:grid;grid-template-columns:repeat(var(--c,2),minmax(0,1fr));gap:6px}@media(min-width:640px){.k-stats{grid-template-columns:repeat(var(--cw,var(--c,2)),minmax(0,1fr))}}.k-stats[data-n='3'] .k-stat b{font-size:clamp(15px,4.8vw,20px)}.k-stat b,.k-stat span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-stat span{display:block}
   .k-stat{background:var(--tile);border-radius:14px;padding:9px 11px;animation:k-in .5s cubic-bezier(.34,1.4,.64,1) both}
   .k-stat b{display:block;font-size:20px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .k-stat span{font-size:11.5px;color:var(--muted)}
@@ -39,6 +39,7 @@ export function kitMain() {
   .k-line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;animation:k-draw 1.1s cubic-bezier(.45,.05,.3,1) both}
   .k-has-on .k-barm:not(.on),.k-has-on .k-slice:not(.on){opacity:.4}
   .k-slice{transform-origin:90px 90px;animation:k-slice .7s cubic-bezier(.34,1.3,.64,1) both;cursor:pointer}
+  .k-hbars{display:grid;gap:7px}.k-hbar{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12.5px;cursor:pointer;animation:k-rise .4s both}.k-hbar span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-hbar b{font-variant-numeric:tabular-nums}.k-hbar i{grid-column:1/-1;height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-hbar s{display:block;height:100%;border-radius:inherit;background:var(--s1);transform-origin:left;animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
   .k-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted);margin:2px 0 6px}.k-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
   .k-tip{position:fixed;z-index:9;padding:5px 9px;border-radius:9px;background:var(--text);color:var(--canvas);font:600 12px system-ui;pointer-events:none;transform:translate(-50%,-120%);white-space:nowrap;animation:k-in .2s both}
   .k-node rect{fill:var(--soft);stroke:color-mix(in srgb,var(--aur1) 50%,transparent)}.k-node text{font:600 11px system-ui;fill:var(--text)}
@@ -162,7 +163,7 @@ export function kitMain() {
     /** big gradient heading (+ optional muted subline) */
     title(t, sub) { const h = add(`<h1 class="k-title">${esc(t)}</h1>`); kit.decode(h); if (sub) add(`<p class="k-sub">${esc(sub)}</p>`); },
     /** stat tiles: [["85","commits"],["-$148","checking","bad"]] */
-    stats(items) { return add(`<div class="k-stats">${items.map(([v, l, tone], i) => `<div class="k-stat" data-tone="${tone || ""}" style="animation-delay:${i * 60}ms"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>`); },
+    stats(items) { const n = items.length, c = n <= 3 ? n : n === 4 ? 2 : 3, cw = Math.min(n, 4) === 4 && n % 4 ? 3 : Math.min(n, 4); return add(`<div class="k-stats" data-n="${n}" style="--c:${c};--cw:${n <= 4 ? n : cw}">${items.map(([v, l, tone], i) => `<div class="k-stat" data-tone="${tone || ""}" style="animation-delay:${i * 60}ms"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>`); },
     /** a card; body may be html string or a function that builds inside it. opts.glow adds the living rim */
     card(heading, body, opts = {}) {
       const c = add(`<div class="k-card${opts.glow ? " k-glow" : ""}">${heading ? `<h3>${esc(heading)}</h3>` : ""}</div>`);
@@ -199,16 +200,22 @@ export function kitMain() {
         c.insertAdjacentHTML("beforeend", `<div style="display:flex;align-items:center;gap:14px"><svg class="k-svg" viewBox="0 0 180 180" style="width:140px;flex:none">${p}<text x="90" y="88" text-anchor="middle" style="font:750 20px system-ui;fill:var(--text)">${esc(fnum(tot, u))}</text><text x="90" y="105" text-anchor="middle" class="k-axis">total</text></svg><div class="k-legend" style="flex-direction:column;flex:1">${rows.map((r, i) => `<span style="display:flex"><span><i style="background:${S(i)}"></i>${esc(r[0])}</span><b style="margin-left:auto;color:var(--text)">${esc(fnum(vs[i], u))}</b></span>`).join("")}</div></div>`);
         return c;
       }
+      if (type === "bar" && series.length === 1 && (rows.length > 7 || rows.some((r) => String(r[0]).length > Math.floor(48 / rows.length)))) {
+        const vs = vals.map((v) => v[0]), top = Math.max(...vs.map(Math.abs), 1);
+        c.insertAdjacentHTML("beforeend", `<div class="k-hbars">${rows.map((r, i) => `<div class="k-hbar" data-label="${esc(r[0])}" data-tip="${esc(r[0])}: ${esc(fnum(vs[i], u))}" style="animation-delay:${i * 45}ms"><span>${esc(r[0])}</span><b>${esc(fnum(vs[i], u))}</b><i><s style="width:${Math.max(2, (Math.abs(vs[i]) / top) * 100)}%"></s></i></div>`).join("")}</div>`);
+        if (opts.onSelect) c.addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-label]"); if (b) opts.onSelect(b.dataset.label); });
+        return c;
+      }
       const W = 360, H = 190, L = 36, R = 8, T = 14, B = 24, pw = W - L - R, ph = H - T - B, all = vals.flat().filter(isFinite);
       const lo = Math.min(0, ...all), hi = Math.max(0, ...all), stp = nice((hi - lo || 1) / 3), mn = Math.floor(lo / stp) * stp, mx = Math.ceil(hi / stp) * stp || stp, y = (v) => T + ph - ((v - mn) / (mx - mn)) * ph;
       let g = ""; for (let v = mn; v <= mx + stp / 2; v += stp) g += `<line class="k-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="k-axis" x="${L - 5}" y="${y(v) + 3}" text-anchor="end">${esc(fnum(v, [u[0], u[1].length <= 2 ? u[1] : ""]))}</text>`;
       const n = rows.length, sw = pw / n, every = Math.ceil(n / 7); let m = "";
       rows.forEach((r, i) => { if (i % every === 0 || i === n - 1) m += `<text class="k-axis" x="${L + sw * (i + 0.5)}" y="${H - 7}" text-anchor="middle">${esc(String(r[0]).slice(0, 8))}</text>`; });
       if (type === "bar") {
-        const gw = sw * 0.72, bw = Math.max(3, gw / series.length - 2), best = Math.max(...vals.map((v) => v[0]));
+        const gw = sw * 0.72, bw = Math.max(3, gw / series.length - 2), showVals = series.length === 1 && n <= 8;
         rows.forEach((r, i) => series.forEach((s, k) => { const v = vals[i][k]; if (!isFinite(v)) return; const x = L + sw * i + (sw - gw) / 2 + k * (bw + 2), y0 = y(Math.max(0, v)), h = Math.max(1, Math.abs(y(v) - y(0)));
           m += `<path class="k-barm" data-label="${esc(r[0])}" style="animation-delay:${i * 45}ms" fill="${S(k)}" d="M${x},${y0 + h} V${y0 + Math.min(4, h)} q0,-4 4,-4 h${Math.max(0, bw - 8)} q4,0 4,4 V${y0 + h}Z" data-tip="${esc(r[0])}${series.length > 1 ? " · " + esc(s) : ""}: ${esc(fnum(v, u))}"/>`;
-          if (series.length === 1 && v === best) m += `<text class="k-val" x="${x + bw / 2}" y="${y0 - 5}" text-anchor="middle">${esc(fnum(v, u))}</text>`; }));
+          if (showVals) m += `<text class="k-val" x="${x + bw / 2}" y="${y0 - 5}" text-anchor="middle">${esc(fnum(v, u))}</text>`; }));
       } else series.forEach((s, k) => {
         const pts = rows.map((r, i) => [L + sw * (i + 0.5), y(vals[i][k]), r[0], vals[i][k]]), d = pts.map((p, i) => `${i ? "L" : "M"}${p[0]},${p[1]}`).join(" ");
         m += `<path class="k-line" pathLength="1" stroke="${S(k)}" d="${d}"/>` + pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="transparent" data-tip="${esc(p[2])}${series.length > 1 ? " · " + esc(s) : ""}: ${esc(fnum(p[3], u))}"/>`).join("");
