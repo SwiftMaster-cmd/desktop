@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Bossman\u2019s Desktop",
   "short_name": "Desktop",
-  "start_url": "/?view=home",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f3f5f8",

@@ -106,11 +106,22 @@ export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTool
     return c;
   }
 
+  function foldedList(rows, keep = 3) {
+    const list = el("div", "home-list"); list.append(...rows.slice(0, keep).map(itemRow));
+    if (rows.length > keep) {
+      const more = el("details", "home-more"), sum = el("summary", "", `Show ${rows.length - keep} more`);
+      const rest = el("div", "home-list"); rest.append(...rows.slice(keep).map(itemRow));
+      more.append(sum, rest);
+      more.addEventListener("toggle", () => { sum.textContent = more.open ? "Show less" : `Show ${rows.length - keep} more`; });
+      list.append(more);
+    }
+    return list;
+  }
   function pinnedCard(items) {
     const pinned = items.filter((i) => i.pinned).slice(0, 6);
     const c = card("Pinned", { action: () => navigate("pinned"), actionLabel: "See all" });
     if (!pinned.length) c.append(empty("Pin notes or shortcuts to keep them here."));
-    else { const list = el("div", "home-list"); list.append(...pinned.map(itemRow)); c.append(list); }
+    else c.append(foldedList(pinned));
     return c;
   }
 
@@ -118,7 +129,7 @@ export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTool
     const recent = [...items].filter((i) => i.updatedAt).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 6);
     const c = card("Recently edited", { action: () => navigate("notes"), actionLabel: "All notes" });
     if (!recent.length) c.append(empty("Your latest notes and shortcuts will show up here."));
-    else { const list = el("div", "home-list"); list.append(...recent.map(itemRow)); c.append(list); }
+    else c.append(foldedList(recent));
     return c;
   }
 
@@ -127,15 +138,21 @@ export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTool
     if (!firebaseMode) { c.append(empty("Connections are available in the synced desktop.")); return c; }
     if (!health) { c.append(empty("Checking…")); return c; }
     if (health.error) { c.append(empty("Couldn't check connections. " + health.error)); return c; }
-    const pills = el("div", "home-pills");
-    const pill = (label, tone, detail) => { const p = el("span", "home-pill"); p.dataset.tone = tone; p.title = detail ?? ""; p.append(el("span", "home-pill-dot"), el("span", "", label)); pills.append(p); };
+    const pills = el("div", "home-pills"), tones = [], problems = [];
+    const pill = (label, tone, detail) => { tones.push(tone); if (tone === "bad" || tone === "warn") problems.push(label); const p = el("span", "home-pill"); p.dataset.tone = tone; p.title = detail ?? ""; p.append(el("span", "home-pill-dot"), el("span", "", label)); pills.append(p); };
     const hub = health.hub;
     pill("Laptop hub", !hub ? "off" : hub.state === "running" && hub.online !== false ? "ok" : hub.state === "paused" ? "warn" : "bad");
     const sys = health.systemReport?.latest;
     pill(sys ? `Laptop · CPU ${Math.round(sys.cpuPercent)}%` : "Laptop", !sys ? "off" : (Date.now() - Date.parse(sys.receivedAt)) / 1000 < 90 ? "ok" : "warn");
     for (const s of health.sources ?? []) if (s.id !== "system") pill(s.name, s.status === "available" ? (s.stale ? "warn" : "ok") : s.status === "not-reported" ? "off" : s.status === "authorization-required" ? "warn" : "bad", s.notice);
     if (health.icloud) pill("iCloud", health.icloud.connected ? "ok" : "off");
-    c.append(pills);
+    // One line says how things are; the individual connections are a tap away.
+    const bad = tones.filter((t) => t === "bad" || t === "warn").length, ok = tones.filter((t) => t === "ok").length;
+    const box = el("details", "home-health"), sum = el("summary", "home-health-sum");
+    const dot = el("span", "home-pill-dot"); dot.dataset.tone = bad ? "warn" : ok ? "ok" : "off";
+    sum.append(dot, el("span", "", bad ? `${problems.slice(0, 2).join(", ")}${problems.length > 2 ? ` +${problems.length - 2}` : ""} need${bad === 1 ? "s" : ""} attention` : ok ? "All connected" : "Not connected yet"), el("small", "", `${tones.length} sources`));
+    box.append(sum, pills);
+    c.append(box);
     return c;
   }
 

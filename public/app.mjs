@@ -26,6 +26,7 @@ import { mountConnections } from "./connections.mjs";
 import { mountHome } from "./home-dashboard.mjs";
 let homeUI;
 import { mountClaudeTerminal } from "./claude-terminal.mjs";
+import { mountNetStatus, reasonFor, isConnectionProblem } from "./net-status.mjs";
 let claudeUI;
 import { mountNoteReader } from "./note-reader.mjs";
 import { mountAppearance } from "./appearance.mjs";
@@ -54,6 +55,20 @@ const paths = {
 
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z"/>',
+  // One distinct icon per tool.
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4m4-4v4m-4 10v4m4-4v4M3 10h4m-4 4h4m10-4h4m-4 4h4"/>',
+  wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
+  pulse: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  code: '<path d="m8 8-5 4 5 4m8-8 5 4-5 4M14 5l-4 14"/>',
+  place: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="m12 12 6-6"/>',
+  spark: '<path d="M12 3c.6 4.2 2.8 6.4 7 7-4.2.6-6.4 2.8-7 7-.6-4.2-2.8-6.4-7-7 4.2-.6 6.4-2.8 7-7Z"/><path d="M19 17v4m-2-2h4"/>',
+  plug: '<path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  columns: '<path d="M3 21h18M5 21V11m4.67 10V11m4.66 10V11M19 21V11M2 11l10-7 10 7z"/>',
+  chart: '<path d="M3 21h18M6 17v-5m5 5V7m5 10v-8m4 8V4"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 4 3 2 3-1 2 4 4-1 1-3 4-1 1-4-3-2 1-3-3-2-3 1z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18m-13 4h2m4 0h2m-8 3h2"/>',
   check: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/>',
@@ -167,11 +182,15 @@ function toast(message) {
     $("#toast").hidden = true;
   }, 5000);
 }
+let netStatus = null; // site-wide connection bar (mounted before boot)
 async function api(path, options = {}) {
   if (firebaseApi) {
     try {
-      return await firebaseApi(path, options);
+      const out = await firebaseApi(path, options);
+      netStatus?.ok();
+      return out;
     } catch (error) {
+      netStatus?.report(error);
       if (
         error.status === 401 &&
         !["/api/login", "/api/setup", "/api/reset"].includes(path)
@@ -320,6 +339,7 @@ function changeView(view, {fromHistory=false} = {}) {
   viewScroll.set(state.view,main.scrollTop);
   const changed=state.view!==view;
   state.view = view;
+  try{localStorage.setItem("desktop.lastView",view);}catch{}
   state.search = "";
   $("#search").value = "";
   state.kind = "all";
@@ -517,6 +537,9 @@ const desktopTools = () => getDesktopTools(firebaseMode);
 
 function renderToolLauncher() {
   const tools=desktopTools();
+  // Customizing (bottom bar + pins) lives behind one Edit button; the grid is just your tools.
+  if(!$("#tools-edit")){const screen=$("#tools-screen"),head=node("div","tools-head"),b=node("button","tools-edit-toggle","Edit");b.id="tools-edit";b.type="button";b.setAttribute("aria-pressed","false");b.onclick=()=>{const on=!screen.classList.contains("editing");screen.classList.toggle("editing",on);b.textContent=on?"Done":"Edit";b.setAttribute("aria-pressed",String(on));};head.append(node("span","tools-count",""),b);screen.prepend(head);}
+  $(".tools-count").textContent=`${tools.length} tools`;
   $("#tools-grid").replaceChildren(...tools.map(tool=>{const button=node("button","tool-tile");button.dataset.view=tool.view;const mark=node("span","tool-tile-icon");mark.innerHTML=icon(tool.icon);button.append(mark,node("strong","",tool.name),node("span","",tool.detail));if(tool.view!=="settings")sidebarTools?.decorateTile(button,tool);const item=node("div","tool-launcher-item");item.append(button);const pins=node("div","tool-pin-actions");if(sidebarTools&&tool.view!=="settings")pins.append(sidebarTools.pinButton(tool));if(mobileShell)pins.append(mobileShell.pinButton(tool));item.append(pins);return item}));
 }
 function renderSearch() {
@@ -815,10 +838,19 @@ async function boot() {
     if (auth.authenticated) await openDesktop();
     else showAuth(auth.configured);
   } catch (error) {
-    $("#loading").textContent =
-      `Couldn’t open your desktop. ${error.message} Refresh to try again.`;
+    // Say why, and try again on our own (2s, 4s, 8s … up to 30s), with a button to retry now.
+    bootDelay = Math.min(30, bootDelay ? bootDelay * 2 : 2);
+    const loading = $("#loading");
+    loading.replaceChildren();
+    const msg = document.createElement("p");
+    msg.textContent = `${isConnectionProblem(error) ? reasonFor(error) : "Couldn’t open your desktop: " + error.message} · retrying in ${bootDelay}s`;
+    const again = document.createElement("button"); again.className = "button secondary"; again.type = "button"; again.textContent = "Retry now";
+    again.onclick = () => { clearTimeout(bootTimer); loading.textContent = "Opening your desktop…"; boot(); };
+    loading.append(msg, again);
+    clearTimeout(bootTimer); bootTimer = setTimeout(() => { loading.textContent = "Opening your desktop…"; boot(); }, bootDelay * 1000);
   }
 }
+let bootDelay = 0, bootTimer = null;
 
 $("#auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1242,6 +1274,8 @@ foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>sta
 });
 connectionsUI = mountConnections({api,toast,navigate:changeView});
 claudeUI = mountClaudeTerminal({toast});
+// Phones: tool-page descriptions are folded to a line; tapping one reads the rest.
+document.addEventListener("click",(e)=>{if(!matchMedia("(max-width: 650px)").matches||e.target.closest("a,button,input,select,textarea,label"))return;const p=e.target.closest(".dev-header > p:not(.eyebrow), .composition-header > p:not(.eyebrow), .analytics-heading p.muted, .search-heading p.muted, .dev-panel > p");if(p)p.classList.toggle("is-open");});
 homeUI = mountHome({api,firebaseMode,icon,navigate:changeView,getItems:()=>state.items,getTools:desktopTools,openEditor:(item,kind)=>openEditor(item,kind),openItem:item=>item.kind==="note"?readerUI.open(item):openEditor(item)});
 readerUI = mountNoteReader({
   getItems:()=>state.items, toast, update:updateItem,
@@ -1257,9 +1291,18 @@ $("#editor-form").addEventListener("input",updateDraftStatus);
 $("#editor-form").addEventListener("change",updateDraftStatus);
 mountAppearance();
 mobileShell = mountMobileShell({getTools:desktopTools,icon,toast});
+netStatus = mountNetStatus({ onRetry: async () => { await reload(); changeView(state.view); } });
 const requestedView = new URL(location.href).searchParams.get("view");
-if(knownViews.has(requestedView))state.view=requestedView;
+let rememberedView=null;try{rememberedView=localStorage.getItem("desktop.lastView");}catch{}
+// The installed app launches at "?view=home"; that's just the default, so it shouldn't override where you were.
+// A link to any other screen still wins.
+if(knownViews.has(requestedView)&&requestedView!=="home")state.view=requestedView;
+else if(knownViews.has(rememberedView))state.view=rememberedView;
+if(state.view!==(requestedView??"home")){try{const u=new URL(location.href);u.searchParams.set("view",state.view);history.replaceState({desktopView:state.view},"",u);}catch{}}
+// Keep the scroll position too, so a refresh or an automatic update lands exactly where you were.
+addEventListener("pagehide",()=>{try{localStorage.setItem("desktop.lastScroll",JSON.stringify({view:state.view,top:$("#main-content").scrollTop}));}catch{}});
 await boot();
+try{const saved=JSON.parse(localStorage.getItem("desktop.lastScroll")||"null");if(saved&&saved.view===state.view&&saved.top>0)setTimeout(()=>{$("#main-content").scrollTop=saved.top;},400);}catch{}
 
 async function checkChatGPTConnection() {
   const response = await fetch("/api/chatgpt-link", { cache: "no-store" });

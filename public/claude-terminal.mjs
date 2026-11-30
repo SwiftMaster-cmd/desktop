@@ -45,6 +45,70 @@ function codeHtml(lang, body) {
   return `<div class="ct-code${long ? " ct-code-long" : ""}"><div class="ct-code-head"><span>${esc(lang || "code")}${n > 1 ? ` · ${n} lines` : ""}</span><button type="button" class="ct-copy">Copy</button></div>` +
     `<pre><code>${esc(body.join("\n"))}</code></pre>${long ? `<button type="button" class="ct-code-more">Show all ${n} lines</button>` : ""}</div>`;
 }
+// ----- widgets: ```stats ```status ```tabs ```compare ```progress -----
+const cells = (l) => l.split("|").map((x) => x.trim());
+const TONE = { ok: "ok", done: "ok", pass: "ok", good: "ok", yes: "ok", warn: "warn", attention: "warn", todo: "warn", bad: "bad", fail: "bad", error: "bad", no: "bad", wait: "wait", pending: "wait", running: "wait", info: "info" };
+function statsHtml(body) {
+  const rows = body.map(cells).filter((r) => r[0]);
+  // Tiles flip over (like a card) to show their detail; without one they just squish.
+  return `<div class="ct-w ct-stats" data-n="${rows.length}">${rows.map(([v, label = "", tone = "", detail = ""]) => `<button type="button" class="ct-stat${detail ? " ct-flippable" : ""}" data-tone="${TONE[tone.toLowerCase()] ?? ""}"><span class="ct-stat-face ct-front"><strong>${fmt(v)}</strong><span>${fmt(label)}</span></span>${detail ? `<span class="ct-stat-face ct-back">${fmt(detail)}</span>` : ""}</button>`).join("")}</div>`;
+}
+function statusHtml(body) {
+  const rows = body.map(cells).filter((r) => r[1] || r[0]);
+  return `<div class="ct-w ct-wstatus">${rows.map(([st, label = "", detail = ""]) => `<div class="ct-st" data-s="${TONE[st.toLowerCase()] ?? "info"}"><span class="ct-st-ico" aria-hidden="true"></span><span class="ct-st-label">${fmt(label)}</span>${detail ? `<span class="ct-st-detail">${fmt(detail)}</span>` : ""}</div>`).join("")}</div>`;
+}
+function tabsHtml(body) {
+  const tabs = []; for (const l of body) { const m = l.match(/^#{1,3}\s+(.+)$/); if (m) tabs.push({ title: m[1], lines: [] }); else if (tabs.length) tabs.at(-1).lines.push(l); }
+  if (!tabs.length) return blocks(body.join("\n"));
+  return `<div class="ct-w ct-tabsw"><div class="ct-tabbar" role="tablist"><span class="ct-tab-ind" aria-hidden="true"></span>${tabs.map((t, i) => `<button type="button" role="tab" class="ct-tab-btn${i ? "" : " on"}" data-tab="${i}" aria-selected="${!i}">${fmt(t.title)}</button>`).join("")}</div><div class="ct-tabpanels">${tabs.map((t, i) => `<div class="ct-tabpanel" data-tab="${i}" role="tabpanel"${i ? " hidden" : ""}>${blocks(t.lines.join("\n"))}</div>`).join("")}</div></div>`;
+}
+function compareHtml(body) {
+  const rows = body.map(cells).filter((r) => r.length >= 2 && (r[0] || r[1]));
+  if (!rows.length) return "";
+  const [head, ...rest] = rows.length > 1 ? rows : [["Before", "Now"], ...rows];
+  // One column that morphs between the two; a switch flips it, press-and-hold peeks at "before".
+  return `<div class="ct-w ct-compare ct-side-b"><div class="ct-cmp-switch" role="group" aria-label="Before or now"><span class="ct-cmp-knob" aria-hidden="true"></span><button type="button" data-side="a">${fmt(head[0])}</button><button type="button" data-side="b" class="on">${fmt(head[1])}</button></div>${rest.map((r) => `<div class="ct-cmp-row"><span class="ct-cmp-cell"><span class="ct-cmp-a">${fmt(r[0])}</span><span class="ct-cmp-b">${fmt(r[1])}</span></span></div>`).join("")}</div>`;
+}
+function progressHtml(body) {
+  const items = body.map((l) => l.match(/^\s*[-*]\s*\[( |x|X)\]\s*(.+)$/)).filter(Boolean).map((m) => ({ done: m[1] !== " ", text: m[2] }));
+  if (!items.length) return "";
+  const done = items.filter((i) => i.done).length, next = items.find((i) => !i.done), C = 2 * Math.PI * 17;
+  return `<details class="ct-w ct-progress"${done === items.length ? ' data-complete=""' : ""}><summary><span class="ct-ring" style="--c:${C.toFixed(1)};--p:${(done / items.length).toFixed(3)}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="ct-ring-bg" cx="22" cy="22" r="17"/><circle class="ct-ring-fg" cx="22" cy="22" r="17"/></svg><b>${done}/${items.length}</b></span><span class="ct-prog-text"><span class="ct-prog-label">${done === items.length ? "All done" : `${done} of ${items.length} done`}</span><span class="ct-prog-next">${next ? `next: ${fmt(next.text)}` : "nothing left"}</span></span></summary><ul class="ct-prog-list">${items.map((i) => `<li class="${i.done ? "ct-done" : ""}"><span class="ct-check" aria-hidden="true"></span>${fmt(i.text)}</li>`).join("")}</ul></details>`;
+}
+// After a render: put each tabs indicator under its selected tab.
+function placeTabIndicators(root) {
+  for (const bar of root.querySelectorAll(".ct-tabbar")) {
+    const on = bar.querySelector(".ct-tab-btn.on"), ind = bar.querySelector(".ct-tab-ind");
+    if (on && ind) { ind.style.width = on.offsetWidth + "px"; ind.style.transform = `translateX(${on.offsetLeft - 4}px)`; }
+  }
+}
+// Animate an element's height across a change (spring-ish), for things that open and close.
+function springHeight(node, mutate) {
+  const from = node.getBoundingClientRect().height; mutate(); const to = node.getBoundingClientRect().height;
+  if (reduceMotion() || Math.abs(from - to) < 2) return;
+  node.animate([{ height: from + "px", overflow: "hidden" }, { height: to + "px", overflow: "hidden" }], { duration: 420, easing: "cubic-bezier(.34,1.3,.64,1)" });
+}
+// Numbers in stats tiles count up the first time a reply finishes.
+function countUp(root) {
+  if (reduceMotion()) return;
+  for (const n of root.querySelectorAll(".ct-stat strong:not([data-counted])")) {
+    n.dataset.counted = "1";
+    const m = n.textContent.match(/^([^\d-]*)(-?[\d,]*\.?\d+)(.*)$/s);
+    if (!m) continue;
+    const [, pre, num, post] = m, target = parseFloat(num.replace(/,/g, "")), dec = (num.split(".")[1] ?? "").length, commas = num.includes(",");
+    if (!isFinite(target) || Math.abs(target) < 2) continue;
+    const t0 = performance.now(), dur = 750;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3), v = target * e;
+      let txt = dec ? v.toFixed(dec) : String(Math.round(v)); if (commas) txt = Number(txt).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+      n.textContent = pre + txt + post;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+}
+const WIDGETS = { stats: statsHtml, status: statusHtml, tabs: tabsHtml, compare: compareHtml, progress: progressHtml };
+
 function choicesHtml(body) {
   const opts = body.map((l) => l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim()).filter(Boolean);
   return `<div class="ct-choices">${opts.map((o) => `<button type="button" class="ct-choice" data-send="${esc(o)}">${fmt(o)}</button>`).join("")}</div>`;
@@ -68,7 +132,7 @@ function listItemHtml(it, ordered, n) {
   const task = t.match(/^\[( |x|X)\]\s+(.*)$/);
   if (task) { cls.push("ct-task"); if (task[1] !== " ") cls.push("ct-done"); t = task[2]; lead = `<span class="ct-check" aria-hidden="true"></span>`; }
   else if (ordered) lead = `<span class="ct-step-n">${n}</span>`;
-  const kv = t.match(/^\*\*([^*]{1,70}?):\*\*\s*(.+)$/) || t.match(/^\*\*([^*]{1,70}?)\*\*\s*[:—–]\s*(.+)$/) || (!ordered && t.match(/^([A-Z][\w /&()'-]{1,28}):\s+(.+)$/));
+  const kv = t.match(/^\*\*([^*]{1,70}?)[:.]\*\*\s*(.+)$/) || t.match(/^\*\*([^*]{1,70}?)\*\*\s*[:—–]\s*(.+)$/) || (!ordered && t.match(/^([A-Z][\w /&()'-]{1,28}):\s+(.+)$/));
   let body = kv ? `<span class="ct-k">${fmt(kv[1])}</span><span class="ct-v">${fmt(kv[2])}</span>` : `<span class="ct-v">${fmt(t)}</span>`;
   if (kv) cls.push("ct-kv");
   if (plain(t).length > 130) cls.push("ct-clamp");
@@ -84,7 +148,7 @@ function blocks(src) {
       const lang = m[1].toLowerCase(), body = []; i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++;
-      html += lang === "choices" ? choicesHtml(body) : codeHtml(lang, body);
+      html += lang === "choices" ? choicesHtml(body) : WIDGETS[lang] ? WIDGETS[lang](body) : codeHtml(lang, body);
     } else if (/^\s*\|.*\|\s*$/.test(line)) {
       const rows = []; while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
       html += tableHtml(rows);
@@ -132,7 +196,8 @@ function rich(src) {
     // One-line preview: the first real sentence; tables and code get a short description instead.
     const first = p.body.find((l) => plain(l) && !/^\s*```/.test(l)) ?? "";
     const peek = (/^\s*\|/.test(first) ? "Table" + (p.body.some((l) => /^\s*```/.test(l)) ? " and code" : "") : plain(first)).slice(0, 90);
-    html += `<details class="ct-tier ct-tier-${p.tier}"><summary><span class="ct-tier-name">${p.tier === "should" ? "Should know" : "Can know"}</span><span class="ct-tier-peek">${esc(peek)}</span></summary><div class="ct-tier-body">${inner}</div></details>`;
+    const count = (inner.match(/<li[ >]/g) || []).length;
+    html += `<details class="ct-tier ct-tier-${p.tier}"><summary><span class="ct-visually-hidden">${p.tier === "should" ? "More:" : "Details:"} </span><span class="ct-tier-peek">${esc(peek || "More")}</span>${count > 1 ? `<span class="ct-tier-count">${count}</span>` : ""}</summary><div class="ct-tier-body">${inner}</div></details>`;
   }
   if (picks.length) html += blocks(picks.join("\n"));
   return html;
@@ -141,6 +206,7 @@ function rich(src) {
 function renderInto(node, src, render = rich) {
   const open = [...node.querySelectorAll("details")].map((d) => d.open);
   node.innerHTML = render(src);
+  requestAnimationFrame(() => placeTabIndicators(node));
   node.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
   node.dataset.raw = src;
 }
@@ -236,8 +302,16 @@ function createPond(start = 0) {
   }
   const frogXY = () => { const p = padPos(at); return { x: p.x - cam, y: p.y }; };
   function paintHud(pop) {
-    badge.textContent = `${at} hop${at === 1 ? "" : "s"}`;
-    flyBadge.innerHTML = `${FLY_SVG}<span>${caught}</span>`; flyBadge.hidden = !caught;
+    badge.textContent = String(at); badge.setAttribute("aria-label", `${at} steps`);
+    const left = flies.filter((f) => f.kind === "todo" && !f.eating).length, bugs = flies.filter((f) => f.kind === "bug" && !f.eating).length;
+    // (Running steps show as their own fly; the counter tracks to-dos, bugs and what's been eaten.)
+    // Icons + numbers: flies waiting, bugs, eaten.
+    const parts = [];
+    if (left) parts.push(`<span class="ct-cnt">${FLY_SVG}<b>${left}</b></span>`);
+    if (bugs) parts.push(`<span class="ct-cnt ct-cnt-bug">${FLY_SVG}<b>${bugs}</b></span>`);
+    if (eaten) parts.push(`<span class="ct-cnt ct-cnt-eaten"><i>✓</i><b>${eaten}</b></span>`);
+    flyBadge.innerHTML = parts.join(""); flyBadge.hidden = !parts.length;
+    flyBadge.setAttribute("aria-label", `${left} to do, ${bugs} bugs, ${eaten} done`);
     root.setAttribute("aria-label", `Claude has taken ${at} step${at === 1 ? "" : "s"}`);
     if (pop) { badge.classList.remove("ct-pop"); void badge.offsetWidth; badge.classList.add("ct-pop"); }
   }
@@ -266,7 +340,7 @@ function createPond(start = 0) {
     at = i; place(i); stats.hops++;
     fx("ct-splash", b.x, b.y, undefined, 800);
     for (let k = 0; k < 7; k++) { const d = fx("ct-drop", b.x, b.y, undefined, 700); d.style.setProperty("--dx", `${(k - 3) * 7 + (rand(k, i) - 0.5) * 6}px`); d.style.setProperty("--h", `${14 + rand(k, i + 1) * 18}px`); }
-    if (name) fx("ct-step-tag", b.x, b.y - 30, name, 1300);
+
     if (i % 10 === 0) { sparkle(b.x, b.y - 8); paintHud(true); } else paintHud();
     pads[i]?.animate([{ transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }, { transform: "translate(-50%,-45%) rotate(var(--r)) scale(calc(var(--s) * .9)) scaleY(.58)" }, { transform: "translate(-50%,-50%) rotate(var(--r)) scale(var(--s)) scaleY(.58)" }], { duration: 380, easing: "ease-out" });
   }
@@ -276,71 +350,108 @@ function createPond(start = 0) {
     busy = false;
   }
 
-  // ----- flies -----
+  // ----- flies = Claude's real to-dos and problems (nothing random, nothing to tap) -----
+  // A to-do item is a fly with its name; the one in progress hovers in front of the frog.
+  // When Claude marks it done, the frog eats it. A failed step shows a red bug until that kind of step works again.
   const flies = [];
-  function spawnFly(delay = 0) {
-    setTimeout(() => {
-      if (done || flies.length >= 2 || !motion) return;
-      const w = root.clientWidth || 320;
-      const f = { el: el("div", "ct-fly"), ax: w * (0.45 + Math.random() * 0.45), ay: 30 + Math.random() * 60, tx: 0, ty: 0, ph: Math.random() * 6, x: 0, y: 0 };
-      f.tx = f.ax; f.ty = f.ay; f.el.innerHTML = FLY_SVG; air.append(f.el); flies.push(f);
-    }, delay);
+  let eaten = 0, eatChain = Promise.resolve();
+  const MAX_VISIBLE = 6, short = (s) => (s.length > 30 ? s.slice(0, 28) + "…" : s);
+  function makeFly(key, label, kind) {
+    const w = root.clientWidth || 320, m = frogXY();
+    const f = { key, label, kind, state: "pending", el: el("div", `ct-fly ct-fly-${kind}`), ph: Math.random() * 6, x: 0, y: 0 };
+    f.ax = f.tx = Math.min(w - 40, m.x + 70 + Math.random() * Math.max(40, w * 0.45)); f.ay = f.ty = 26 + Math.random() * 60;
+    f.el.innerHTML = FLY_SVG; f.tag = el("span", "ct-fly-tag", short(label)); f.el.append(f.tag);
+    air.append(f.el); flies.push(f); layoutFlies();
+    return f;
   }
-  async function catchFly(f) {
-    if (f.caught || busy) return;
-    f.caught = true; lastAct = performance.now();
-    const m = frogXY(), mx = m.x + 2, my = m.y - 12, dx = f.x - mx, dy = f.y - my, len = Math.hypot(dx, dy);
-    tongue.style.cssText = `left:${mx}px;top:${my}px;width:${len}px;transform:rotate(${Math.atan2(dy, dx)}rad) scaleX(0)`;
+  function dropFly(f) { const i = flies.indexOf(f); if (i >= 0) flies.splice(i, 1); f.el.classList.add("ct-fly-gone"); setTimeout(() => f.el.remove(), 400); layoutFlies(); }
+  function layoutFlies() {
+    const alive = flies.filter((f) => !f.eating);
+    const active = alive.find((f) => f.kind === "bug") ?? alive.findLast((f) => f.kind === "step") ?? alive.find((f) => f.state === "in_progress") ?? null;
+    alive.forEach((f, i) => { f.el.hidden = i >= MAX_VISIBLE && f !== active; f.el.classList.toggle("ct-fly-active", f === active); f.active = f === active; });
+    paintHud();
+  }
+  function eat(f, instant = false) {
+    if (f.eating) return eatChain; f.eating = true; layoutFlies();
+    eatChain = eatChain.then(() => doEat(f, instant)); return eatChain;
+  }
+  async function doEat(f, instant) {
+    while (busy && !done) await new Promise((r) => setTimeout(r, 100)); // let a hop land first
+    if (instant || !motion || !root.isConnected) { f.el.remove(); flies.splice(flies.indexOf(f), 1); if (f.kind !== "bug") eaten++; layoutFlies(); return; }
+    f.el.hidden = false; lastAct = performance.now();
+    const m = frogXY(), mx = m.x + 2, my = m.y - 12, dx = f.x - mx, dy = f.y - my, len = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
+    tongue.style.cssText = `left:${mx}px;top:${my}px;width:${len}px;transform:rotate(${ang}rad) scaleX(0)`;
     body.classList.add("ct-gulp");
-    await tongue.animate([{ transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(0)` }, { transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(1)`, offset: 0.45 }, { transform: `rotate(${Math.atan2(dy, dx)}rad) scaleX(0)` }], { duration: 300, easing: "ease-in-out" }).finished.catch(() => {});
-    f.el.remove(); flies.splice(flies.indexOf(f), 1);
-    caught++; stats.flies++; paintHud();
+    await tongue.animate([{ transform: `rotate(${ang}rad) scaleX(0)` }, { transform: `rotate(${ang}rad) scaleX(1)`, offset: 0.45 }, { transform: `rotate(${ang}rad) scaleX(0)` }], { duration: 320, easing: "ease-in-out" }).finished.catch(() => {});
+    f.el.remove(); const i = flies.indexOf(f); if (i >= 0) flies.splice(i, 1);
+    if (f.kind !== "bug") { eaten++; stats.flies++; }
+    fx("ct-eaten-tag" + (f.kind === "bug" ? " ct-eaten-bug" : ""), m.x, m.y - 50, short(f.label), 1600, air);
     flyBadge.classList.remove("ct-pop"); void flyBadge.offsetWidth; flyBadge.classList.add("ct-pop");
-    fx("ct-yum", m.x, m.y - 40, "yum!", 900, air);
     setTimeout(() => body.classList.remove("ct-gulp"), 250);
-    spawnFly(1500 + Math.random() * 2500);
+    layoutFlies();
+    await new Promise((r) => setTimeout(r, 260));
   }
-  root.addEventListener("pointerdown", (e) => {
-    const r = root.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
-    const f = flies.filter((q) => !q.caught).sort((p, q) => Math.hypot(p.x - px, p.y - py) - Math.hypot(q.x - px, q.y - py))[0];
-    if (f && Math.hypot(f.x - px, f.y - py) < 44) return catchFly(f);
-    if (busy || !motion) return;
-    // Tap the water: a ripple, and the frog bounces in place.
-    fx("ct-splash ct-splash-tap", px, py, undefined, 800, air);
-    const p = padPos(at); lastAct = performance.now();
-    frog.animate([{ transform: `translate(${p.x}px,${p.y}px)` }, { transform: `translate(${p.x}px,${p.y - 22}px) scale(.92,1.1)`, offset: 0.45 }, { transform: `translate(${p.x}px,${p.y}px) scale(1.12,.88)`, offset: 0.85 }, { transform: `translate(${p.x}px,${p.y}px)` }], { duration: 420, easing: "ease-out" });
-  });
+  function setTodos(todos = [], instant = false) {
+    const keys = new Set();
+    for (const td of todos) {
+      const key = String(td.content ?? td.activeForm ?? "").trim(); if (!key) continue; keys.add(key);
+      let f = flies.find((x) => x.kind === "todo" && x.key === key);
+      if (td.status === "completed") {
+        if (f && !f.eating) eat(f, instant);
+        else if (!f && !doneKeys.has(key)) { if (instant) eaten++; else { f = makeFly(key, td.content ?? key, "todo"); setTimeout(() => eat(f), 350); } }
+        doneKeys.add(key);
+      } else {
+        if (!f) f = makeFly(key, td.content ?? key, "todo");
+        f.state = td.status; if (td.status === "in_progress" && td.activeForm) f.tag.textContent = short(td.activeForm);
+      }
+    }
+    for (const f of [...flies]) if (f.kind === "todo" && !f.eating && !keys.has(f.key)) dropFly(f);
+    layoutFlies();
+  }
+  const doneKeys = new Set();
   let raf = 0;
   function tick(now) {
     if (done && !root.isConnected) return;
     const w = root.clientWidth || 320, m = frogXY();
-    let nearest = null, nd = 1e9;
+    let focus = null;
     for (const f of flies) {
-      if (f.caught) continue;
-      if (Math.hypot(f.tx - f.ax, f.ty - f.ay) < 4) { f.tx = Math.min(w - 20, Math.max(20, m.x - 40 + Math.random() * 220)); f.ty = 24 + Math.random() * 70; }
-      f.ax += (f.tx - f.ax) * 0.012; f.ay += (f.ty - f.ay) * 0.012; f.ph += 0.05;
-      f.x = f.ax + Math.sin(f.ph * 1.7) * 16; f.y = f.ay + Math.cos(f.ph * 2.3) * 9;
-      f.el.style.transform = `translate(${f.x}px,${f.y}px) rotate(${Math.sin(f.ph * 3) * 14}deg)`;
-      const d = Math.hypot(f.x - m.x, f.y - m.y); if (d < nd) { nd = d; nearest = f; }
+      if (f.el.hidden) continue;
+      // The active fly hovers just in front of the frog; the rest drift around the far side of the pond.
+      if (f.active && !f.eating) { f.tx = Math.min(w - 30, m.x + 44); f.ty = Math.max(22, m.y - 58); }
+      else if (Math.hypot(f.tx - f.ax, f.ty - f.ay) < 4) { f.tx = Math.min(w - 30, Math.max(m.x + 70, Math.random() * w)); f.ty = 24 + Math.random() * 66; }
+      const k = f.active ? 0.05 : 0.012;
+      f.ax += (f.tx - f.ax) * k; f.ay += (f.ty - f.ay) * k; f.ph += 0.05;
+      const wob = f.active ? 6 : 16;
+      f.x = f.ax + Math.sin(f.ph * 1.7) * wob; f.y = f.ay + Math.cos(f.ph * 2.3) * (wob * 0.55);
+      f.el.style.transform = `translate(${f.x}px,${f.y}px)`;
+      if (f.active || !focus) focus = f;
     }
-    // The frog's eyes follow the nearest fly.
-    if (nearest) { const ex = Math.max(-1.2, Math.min(1.2, (nearest.x - m.x) / 60)), ey = Math.max(-1, Math.min(1, (nearest.y - (m.y - 14)) / 60)); body.style.setProperty("--ex", ex.toFixed(2)); body.style.setProperty("--ey", ey.toFixed(2)); }
-    // Now and then it snacks on its own; if it waits a long time, it says ribbit.
-    if (!busy && nearest && nd < 130 && now - lastAuto > 9000 && now - lastAct > 2500) { lastAuto = now; catchFly(nearest); }
-    if (!busy && now - lastAct > 9000 && now - ribbitAt > 12000) { ribbitAt = now; fx("ct-ribbit", m.x + 18, m.y - 44, "ribbit", 1700, air); body.classList.add("ct-croak"); setTimeout(() => body.classList.remove("ct-croak"), 700); }
+    // The frog keeps an eye on what it's working on.
+    if (focus) { const ex = Math.max(-1.2, Math.min(1.2, (focus.x - m.x) / 60)), ey = Math.max(-1, Math.min(1, (focus.y - (m.y - 14)) / 60)); body.style.setProperty("--ex", ex.toFixed(2)); body.style.setProperty("--ey", ey.toFixed(2)); }
     raf = requestAnimationFrame(tick);
   }
 
   for (let i = 0; i <= start; i++) addPad(i, false);
   at = target = start; place(start); paintHud();
   requestAnimationFrame(() => camera(start, false));
-  if (motion) { spawnFly(1200); spawnFly(4000); raf = requestAnimationFrame(tick); }
+  if (motion) raf = requestAnimationFrame(tick);
   return {
     el: root,
     hopTo(n, name) { if (name) names[n] = name; if (n > target) { target = n; run(); } },
+    setTodos,
+    bug(key, label) { if (!flies.some((f) => f.key === key)) { makeFly(key, label, "bug").tool = key.split(":")[0]; } },
+    fixBugs(tool) { for (const f of [...flies]) if (f.kind === "bug" && f.tool === tool && !f.eating) eat(f); },
+    // Every step is a fly while it runs: eaten when it finishes, or it turns into a red bug if it failed.
+    stepStart(id, label) { if (!flies.some((f) => f.key === id)) { const f = makeFly(id, label, "step"); f.state = "in_progress"; layoutFlies(); } },
+    stepEnd(id, ok, tool) {
+      const f = flies.find((x) => x.key === id && x.kind === "step"); if (!f) return;
+      if (ok) eat(f);
+      else { f.kind = "bug"; f.tool = tool; f.el.className = "ct-fly ct-fly-bug"; f.tag.textContent = short(f.label); layoutFlies(); }
+    },
     // Finished: a happy jump, the score, then the pond tucks away so the answer has the space.
     async finish() {
       while (busy && at < target) await new Promise((r) => setTimeout(r, 120));
+      await eatChain;
       done = true;
       const best = at > stats.best && at >= 3; if (at > stats.best) stats.best = at; saveStats(stats);
       if (!root.isConnected) { cancelAnimationFrame(raf); return; }
@@ -348,8 +459,9 @@ function createPond(start = 0) {
         const p = padPos(at); sparkle(p.x, p.y - 10);
         await frog.animate([{ transform: `translate(${p.x}px,${p.y}px)` }, { transform: `translate(${p.x}px,${p.y - 36}px) rotate(-12deg) scale(1.1)`, offset: 0.45 }, { transform: `translate(${p.x}px,${p.y}px) scale(1.15,.85)`, offset: 0.85 }, { transform: `translate(${p.x}px,${p.y}px)` }], { duration: 620, easing: "ease-in-out" }).finished.catch(() => {});
       }
-      badge.textContent = best ? `${at} hops · new best!` : `${at} hop${at === 1 ? "" : "s"} · done`;
-      root.append(el("div", "ct-pond-score", `Lifetime ${stats.hops} hops · best ${stats.best}${stats.flies ? ` · ${stats.flies} flies` : ""}`));
+      const left = flies.filter((f) => !f.eating).length;
+      badge.textContent = best ? `${at} ★` : String(at); badge.classList.add("ct-pond-done-badge");
+
       await new Promise((r) => setTimeout(r, motion ? 1100 : 0));
       root.classList.add("ct-pond-done");
       setTimeout(() => { cancelAnimationFrame(raf); root.remove(); }, motion ? 900 : 0);
@@ -448,7 +560,9 @@ export function mountClaudeTerminal({ toast }) {
   const field = el("div", "ct-field-wrap"), ph = el("span", "ct-ph"); ph.setAttribute("aria-hidden", "true");
   input.placeholder = ""; field.append(input, ph);
   const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, send);
-  form.append(addMenu, tray, row);
+  // Quick replies: Claude's suggested next messages, in a strip above the box while you're about to type.
+  const quick = el("div", "ct-quick"); quick.hidden = true; quick.setAttribute("aria-label", "Quick replies");
+  form.append(addMenu, tray, quick, row);
 
   // Attachments waiting to be sent.
   let attachments = [];
@@ -497,14 +611,18 @@ export function mountClaudeTerminal({ toast }) {
   convoSearch.oninput = () => filterConvos();
   function filterConvos() {
     const q = convoSearch.value.trim().toLowerCase(); let shown = 0;
-    for (const n of convoList.children) {
-      if (n.classList.contains("ct-convo-row")) { const hit = !q || n.dataset.title.toLowerCase().includes(q); n.hidden = !hit; if (hit) shown++; }
-    }
+    for (const n of convoList.querySelectorAll(".ct-convo-row")) { const hit = !q || n.dataset.title.toLowerCase().includes(q); n.hidden = !hit; if (hit) shown++; }
+    const others = convoList.querySelector(".ct-convo-others");
+    if (others) { const any = [...others.querySelectorAll(".ct-convo-row")].some((r) => !r.hidden); others.hidden = !any && !!q; if (q && any) others.open = true; }
     for (const g of convoList.querySelectorAll(".ct-convo-group")) { let sib = g.nextElementSibling, any = false; while (sib && !sib.classList.contains("ct-convo-group")) { if (!sib.hidden) any = true; sib = sib.nextElementSibling; } g.hidden = !any && !!q; }
     convoList.querySelector(".ct-convo-none")?.remove();
     if (q && !shown) convoList.append(el("p", "ct-convo-group ct-convo-none", "No matches."));
   }
-  panel.append(panelTop, el("p", "ct-panel-label", "Conversations"), convoSearch, convoList, el("p", "ct-panel-label", "Settings"), settings);
+  const settingsBox = el("details", "ct-settings-box"), settingsSum = el("summary");
+  const settingsPeek = el("span", "ct-settings-peek");
+  settingsSum.append(el("span", "ct-settings-name", "Settings"), settingsPeek);
+  settingsBox.append(settingsSum, settings);
+  panel.append(panelTop, convoSearch, convoList, settingsBox);
 
   // Pager: one exchange (your message + the reply) at a time; swipe or tap ‹ › for earlier ones.
   const pager = el("div", "ct-pager"); pager.hidden = true;
@@ -515,7 +633,11 @@ export function mountClaudeTerminal({ toast }) {
   const jump = el("button", "ct-jump", "↓"); jump.type = "button"; jump.hidden = true; jump.setAttribute("aria-label", "Jump to the end of this reply");
   jump.onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
   head.append(pager);
-  claudePane.append(log, jump, form);
+  // Connection bar: says what's wrong, retries on its own, and has a Retry now button.
+  const conn = el("div", "ct-conn"); conn.hidden = true; conn.setAttribute("role", "status");
+  const connText = el("span", "ct-conn-text"), connRetry = el("button", "ct-conn-retry", "Retry now"); connRetry.type = "button";
+  conn.append(el("span", "ct-conn-dot"), connText, connRetry);
+  claudePane.append(conn, log, jump, form);
   log.addEventListener("scroll", () => { jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
@@ -523,9 +645,10 @@ export function mountClaudeTerminal({ toast }) {
     const m = MODES.find((x) => x[0] === modeSelect.value);
     modeHelp.textContent = m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
     topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = m[0] !== "bypassPermissions";
+    settingsPeek.textContent = `${m[1]} · ${cwdInput.value.trim() || "~"}`;
   }
   modeSelect.onchange = () => { pref("mode", modeSelect.value); paintSettings(); };
-  cwdInput.onchange = () => pref("cwd", cwdInput.value.trim());
+  cwdInput.onchange = () => { pref("cwd", cwdInput.value.trim()); paintSettings(); };
   paintSettings();
   // Grow/shrink smoothly: measure the new height, then let CSS animate from the old one.
   function fitInput() {
@@ -540,9 +663,37 @@ export function mountClaudeTerminal({ toast }) {
     if (!input.value) form.classList.remove("ct-tools-open");
     ph.hidden = !!input.value;
   }
-  input.oninput = () => { fitInput(); paintCompose(); };
+  let quickSig = "";
+  function quickOptions() { const t = turns.at(-1); return t && !t.answer.hidden ? [...t.answerText.querySelectorAll(".ct-choice")].map((b) => b.dataset.send) : []; }
+  function paintQuick() {
+    const opts = running || poll ? [] : quickOptions();
+    const sig = opts.join("\u0001");
+    if (sig !== quickSig) {
+      quickSig = sig; quick.replaceChildren();
+      for (const o of opts) {
+        const b = el("button", "ct-quick-opt", o); b.type = "button";
+        b.onpointerdown = (e) => e.preventDefault(); // keep the keyboard up
+        b.onclick = () => { input.value = o; input.oninput(); form.requestSubmit(); };
+        quick.append(b);
+      }
+      requestAnimationFrame(markCenter);
+    }
+    const show = opts.length > 0 && form.classList.contains("ct-focus") && !input.value.trim();
+    if (show !== !quick.hidden) reveal(quick, show);
+  }
+  // The option nearest the middle is highlighted (they snap to the center as you swipe).
+  function markCenter() {
+    const mid = quick.getBoundingClientRect().left + quick.clientWidth / 2; let best = null, bd = 1e9;
+    for (const b of quick.children) { const r = b.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - mid); if (d < bd) { bd = d; best = b; } }
+    for (const b of quick.children) b.classList.toggle("on", b === best);
+  }
+  quick.addEventListener("scroll", () => requestAnimationFrame(markCenter), { passive: true });
+  input.addEventListener("focus", () => { form.classList.add("ct-focus"); paintQuick(); });
+  input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
+  input.oninput = () => { fitInput(); paintCompose(); pref("draft", input.value); paintQuick(); };
+  input.value = pref("draft") || "";
   input.addEventListener("blur", () => { if (!input.value) form.classList.remove("ct-tools-open"); });
-  const HINTS = ["Message Claude…", "Check on something on the laptop…", "Fix a file or a bug…", "Explain what changed today…", "Run a script for me…", "Make the frog hop…"];
+  const HINTS = ["Message"];
   let hint = 0;
   function showHint(text) {
     if (ph.textContent === text) return;
@@ -550,13 +701,39 @@ export function mountClaudeTerminal({ toast }) {
     ph.classList.add("ct-ph-out");
     setTimeout(() => { ph.textContent = text; ph.classList.remove("ct-ph-out"); ph.classList.add("ct-ph-in"); setTimeout(() => ph.classList.remove("ct-ph-in"), 400); }, 220);
   }
-  showHint(HINTS[0]); paintCompose();
+  showHint(HINTS[0]); paintCompose(); if (input.value) requestAnimationFrame(fitInput);
   setInterval(() => { if (form.classList.contains("ct-working") || input.value || document.activeElement === input || document.hidden) return; hint = (hint + 1) % HINTS.length; showHint(HINTS[hint]); }, 4500);
   input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer:fine)").matches) { e.preventDefault(); form.requestSubmit(); } };
 
   // Only follow new output if the reader is already near the bottom.
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 120;
   const scroll = (force = true) => { if (force) log.scrollTop = log.scrollHeight; jump && (jump.hidden = nearBottom()); };
+
+  // ----- connection problems: explain, keep what's on screen, retry with backoff -----
+  let connTimer = null, connTick = null, connDelay = 0, connRetryFn = null;
+  function connReason(err) {
+    if (!navigator.onLine) return "You're offline";
+    const st = err?.status;
+    if (st === 403) return "Not allowed here — open the desktop from your Tailscale address";
+    if (st === 502 || st === 503 || st === 504) return "Your laptop is restarting";
+    if (st >= 500) return "Your laptop had a problem answering";
+    if (st === 404) return "This conversation wasn't found on the laptop";
+    return "Can't reach your laptop";
+  }
+  function connProblem(err, retry) {
+    connRetryFn = retry;
+    connDelay = Math.min(30, connDelay ? connDelay * 2 : 2);
+    clearTimeout(connTimer); clearInterval(connTick);
+    let left = connDelay;
+    const paint = () => { connText.textContent = `${connReason(err)} · retrying in ${left}s`; };
+    paint(); reveal(conn, true);
+    connTick = setInterval(() => { left = Math.max(0, left - 1); paint(); }, 1000);
+    connTimer = setTimeout(() => { clearInterval(connTick); connText.textContent = `${connReason(err)} · retrying…`; retry(); }, connDelay * 1000);
+  }
+  function connOk() { if (conn.hidden && !connDelay) return; clearTimeout(connTimer); clearInterval(connTick); connDelay = 0; connRetryFn = null; reveal(conn, false); }
+  connRetry.onclick = () => { clearTimeout(connTimer); clearInterval(connTick); connText.textContent = "Retrying…"; connRetryFn?.(); };
+  addEventListener("online", () => { if (connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
 
   // ----- exchanges ("turns") -----
   let turns = [], view = -1;
@@ -568,6 +745,7 @@ export function mountClaudeTerminal({ toast }) {
       const text = m ? userText.slice(0, m.index).trim() : userText;
       const files = m ? m[1].trim().split("\n").map((l) => l.replace(/^- /, "").trim()) : [];
       const u = el("div", "ct-msg ct-user"), body = el("div", "ct-text", text);
+      t.receipt = el("span", "ct-receipt"); t.receipt.hidden = true;
       if (text.length > 220 || text.split("\n").length > 4) u.classList.add("ct-long");
       u.append(body);
       if (files.length) {
@@ -575,17 +753,19 @@ export function mountClaudeTerminal({ toast }) {
         for (const f of files) { const chip = el("span", "ct-user-file", f.split("/").pop().replace(/^[0-9a-f]{8}-/, "")); chip.title = f; row.append(chip); }
         u.append(row);
       }
-      t.el.append(u);
+      t.el.append(u, t.receipt);
     }
     t.work = el("details", "ct-work"); t.workSum = el("summary"); t.workBody = el("div", "ct-work-body");
     t.work.append(t.workSum, t.workBody); t.work.hidden = true;
     t.answer = el("div", "ct-msg ct-assistant"); t.answerText = el("div", "ct-text"); t.answer.append(t.answerText); t.answer.hidden = true;
     t.actions = el("div", "ct-actions"); t.actions.hidden = true;
     const copyBtn = el("button", "ct-action");
-    const copyLabel = el("span", "", "Copy"); copyBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 10.5h-.5A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'; copyBtn.append(copyLabel); copyBtn.type = "button"; copyBtn.setAttribute("aria-label", "Copy this answer");
-    copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(t.answerText.dataset.raw || t.answerText.textContent); copyLabel.textContent = "Copied"; } catch { copyLabel.textContent = "Can't copy"; } setTimeout(() => (copyLabel.textContent = "Copy"), 1500); };
+    const copyLabel = el("span", "ct-visually-hidden", "Copy"); copyBtn.title = "Copy answer"; copyBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 10.5h-.5A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'; copyBtn.append(copyLabel); copyBtn.type = "button"; copyBtn.setAttribute("aria-label", "Copy this answer");
+    copyBtn.onclick = async () => { try { await navigator.clipboard.writeText(t.answerText.dataset.raw || t.answerText.textContent); copyBtn.classList.add("ct-copied"); toast?.("Copied the answer"); } catch { toast?.("Couldn't copy here."); } setTimeout(() => copyBtn.classList.remove("ct-copied"), 1500); };
     t.actions.append(copyBtn);
-    t.el.append(t.work, t.answer, t.actions);
+    // The Worked row and a small Copy icon share one line, so Copy takes no extra space.
+    t.bar = el("div", "ct-turn-bar"); t.bar.append(t.work, t.actions);
+    t.el.append(t.bar, t.answer);
     t.el.hidden = true;
     turns.push(t); log.append(t.el);
     return t;
@@ -597,6 +777,7 @@ export function mountClaudeTerminal({ toast }) {
     const bits = [];
     if (t.steps) bits.push(`${t.steps} step${t.steps === 1 ? "" : "s"}`);
     if (!live && t.ms) bits.push(dur(t.ms));
+    if (live && t.startedAt) { const sec = Math.floor((performance.now() - t.startedAt) / 1000); bits.push(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`); }
     t.workSum.replaceChildren(el("span", "ct-work-label", live ? (t.status || "Thinking…") : "Worked"), el("span", "ct-work-count", bits.join(" · ")));
   }
   // Each step is one timeline row: icon, plain label, the file/command, and (live) how long it took.
@@ -652,7 +833,7 @@ export function mountClaudeTerminal({ toast }) {
   // lists show their first items + "N more". Re-runs on swipe, resize and when the pond tucks away.
   const overflows = () => log.scrollHeight - log.clientHeight > 2;
   function unfit(t) {
-    t.el.classList.remove("ct-tight");
+    t.el.classList.remove("ct-tight", "ct-choices-row");
     t.answerText.querySelectorAll(".ct-lead-clamp").forEach((n) => n.classList.remove("ct-lead-clamp"));
     const ans = t.answerText, card = ans.querySelector(":scope > .ct-auto-more");
     if (card) { const body = card.querySelector(".ct-tier-body"); while (body.firstChild) card.before(body.firstChild); card.remove(); }
@@ -672,8 +853,8 @@ export function mountClaudeTerminal({ toast }) {
     const blocks = [...ans.children].filter((n) => !n.matches(".ct-tier, .ct-choices"));
     if (blocks.length > 1) {
       const card = el("details", "ct-tier ct-tier-can ct-auto-more"), sum = el("summary"), body = el("div", "ct-tier-body");
-      const name = el("span", "ct-tier-name", "More detail"), peek = el("span", "ct-tier-peek");
-      sum.append(name, peek); card.append(sum, body);
+      const name = el("span", "ct-visually-hidden", "More: "), peek = el("span", "ct-tier-peek"), cnt = el("span", "ct-tier-count");
+      sum.append(name, peek, cnt); card.append(sum, body);
       blocks.at(-1).after(card);
       for (let k = blocks.length - 1; k >= 1 && overflows(); k--) {
         const b = blocks[k], lis = b.matches("ul, ol") ? [...b.children].filter((n) => n.tagName === "LI") : [];
@@ -693,9 +874,10 @@ export function mountClaudeTerminal({ toast }) {
       if (!body.children.length) card.remove();
       else {
         const items = body.querySelectorAll("li").length;
-        const bits = [...body.querySelectorAll(":scope > p, :scope > ul > li, :scope > ol > li")].slice(0, 3)
+        const bits = [...body.querySelectorAll(":scope > p, :scope > ul > li, :scope > ol > li, :scope > .ct-tabsw .ct-tab-btn, :scope > .ct-compare .ct-cmp-b, :scope > .ct-progress .ct-prog-label, :scope > .ct-wstatus .ct-st-label, :scope > .ct-stats .ct-front > span")].slice(0, 3)
           .map((n) => (n.querySelector(".ct-k")?.textContent ?? n.textContent).trim().replace(/\s+/g, " ")).filter(Boolean);
-        peek.textContent = (bits.join(" · ").slice(0, 80) || "Details") + (items ? ` · ${items} item${items === 1 ? "" : "s"}` : "");
+        peek.textContent = bits.join(" · ").slice(0, 80) || "More";
+        if (items > 1) cnt.textContent = String(items); else cnt.remove();
       }
     }
     // Backfill: if folding freed more room than needed, bring things back while they still fit.
@@ -718,6 +900,8 @@ export function mountClaudeTerminal({ toast }) {
       }
       if (body && !body.children.length) card.remove();
     }
+    // Last resort for choices: a single swipeable row.
+    if (overflows() && ans.querySelector(".ct-choices")) t.el.classList.add("ct-choices-row");
     // Still too tall: shorten the longest visible list.
     for (const list of ans.querySelectorAll(":scope > ul, :scope > ol")) {
       const items = [...list.children].filter((li) => li.tagName === "LI");
@@ -747,7 +931,8 @@ export function mountClaudeTerminal({ toast }) {
     const shown = tt.el;
     shown.classList.remove("ct-in-left", "ct-in-right");
     if (dir && !reduceMotion()) { void shown.offsetWidth; shown.classList.add(dir > 0 ? "ct-in-right" : "ct-in-left"); }
-    view = i; paintPager();
+    view = i; paintPager(); paintQuick?.();
+    if (sessionId) pref("pos." + sessionId, i >= turns.length - 1 ? "latest" : String(i));
     // Default to the top of the exchange (your question, then the answer) unless it's the live one.
     log.scrollTop = 0;
     fitTurn(turns[i]); jump.hidden = nearBottom();
@@ -760,11 +945,13 @@ export function mountClaudeTerminal({ toast }) {
   // Swipe follows the finger, resists at the ends, and springs back if it doesn't go far enough.
   let touch = null;
   log.addEventListener("touchstart", (e) => {
+    const tw = e.target.closest(".ct-tabsw");
+    if (tw && e.touches.length === 1) { const p = e.touches[0]; touch = { x: p.clientX, y: p.clientY, t: performance.now(), mode: "tabs", dx: 0, tw }; return; }
     if (e.touches.length !== 1 || e.target.closest(".ct-code pre,.ct-table,.ct-choices")) { touch = null; return; }
     const p = e.touches[0]; touch = { x: p.clientX, y: p.clientY, t: performance.now(), mode: null, dx: 0 };
   }, { passive: true });
   log.addEventListener("touchmove", (e) => {
-    if (!touch || turns.length < 2) return;
+    if (!touch || touch.mode === "tabs" || turns.length < 2) return;
     const p = e.touches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y;
     if (!touch.mode) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; touch.mode = Math.abs(dx) > Math.abs(dy) * 1.3 ? "x" : "y"; }
     if (touch.mode !== "x") return;
@@ -773,7 +960,25 @@ export function mountClaudeTerminal({ toast }) {
     const shown = turns[view]?.el; if (!shown) return;
     shown.style.transition = "none"; shown.style.transform = `translateX(${touch.dx}px)`; shown.style.opacity = String(1 - Math.min(0.35, Math.abs(touch.dx) / 900));
   }, { passive: true });
-  log.addEventListener("touchend", () => {
+  log.addEventListener("touchmove", (e) => {
+    if (touch?.mode !== "tabs") return;
+    const p = e.touches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y;
+    if (!touch.dir) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; touch.dir = Math.abs(dx) > Math.abs(dy) ? "x" : "y"; }
+    if (touch.dir !== "x") return;
+    const btns = [...touch.tw.querySelectorAll(".ct-tab-btn")], cur = btns.findIndex((b) => b.classList.contains("on"));
+    const edge = (dx > 0 && cur <= 0) || (dx < 0 && cur >= btns.length - 1);
+    const panel = touch.tw.querySelector(".ct-tabpanel:not([hidden])");
+    if (panel) { panel.style.transition = "none"; panel.style.transform = `translateX(${edge ? dx * 0.25 : dx * 0.8}px)`; panel.style.opacity = String(1 - Math.min(0.4, Math.abs(dx) / 500)); }
+  }, { passive: true });
+  log.addEventListener("touchend", (e) => {
+    if (touch?.mode === "tabs") {
+      const p = e.changedTouches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y, tw = touch.tw; touch = null;
+      const panel = tw.querySelector(".ct-tabpanel:not([hidden])");
+      const btns = [...tw.querySelectorAll(".ct-tab-btn")], cur = btns.findIndex((b) => b.classList.contains("on")), nxt = btns[cur + (dx < 0 ? 1 : -1)];
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.4 && nxt) { if (panel) { panel.style.cssText = ""; } selectTab(nxt); }
+      else if (panel) { panel.style.transition = "transform .4s cubic-bezier(.34,1.56,.64,1), opacity .3s"; panel.style.transform = ""; panel.style.opacity = ""; setTimeout(() => (panel.style.transition = ""), 420); }
+      return;
+    }
     if (!touch) return;
     const { mode, dx, t: t0 } = touch; touch = null;
     const shown = turns[view]?.el; if (!shown || mode !== "x") return;
@@ -787,6 +992,37 @@ export function mountClaudeTerminal({ toast }) {
     else { shown.style.transition = "transform .35s cubic-bezier(.34,1.56,.64,1), opacity .25s"; shown.style.transform = ""; shown.style.opacity = ""; setTimeout(() => (shown.style.transition = ""), 360); }
   }, { passive: true });
 
+  // ----- widget gestures -----
+  const tick = () => { try { navigator.vibrate?.(5); } catch {} };
+  function selectTab(btn, dir) {
+    const w = btn.closest(".ct-tabsw"), i = btn.dataset.tab, panels = w.querySelector(".ct-tabpanels");
+    const prev = Number(w.querySelector(".ct-tabpanel:not([hidden])")?.dataset.tab ?? 0);
+    if (String(prev) === i) return;
+    w.querySelectorAll(".ct-tab-btn").forEach((b) => { const on = b.dataset.tab === i; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    placeTabIndicators(w);
+    springHeight(panels, () => w.querySelectorAll(".ct-tabpanel").forEach((p) => { p.hidden = p.dataset.tab !== i; p.style.transform = ""; p.classList.remove("ct-from-l", "ct-from-r"); if (!p.hidden) p.classList.add(Number(i) > prev ? "ct-from-r" : "ct-from-l"); }));
+    btn.scrollIntoView?.({ block: "nearest", inline: "nearest" }); tick();
+  }
+  function setSide(w, sideName) {
+    w.classList.toggle("ct-side-a", sideName === "a"); w.classList.toggle("ct-side-b", sideName !== "a");
+    w.querySelectorAll(".ct-cmp-switch button").forEach((b) => b.classList.toggle("on", b.dataset.side === sideName));
+  }
+  // A small burst of dots when a progress ring completes.
+  function burst(anchor) {
+    if (reduceMotion()) return;
+    for (let k = 0; k < 12; k++) { const d = el("span", "ct-burst"); d.style.setProperty("--a", `${k * 30}deg`); d.style.setProperty("--d", `${26 + (k % 3) * 8}px`); anchor.append(d); setTimeout(() => d.remove(), 800); }
+    anchor.animate([{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], { duration: 500, easing: "cubic-bezier(.34,1.56,.64,1)" });
+  }
+  // Compare: press and hold anywhere on it to peek at "before" (like Photos), release to return.
+  let peekTimer = null, peekW = null;
+  log.addEventListener("pointerdown", (e) => {
+    const w = e.target.closest(".ct-compare"); if (!w || e.target.closest(".ct-cmp-switch")) return;
+    peekTimer = setTimeout(() => { peekW = w; w.classList.add("ct-peek"); tick(); }, 220);
+  });
+  const endPeek = () => { clearTimeout(peekTimer); if (peekW) { peekW.classList.remove("ct-peek"); peekW = null; } };
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) log.addEventListener(ev, endPeek);
+  addEventListener("resize", () => placeTabIndicators(log));
+
   // Taps inside replies: choices send, Copy copies, long items/code/your long messages expand.
   log.addEventListener("click", async (e) => {
     const choice = e.target.closest(".ct-choice");
@@ -795,17 +1031,41 @@ export function mountClaudeTerminal({ toast }) {
     if (copy) { try { await navigator.clipboard.writeText(copy.closest(".ct-code").querySelector("pre").textContent); copy.textContent = "Copied"; } catch { copy.textContent = "Can't copy"; } setTimeout(() => (copy.textContent = "Copy"), 1500); return; }
     const more = e.target.closest(".ct-code-more");
     if (more) { const c = more.closest(".ct-code"); c.classList.toggle("ct-expanded"); more.textContent = c.classList.contains("ct-expanded") ? "Show less" : `Show all ${c.querySelector("pre").textContent.split("\n").length} lines`; return; }
+    const tabBtn = e.target.closest(".ct-tab-btn");
+    if (tabBtn) { selectTab(tabBtn); return; }
+    // Stats: flip a tile over (or give it a squish if it has nothing on the back).
+    const stat = e.target.closest(".ct-stat");
+    if (stat) { if (stat.classList.contains("ct-flippable")) stat.classList.toggle("ct-flipped"); else if (!reduceMotion()) stat.animate([{ transform: "scale(1)" }, { transform: "scale(.94)" }, { transform: "scale(1.03)" }, { transform: "scale(1)" }], { duration: 420, easing: "ease-out" }); tick(); return; }
+    // Compare: the switch flips every row between before and now.
+    const side = e.target.closest(".ct-cmp-switch button");
+    if (side) { setSide(side.closest(".ct-compare"), side.dataset.side); tick(); return; }
+    // Progress: the summary springs the list open/closed instead of snapping.
+    const progSum = e.target.closest(".ct-progress > summary");
+    if (progSum) { e.preventDefault(); const d = progSum.parentElement; springHeight(d, () => { d.open = !d.open; }); tick(); return; }
+    const progItem = e.target.closest(".ct-prog-list li");
+    if (progItem) {
+      progItem.classList.toggle("ct-done"); tick();
+      const w = progItem.closest(".ct-progress"), items = [...w.querySelectorAll(".ct-prog-list li")], done = items.filter((x) => x.classList.contains("ct-done"));
+      const all = done.length === items.length, next = items.find((x) => !x.classList.contains("ct-done"));
+      w.querySelector(".ct-prog-label").textContent = all ? "All done" : `${done.length} of ${items.length} done`;
+      w.querySelector(".ct-prog-next").textContent = next ? `next: ${next.textContent.trim()}` : "nothing left";
+      const ring = w.querySelector(".ct-ring"); ring.style.setProperty("--p", (done.length / items.length).toFixed(3)); ring.querySelector("b").textContent = `${done.length}/${items.length}`;
+      if (all && !w.hasAttribute("data-complete")) { w.setAttribute("data-complete", ""); burst(ring); } else if (!all) w.removeAttribute("data-complete");
+      return;
+    }
+    const stRow = e.target.closest(".ct-st");
+    if (stRow && !e.target.closest("a")) { springHeight(stRow, () => stRow.classList.toggle("ct-expanded")); tick(); return; }
     const leadEl = e.target.closest(".ct-lead-clamp");
     if (leadEl && !e.target.closest("a")) { leadEl.classList.toggle("ct-expanded"); const tt = turns[view]; if (tt) tt.userOpened = leadEl.classList.contains("ct-expanded"); return; }
     const clamp = e.target.closest(".ct-clamp, .ct-user.ct-long");
     if (clamp && !e.target.closest("a")) clamp.classList.toggle("ct-expanded");
   });
 
-  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(el("p", "ct-empty", "Ask Claude to check on something, fix a file, run a script or explain what's going on.")); };
+  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(el("p", "ct-empty")); };
 
   function setBusy(on) {
-    form.classList.toggle("ct-working", on);
-    showHint(on ? "Working… ■ stops it" : HINTS[hint]);
+    form.classList.toggle("ct-working", on); setTimeout(() => paintQuick(), 0);
+    showHint(on ? "" : HINTS[0]);
     send.classList.toggle("ct-busy", on); send.setAttribute("aria-label", on ? "Stop" : "Send"); send.title = on ? "Stop" : "Send";
     send.innerHTML = on ? STOP_ICON : SEND_ICON;
   }
@@ -816,11 +1076,13 @@ export function mountClaudeTerminal({ toast }) {
     if (!id) { lastSig = ""; return empty(); }
     try {
       const r = await fetch(`/local/claude/history?id=${encodeURIComponent(id)}`, { cache: "no-store" });
-      if (!r.ok) throw new Error();
+      if (!r.ok) throw Object.assign(new Error("history " + r.status), { status: r.status });
       const { messages = [], running: stillRunning } = await r.json();
+      connOk();
       if (id !== sessionId || running) return;
       const sig = `${id}:${messages.length}:${messages.at(-1)?.text?.length ?? 0}:${stillRunning}`;
       if (sig === lastSig && log.children.length) { if (stillRunning && !poll) poll = setInterval(() => loadHistory(id), 3000); return; }
+      const firstLoad = !turns.length, savedPos = pref("pos." + id);
       const wasLatest = view < 0 || view >= turns.length - 1, keep = view, follow = nearBottom();
       lastSig = sig;
       log.classList.add("ct-instant");
@@ -836,18 +1098,25 @@ export function mountClaudeTerminal({ toast }) {
       finish();
       turns.forEach((x) => { x.seenOnce = true; });
       if (!messages.length) log.append(el("p", "ct-hint", "Continuing this conversation."));
-      if (turns.length) showTurn(wasLatest ? turns.length - 1 : keep);
+      const restoreTo = firstLoad && savedPos && savedPos !== "latest" && Number(savedPos) < turns.length ? Number(savedPos) : null;
+      if (turns.length) showTurn(restoreTo ?? (wasLatest ? turns.length - 1 : keep));
       if (stillRunning) {
         const lt = lastTurn();
         lt.status = "Claude is still working…"; paintWork(lt, true);
         attachPond(lt, lt.steps);
+        const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+        const todo = messages.slice(lastUser + 1).filter((m) => m.role === "tool" && m.name === "TodoWrite").at(-1);
+        if (todo) lt.pond?.setTodos(todo.input?.todos, true);
         setBusy(true);
         poll = setInterval(() => loadHistory(id), 3000);
         if (wasLatest) scroll(follow);
-      } else { setBusy(false); if (livePond) { const lt = turns.at(-1); if (lt) { lt.pond = livePond.pond; lt.el.insertBefore(lt.pond.el, lt.answer); endPond(lt); } else livePond = null; } }
+      } else { setBusy(false); paintQuick(); if (livePond) { const lt = turns.at(-1); if (lt) { lt.pond = livePond.pond; lt.el.insertBefore(lt.pond.el, lt.answer); endPond(lt); } else livePond = null; } }
       requestAnimationFrame(() => requestAnimationFrame(() => log.classList.remove("ct-instant")));
-    } catch {
-      if (id === sessionId && !running) log.replaceChildren(el("p", "ct-hint", "Couldn't load earlier messages. Claude still remembers them."));
+    } catch (err) {
+      if (id !== sessionId || running) return;
+      // Keep whatever is already on screen; explain the problem and try again on our own.
+      if (!turns.length) log.replaceChildren(el("p", "ct-hint ct-hint-dots"));
+      connProblem(err, () => loadHistory(id));
     }
   }
 
@@ -892,7 +1161,13 @@ export function mountClaudeTerminal({ toast }) {
       };
       const mine = sessions.filter((s) => !s.external), older = sessions.filter((s) => s.external);
       for (const s of mine) convoList.append(item(s));
-      if (older.length) { convoList.append(el("p", "ct-convo-group", "Other Claude Code chats")); for (const s of older) convoList.append(item(s)); }
+      if (older.length) {
+        const box = el("details", "ct-convo-others"), sum = el("summary", "", `Other chats (${older.length})`);
+        box.append(sum); for (const s of older) box.append(item(s));
+        if (older.some((s) => s.id === sessionId)) box.open = true;
+        convoList.append(box);
+      }
+      convoSearch.hidden = sessions.length <= 6;
       if (!sessions.length) convoList.append(el("p", "ct-convo-group", "No conversations yet."));
       filterConvos();
       if (!sessions.some((s) => s.id === sessionId) && !running) sessionId = null;
@@ -933,11 +1208,24 @@ export function mountClaudeTerminal({ toast }) {
     showTurn(turns.length - 1, turns.length > 1 ? 1 : 0);
     input.value = ""; input.oninput(); openPanel(false); form.classList.remove("ct-tools-open");
     attachPond(t, 0); paintWork(t, true);
-    let current = "", frame = 0;
+    const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
+    const receipt = (txt, cls) => { if (!t.receipt) return; t.receipt.hidden = false; t.receipt.textContent = txt; t.receipt.className = "ct-receipt " + (cls || ""); };
+    receipt("", "ct-r-sending"); buzz(8);
+    t.startedAt = performance.now();
+    const clock = setInterval(() => paintWork(t, true), 1000);
+    let current = "", frame = 0, reconnectAfter = false, shown = 0, seen = false;
+    const toolIds = new Map();
+    const markSeen = () => { if (!seen) { seen = true; receipt("", "ct-r-seen"); } };
     running = {}; setBusy(true);
     controller = new AbortController();
-    const paint = () => { frame = 0; const follow = nearBottom(); setAnswer(t, current); scroll(follow); };
-    const flush = () => { if (frame) { cancelAnimationFrame(frame); paint(); } };
+    // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
+    const paint = () => {
+      frame = 0; const follow = nearBottom();
+      const backlog = current.length - shown; shown = Math.min(current.length, shown + Math.max(2, Math.ceil(backlog / 7)));
+      setAnswer(t, reduceMotion() ? current : current.slice(0, shown)); scroll(follow);
+      if (shown < current.length) frame = requestAnimationFrame(paint);
+    };
+    const flush = () => { if (frame) cancelAnimationFrame(frame); frame = 0; if (current && shown < current.length) { shown = current.length; setAnswer(t, current); } };
     try {
       const r = await fetch("/local/claude", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim() }), signal: controller.signal });
       if (r.status === 409) {
@@ -957,17 +1245,31 @@ export function mountClaudeTerminal({ toast }) {
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i); buf = buf.slice(i + 1);
           let ev; try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.type === "local_run") running.runId = ev.runId;
+          if (ev.type === "local_run") { running.runId = ev.runId; receipt("", "ct-r-delivered"); }
           else if (ev.type === "system" && ev.session_id) { if (sessionId !== ev.session_id) { sessionId = ev.session_id; pref("session", sessionId); loadSessions(); } }
           else if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta") {
-            closeStep(t); current += ev.event.delta.text; t.answer.classList.add("ct-streaming");
+            markSeen(); closeStep(t); current += ev.event.delta.text; t.answer.classList.add("ct-streaming");
             if (!frame) frame = requestAnimationFrame(paint);
           } else if (ev.type === "assistant") {
             for (const block of ev.message?.content ?? []) if (block.type === "tool_use") {
               // Text before a tool call is narration: it moves into the collapsed "work" row.
-              flush(); addNote(t, current); current = ""; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
+              markSeen(); flush(); addNote(t, current); current = ""; shown = 0; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
               addTool(t, block.name, block.input, true); t.status = STEP_STATUS[block.name] ?? `Running ${block.name}…`; paintWork(t, true);
               t.pond?.hopTo(t.steps, block.name);
+              toolIds.set(block.id, { name: block.name, input: block.input });
+              if (block.name === "TodoWrite") t.pond?.setTodos(block.input?.todos);
+              else {
+                const what = stepDetail(block.name, block.input ?? {});
+                const label = block.name === "Bash" && block.input?.description ? block.input.description : `${(STEP_KIND[block.name] ?? [block.name])[0]}${what ? " " + what : ""}`;
+                t.pond?.stepStart(block.id, label);
+              }
+            }
+          } else if (ev.type === "user") {
+            // Step results: a failure becomes a red bug; the next success of that kind of step eats it.
+            for (const b of ev.message?.content ?? []) if (b.type === "tool_result") {
+              const tool = toolIds.get(b.tool_use_id); if (!tool) continue;
+              if (b.is_error) t.pond?.stepEnd(b.tool_use_id, false, tool.name);
+              else { t.pond?.stepEnd(b.tool_use_id, true, tool.name); t.pond?.fixBugs(tool.name); }
             }
           } else if (ev.type === "result") {
             flush();
@@ -978,17 +1280,24 @@ export function mountClaudeTerminal({ toast }) {
         }
       }
     } catch (err) {
-      if (err.name !== "AbortError") addError(t, err.message);
-      else t.el.append(el("p", "ct-meta", "Stopped."));
+      if (err.name === "AbortError") t.el.append(el("p", "ct-meta", "Stopped."));
+      else if (err instanceof TypeError || !navigator.onLine) {
+        // Network dropped: Claude keeps working on the laptop; reconnect and follow it from there.
+        t.el.append(el("p", "ct-meta", "Connection lost — Claude keeps working on your laptop. Reconnecting…"));
+        reconnectAfter = true;
+      } else addError(t, err.message);
     } finally {
-      flush(); closeStep(t);
+      flush(); closeStep(t); clearInterval(clock);
+      if (t.receipt) { t.receipt.classList.add("ct-r-done"); setTimeout(() => { if (t.receipt) t.receipt.hidden = true; }, 2600); }
+      countUp(t.answerText); buzz([6, 40, 6]);
       t.answer.classList.remove("ct-streaming");
       if (t.answer.classList.contains("ct-pending")) { t.answer.classList.remove("ct-pending"); t.answer.hidden = !t.answerText.textContent.trim(); }
-      paintWork(t, false); endPond(t);
+      paintWork(t, false); endPond(t); setTimeout(() => paintQuick(), 0);
       // Fit the finished answer now, and again once the pond has tucked away.
       requestAnimationFrame(() => { fitTurn(t); log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
       running = null; controller = null; lastSig = ""; setBusy(false);
       loadSessions();
+      if (reconnectAfter && sessionId) connProblem({}, () => loadHistory(sessionId));
     }
   };
 
@@ -1160,7 +1469,7 @@ export function mountClaudeTerminal({ toast }) {
   // The laptop's server gets a new version id each time it restarts with a new build. When that
   // happens, offer a one-tap reload, and reload on our own when it can't interrupt anything.
   let bootVersion = null, updateReady = false, lastTouch = Date.now();
-  const updatePill = el("button", "ct-update", "Updated · tap to reload"); updatePill.type = "button"; updatePill.hidden = true;
+  const updatePill = el("button", "ct-update", "↻"); updatePill.setAttribute("aria-label", "Reload to update"); updatePill.type = "button"; updatePill.hidden = true;
   updatePill.onclick = () => location.reload();
   root.append(updatePill);
   // Only real interaction counts (the screen's own scroll adjustments don't).
