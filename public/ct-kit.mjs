@@ -71,7 +71,7 @@ export function kitMain() {
   .k-copy.done{color:#3fbf7f}
   @keyframes k-hint{50%{background:color-mix(in srgb,var(--aur2) 45%,transparent);color:var(--text)}}
 
-  .k-checks{display:flex;flex-wrap:wrap;gap:6px}.k-ck{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 5px;border-radius:999px;background:var(--soft);font-size:12.5px;font-weight:650;animation:k-in .4s cubic-bezier(.34,1.56,.64,1) both;white-space:nowrap}
+  .k-checks{min-width:0}.k-ck-sum{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;max-width:100%;padding:3px 10px 3px 3px;border-radius:999px;background:var(--soft);cursor:pointer;font-size:12px;color:var(--muted)}.k-ck-sum:active{transform:scale(.97)}.k-ck-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-ck-text b{color:var(--text);font-weight:650}.k-ck-text i{font-style:normal}.k-cdots{display:flex;flex:none}.k-cdot{flex:none;display:block;margin-left:-4px;border-radius:50%;box-shadow:0 0 0 2px var(--soft)}.k-cdot:first-child{margin-left:0}.k-cdot .k-ico{width:16px;height:16px;font-size:9px}.k-ck-list{display:none;flex-wrap:wrap;gap:6px;margin-top:6px}.k-checks.open .k-ck-list{display:flex}.k-checks.open .k-ck-sum{background:none;padding-left:0}.k-checks:has(+.k-info-row){padding-right:36px}.k-checks+.k-info-row{margin-top:-25px}.k-ck{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 5px;border-radius:999px;background:var(--soft);font-size:12.5px;font-weight:650;animation:k-in .4s cubic-bezier(.34,1.56,.64,1) both;white-space:nowrap}
   .k-ck b{color:var(--muted);font-weight:700}.k-ico{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font:800 10px system-ui;color:#fff;background:var(--muted)}
   [data-tone=ok]>.k-ico{background:#2f9d63}[data-tone=warn]>.k-ico{background:#d08a18}[data-tone=bad]>.k-ico{background:#d4382c}
   [data-tone=wait]>.k-ico{background:none;border:2px solid var(--muted);border-top-color:transparent;animation:k-spinr 1s linear infinite}
@@ -264,7 +264,16 @@ export function kitMain() {
       return kit.card(heading, `<svg class="k-svg" viewBox="0 0 ${W} ${H}" style="max-height:420px">${s}</svg>`);
     },
     /** proof badges: checks([["ok","Tests","373"],["wait","Live","after reply"]]) — tones ok/warn/bad/wait */
-    checks(items) { const ic = { ok: "✓", warn: "!", bad: "×", wait: "" }; return add(`<div class="k-checks">${items.map(([t, l, v], i) => `<span class="k-ck" data-tone="${t}" style="animation-delay:${i * 60}ms"><span class="k-ico">${ic[t] ?? "i"}</span>${esc(l)}${v ? ` <b>${esc(v)}</b>` : ""}</span>`).join("")}</div>`); },
+    checks(items) {
+      const ic = { ok: "✓", warn: "!", bad: "×", wait: "" }, rank = { bad: 0, warn: 1, wait: 2, ok: 3 };
+      const pill = ([t, l, v], i) => `<span class="k-ck" data-tone="${t}" style="animation-delay:${i * 40}ms"><span class="k-ico">${ic[t] ?? "i"}</span>${esc(l)}${v ? ` <b>${esc(v)}</b>` : ""}</span>`;
+      const open = items.filter(([t]) => t !== "ok").sort((a, b) => (rank[a[0]] ?? 3) - (rank[b[0]] ?? 3)), ok = items.length - open.length;
+      const dots = [...items].sort((a, b) => (rank[a[0]] ?? 3) - (rank[b[0]] ?? 3)).slice(0, 4).map(([t]) => `<span class="k-cdot" data-tone="${t}"><span class="k-ico">${ic[t] ?? "i"}</span></span>`).join("");
+      const text = open.length ? `${open.map(([, l, v]) => `<b>${esc(l)}</b>${v ? ` ${esc(v)}` : ""}`).join(" · ")}${ok ? ` <i>+${ok} ok</i>` : ""}` : `<b>${esc(items.map(([, l]) => l).join(" · "))}</b>`;
+      const box = add(`<div class="k-checks"><button type="button" class="k-ck-sum" aria-expanded="false"><span class="k-cdots">${dots}</span><span class="k-ck-text">${text}</span></button><div class="k-ck-list">${items.map(pill).join("")}</div></div>`);
+      box.firstElementChild.addEventListener("click", () => { const on = box.classList.toggle("open"); box.firstElementChild.setAttribute("aria-expanded", on); });
+      return box;
+    },
     /** before/now switch: compare([["old","new"],…], {a:"Before", b:"Now"}) — hold to peek at before */
     compare(rows, opts = {}) {
       const c = kit.card(opts.heading || ""); c.classList.add("k-cmp", "b");
