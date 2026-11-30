@@ -1,3 +1,4 @@
+import { kitMain } from "./ct-kit.mjs";
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -22,6 +23,76 @@ function reveal(node, open) {
 const isOpen = (node) => !node.hidden && !node.classList.contains("ct-leaving");
 const post = (path, value) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value ?? {}) });
 const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem("ct." + k); localStorage.setItem("ct." + k, v); } catch {} };
+
+// ---------- Scramble: letters flicker through random glyphs and settle, one after another ----------
+const GLYPHS = "abcdefghijkmnopqrstuvwxyz#%&*+=?<>/";
+const glyph = () => GLYPHS[(Math.random() * GLYPHS.length) | 0];
+function scrambleTo(node, target, onDone) {
+  cancelAnimationFrame(node._scr);
+  if (reduceMotion()) { node.textContent = target; onDone?.(); return; }
+  const from = node.textContent, n = Math.max(from.length, target.length);
+  const dur = Math.min(1300, 300 + target.length * 6), band = 14, t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / dur), front = k * (n + band);
+    let out = "";
+    for (let i = 0; i < n; i++) {
+      const want = target[i] ?? "";
+      if (i < front - band) out += want;
+      else if (i < front) out += want && /\s/.test(want) ? want : (want || from[i] ? glyph() : "");
+      else out += from[i] ?? "";
+    }
+    node.textContent = out;
+    if (k < 1) node._scr = requestAnimationFrame(step); else { node.textContent = target; onDone?.(); }
+  };
+  node._scr = requestAnimationFrame(step);
+}
+// Replies: first a scramble types in letter by letter at a steady pace — each letter locks to one glyph,
+// only the newest few flicker — then a descramble front walks through, turning glyphs into the real letters.
+const SCRAMBLE_CPS = 300, DESCRAMBLE_CPS = 240, FLICKER = 3, TRAIL = 45; // descramble trails the scramble by ~45 letters
+const glyphAt = (g) => GLYPHS[(Math.imul(g + 1, 2654435761) >>> 0) % GLYPHS.length];
+const isSpace = (c) => /\s/.test(c);
+function scrambleNodes(root) {
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest("code, pre, .ct-visually-hidden") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  const nodes = []; while (tw.nextNode()) nodes.push(tw.currentNode); return nodes;
+}
+// While streaming: letters before `cleared` are real, the rest are locked glyphs; the newest few flicker.
+function scrambleRendered(root, cleared = 0) {
+  const nodes = scrambleNodes(root); let total = 0;
+  for (const n of nodes) total += n.data.length;
+  let g = 0;
+  for (const n of nodes) { let out = ""; for (const c of n.data) { out += isSpace(c) || g < cleared ? c : g < cleared + 2 || g >= total - FLICKER ? glyph() : glyphAt(g); g++; } n.data = out; }
+}
+// Showing a finished reply: the scramble types in and the descramble follows a little behind it.
+// typeIn=false starts with everything scrambled (from letter `from` on) and only descrambles.
+function decodeIn(root, typeIn = true, from = 0) {
+  if (reduceMotion()) return;
+  cancelAnimationFrame(root._dec);
+  const nodes = scrambleNodes(root), orig = nodes.map((n) => n.data);
+  const N = orig.reduce((a, d) => a + d.length, 0); if (!N) return;
+  const typeMs = typeIn ? (N / SCRAMBLE_CPS) * 1000 : 0, gapMs = typeIn ? (TRAIL / SCRAMBLE_CPS) * 1000 : 0, t0 = performance.now();
+  const step = (now) => {
+    const t = now - t0, typing = t < typeMs, typed = typing ? (t / 1000) * SCRAMBLE_CPS : N;
+    let clear = from + Math.max(0, ((t - gapMs) / 1000) * DESCRAMBLE_CPS);
+    if (typing) clear = Math.min(clear, typed - FLICKER - 2);
+    let g = 0;
+    nodes.forEach((n, j) => {
+      const d = orig[j]; let out = "";
+      for (let i = 0; i < d.length; i++, g++) {
+        if (g >= typed) break;
+        const c = d[i];
+        out += isSpace(c) || g < clear ? c : g < clear + 2 || (typing && g >= typed - FLICKER) ? glyph() : glyphAt(g);
+      }
+      if (n.data !== out) n.data = out;
+    });
+    if (typing || clear < N + 2) root._dec = requestAnimationFrame(step); else nodes.forEach((n, j) => { n.data = orig[j]; });
+  };
+  root._dec = requestAnimationFrame(step);
+}
+const briefCache = new Map();
+const briefFor = (text) => {
+  if (!briefCache.has(text)) briefCache.set(text, post("/local/claude/brief", { text }).then((r) => (r.ok ? r.json() : {})).then((j) => j.brief || "").catch(() => ""));
+  return briefCache.get(text);
+};
 
 // ---------- Rich message rendering ----------
 // Safe by construction: every piece of text is escaped first, then a small set of formats is added back.
@@ -57,10 +128,15 @@ function statusHtml(body) {
   const rows = body.map(cells).filter((r) => r[1] || r[0]);
   return `<div class="ct-w ct-wstatus">${rows.map(([st, label = "", detail = ""]) => `<div class="ct-st" data-s="${TONE[st.toLowerCase()] ?? "info"}"><span class="ct-st-ico" aria-hidden="true"></span><span class="ct-st-label">${fmt(label)}</span>${detail ? `<span class="ct-st-detail">${fmt(detail)}</span>` : ""}</div>`).join("")}</div>`;
 }
+function checksHtml(body) {
+  // A row of small proof badges: "ok | Tests | 373" → ✓ Tests 373. Tiny, so it doesn't count as the glance widget.
+  const rows = body.map(cells).filter((r) => r[1] || r[0]);
+  return `<div class="ct-w ct-checks">${rows.map(([st, label = "", val = ""], i) => `<span class="ct-ck" data-s="${TONE[st.toLowerCase()] ?? "info"}" style="--i:${i}"><span class="ct-st-ico" aria-hidden="true"></span>${fmt(label)}${val ? `<b>${fmt(val)}</b>` : ""}</span>`).join("")}</div>`;
+}
 function tabsHtml(body) {
   const tabs = []; for (const l of body) { const m = l.match(/^#{1,3}\s+(.+)$/); if (m) tabs.push({ title: m[1], lines: [] }); else if (tabs.length) tabs.at(-1).lines.push(l); }
   if (!tabs.length) return blocks(body.join("\n"));
-  return `<div class="ct-w ct-tabsw"><div class="ct-tabbar" role="tablist"><span class="ct-tab-ind" aria-hidden="true"></span>${tabs.map((t, i) => `<button type="button" role="tab" class="ct-tab-btn${i ? "" : " on"}" data-tab="${i}" aria-selected="${!i}">${fmt(t.title)}</button>`).join("")}</div><div class="ct-tabpanels">${tabs.map((t, i) => `<div class="ct-tabpanel" data-tab="${i}" role="tabpanel"${i ? " hidden" : ""}>${blocks(t.lines.join("\n"))}</div>`).join("")}</div></div>`;
+  return `<div class="ct-w ct-tabsw"><div class="ct-tabbar" role="tablist"><span class="ct-tab-ind" aria-hidden="true"></span>${tabs.map((t, i) => `<button type="button" role="tab" class="ct-tab-btn${i ? "" : " on"}" data-tab="${i}" aria-selected="${!i}">${fmt(t.title)}</button>`).join("")}</div><div class="ct-tabpanels">${tabs.map((t, i) => `<div class="ct-tabpanel" data-tab="${i}" role="tabpanel"${i ? " hidden" : ""}><p class="ct-tabpanel-title">${fmt(t.title)}</p>${blocks(t.lines.join("\n"))}</div>`).join("")}</div></div>`;
 }
 function compareHtml(body) {
   const rows = body.map(cells).filter((r) => r.length >= 2 && (r[0] || r[1]));
@@ -88,6 +164,50 @@ function springHeight(node, mutate) {
   if (reduceMotion() || Math.abs(from - to) < 2) return;
   node.animate([{ height: from + "px", overflow: "hidden" }, { height: to + "px", overflow: "hidden" }], { duration: 420, easing: "cubic-bezier(.34,1.3,.64,1)" });
 }
+// Words that no widget carries get their own polish: the opening becomes a headline,
+// numbers stand out, and (on a first look at a finished reply) the headline's words drift in.
+function prose(root, cascade) {
+  const lead = root.firstElementChild;
+  if (lead?.matches("p")) lead.classList.add("ct-lead");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => /\d/.test(n.data) && !n.parentElement.closest("code, pre, .ct-w, .ct-num, button, summary, .ct-wd") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+  const texts = []; while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const n of texts) {
+    const parts = n.data.split(/((?<![\w.\/-])\d[\d,]*(?:\.\d+)?%?(?![\w\/]))/);
+    if (parts.length < 2) continue;
+    const frag = document.createDocumentFragment();
+    parts.forEach((x, i) => { if (!x) return; if (i % 2) { const b = document.createElement("span"); b.className = "ct-num"; b.textContent = x; frag.append(b); } else frag.append(x); });
+    n.replaceWith(frag);
+  }
+  // Reading light: a glow travels letter by letter, top to bottom, at reading pace (~26 letters a second).
+  if (cascade && !reduceMotion() && !root.querySelector(".ct-ch")) {
+    let i = 0;
+    for (const para of root.querySelectorAll(":scope > p")) {
+      const tw = document.createTreeWalker(para, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest("code") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+      const nodes = []; while (tw.nextNode()) nodes.push(tw.currentNode);
+      for (const n of nodes) {
+        const frag = document.createDocumentFragment();
+        for (const ch of n.data) {
+          if (/\s/.test(ch)) { frag.append(ch); i++; continue; }
+          const sp = document.createElement("span"); sp.className = "ct-ch"; sp.textContent = ch;
+          sp.style.cssText = `--d:${i * 38}ms;--h:${Math.round(225 + (i * 1.3) % 175)}`; i++;
+          frag.append(sp);
+        }
+        n.replaceWith(frag);
+      }
+      i += 8; // a short breath between paragraphs
+    }
+    // When the light reaches the end, rest a couple of beats, then read through again.
+    clearTimeout(root._lit);
+    const cycle = i * 38 + 1100 + 2200;
+    const again = () => {
+      const chars = root.querySelectorAll(".ct-ch");
+      if (!root.isConnected || !chars.length) return;
+      if (!root.closest("[hidden]")) { chars.forEach((c) => c.classList.remove("ct-ch")); void root.offsetWidth; chars.forEach((c) => c.classList.add("ct-ch")); }
+      root._lit = setTimeout(again, cycle);
+    };
+    root._lit = setTimeout(again, cycle);
+  }
+}
 // Numbers in stats tiles count up the first time a reply finishes.
 function countUp(root) {
   if (reduceMotion()) return;
@@ -107,7 +227,178 @@ function countUp(root) {
     requestAnimationFrame(step);
   }
 }
-const WIDGETS = { stats: statsHtml, status: statusHtml, tabs: tabsHtml, compare: compareHtml, progress: progressHtml };
+// people: "Name | note | tone" per line → initials chips (phone: tap for the note) / cards (desktop: notes visible)
+function peopleHtml(body) {
+  const rows = body.map(cells).filter((r) => r[0]);
+  const initials = (n) => n.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const hue = (n) => [...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+  return `<div class="ct-w ct-people">${rows.map(([name, note = "", tone = ""]) => `<button type="button" class="ct-person" data-tone="${TONE[tone.toLowerCase()] ?? ""}"><span class="ct-avatar" style="--h:${hue(name)}">${esc(initials(name))}</span><span class="ct-person-text"><b>${fmt(name)}</b>${note ? `<span class="ct-person-note">${fmt(note)}</span>` : ""}</span></button>`).join("")}</div>`;
+}
+// chips: "- tag" lines or "a · b · c" → wrapping tags
+function chipsHtml(body) {
+  const items = body.flatMap((l) => l.replace(/^\s*[-*+]\s+/, "").split(/\s+·\s+|,\s+/)).map((x) => x.trim()).filter(Boolean);
+  return `<div class="ct-w ct-chips">${items.map((x) => `<span class="ct-chipw">${fmt(x)}</span>`).join("")}</div>`;
+}
+// ---------- Data widgets: chart, calc, diagram, run ----------
+const num = (s) => { const m = String(s).replace(/,/g, "").match(/-?\d*\.?\d+/); return m ? parseFloat(m[0]) : NaN; };
+const unitOf = (s) => { const t = String(s).trim(), m = t.match(/^([^\d-]*)-?[\d,]*\.?\d+(.*)$/); return m ? { pre: m[1].trim(), post: m[2].trim() } : { pre: "", post: "" }; };
+const fmtNum = (v, u = { pre: "", post: "" }) => { if (!isFinite(v)) return "—"; const a = Math.abs(v); const money = /^[$€£]/.test(u.pre); const s = money && a < 100000 && Math.round(v) !== v ? v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : a >= 1000 ? Math.round(v).toLocaleString() : a >= 100 ? String(Math.round(v * 10) / 10) : String(Math.round(v * 100) / 100); return `${u.pre}${s}${u.post && !/^[a-z]/i.test(u.post) ? u.post : u.post ? " " + u.post : ""}`; };
+const niceMax = (v) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
+let wid = 0;
+
+function chartHtml(body) {
+  const lines = body.map((l) => l.trim()).filter(Boolean);
+  let type = "bar", title = "";
+  const head = cells(lines[0] ?? "");
+  if (/^(bar|line|donut|pie|area)$/i.test(head[0])) { type = head[0].toLowerCase().replace("pie", "donut").replace("area", "line"); title = head[1] ?? ""; lines.shift(); }
+  let rows = lines.map(cells), series = [];
+  if (rows.length && rows[0].slice(1).every((c) => isNaN(num(c)))) series = rows.shift().slice(1);
+  rows = rows.filter((r) => r.length > 1 && !isNaN(num(r[1])));
+  if (!rows.length) return "";
+  const nS = Math.max(1, ...rows.map((r) => r.length - 1));
+  if (!series.length) series = Array.from({ length: nS }, (_, k) => (nS === 1 ? title || "Value" : `Series ${k + 1}`));
+  const unit = unitOf(rows[0][1]), vals = rows.map((r) => series.map((_, k) => num(r[k + 1] ?? "")));
+  const id = `cw${++wid}`, esa = (s) => esc(String(s));
+  const legend = series.length > 1 ? `<div class="ct-legend">${series.map((s, k) => `<span><i style="background:var(--s${k + 1})"></i>${fmt(s)}</span>`).join("")}</div>` : "";
+  const titleH = title && series.length > 1 ? `<p class="ct-chart-title">${fmt(title)}</p>` : title ? `<p class="ct-chart-title">${fmt(title)}</p>` : "";
+  if (type === "donut") {
+    const vs = rows.map((r) => Math.max(0, num(r[1]))), total = vs.reduce((a, b) => a + b, 0) || 1;
+    const R = 70, r0 = 46, cx = 90, cy = 90; let a0 = -Math.PI / 2, svg = "";
+    vs.forEach((v, i) => {
+      const a1 = a0 + (v / total) * Math.PI * 2, gap = vs.length > 1 ? 0.025 : 0, s = a0 + gap, e = Math.max(s + 0.001, a1 - gap), large = e - s > Math.PI ? 1 : 0;
+      const p = (rad, ang) => `${(cx + rad * Math.cos(ang)).toFixed(2)},${(cy + rad * Math.sin(ang)).toFixed(2)}`;
+      svg += `<path class="ct-mark ct-slice" style="--k:${i}" fill="var(--s${(i % 8) + 1})" d="M${p(R, s)} A${R},${R} 0 ${large} 1 ${p(R, e)} L${p(r0, e)} A${r0},${r0} 0 ${large} 0 ${p(r0, s)}Z" data-tip="${esa(rows[i][0])}: ${esa(fmtNum(v, unit))} · ${Math.round((v / total) * 100)}%"/>`;
+      a0 = a1;
+    });
+    return `<div class="ct-w ct-chart ct-donut" id="${id}">${titleH}<div class="ct-donut-wrap"><svg viewBox="0 0 180 180" role="img" aria-label="${esa(title || "Donut chart")}">${svg}<text class="ct-donut-total" x="90" y="88" text-anchor="middle">${esa(fmtNum(total, unit))}</text><text class="ct-donut-sub" x="90" y="106" text-anchor="middle">total</text></svg>
+<div class="ct-legend ct-legend-col">${rows.map((r, i) => `<span><i style="background:var(--s${(i % 8) + 1})"></i>${fmt(r[0])}<b>${esa(fmtNum(vs[i], unit))}</b></span>`).join("")}</div></div><span class="ct-tip" hidden></span></div>`;
+  }
+  const W = 360, H = 200, L = 34, Rr = 8, T = 14, B = 26, pw = W - L - Rr, ph = H - T - B;
+  // nice round gridlines (0, 5, 10… or -150, -100, -50, 0, 50)
+  const all = vals.flat().filter(isFinite), lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const stepV = niceMax((hi - lo || 1) / 3), min = Math.floor(lo / stepV) * stepV, max = Math.ceil(hi / stepV) * stepV || stepV, span = max - min || 1;
+  const y = (v) => T + ph - ((v - min) / span) * ph;
+  let grid = "";
+  for (let v = min; v <= max + stepV / 2; v += stepV) { const yy = y(v); grid += `<line class="ct-grid" x1="${L}" x2="${W - Rr}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}"/><text class="ct-axis" x="${L - 5}" y="${(yy + 3).toFixed(1)}" text-anchor="end">${esa(fmtNum(v, { pre: unit.pre, post: unit.post.length <= 2 ? unit.post : "" }))}</text>`; }
+  const n = rows.length, step = pw / n, every = Math.ceil(n / 7);
+  const xl = rows.map((r, i) => (i % every === 0 || i === n - 1 ? `<text class="ct-axis" x="${(L + step * (i + 0.5)).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esa(r[0].slice(0, 8))}</text>` : "")).join("");
+  let marks = "";
+  if (type === "bar") {
+    const gw = step * 0.72, bw = Math.max(3, gw / series.length - 2), maxI = vals.findIndex((v) => v[0] === Math.max(...vals.map((x) => x[0])));
+    rows.forEach((r, i) => series.forEach((s, k) => {
+      const v = vals[i][k]; if (!isFinite(v)) return;
+      const x = L + step * i + (step - gw) / 2 + k * (bw + 2), y0 = y(Math.max(0, v)), h = Math.max(1, Math.abs(y(v) - y(0)));
+      marks += `<path class="ct-mark ct-bar" style="--k:${i}" fill="var(--s${k + 1})" d="M${x.toFixed(1)},${(y0 + h).toFixed(1)} V${(y0 + Math.min(4, h)).toFixed(1)} q0,-4 4,-4 h${(bw - 8).toFixed(1)} q4,0 4,4 V${(y0 + h).toFixed(1)}Z" data-tip="${esa(r[0])}${series.length > 1 ? " · " + esa(s) : ""}: ${esa(fmtNum(v, unit))}"/>`;
+      if (series.length === 1 && i === maxI) marks += `<text class="ct-val" x="${(x + bw / 2).toFixed(1)}" y="${(y0 - 5).toFixed(1)}" text-anchor="middle">${esa(fmtNum(v, unit))}</text>`;
+    }));
+  } else {
+    series.forEach((s, k) => {
+      const pts = rows.map((r, i) => [L + step * (i + 0.5), y(vals[i][k])]).filter((p) => isFinite(p[1]));
+      const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+      if (series.length === 1) marks += `<path class="ct-area" fill="var(--s1)" d="${d} L${pts.at(-1)[0].toFixed(1)},${y(Math.max(0, min)).toFixed(1)} L${pts[0][0].toFixed(1)},${y(Math.max(0, min)).toFixed(1)}Z"/>`;
+      marks += `<path class="ct-line" pathLength="1" stroke="var(--s${k + 1})" d="${d}"/>`;
+      const last = pts.at(-1); marks += `<circle class="ct-end" cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="4" fill="var(--s${k + 1})"/>`;
+      if (series.length <= 4) marks += `<text class="ct-val" x="${(last[0] - 6).toFixed(1)}" y="${(last[1] - 8).toFixed(1)}" text-anchor="end">${esa(fmtNum(vals[n - 1][k], unit))}</text>`;
+    });
+    rows.forEach((r, i) => { marks += `<rect class="ct-hit" x="${(L + step * i).toFixed(1)}" y="${T}" width="${step.toFixed(1)}" height="${ph}" data-x="${(L + step * (i + 0.5)).toFixed(1)}" data-tip="${esa(r[0])} — ${series.map((s, k) => `${esa(series.length > 1 ? s + " " : "")}${esa(fmtNum(vals[i][k], unit))}`).join(" · ")}"/>`; });
+    marks += `<line class="ct-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" hidden/>`;
+  }
+  return `<div class="ct-w ct-chart ct-${type}" id="${id}">${titleH}${legend}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esa(title || type + " chart")}"><g>${grid}</g><line class="ct-base" x1="${L}" x2="${W - Rr}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>${marks}${xl}</svg><span class="ct-tip" hidden></span></div>`;
+}
+
+// Calculator: inputs you can edit, results that recompute live (safe parser, no eval).
+function evalExpr(src, vars) {
+  let s = src;
+  const names = Object.keys(vars).sort((a, b) => b.length - a.length), map = {};
+  names.forEach((nm, k) => { const re = new RegExp(`(^|[^\\w])(${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\w])`, "gi"); s = s.replace(re, (m0, a) => `${a}§${k}`); map[`§${k}`] = vars[nm]; });
+  const toks = s.match(/§\d+|\d*\.?\d+|[a-z_]+|[-+*/^%(),]/gi) ?? []; let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  const FN = { min: Math.min, max: Math.max, abs: Math.abs, sqrt: Math.sqrt, floor: Math.floor, ceil: Math.ceil, round: (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d };
+  const primary = () => {
+    const t = next();
+    if (t === "(") { const v = expr(); next(); return v; }
+    if (t === "-") return -unary();
+    if (t?.startsWith("§")) return map[t];
+    if (/^\d*\.?\d+$/.test(t ?? "")) return parseFloat(t);
+    if (t && FN[t.toLowerCase()]) { next(); const args = [expr()]; while (peek() === ",") { next(); args.push(expr()); } next(); return FN[t.toLowerCase()](...args); }
+    return NaN;
+  };
+  const unary = () => { const b = primary(); if (peek() === "^") { next(); return b ** unary(); } return b; };
+  const term = () => { let v = unary(); while (["*", "/", "%"].includes(peek())) { const o = next(), r = unary(); v = o === "*" ? v * r : o === "/" ? v / r : v % r; } return v; };
+  const expr = () => { let v = term(); while (["+", "-"].includes(peek())) { const o = next(), r = term(); v = o === "+" ? v + r : v - r; } return v; };
+  try { const v = expr(); return i === toks.length ? v : NaN; } catch { return NaN; }
+}
+function calcRows(w) {
+  const vars = {}, units = {};
+  w.querySelectorAll(".ct-calc-row").forEach((row) => {
+    const name = row.dataset.name;
+    if (row.dataset.expr == null) { vars[name] = num(row.querySelector("input").value); units[name] = JSON.parse(row.dataset.unit); return; }
+    const v = evalExpr(row.dataset.expr, vars); vars[name] = v;
+    const refs = Object.keys(units).filter((k) => row.dataset.expr.toLowerCase().includes(k.toLowerCase()));
+    const used = refs.find((k) => units[k].pre || units[k].post) ?? refs[0];
+    const u = row.dataset.unit ? JSON.parse(row.dataset.unit) : units[used] ?? { pre: "", post: "" }; units[name] = u;
+    const out = row.querySelector(".ct-calc-out"), txt = fmtNum(v, u);
+    if (out.textContent !== txt) { out.textContent = txt; out.classList.remove("ct-bump"); void out.offsetWidth; out.classList.add("ct-bump"); }
+  });
+}
+function calcHtml(body) {
+  const rows = body.map(cells).filter((r) => r[0]);
+  const html = rows.map((r) => {
+    const isOut = r[0].startsWith("="), name = r[0].replace(/^=\s*/, "");
+    if (isOut) { const f = (r[2] ?? "").trim(), u = f ? (/^[$€£]/.test(f) ? { pre: f, post: "" } : { pre: "", post: f }) : null; return `<div class="ct-calc-row ct-calc-res" data-name="${esc(name)}" data-expr="${esc(r[1] ?? "")}"${u ? ` data-unit='${esc(JSON.stringify(u))}'` : ""}><span>${fmt(name)}</span><b class="ct-calc-out">—</b></div>`; }
+    const u = unitOf(r[1] ?? "0");
+    return `<label class="ct-calc-row" data-name="${esc(name)}" data-unit='${esc(JSON.stringify(u))}'><span>${fmt(name)}</span><span class="ct-calc-in">${u.pre ? `<i>${esc(u.pre)}</i>` : ""}<input inputmode="decimal" value="${esc(String(num(r[1] ?? "0")))}" aria-label="${esc(name)}">${u.post ? `<i>${esc(u.post)}</i>` : ""}</span></label>`;
+  }).join("");
+  return `<div class="ct-w ct-calc">${html}</div>`;
+}
+
+// Diagram: "A -> B" / "A -> B: label" / "A -> B -> C" lines become a layered flow, top to bottom.
+function diagramHtml(body) {
+  const nodes = new Map(), edges = [];
+  const node = (t) => { t = t.trim(); if (!nodes.has(t)) nodes.set(t, { t, i: nodes.size, layer: 0, out: [], inn: [] }); return nodes.get(t); };
+  for (const raw of body) {
+    const l = raw.trim(); if (!l) continue;
+    const [chain, label = ""] = l.split(/:(?![^\[]*\])/).map((x) => x.trim());
+    const parts = chain.split(/\s*-+>\s*/);
+    if (parts.length === 1) { node(parts[0]); continue; }
+    for (let k = 0; k < parts.length - 1; k++) { const a = node(parts[k]), b = node(parts[k + 1]); edges.push({ a, b, label: k === parts.length - 2 ? label : "" }); a.out.push(b); b.inn.push(a); }
+  }
+  if (!nodes.size) return "";
+  // longest-path layering (cycles stop at the node count)
+  for (let pass = 0; pass < nodes.size; pass++) { let changed = false; for (const e of edges) if (e.b.layer < e.a.layer + 1 && e.a.layer + 1 < nodes.size) { e.b.layer = e.a.layer + 1; changed = true; } if (!changed) break; }
+  const layers = []; for (const n of nodes.values()) (layers[n.layer] ??= []).push(n);
+  const NH = 30, GAPX = 14, GAPY = 46, cw = (t) => Math.min(150, 22 + t.length * 6.4);
+  let W = 0; layers.forEach((ly) => { if (ly) W = Math.max(W, ly.reduce((a, n) => a + cw(n.t), 0) + GAPX * (ly.length - 1)); });
+  W = Math.max(W, 200) + 16;
+  layers.forEach((ly, k) => {
+    if (!ly) return;
+    // order each row under its parents to keep lines from crossing
+    const bary = (n) => { const ps = n.inn.filter((p) => p.cx != null); return ps.length ? ps.reduce((a, p) => a + p.cx, 0) / ps.length : n.i * 1000; };
+    if (k) ly.sort((p, q) => bary(p) - bary(q));
+    const tot = ly.reduce((a, n) => a + cw(n.t), 0) + GAPX * (ly.length - 1); let x = (W - tot) / 2;
+    ly.forEach((n) => { n.w = cw(n.t); n.x0 = x; n.cx = x + n.w / 2; n.y = 8 + k * (NH + GAPY); x += n.w + GAPX; });
+  });
+  const H = 8 + layers.length * (NH + GAPY) - GAPY + 8, esa = (s) => esc(String(s));
+  let svg = `<defs><marker id="ctarrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="ct-arrow"/></marker></defs>`;
+  edges.forEach((e, k) => {
+    const back = e.b.layer <= e.a.layer, x1 = e.a.cx, y1 = e.a.y + NH, x2 = e.b.cx, y2 = e.b.y;
+    const d = back ? `M${e.a.x0 + e.a.w},${e.a.y + NH / 2} C${W - 4},${e.a.y + NH / 2} ${W - 4},${e.b.y + NH / 2} ${e.b.x0 + e.b.w},${e.b.y + NH / 2}` : `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2 - 2}`;
+    svg += `<path class="ct-edge" style="--k:${k}" pathLength="1" d="${d}" marker-end="url(#ctarrow)"/>`;
+    if (e.label) { const mx = back ? W - 10 : (x1 + x2) / 2, my = back ? (e.a.y + e.b.y) / 2 + NH / 2 : (y1 + y2) / 2; const lw = 10 + e.label.length * 5.4; svg += `<g class="ct-elabel"><rect x="${(mx - lw / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${lw.toFixed(1)}" height="16" rx="8"/><text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" text-anchor="middle">${esa(e.label)}</text></g>`; }
+  });
+  for (const n of nodes.values()) svg += `<g class="ct-node" style="--k:${n.layer}" data-tip="${esa(n.t)}"><rect x="${n.x0.toFixed(1)}" y="${n.y}" width="${n.w.toFixed(1)}" height="${NH}" rx="10"/><text x="${n.cx.toFixed(1)}" y="${n.y + NH / 2 + 4}" text-anchor="middle">${esa(n.t.length > 22 ? n.t.slice(0, 21) + "…" : n.t)}</text></g>`;
+  return `<div class="ct-w ct-diagram"><svg viewBox="0 0 ${W.toFixed(0)} ${H}" role="img" aria-label="Diagram">${svg}</svg></div>`;
+}
+
+// Run: code you can execute in a sealed sandbox (no access to the site, cookies or your data), output shown below.
+function runHtml(kind) {
+  return (body) => `<div class="ct-w ct-run" data-kind="${kind}"><div class="ct-run-bar"><span>${kind === "html" ? "HTML" : "JavaScript"}</span><button type="button" class="ct-run-go" aria-label="Run"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg></button></div><pre class="ct-run-code"><code>${esc(body.join("\n"))}</code></pre><div class="ct-run-out" hidden></div></div>`;
+}
+
+// View: a sandboxed live page that opens on its own, with the kit (ct-kit.mjs) preloaded. The source waits in a
+// <template> (untouched by scramble/prose) and is mounted once the reply is complete.
+function viewHtml(body) { return `<div class="ct-w ct-view"><template class="ct-view-src">${esc(body.join("\n"))}</template><div class="ct-view-skel"><i></i><i></i><i></i></div></div>`; }
+const WIDGETS = { view: viewHtml, chart: chartHtml, graph: chartHtml, calc: calcHtml, calculator: calcHtml, diagram: diagramHtml, flow: diagramHtml, run: runHtml("js"), "run-js": runHtml("js"), "run-html": runHtml("html"), checks: checksHtml, people: peopleHtml, chips: chipsHtml, stats: statsHtml, status: statusHtml, tabs: tabsHtml, compare: compareHtml, progress: progressHtml };
 
 function choicesHtml(body) {
   const opts = body.map((l) => l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim()).filter(Boolean);
@@ -562,7 +853,7 @@ export function mountClaudeTerminal({ toast }) {
   const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, send);
   // Quick replies: Claude's suggested next messages, in a strip above the box while you're about to type.
   const quick = el("div", "ct-quick"); quick.hidden = true; quick.setAttribute("aria-label", "Quick replies");
-  form.append(addMenu, tray, quick, row);
+  form.append(addMenu, tray, row);
 
   // Attachments waiting to be sent.
   let attachments = [];
@@ -606,7 +897,12 @@ export function mountClaudeTerminal({ toast }) {
   const modeLabel = el("label", "ct-field"); modeLabel.append(el("span", "", "Permissions"), modeSelect);
   const cwdLabel = el("label", "ct-field ct-field-grow"); cwdLabel.append(el("span", "", "Folder"), cwdInput);
   const modeHelp = el("p", "ct-mode-help");
-  settings.append(modeLabel, cwdLabel, modeHelp);
+  // Fingertip tour: the cursor that presents hidden detail while you wait. Off unless you turn it on.
+  const handToggle = el("label", "ct-field ct-switch-row"), handBox = el("input", "ct-switch");
+  handBox.type = "checkbox"; handBox.role = "switch"; handBox.checked = pref("hand") === "on"; handBox.setAttribute("aria-label", "Fingertip tour");
+  handToggle.append(el("span", "", "Fingertip tour"), handBox);
+  handBox.onchange = () => { pref("hand", handBox.checked ? "on" : "off"); if (handBox.checked) { const t = turns[view]; if (t) { t.agenda = null; t.agendaAt = 0; present(t); } } else presenter++; paintSettings(); };
+  settings.append(modeLabel, cwdLabel, handToggle, modeHelp);
   const convoSearch = el("input", "ct-convo-search"); convoSearch.type = "search"; convoSearch.placeholder = "Search conversations"; convoSearch.setAttribute("aria-label", "Search conversations"); convoSearch.autocapitalize = "off";
   convoSearch.oninput = () => filterConvos();
   function filterConvos() {
@@ -637,7 +933,7 @@ export function mountClaudeTerminal({ toast }) {
   const conn = el("div", "ct-conn"); conn.hidden = true; conn.setAttribute("role", "status");
   const connText = el("span", "ct-conn-text"), connRetry = el("button", "ct-conn-retry", "Retry now"); connRetry.type = "button";
   conn.append(el("span", "ct-conn-dot"), connText, connRetry);
-  claudePane.append(conn, log, jump, form);
+  claudePane.append(conn, log, jump, quick, form);   // suggestions float in their own row above the box
   log.addEventListener("scroll", () => { jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
@@ -645,7 +941,7 @@ export function mountClaudeTerminal({ toast }) {
     const m = MODES.find((x) => x[0] === modeSelect.value);
     modeHelp.textContent = m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
     topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = m[0] !== "bypassPermissions";
-    settingsPeek.textContent = `${m[1]} · ${cwdInput.value.trim() || "~"}`;
+    settingsPeek.textContent = `${m[1]} · ${cwdInput.value.trim() || "~"}${handBox.checked ? " · tour" : ""}`;
   }
   modeSelect.onchange = () => { pref("mode", modeSelect.value); paintSettings(); };
   cwdInput.onchange = () => { pref("cwd", cwdInput.value.trim()); paintSettings(); };
@@ -746,8 +1042,12 @@ export function mountClaudeTerminal({ toast }) {
       const files = m ? m[1].trim().split("\n").map((l) => l.replace(/^- /, "").trim()) : [];
       const u = el("div", "ct-msg ct-user"), body = el("div", "ct-text", text);
       t.receipt = el("span", "ct-receipt"); t.receipt.hidden = true;
-      if (text.length > 220 || text.split("\n").length > 4) u.classList.add("ct-long");
       u.append(body);
+      // Longer than about two lines: show a two-line rewrite; tapping scrambles to the original and back.
+      if (text.length > 64 || text.includes("\n")) {
+        u.classList.add("ct-brief"); u.dataset.full = text;
+        briefFor(text).then((b) => { if (b && b.length < text.length && !u.classList.contains("ct-full")) { u.dataset.brief = b; scrambleTo(body, b); } });
+      }
       if (files.length) {
         const row = el("div", "ct-user-files");
         for (const f of files) { const chip = el("span", "ct-user-file", f.split("/").pop().replace(/^[0-9a-f]{8}-/, "")); chip.title = f; row.append(chip); }
@@ -809,6 +1109,9 @@ export function mountClaudeTerminal({ toast }) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
     renderInto(t.answerText, text);
+    prose(t.answerText, !running || t !== turns.at(-1));
+    t.answerText.querySelectorAll(".ct-calc").forEach(calcRows);
+    if (!running || t !== turns.at(-1)) mountViews(t.answerText);
     t.actions.hidden = !text.trim();
   }
   function pending(t, label) { t.answer.hidden = false; t.answer.classList.add("ct-pending"); t.answerText.replaceChildren(); t.answerText.dataset.label = label; }
@@ -844,21 +1147,22 @@ export function mountClaudeTerminal({ toast }) {
     if (!t || t.el.hidden || running && t === turns.at(-1) || !t.answerText.children.length) return;
     if (t.answerText.querySelector("details.ct-tier[open]") || t.userOpened) return;
     unfit(t);
-    if (!overflows()) return;
-    t.el.classList.add("ct-tight");
-    if (!overflows()) return;
     const ans = t.answerText;
-    const lead = ans.firstElementChild;
-    if (lead?.matches("p") && lead.offsetHeight > parseFloat(getComputedStyle(lead).lineHeight) * 4.5) { lead.classList.add("ct-lead-clamp"); if (!overflows()) return; }
+    // First glance on a phone: the answer plus one widget. Later widgets (and what follows them) wait under "More".
+    const extra = log.clientWidth < 760 ? [...ans.children].filter((n) => n.matches(".ct-w:not(.ct-checks):not(.ct-view)")).slice(1) : [];
+    const pending = () => extra.some((w) => w.parentNode === ans);
+    if (!overflows() && !extra.length) return;
+    if (overflows()) { t.el.classList.add("ct-tight"); if (!overflows() && !extra.length) return; }
     const blocks = [...ans.children].filter((n) => !n.matches(".ct-tier, .ct-choices"));
     if (blocks.length > 1) {
       const card = el("details", "ct-tier ct-tier-can ct-auto-more"), sum = el("summary"), body = el("div", "ct-tier-body");
       const name = el("span", "ct-visually-hidden", "More: "), peek = el("span", "ct-tier-peek"), cnt = el("span", "ct-tier-count");
       sum.append(name, peek, cnt); card.append(sum, body);
       blocks.at(-1).after(card);
-      for (let k = blocks.length - 1; k >= 1 && overflows(); k--) {
+      for (let k = blocks.length - 1; k >= 1 && (overflows() || pending()); k--) {
+        if (blocks[k].matches(".ct-view")) continue; // live views stay up front; they size themselves
         const b = blocks[k], lis = b.matches("ul, ol") ? [...b.children].filter((n) => n.tagName === "LI") : [];
-        if (lis.length > 2) {
+        if (lis.length > 2 && !pending()) {
           // Split a long list: keep what fits on screen, fold the rest (as a continuation of the same list).
           const rest = document.createElement(b.tagName); rest.className = b.className;
           if (b.tagName === "OL") rest.start = lis.length;
@@ -882,11 +1186,10 @@ export function mountClaudeTerminal({ toast }) {
     }
     // Backfill: if folding freed more room than needed, bring things back while they still fit.
     if (!overflows()) {
-      const leadC = ans.querySelector(":scope > .ct-lead-clamp");
-      if (leadC) { leadC.classList.remove("ct-lead-clamp"); if (overflows()) leadC.classList.add("ct-lead-clamp"); }
       const card = ans.querySelector(":scope > .ct-auto-more"), body = card?.querySelector(".ct-tier-body");
       while (body?.firstElementChild) {
         const first = body.firstElementChild, prev = card.previousElementSibling;
+        if (extra.includes(first)) break;
         // Folded list items return to the list they came from, one at a time.
         if (first.matches("ul, ol") && prev?.matches("ul, ol") && prev.className === first.className && first.firstElementChild) {
           const li = first.firstElementChild; prev.append(li);
@@ -914,6 +1217,9 @@ export function mountClaudeTerminal({ toast }) {
       }
       if (!overflows()) break;
     }
+    // Only if nothing else is left to fold: clamp a very long opening paragraph.
+    const lead = ans.firstElementChild;
+    if (overflows() && lead?.matches("p") && lead.offsetHeight > parseFloat(getComputedStyle(lead).lineHeight) * 4.5) lead.classList.add("ct-lead-clamp");
   }
   let fitTimer;
   const refit = (delay = 60) => { clearTimeout(fitTimer); fitTimer = setTimeout(() => fitTurn(), delay); };
@@ -928,6 +1234,8 @@ export function mountClaudeTerminal({ toast }) {
     const tt = turns[i], live = running && tt === turns.at(-1);
     tt.el.classList.toggle("ct-seen", !!tt.seenOnce && !live);
     tt.seenOnce = true;
+    // Answered exchanges hide your message to save room; pull down past the top to see it again.
+    turns.forEach((t) => { t.el.classList.toggle("ct-folded", !(running && t === turns.at(-1)) && !!t.answerText?.textContent.trim()); });
     const shown = tt.el;
     shown.classList.remove("ct-in-left", "ct-in-right");
     if (dir && !reduceMotion()) { void shown.offsetWidth; shown.classList.add(dir > 0 ? "ct-in-right" : "ct-in-left"); }
@@ -936,6 +1244,9 @@ export function mountClaudeTerminal({ toast }) {
     // Default to the top of the exchange (your question, then the answer) unless it's the live one.
     log.scrollTop = 0;
     fitTurn(turns[i]); jump.hidden = nearBottom();
+    mountViews(tt.answerText);
+    if (!tt.decoded && !live && tt.answerText.textContent.trim()) { tt.decoded = true; decodeIn(tt.answerText); }
+    if (!live) present(tt); else presenter++;
     // Measure again once the slide-in has settled.
     if (dir) setTimeout(() => { if (view === i) { fitTurn(turns[i]); log.scrollTop = 0; jump.hidden = nearBottom(); } }, 380);
   }
@@ -993,7 +1304,8 @@ export function mountClaudeTerminal({ toast }) {
   }, { passive: true });
 
   // ----- widget gestures -----
-  const tick = () => { try { navigator.vibrate?.(5); } catch {} };
+  let handActing = false; // the hand's own actions don't buzz the phone
+  const tick = () => { if (handActing) return; try { navigator.vibrate?.(5); } catch {} };
   function selectTab(btn, dir) {
     const w = btn.closest(".ct-tabsw"), i = btn.dataset.tab, panels = w.querySelector(".ct-tabpanels");
     const prev = Number(w.querySelector(".ct-tabpanel:not([hidden])")?.dataset.tab ?? 0);
@@ -1002,11 +1314,251 @@ export function mountClaudeTerminal({ toast }) {
     placeTabIndicators(w);
     springHeight(panels, () => w.querySelectorAll(".ct-tabpanel").forEach((p) => { p.hidden = p.dataset.tab !== i; p.style.transform = ""; p.classList.remove("ct-from-l", "ct-from-r"); if (!p.hidden) p.classList.add(Number(i) > prev ? "ct-from-r" : "ct-from-l"); }));
     btn.scrollIntoView?.({ block: "nearest", inline: "nearest" }); tick();
+    const shownPanel = w.querySelector(".ct-tabpanel:not([hidden])"); if (shownPanel) decodeIn(shownPanel, false);
   }
   function setSide(w, sideName) {
     w.classList.toggle("ct-side-a", sideName === "a"); w.classList.toggle("ct-side-b", sideName !== "a");
     w.querySelectorAll(".ct-cmp-switch button").forEach((b) => b.classList.toggle("on", b.dataset.side === sideName));
+    w.querySelectorAll(sideName === "a" ? ".ct-cmp-a" : ".ct-cmp-b").forEach((n) => decodeIn(n, false));
   }
+  // ----- The assistant's hand, with a brain -----
+  // The surface stays clean. If you just wait and watch, the fingertip presents what's tucked away — most
+  // important first (problems, then warnings, other tabs, tile backs, people's notes, before/after, "More") —
+  // opening each thing long enough to read it, making room for it, then putting it back. Touch anything and it
+  // steps aside; it picks up where it left off once you've been idle a few seconds. When it's shown everything, it rests.
+  let lastUserTouch = 0;
+  log.addEventListener("pointerdown", () => { lastUserTouch = performance.now(); }, { passive: true });
+  log.addEventListener("wheel", () => { lastUserTouch = performance.now(); }, { passive: true });
+  const handHost = (w) => w.closest(".ct-assistant") ?? w;
+  function handFor(w) {
+    const host = handHost(w);
+    let h = host.querySelector(":scope > .ct-hand");
+    if (!h) { h = el("span", "ct-hand"); h.setAttribute("aria-hidden", "true"); host.append(h); }
+    return h;
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Fingertip and card feel each other: the card lights up under the finger, its rim swings round to meet it,
+  // it leans and dents where pressed; the fingertip takes the colour of what it touches and stretches as it travels.
+  function feel(card, cx, cy) {
+    if (!card) return;
+    const r = card.getBoundingClientRect(), x = cx - r.left, y = cy - r.top;
+    const ang = (Math.atan2(y - r.height / 2, x - r.width / 2) * 180) / Math.PI + 90;
+    card.style.setProperty("--hx", `${x}px`); card.style.setProperty("--hy", `${y}px`); card.style.setProperty("--rimt", `${ang}deg`);
+    card.style.setProperty("--ry", `${(((x / r.width) - 0.5) * -4).toFixed(2)}deg`); card.style.setProperty("--rx", `${(((y / r.height) - 0.5) * 4).toFixed(2)}deg`);
+    card.style.transformOrigin = `${x}px ${y}px`;
+    card.classList.add("ct-touched");
+  }
+  function unfeel(card) {
+    if (!card) return;
+    card.classList.remove("ct-touched", "ct-dent");
+    setTimeout(() => { if (!card.classList.contains("ct-touched")) card.style.transformOrigin = ""; }, 600);
+  }
+  const cardOf = (n) => n.closest(".ct-w, details.ct-tier") ?? n;
+  async function handPress(w, item) {
+    if (reduceMotion() || !w.isConnected || !item.isConnected) return;
+    const h = handFor(w), host = handHost(w), wr = host.getBoundingClientRect(), ir = item.getBoundingClientRect();
+    const x = ir.left - wr.left + Math.min(ir.width * 0.3, 40), y = ir.top - wr.top + Math.min(ir.height / 2, 24);
+    // travel: stretch along the direction of motion
+    const px = parseFloat(h.style.getPropertyValue("--x")) || x, py = parseFloat(h.style.getPropertyValue("--y")) || y;
+    h.style.setProperty("--ang", `${(Math.atan2(y - py, x - px) * 180) / Math.PI}deg`);
+    if (Math.hypot(x - px, y - py) > 30 && h.classList.contains("ct-hand-on")) { h.classList.add("ct-hand-move"); setTimeout(() => h.classList.remove("ct-hand-move"), 300); }
+    h.dataset.tone = item.dataset.s || item.dataset.tone || item.closest("[data-s],[data-tone]")?.dataset.s || item.closest("[data-tone]")?.dataset.tone || "";
+    h.style.setProperty("--x", `${x}px`); h.style.setProperty("--y", `${y}px`); h.classList.add("ct-hand-on");
+    const card = cardOf(item);
+    host.querySelectorAll(".ct-touched").forEach((c) => { if (c !== card) unfeel(c); });
+    setTimeout(() => feel(card, wr.left + x, wr.top + y), 180); // the card notices the finger as it arrives
+    await wait(480);
+    item.animate([{ scale: "1" }, { scale: "0.965" }, { scale: "1.02" }, { scale: "1" }], { duration: 520, easing: "cubic-bezier(.34,1.56,.64,1)" });
+    const r = el("span", "ct-ripple"); r.style.left = `${x}px`; r.style.top = `${y}px`; host.append(r); setTimeout(() => r.remove(), 700);
+    card.classList.add("ct-dent"); h.classList.add("ct-hand-press"); await wait(200); h.classList.remove("ct-hand-press"); card.classList.remove("ct-dent");
+  }
+  const visible = (n) => !!n.offsetParent && !n.closest("[hidden], details:not([open]) > .ct-tier-body");
+  const truncated = (n) => n && (n.scrollWidth > n.clientWidth + 2 || n.scrollHeight > n.clientHeight + 2 || getComputedStyle(n).display === "none");
+  const readMs = (txt) => Math.max(1800, Math.min(6500, 900 + (txt || "").trim().length * 55));
+  const RANK = { bad: 0, warn: 1, info: 3, wait: 3, ok: 5 };
+  // Build the plan for one reply: what's hidden, in order of importance.
+  function agendaFor(root) {
+    const steps = [], add = (rank, w, el, open, close, text) => steps.push({ rank, w, el, open, close, text, order: steps.length });
+    for (const row of root.querySelectorAll(".ct-st")) {
+      const det = row.querySelector(".ct-st-detail"); if (!visible(row) || !det || !truncated(det)) continue;
+      add(RANK[row.dataset.s] ?? 4, row.closest(".ct-w"), row,
+        () => { springHeight(row, () => row.classList.add("ct-expanded")); decodeIn(det, false); },
+        () => springHeight(row, () => row.classList.remove("ct-expanded")), det.textContent);
+    }
+    for (const tw of root.querySelectorAll(".ct-tabsw")) {
+      if (!visible(tw.querySelector(".ct-tabbar") ?? tw)) continue;
+      const btns = [...tw.querySelectorAll(".ct-tab-btn")], first = btns.find((b) => b.classList.contains("on")) ?? btns[0];
+      btns.filter((b) => b !== first).forEach((b, k, arr) => add(2, tw, b, () => selectTab(b), k === arr.length - 1 ? () => selectTab(first) : null,
+        tw.querySelector(`.ct-tabpanel[data-tab="${b.dataset.tab}"]`)?.textContent));
+    }
+    for (const st of root.querySelectorAll(".ct-stat.ct-flippable")) {
+      if (!visible(st)) continue;
+      add(st.dataset.tone === "bad" ? 0 : st.dataset.tone === "warn" ? 1 : 3, st.closest(".ct-w"), st, () => st.classList.add("ct-flipped"), () => st.classList.remove("ct-flipped"), st.querySelector(".ct-back")?.textContent);
+    }
+    for (const p of root.querySelectorAll(".ct-person")) {
+      const note = p.querySelector(".ct-person-note"); if (!visible(p) || !note || visible(note) && !truncated(note)) continue;
+      add(p.dataset.tone === "warn" ? 1 : 4, p.closest(".ct-w"), p, () => { p.closest(".ct-people").querySelectorAll(".ct-person.ct-open").forEach((o) => o.classList.remove("ct-open")); p.classList.add("ct-open"); decodeIn(note, false); }, () => p.classList.remove("ct-open"), note.textContent);
+    }
+    for (const c of root.querySelectorAll(".ct-compare")) {
+      if (!visible(c)) continue;
+      add(4, c, c.querySelector(".ct-cmp-switch") ?? c, () => setSide(c, "a"), () => setSide(c, "b"), [...c.querySelectorAll(".ct-cmp-a")].map((n) => n.textContent).join(" "));
+    }
+    for (const d of root.querySelectorAll(":scope > details.ct-tier:not([open])")) {
+      if (d.matches(".ct-tier-can:not(.ct-auto-more)")) continue; // deep detail stays a tap away
+      add(6, d, d.querySelector("summary") ?? d, () => { d.open = true; }, () => { d.open = false; }, d.querySelector(".ct-tier-body")?.textContent?.slice(0, 160));
+    }
+    return steps.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  }
+  // Keep what's being shown in view, and quietly step everything else back.
+  function spotlight(t, focus) {
+    t.el.classList.toggle("ct-presenting", !!focus);
+    t.answerText.querySelectorAll(".ct-focus").forEach((n) => n.classList.remove("ct-focus"));
+    if (!focus) return;
+    focus = focus.closest(".ct-assistant>.ct-text>*") ?? focus;
+    focus.classList.add("ct-focus");
+    requestAnimationFrame(() => setTimeout(() => {
+      const lr = log.getBoundingClientRect(), r = focus.getBoundingClientRect();
+      if (r.bottom > lr.bottom - 8) log.scrollBy({ top: Math.min(r.bottom - lr.bottom + 16, r.top - lr.top - 8), behavior: "smooth" });
+      else if (r.top < lr.top) log.scrollBy({ top: r.top - lr.top - 8, behavior: "smooth" });
+    }, 260));
+  }
+  let presenter = 0;
+  const handOn = () => pref("hand") === "on";
+  async function present(t) {
+    if (!handOn()) return;
+    const me = ++presenter;
+    const live = () => me === presenter && turns[view] === t && !t.el.hidden && t.answerText.isConnected;
+    const calm = () => !document.hidden && !running && performance.now() - lastUserTouch > 5000;
+    await wait(2600); // let the reply settle and be read first
+    t.agenda ??= agendaFor(t.answerText); t.agendaAt ??= 0;
+    if (reduceMotion()) return;
+    while (live() && t.agendaAt < t.agenda.length) {
+      if (!calm()) { await wait(600); continue; }
+      const step = t.agenda[t.agendaAt];
+      if (!step.el.isConnected || !visible(step.el) && !step.el.matches("summary")) { t.agendaAt++; continue; }
+      await handPress(step.w, step.el); if (!live()) break;
+      const touchedAt = lastUserTouch;
+      handActing = true; try { step.open(); } finally { handActing = false; }
+      spotlight(t, step.w);
+      await wait(readMs(step.text));
+      // If you reached in while it was showing, leave it as you have it.
+      if (lastUserTouch === touchedAt && step.close) { handActing = true; try { step.close(); } finally { handActing = false; } }
+      unfeel(cardOf(step.el));
+      t.agendaAt++;
+      await wait(700);
+    }
+    if (me !== presenter) return;
+    spotlight(t, null);
+    t.answer?.querySelectorAll?.(".ct-touched").forEach(unfeel);
+    t.answerText.querySelectorAll(".ct-hand").forEach((h) => h.classList.remove("ct-hand-on"));
+    t.answer?.querySelectorAll?.(".ct-hand").forEach((h) => h.classList.remove("ct-hand-on"));
+    if (t.agendaAt >= (t.agenda?.length ?? 0) && live() && log.scrollTop > 0) log.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  // Cards lean toward a mouse pointer like something you could pick up.
+  log.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse" || reduceMotion()) return;
+    const w = e.target.closest(".ct-w"); if (!w) return;
+    const r = w.getBoundingClientRect(), dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+    w.style.setProperty("--ry", `${(dx * 5).toFixed(2)}deg`); w.style.setProperty("--rx", `${(-dy * 5).toFixed(2)}deg`); w.classList.add("ct-tilt");
+  });
+  log.addEventListener("pointerout", (e) => { const w = e.target.closest?.(".ct-w"); if (w && !w.contains(e.relatedTarget)) { w.classList.remove("ct-tilt"); w.style.removeProperty("--rx"); w.style.removeProperty("--ry"); } });
+
+  // ----- views: sandboxed live pages with the kit preloaded; they grow to fit what they show -----
+  const VIEW_VARS = ["--text", "--muted", "--canvas", "--aur1", "--aur2", "--aur3", "--aur4", "--aur-glow", "--ct-tile", "--ct-soft", "--ct-line", "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
+  const viewFrames = new Map();
+  function mountViews(root) {
+    for (const v of root.querySelectorAll(".ct-view:not(.ct-mounted)")) {
+      const src = v.querySelector(".ct-view-src")?.content.textContent ?? ""; if (!src.trim()) continue;
+      if (!v.offsetParent) continue; // not on screen yet (another exchange is showing): mount when it's shown, so it can measure its room
+      v.classList.add("ct-mounted");
+      const cs = getComputedStyle(v), vars = VIEW_VARS.map((k) => `${k.replace("--ct-", "--")}:${cs.getPropertyValue(k).trim() || "initial"}`).join(";");
+      // how much room the view has so a master board fits one screen: the chat's height below where the view starts
+      const lr = log.getBoundingClientRect(), vr = v.getBoundingClientRect(), fr = form.getBoundingClientRect();
+      const bottom = Math.min(lr.bottom, fr.top > lr.top ? fr.top : lr.bottom); // the message box floats over the log's bottom edge
+      const maxH = Math.max(320, Math.round(bottom - Math.max(lr.top, vr.top) - 10));
+      const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
+      f.setAttribute("sandbox", "allow-scripts"); f.className = "ct-view-frame"; f.title = "Live view";
+      f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
+      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};(${kitMain.toString()})()<\/script></head><body>${src}</body></html>`;
+      viewFrames.set(id, f);
+      f.addEventListener("load", () => v.classList.add("ct-view-ready"), { once: true });
+      v.append(f);
+    }
+  }
+  window.addEventListener("message", (e) => {
+    const f = e.data && viewFrames.get(e.data.ctView); if (!f || e.source !== f.contentWindow) return;
+    if (!f.isConnected) { viewFrames.delete(e.data.ctView); return; }
+    if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
+    if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
+      input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
+      form.animate?.([{ scale: "1" }, { scale: "1.02" }, { scale: "1" }], { duration: 320, easing: "cubic-bezier(.34,1.56,.64,1)" }); return;
+    }
+    if (!e.data.h) return;
+    f.style.height = `${Math.min(12000, Math.max(40, e.data.h))}px`; f.closest(".ct-view")?.classList.add("ct-view-ready"); refit(120);
+  });
+
+  // ----- data widgets: live calculator, chart/diagram tooltips, sandboxed code runs -----
+  log.addEventListener("input", (e) => { const w = e.target.closest?.(".ct-calc"); if (w) calcRows(w); });
+  let tipTimer = 0;
+  const showTip = (e) => {
+    const mark = e.target.closest?.("[data-tip]"), w = mark?.closest(".ct-chart, .ct-diagram"); if (!mark || !w) return;
+    let tip = w.querySelector(":scope > .ct-tip"); if (!tip) { tip = el("span", "ct-tip"); w.append(tip); }
+    const wr = w.getBoundingClientRect();
+    tip.textContent = mark.dataset.tip; tip.hidden = false;
+    const tx = Math.min(Math.max(8, e.clientX - wr.left), wr.width - 8);
+    tip.style.left = `${tx}px`; tip.style.top = `${Math.max(4, e.clientY - wr.top - 12)}px`;
+    tip.style.setProperty("--shift", tx < wr.width * 0.25 ? "0%" : tx > wr.width * 0.75 ? "-100%" : "-50%");
+    w.querySelectorAll(".ct-on").forEach((n) => n.classList.remove("ct-on")); mark.classList.add("ct-on");
+    const cross = w.querySelector(".ct-cross");
+    if (cross) { if (mark.dataset.x) { cross.setAttribute("x1", mark.dataset.x); cross.setAttribute("x2", mark.dataset.x); cross.hidden = false; } else cross.hidden = true; }
+    clearTimeout(tipTimer); if (e.pointerType !== "mouse") tipTimer = setTimeout(() => hideTip(w), 2600);
+  };
+  const hideTip = (w) => { if (!w) return; const tip = w.querySelector(":scope > .ct-tip"); if (tip) tip.hidden = true; w.querySelectorAll(".ct-on").forEach((n) => n.classList.remove("ct-on")); const c = w.querySelector(".ct-cross"); if (c) c.hidden = true; };
+  log.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") showTip(e); });
+  log.addEventListener("pointerdown", showTip);
+  log.addEventListener("pointerout", (e) => { const w = e.target.closest?.(".ct-chart, .ct-diagram"); if (w && e.pointerType === "mouse" && !w.contains(e.relatedTarget)) hideTip(w); });
+  // Code runs in a sealed iframe: scripts only, no same-origin, so it can't touch the site, cookies or your data.
+  const runs = new Map();
+  window.addEventListener("message", (e) => {
+    const r = e.data && runs.get(e.data.ctRun); if (!r || e.source !== r.frame.contentWindow) return;
+    if (e.data.t === "done") { r.finish(); return; }
+    const line = el("div", "ct-run-line" + (e.data.t === "err" ? " ct-run-err" : e.data.t === "ret" ? " ct-run-ret" : ""), e.data.a); r.out.append(line);
+  });
+  log.addEventListener("click", (e) => {
+    const lbl = e.target.closest(".ct-run-bar > span"); if (lbl) { lbl.closest(".ct-run").classList.toggle("ct-live"); return; } // tap the label to show/hide the code
+    const go = e.target.closest(".ct-run-go"); if (!go) return;
+    const w = go.closest(".ct-run"), code = w.querySelector(".ct-run-code").textContent, out = w.querySelector(".ct-run-out"), kind = w.dataset.kind;
+    w.querySelectorAll("iframe").forEach((f) => f.remove()); runs.forEach((r, k) => { if (r.w === w) { r.finish(true); runs.delete(k); } });
+    out.hidden = false; out.replaceChildren(); w.classList.add("ct-running");
+    if (kind === "html") w.classList.add("ct-live"); // the live view takes the room; the code folds away
+    const id = "r" + Math.random().toString(36).slice(2), frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts"); frame.className = kind === "html" ? "ct-run-view" : "ct-run-hidden"; frame.title = "Sandboxed run";
+    const hook = `<script>(()=>{const s=(t,a)=>parent.postMessage({ctRun:${JSON.stringify(id)},t,a:a.map(x=>{try{return typeof x==="string"?x:JSON.stringify(x,null,1)}catch{return String(x)}}).join(" ")},"*");console.log=(...a)=>s("log",a);console.info=console.log;console.warn=(...a)=>s("log",a);console.error=(...a)=>s("err",a);addEventListener("error",ev=>s("err",[ev.message]));window.__done=()=>s("done",[]);})()<\/script>`;
+    const safe = code.replace(/<\/script/gi, "<\\/script");
+    frame.srcdoc = kind === "html" ? hook + code + `<script>setTimeout(()=>__done(),1500)<\/script>` : `${hook}<script type="module">try{const __r=await (async()=>{${safe}\n})();if(__r!==undefined)parent.postMessage({ctRun:${JSON.stringify(id)},t:"ret",a:"→ "+(typeof __r==="string"?__r:JSON.stringify(__r))},"*")}catch(e){console.error(String(e))}finally{__done()}<\/script>`;
+    const started = performance.now();
+    const r = { w, out, frame, finish: (silent) => { if (r.done) return; r.done = true; clearTimeout(r.timer); w.classList.remove("ct-running"); if (kind !== "html") frame.remove(); runs.delete(id);
+      if (!silent) { if (!out.children.length && kind !== "html") out.append(el("div", "ct-run-line ct-run-dim", "(no output)")); if (kind !== "html") out.append(el("div", "ct-run-line ct-run-dim", `${Math.round(performance.now() - started)} ms`)); } } };
+    r.timer = setTimeout(() => { out.append(el("div", "ct-run-line ct-run-err", "Stopped after 5 s.")); frame.remove(); r.finish(true); }, 5000);
+    runs.set(id, r); (kind === "html" ? out : w).append(frame);
+  });
+
+  // ----- your message, tucked away: pull down past the top (or scroll up past it) to bring it back -----
+  const unfold = (t) => { if (!t?.el.classList.contains("ct-folded")) return; t.el.classList.remove("ct-folded"); t.el.style.transform = ""; try { navigator.vibrate?.(6); } catch {} refit(450); };
+  let pull = null;
+  log.addEventListener("touchstart", (e) => { const t = turns[view]; pull = t?.el.classList.contains("ct-folded") && log.scrollTop <= 0 && e.touches.length === 1 ? { y: e.touches[0].clientY, x: e.touches[0].clientX, t, d: 0 } : null; }, { passive: true });
+  log.addEventListener("touchmove", (e) => {
+    if (!pull) return; const p = e.touches[0], dy = p.clientY - pull.y, dx = Math.abs(p.clientX - pull.x);
+    if (dx > Math.abs(dy) || dy <= 0 || log.scrollTop > 0) { pull.t.el.style.transform = ""; pull.d = 0; return; }
+    pull.d = dy; pull.t.el.style.transition = "none"; pull.t.el.style.transform = `translateY(${Math.min(70, dy * 0.35)}px)`; pull.t.el.classList.toggle("ct-pull-ready", dy > 90);
+  }, { passive: true });
+  log.addEventListener("touchend", () => {
+    if (!pull) return; const t = pull.t; t.el.style.transition = ""; t.el.style.transform = ""; t.el.classList.remove("ct-pull-ready");
+    if (pull.d > 90) unfold(t); pull = null;
+  });
+  let wheelUp = 0, wheelT = 0;
+  log.addEventListener("wheel", (e) => { const t = turns[view]; if (!t?.el.classList.contains("ct-folded") || log.scrollTop > 0 || e.deltaY >= 0) { wheelUp = 0; return; } wheelUp -= e.deltaY; clearTimeout(wheelT); wheelT = setTimeout(() => (wheelUp = 0), 400); if (wheelUp > 160) { wheelUp = 0; unfold(t); } }, { passive: true });
+
   // A small burst of dots when a progress ring completes.
   function burst(anchor) {
     if (reduceMotion()) return;
@@ -1053,10 +1605,19 @@ export function mountClaudeTerminal({ toast }) {
       if (all && !w.hasAttribute("data-complete")) { w.setAttribute("data-complete", ""); burst(ring); } else if (!all) w.removeAttribute("data-complete");
       return;
     }
+    const person = e.target.closest(".ct-person");
+    if (person) { const w = person.closest(".ct-people"); const was = person.classList.contains("ct-open"); w.querySelectorAll(".ct-person.ct-open").forEach((p) => p.classList.remove("ct-open")); if (!was) { person.classList.add("ct-open"); const note = person.querySelector(".ct-person-note"); if (note) decodeIn(note, false); } tick(); return; }
     const stRow = e.target.closest(".ct-st");
-    if (stRow && !e.target.closest("a")) { springHeight(stRow, () => stRow.classList.toggle("ct-expanded")); tick(); return; }
+    if (stRow && !e.target.closest("a")) { springHeight(stRow, () => stRow.classList.toggle("ct-expanded")); const det = stRow.querySelector(".ct-st-detail"); if (det && stRow.classList.contains("ct-expanded")) decodeIn(det, false); tick(); return; }
     const leadEl = e.target.closest(".ct-lead-clamp");
     if (leadEl && !e.target.closest("a")) { leadEl.classList.toggle("ct-expanded"); const tt = turns[view]; if (tt) tt.userOpened = leadEl.classList.contains("ct-expanded"); return; }
+    const bub = e.target.closest(".ct-user.ct-brief");
+    if (bub && bub.dataset.brief && !e.target.closest("a, .ct-user-file") && !getSelection()?.toString()) {
+      const body = bub.querySelector(".ct-text"), open = !bub.classList.contains("ct-full");
+      bub.classList.toggle("ct-full", open);
+      scrambleTo(body, open ? bub.dataset.full : bub.dataset.brief);
+      const tt = turns[view]; if (tt) tt.userOpened = open; tick(); return;
+    }
     const clamp = e.target.closest(".ct-clamp, .ct-user.ct-long");
     if (clamp && !e.target.closest("a")) clamp.classList.toggle("ct-expanded");
   });
@@ -1219,13 +1780,26 @@ export function mountClaudeTerminal({ toast }) {
     running = {}; setBusy(true);
     controller = new AbortController();
     // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
+    // Scrambled letters type in at a steady pace; the descramble runs once the whole reply is in.
+    let lastPaint = 0, cleared = 0; const typedWaiters = [];
     const paint = () => {
-      frame = 0; const follow = nearBottom();
-      const backlog = current.length - shown; shown = Math.min(current.length, shown + Math.max(2, Math.ceil(backlog / 7)));
-      setAnswer(t, reduceMotion() ? current : current.slice(0, shown)); scroll(follow);
+      frame = 0; const follow = nearBottom(), now = performance.now();
+      const dt = lastPaint ? Math.min(100, now - lastPaint) : 16; lastPaint = now;
+      shown = reduceMotion() ? current.length : Math.min(current.length, shown + (dt / 1000) * SCRAMBLE_CPS);
+      setAnswer(t, current.slice(0, Math.floor(shown)));
+      // The descramble trails the newest letters; markdown makes the rendered text a bit shorter, so stay well behind.
+      if (shown > TRAIL) cleared = Math.min(cleared + (dt / 1000) * DESCRAMBLE_CPS, t.answerText.textContent.length - TRAIL / 2);
+      if (!reduceMotion()) scrambleRendered(t.answerText, cleared);
+      scroll(follow);
       if (shown < current.length) frame = requestAnimationFrame(paint);
+      else { lastPaint = 0; typedWaiters.splice(0).forEach((f) => f()); }
     };
-    const flush = () => { if (frame) cancelAnimationFrame(frame); frame = 0; if (current && shown < current.length) { shown = current.length; setAnswer(t, current); } };
+    const typedOut = () => new Promise((done) => {
+      if (reduceMotion() || shown >= current.length) return done();
+      typedWaiters.push(done); if (!frame) frame = requestAnimationFrame(paint);
+      setTimeout(done, 30000);
+    });
+    const flush = () => { const was = frame; if (frame) cancelAnimationFrame(frame); frame = 0; if (current && (shown < current.length || was)) { shown = current.length; setAnswer(t, current); } };
     try {
       const r = await fetch("/local/claude", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim() }), signal: controller.signal });
       if (r.status === 409) {
@@ -1253,7 +1827,7 @@ export function mountClaudeTerminal({ toast }) {
           } else if (ev.type === "assistant") {
             for (const block of ev.message?.content ?? []) if (block.type === "tool_use") {
               // Text before a tool call is narration: it moves into the collapsed "work" row.
-              markSeen(); flush(); addNote(t, current); current = ""; shown = 0; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
+              markSeen(); flush(); addNote(t, current); current = ""; shown = 0; cleared = 0; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
               addTool(t, block.name, block.input, true); t.status = STEP_STATUS[block.name] ?? `Running ${block.name}…`; paintWork(t, true);
               t.pond?.hopTo(t.steps, block.name);
               toolIds.set(block.id, { name: block.name, input: block.input });
@@ -1287,10 +1861,19 @@ export function mountClaudeTerminal({ toast }) {
         reconnectAfter = true;
       } else addError(t, err.message);
     } finally {
-      flush(); closeStep(t); clearInterval(clock);
+      const streamed = !!current.trim() && !reduceMotion() && !controller?.signal.aborted;
+      if (streamed) { await typedOut(); if (frame) cancelAnimationFrame(frame); frame = 0; shown = current.length; setAnswer(t, current); }
+      else flush();
+      closeStep(t); clearInterval(clock);
       if (t.receipt) { t.receipt.classList.add("ct-r-done"); setTimeout(() => { if (t.receipt) t.receipt.hidden = true; }, 2600); }
-      countUp(t.answerText); buzz([6, 40, 6]);
+        countUp(t.answerText); buzz([6, 40, 6]);
       t.answer.classList.remove("ct-streaming");
+      const folding = !!t.answerText.textContent.trim() && !t.el.classList.contains("ct-folded");
+      if (folding) t.el.classList.add("ct-folded"); // your message tucks away once the answer is in
+      prose(t.answerText, true); t.decoded = true;
+      if (folding) setTimeout(() => mountViews(t.answerText), 540); else mountViews(t.answerText); // measure the room after the fold settles
+      if (streamed) decodeIn(t.answerText, false, Math.max(0, cleared - 4));
+      present(t);
       if (t.answer.classList.contains("ct-pending")) { t.answer.classList.remove("ct-pending"); t.answer.hidden = !t.answerText.textContent.trim(); }
       paintWork(t, false); endPond(t); setTimeout(() => paintQuick(), 0);
       // Fit the finished answer now, and again once the pond has tucked away.
@@ -1341,6 +1924,8 @@ export function mountClaudeTerminal({ toast }) {
     if (e.key === "ArrowUp" && cmdHistory.length) { e.preventDefault(); histAt = Math.min(histAt + 1, cmdHistory.length - 1); cmd.value = cmdHistory[histAt]; }
     else if (e.key === "ArrowDown") { e.preventDefault(); histAt = Math.max(histAt - 1, -1); cmd.value = histAt < 0 ? "" : cmdHistory[histAt]; }
   };
+  // Other screens can open the terminal with a command ready to run (e.g. Connections → GitHub → Sign in).
+  addEventListener("desktop:terminal", (e) => { setTab("terminal"); cmd.value = e.detail?.command ?? ""; setTimeout(() => cmd.focus(), 200); });
   // Smart chips: links and one-time codes that appear in the output, one tap to open or copy.
   const smart = el("div", "ct-smart"); smart.hidden = true;
   termPane.append(termTools, termBox, smart, cmdBar, keys);

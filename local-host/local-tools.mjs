@@ -1,8 +1,8 @@
 // /local/* routes for the "Claude & Terminal" tool. These give shell access to this
 // laptop, so they only answer the owner: either directly on loopback, or through
 // `tailscale serve` with the owner's Tailscale login. Cloudflare tunnel traffic is refused.
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawn, execFile } from "node:child_process";
+import { randomUUID, createHash } from "node:crypto";
 import { readFile, writeFile, stat, readdir, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -17,12 +17,15 @@ const BOOT_ID = Date.now().toString(36);
 // The chat UI renders replies in layers; this tells Claude how to shape them for it.
 const REPLY_FORMAT = `You are replying inside a phone chat screen that renders Markdown into interactive pieces. Only your final message is shown up front; text you write between tool calls is folded away, so keep it to one short line.
 
-Be terse. The user wants ability, not explanation: no describing the UI or how to use things, no meta commentary, no restating what they asked. Prefer a widget over sentences when it says the same thing.
+Be terse. The user wants ability, not explanation: no describing the UI or how to use things, no meta commentary, no restating what they asked.
+Visualize, don't narrate: if something can be shown, show it instead of writing it. Proof and state (tests passed, checked on phone/desktop, deployed, waiting on the user) → a "checks" row; counts → stats; before/after → compare; per-item health → status; to-dos → "- [ ]". Write a sentence only for what no widget can carry.
 
-Shape every final reply in up to three layers:
-1. Need to know (no heading): the answer or what happened, plus anything the user must do — at most 2 short sentences and up to 3 short bullets (about 60 words total). It must fit on a phone screen with no scrolling; everything else goes below.
-2. "## Should know" (optional): useful context, trade-offs, what changed. Short bullets. Shown as a collapsed card.
-3. "## Can know" (optional): deeper detail — file paths, commands, logs, reasoning. Shown as a collapsed card.
+Shape EVERY final reply the same way — always use the kit:
+1. One short opening sentence (plain text) with the answer or what happened.
+2. Then exactly one fenced "view" block built with kit calls (see "view" below) — even for small answers (a single kit.note, kit.checks or kit.stats is fine). Put proof/state in kit.checks, numbers in kit.stats/chart, steps in kit.steps/todo. Anything bigger than ~4 pieces goes in kit.board tiles. It must fit one screen.
+3. End the view with kit.know({"Should know": [...], "Can know": [...]}) for context and deep detail — never "## Should know"/"## Can know" sections, never extra Markdown after the view.
+4. Then the "choices" block (quick replies) if there are sensible next steps.
+Plain Markdown widgets below still work but are the fallback only (e.g. if a view would be pointless for a one-word answer to a direct question).
 
 Formatting the screen understands:
 - "- **Label:** detail" bullets become labeled rows; prefer them for facts and summaries.
@@ -30,12 +33,39 @@ Formatting the screen understands:
 - Code blocks get a Copy button and fold when long; tables and "> **Note**/**Tip**/**Warning**" callouts are styled.
 - End with a fenced block whose language is "choices", one "- option" per line, when there are sensible next steps. They appear as quick replies above the message box (not in your reply), so make them specific to this reply's content — the concrete next actions it suggests — not generic ones like "keep going" or "done"; 2–4 options, each under ~6 words, and don't repeat the same set reply after reply.
 - Interactive widgets (fenced blocks; prefer them over long lists — they show the gist and hide the rest):
+  "checks": one "ok/warn/bad/wait | label | short value (optional)" per line → a row of small badges (e.g. "ok | Tests | 373", "ok | Phone", "wait | Live | after reply"). Put it right after the opening sentence; it doesn't count as the opening's widget.
+  "view": a live sandboxed page that opens on its own and grows to fit — the richest way to show data (dashboards, timelines, explorers, comparisons, games). Write HTML/JS; a toolkit "kit" is preloaded and themed to match the chat, so prefer short kit calls over hand-written markup:
+    <script>
+    kit.title("Heading", "optional subline");
+    kit.stats([["85","commits"],["-$148","checking","bad"]]);            // tones: ok/warn/bad
+    kit.chart("bar", "Hours per week", [["Nov 24","32h"],["Dec 1","40h"]]); // "line" | "donut"; multi-series: rows [label,v1,v2] + {series:["A","B"]}
+    kit.timeline([{group:"Nov 28", title:"Immich search", meta:"+430", detail:"…", tone:"ok"}]); // chip filter per group, tap rows to expand
+    kit.rows([{title, meta, detail, tone}]); kit.table(["Name","Hours"], rows, {search:true}); // sortable
+    kit.tabs({"Work": () => kit.rows(...), "Home": () => kit.list([...])}); kit.card("Heading", () => {...}, {glow:true});
+    kit.progress("Sign-ins", 1, 4); kit.chips(["a","b"], pick => …); kit.flow(["Phone -> Laptop: tailscale"]); kit.html("<div>…</div>");
+    kit.know({"Should know": ["**Label:** context…"], "Can know": ["**File:** \`path\`", {code:"npm test"}]}); // the info guide: a small (i) at the end; layers open in a sheet, never adding height — end every view with it
+    kit.checks([["ok","Tests","373"],["wait","Live","after reply"]]); kit.note("**Heads up:** text", "warn"); kit.steps(["Do this","Then that"]); kit.todo(["Sign in to OnePay"]);
+    kit.compare([["old","new"]], {a:"Before", b:"Now"}); kit.calc([["Hours",40],["Rate","$15"],["= Pay","Hours * Rate"]]); kit.people([["Addison","note","warn"]]);
+    kit.gauge("Sources live", 2, 5); kit.heat({"2026-12-02": 8}, {heading:"Shifts", unit:"h"}); kit.grid(() => { kit.card(...); kit.card(...); }); // side by side on wide screens
+    kit.code("npm test"); kit.quote("text", "who"); kit.spark([3,5,8]) /* svg string */; kit.ask(["Fix OnePay"]) /* tap fills the message box */;
+  Everything must fit one screen without scrolling. A view with more than ~4 pieces must be a master board — kit.title(...) then kit.board(tiles) and kit.know(...): each tile is a headline (title + short value + tone + one mini visual: spark:[…] | ring:0..1 | bar:0..1 | dots:[0..1,…], span:2 for wide) and peek: () => { …the full kit pieces… }. Tap opens the tile's full piece, hold peeks, the board sizes itself to the screen and folds extras into "+N". Order tiles by importance (problems first).
+  When the tour is on, your cursor presents inside views too (warn/bad row details, other tabs, the "before" side, the know layers) when the user waits — so tuck secondary detail into those instead of showing it all.
+    </script>
+  When you reply with a view, put the Should know / Can know layers inside it with kit.know(...) as its last call — not as "##" sections outside. Use a view when the answer is data-rich or interactive; keep quick answers as plain Markdown (it streams instantly). Keep the one-sentence opening outside the view. Views are sealed: no network, no site data — put the data you gathered into the script. Embed only what's needed.
+  "chart": first line "bar | Title" (or "line" / "donut"), then "label | value" per line; for several series add a header line "label | Series A | Series B" and more values per row. Units in values carry through ($, %, h). Bars/lines get tap tooltips; donut shows the total. Use for trends, comparisons, shares.
+  "calc": "Name | value" lines are editable inputs; "= Name | formula | $ (optional unit)" lines compute live from earlier names (+ - * / ^ %, min, max, round, abs, sqrt). Use whenever the user may want to tweak numbers (pay, budgets, time).
+  "diagram": "A -> B" or "A -> B: label" or "A -> B -> C" per line → a layered flow diagram, top to bottom. Use for how things connect or a process.
+  "run": JavaScript the user can execute in a sealed sandbox with one tap (console.log output shows below). "run-html" renders an HTML/CSS/JS snippet live. Use to demonstrate or compute something verifiable.
   "stats": one "value | label | ok/warn/bad (optional)" per line → big-number tiles (2–4 tiles).
   "status": one "ok/warn/bad/wait/info | label | detail" per line → icon rows; detail shows on tap.
   "tabs": "## Tab title" lines followed by Markdown for each tab → only one tab visible at a time.
   "compare": first line "Before | Now" (headers), then "old | new" per line → side-by-side change rows.
   "progress": "- [x] done item" / "- [ ] open item" lines → a bar with "N of M done · next: …"; the list folds.
-  Use at most one or two widgets per reply, only when they make it clearer.
+  "people": one "Name | short note | warn (optional)" per line → name chips (phone) / cards (desktop).
+  "chips": "- tag" lines → a quiet row of keywords (not buttons), for short traits or themes.
+  Layouts adapt automatically: phones stack and use tabs; desktop shows tab sections side by side.
+  Hidden details may be presented by your on-screen cursor while the user waits (if they turned the tour on), most important first: bad/warn status details, other tabs, stat-tile backs (stats take an optional 4th column "detail"), people notes, the "before" side, then "## Should know". So keep the surface minimal and put the details that matter in those slots; order rows by importance.
+  One widget in the opening at most; a second one goes inside "## Should know". Use a widget only when it replaces sentences, never alongside sentences saying the same thing.
 For work with 3 or more distinct steps, keep a TodoWrite to-do list and update it as you go (mark each item in_progress when you start it and completed as soon as it's done) — the user watches the list live in the chat.
 Don't add a "Need to know" heading, and skip the optional sections when a reply is short. Prefer putting detail in "Should know"/"Can know" over making the opening longer. Include only what the user needs; leave out "just in case" detail entirely (they can ask), and keep each optional section to a few short bullets.`;
 
@@ -194,7 +224,7 @@ export function createLocalTools(env) {
         for (const line of buffer.subarray(0, bytesRead).toString("utf8").split("\n")) {
           if (!line.includes('"type":"user"')) continue;
           let ev; try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.isMeta || ev.isSidechain) continue;
+          if (ev.isMeta || ev.isSidechain || ev.isCompactSummary) continue;
           const c = ev.message?.content;
           const text = typeof c === "string" ? c : Array.isArray(c) ? c.find((b) => b.type === "text")?.text ?? "" : "";
           if (!text.trim() || hidden(text)) continue;
@@ -208,6 +238,68 @@ export function createLocalTools(env) {
     return out;
   }
 
+  // ---- laptop services for the Connections tool ----
+  // Read-only probes (fixed commands, no shell), cached briefly; the only actions are restarting two user services.
+  const run = (cmd, args, ms = 3000) => new Promise((done) => execFile(cmd, args, { timeout: ms, maxBuffer: 2_000_000, env: process.env }, (err, stdout, stderr) => done({ ok: !err, code: err?.code ?? 0, out: String(stdout ?? ""), err: String(stderr ?? "") })));
+  const SERVICES = { "bossmans-data-hub": "Data hub service", "bossmans-desktop-reporter": "System reporter" };
+  let laptopCache = null;
+  async function laptopServices() {
+    if (laptopCache && Date.now() - laptopCache.at < 8000) return laptopCache.data;
+    const [ts, serve, cf, claude, gh, immich, ...units] = await Promise.all([
+      run("tailscale", ["status", "--json"]),
+      run("tailscale", ["serve", "status", "--json"]),
+      run("bash", ["-c", "ps -o etimes=,args= -C cloudflared | head -1"]),
+      run(claudeBin, ["--version"]),
+      run("gh", ["auth", "status"]),
+      fetch("http://127.0.0.1:2283/api/server/ping", { signal: AbortSignal.timeout(2500) }).then((r) => r.ok).catch(() => false),
+      ...Object.keys(SERVICES).map((u) => run("systemctl", ["--user", "show", u, "--property=ActiveState,SubState,ActiveEnterTimestamp"])),
+    ]);
+    const list = [];
+    // Tailscale
+    try {
+      const j = JSON.parse(ts.out), peers = Object.values(j.Peer ?? {});
+      let routes = [];
+      try { const sj = JSON.parse(serve.out); routes = Object.entries(sj.Web ?? {}).flatMap(([host, v]) => Object.entries(v.Handlers ?? {}).map(([path, h]) => ({ port: host.split(":").pop(), path, to: h.Proxy ?? h.Path ?? "" }))); } catch {}
+      list.push({ id: "tailscale", name: "Tailscale", tone: j.BackendState === "Running" ? "ok" : "warn", text: j.BackendState === "Running" ? "Connected" : j.BackendState, summary: `${String(j.Self?.DNSName ?? "").split(".")[0]} · ${routes.length} served · ${peers.filter((p) => p.Online).length}/${peers.length} devices online`,
+        facts: [["Name", String(j.Self?.DNSName ?? "").replace(/\.$/, "")], ["IP", j.Self?.TailscaleIPs?.[0] ?? "—"], ["Devices online", `${peers.filter((p) => p.Online).length} of ${peers.length}`], ...routes.map((r) => [`Serving :${r.port}`, r.to.replace("http://127.0.0.1:", "local :")])],
+        links: [["Admin", "https://login.tailscale.com/admin/machines"]], actions: j.BackendState === "Running" ? [] : [["terminal:sudo tailscale up", "Connect"]] });
+    } catch { list.push({ id: "tailscale", name: "Tailscale", tone: "bad", text: ts.ok ? "Unreadable" : "Not running", facts: [] }); }
+    // Cloudflare tunnel
+    const cfLine = cf.out.trim(), cfSecs = Number(cfLine.split(/\s+/)[0]);
+    const since = (sec) => sec > 86400 ? `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h` : sec > 3600 ? `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m` : `${Math.max(1, Math.floor(sec / 60))}m`;
+    // Whether the tunnel is installed as a service (survives reboots) — cloudflared's own installer creates one.
+    const svc = await run("systemctl", ["is-enabled", "cloudflared"]);
+    const asService = svc.out.trim() === "enabled";
+    list.push({ id: "cloudflare", name: "Cloudflare tunnel", tone: cfLine ? (asService ? "ok" : "warn") : "bad", text: cfLine ? (asService ? "Running" : "Temporary") : "Stopped",
+      summary: cfLine ? `Public tunnel · up ${since(cfSecs)}${asService ? "" : " · stops on reboot"}` : "Not running",
+      facts: cfLine ? [["Up", since(cfSecs)], ["Starts on boot", asService ? "Yes" : "No"], ["Access", "Cloudflare Access login"]] : [],
+      // You run these yourself in the Terminal (paste your tunnel token from the Cloudflare dashboard).
+      actions: asService ? [] : [["terminal:sudo cloudflared service install ", cfLine ? "Keep after reboot" : "Install"]],
+      links: [["Cloudflare", "https://one.dash.cloudflare.com/"]] });
+    // This server
+    const up = Math.round(process.uptime());
+    const shells = [...terms.values()].filter((t) => t.alive).length;
+    list.push({ id: "localhost", name: "Desktop server", tone: "ok", text: "Running", summary: `Up ${since(up)}${shells ? ` · ${shells} shell${shells === 1 ? "" : "s"}` : ""}${runs.size ? ` · ${runs.size} Claude run${runs.size === 1 ? "" : "s"}` : ""}`, facts: [["Up", up > 3600 ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m` : `${Math.floor(up / 60)}m`], ["Shells", String([...terms.values()].filter((t) => t.alive).length)], ["Claude runs", String(runs.size)]] });
+    // Claude Code
+    const convos = (await loadSessions()).length;
+    list.push({ id: "claude", name: "Claude Code", tone: claude.ok ? "ok" : "bad", text: claude.ok ? "Ready" : "Missing", summary: claude.ok ? `v${claude.out.trim().split(" ")[0]} · ${convos} chat${convos === 1 ? "" : "s"}` : "Not installed", facts: claude.ok ? [["Version", claude.out.trim().split(" ")[0]], ["Conversations", String((await loadSessions()).length)]] : [], actions: claude.ok ? [["open-claude", "Open chat"]] : [["terminal:claude", "Set up"]], links: [["Claude account", "https://claude.ai/settings"]] });
+    // GitHub CLI
+    const ghIn = gh.ok && !/not logged/i.test(gh.out + gh.err);
+    const ghUser = (gh.out + gh.err).match(/account (\S+)/)?.[1];
+    list.push({ id: "github", name: "GitHub", tone: ghIn ? "ok" : "warn", text: ghIn ? "Signed in" : "Not signed in", summary: ghIn ? (ghUser ?? "Signed in") : "Needed to push code", facts: ghUser ? [["Account", ghUser]] : [], actions: ghIn ? [] : [["github-signin", "Sign in"]], links: [["GitHub", "https://github.com/settings/applications"]] });
+    // Immich
+    list.push({ id: "immich-server", name: "Immich server", tone: immich ? "ok" : "bad", text: immich ? "Responding" : "Not responding", summary: "Photo library on this laptop", facts: [["Port", "2283"]], actions: immich ? [] : [["terminal:cd ~/services/immich && sudo docker compose up -d", "Start"]], links: [["Open", "https://pop-os.tail9425a0.ts.net:8443"], ["API keys", "https://pop-os.tail9425a0.ts.net:8443/user-settings?isOpen=api-keys"]] });
+    // User services
+    Object.entries(SERVICES).forEach(([unit, name], i) => {
+      const props = Object.fromEntries(units[i].out.trim().split("\n").map((l) => l.split("=")));
+      const active = props.ActiveState === "active";
+      const sinceTxt = props.ActiveEnterTimestamp ? since(Math.max(0, (Date.now() - Date.parse(props.ActiveEnterTimestamp.replace(/^\w+ /, "").replace(/ \w+$/, "").replace(" ", "T"))) / 1000)) : null;
+      list.push({ id: unit, name, summary: active ? `Up ${sinceTxt ?? "—"}` : "Stopped", tone: active ? "ok" : props.ActiveState === "activating" ? "wait" : "bad", text: active ? "Running" : (props.ActiveState || "unknown"), facts: props.ActiveEnterTimestamp ? [["Since", props.ActiveEnterTimestamp.replace(/^\w+ /, "").replace(/ \w+$/, "")]] : [], actions: [["restart:" + unit, active ? "Restart" : "Start"]] });
+    });
+    laptopCache = { at: Date.now(), data: list };
+    return list;
+  }
+
   // ---- history: replay a conversation from Claude Code's own transcript ----
   async function transcriptPath(id) {
     const base = join(HOME, ".claude/projects");
@@ -217,7 +309,30 @@ export function createLocalTools(env) {
     }
     return null;
   }
-  const hidden = (t) => /^\s*<(system-reminder|command-|local-command|bash-|task-notification)/.test(t) || /^\s*\[Request interrupted by user[^\]]*\]\s*$/.test(t) || /^\s*No response requested\.?\s*$/.test(t);
+  const hidden = (t) => /^\s*This session is being continued from a previous conversation/.test(t) || /^\s*<(system-reminder|command-|local-command|bash-|task-notification)/.test(t) || /^\s*\[Request interrupted by user[^\]]*\]\s*$/.test(t) || /^\s*No response requested\.?\s*$/.test(t);
+  // Two-line summaries of long user messages (shown in the chat bubble; tap reveals the original).
+  const briefsFile = join(env.DATA_DIR ?? here, "claude-briefs.json");
+  let briefs = null; const briefing = new Map();
+  async function brief(src) {
+    briefs ??= JSON.parse(await readFile(briefsFile, "utf8").catch(() => "{}"));
+    const key = createHash("sha1").update(src).digest("hex");
+    if (briefs[key]) return briefs[key];
+    if (briefing.has(key)) return briefing.get(key);
+    const job = new Promise((done) => {
+      const proc = spawn(claudeBin, ["-p", "--model", "haiku", "--no-session-persistence", "--output-format", "text",
+        "Rewrite the chat message on stdin as the sender's own words, shortened to one sentence of at most 60 characters. Keep their intent and tone, first person, no quotes, no preamble. Output only the rewrite."],
+        { cwd: HOME, env: { ...process.env }, stdio: ["pipe", "pipe", "ignore"] });
+      let out = ""; const timer = setTimeout(() => proc.kill(), 45000);
+      proc.stdout.on("data", (d) => { out += d; });
+      proc.on("close", () => { clearTimeout(timer); done(out.trim().replace(/^["']|["']$/g, "").replace(/\s+/g, " ").slice(0, 120)); });
+      proc.on("error", () => { clearTimeout(timer); done(""); });
+      proc.stdin.end(src);
+    });
+    briefing.set(key, job);
+    const result = await job; briefing.delete(key);
+    if (result) { briefs[key] = result; await writeFile(briefsFile, JSON.stringify(briefs)).catch(() => {}); }
+    return result;
+  }
   async function history(id) {
     const f = await transcriptPath(id);
     if (!f) return [];
@@ -225,7 +340,7 @@ export function createLocalTools(env) {
     for (const line of (await readFile(f, "utf8")).split("\n")) {
       if (!line) continue;
       let ev; try { ev = JSON.parse(line); } catch { continue; }
-      if (ev.isSidechain || ev.isMeta || !ev.message || (ev.type !== "user" && ev.type !== "assistant")) continue;
+      if (ev.isSidechain || ev.isMeta || ev.isCompactSummary || !ev.message || (ev.type !== "user" && ev.type !== "assistant")) continue;
       const c = ev.message.content;
       const blocks = typeof c === "string" ? [{ type: "text", text: c }] : Array.isArray(c) ? c : [];
       for (const b of blocks) {
@@ -302,6 +417,11 @@ export function createLocalTools(env) {
         const all = [...saved, ...fromTranscripts.filter((s) => !ids.has(s.id))]
           .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 40);
         json(res, 200, { sessions: await Promise.all(all.map(async (s) => ({ ...s, running: await isRunning(s.id) }))) });
+      } else if (p === "/local/claude/brief" && req.method === "POST") {
+        const { text } = await body(req);
+        const src = String(text ?? "").trim().slice(0, 4000);
+        if (!src) return json(res, 400, { error: "Nothing to summarize." }), true;
+        json(res, 200, { brief: await brief(src) });
       } else if (p === "/local/claude/rename" && req.method === "POST") {
         const { id, title } = await body(req);
         if (!/^[0-9a-f-]{36}$/i.test(id ?? "")) return json(res, 400, { error: "Bad conversation id." }), true;
@@ -317,6 +437,15 @@ export function createLocalTools(env) {
         if (idx >= 0) others.splice(idx, 0, entry); else others.push(entry);
         await writeFile(sessionsFile, JSON.stringify(others.slice(0, 50), null, 1));
         json(res, 200, { ok: true, title: clean });
+      } else if (p === "/local/connections" && req.method === "GET") {
+        json(res, 200, { services: await laptopServices(), checkedAt: new Date().toISOString() });
+      } else if (p === "/local/connections/action" && req.method === "POST") {
+        const { action } = await body(req);
+        const unit = String(action ?? "").startsWith("restart:") ? action.slice(8) : null;
+        if (!unit || !SERVICES[unit]) return json(res, 400, { error: "Unknown action." }), true;
+        const r = await run("systemctl", ["--user", "restart", unit], 15000);
+        laptopCache = null;
+        json(res, r.ok ? 200 : 500, r.ok ? { ok: true } : { error: (r.err || r.out).trim().slice(0, 300) || "Restart failed." });
       } else if (p === "/local/claude/history" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!/^[0-9a-f-]{36}$/i.test(id)) return json(res, 400, { error: "Bad conversation id." }), true;

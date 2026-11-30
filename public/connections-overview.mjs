@@ -23,6 +23,13 @@ const ICONS = {
   spark: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z",
   note: "M5 4h14v16H5zM9 9h6M9 13h6M9 17h3",
   bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
+  mesh: "M12 4a2 2 0 1 0 0 .01M5 18a2 2 0 1 0 0 .01M19 18a2 2 0 1 0 0 .01M12 6l-6 10M12 6l6 10M7 18h10",
+  tunnel: "M3 20V11a9 9 0 0 1 18 0v9M7 20v-8a5 5 0 0 1 10 0v8",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  terminal: "M4 5h16v14H4zM8 10l3 2-3 2M13 15h3",
+  git: "M6 3v12M18 9a3 3 0 1 0 0-.01M6 21a3 3 0 1 0 0-.01M18 12c0 4-6 3-12 6",
+  gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1",
+  key: "M15 7a4 4 0 1 0-3.9 5L4 19v2h3v-2h2v-2h2l1.1-1.1A4 4 0 0 0 15 7M16 7h.01",
 };
 function svgIcon(name) {
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
@@ -35,13 +42,14 @@ function svgIcon(name) {
 const LABEL = { ok: "Connected", warn: "Attention", bad: "Problem", off: "Not connected", wait: "Checking" };
 
 const DEFS = [
-  { id: "firebase", name: "Firebase sync", icon: "cloud", group: "core", target: "#laptop-data-hub", blurb: "Private account storage for every device" },
-  { id: "hub", name: "Laptop data hub", icon: "hub", group: "core", target: "#laptop-data-hub", blurb: "Source host running on this laptop" },
-  { id: "system", name: "Laptop system", icon: "monitor", group: "core", target: "#connections-system", blurb: "CPU, memory, storage and battery reports" },
-  { id: "onepay", name: "OnePay", icon: "wallet", group: "sources", target: "#laptop-data-hub", blurb: "Accounts and spending summaries" },
-  { id: "immich", name: "Immich Photos", icon: "image", group: "sources", target: "#laptop-data-hub", blurb: "Photo library on this laptop" },
-  { id: "icloud", name: "iCloud Calendar & Contacts", icon: "calendar", group: "sources", target: "#connections-icloud", blurb: "Direct Apple access from this site" },
-  { id: "chatgpt", name: "ChatGPT", icon: "spark", group: "sources", target: null, view: "settings", blurb: "Notes, contacts and Harvest in ChatGPT" },
+  { id: "firebase", name: "Firebase sync", icon: "cloud", group: "core", target: "#laptop-data-hub", blurb: "Private account storage for every device", manage: ["Firebase", "https://console.firebase.google.com/project/desktop-6562f"] },
+  { id: "hub", name: "Laptop data hub", icon: "hub", group: "core", target: "#laptop-data-hub", blurb: "Source host running on this laptop", fix: ["Restart", "restart:bossmans-data-hub"], manage: ["Control panel", "http://127.0.0.1:41820"] },
+  { id: "system", name: "Laptop system", icon: "monitor", group: "core", target: "#connections-system", blurb: "CPU, memory, storage and battery reports", fix: ["Restart reporter", "restart:bossmans-desktop-reporter"] },
+  { id: "onepay", name: "OnePay", icon: "wallet", group: "sources", target: "#laptop-data-hub", blurb: "Accounts and spending summaries", fix: ["Reconnect", "http://127.0.0.1:41820"], manage: ["OnePay", "https://www.onepay.com"] },
+  { id: "immich", name: "Immich Photos", icon: "image", group: "sources", target: "#laptop-data-hub", blurb: "Photo library on this laptop", fix: ["Add key", "http://127.0.0.1:41820"], manage: ["API keys", "https://pop-os.tail9425a0.ts.net:8443/user-settings?isOpen=api-keys"] },
+  { id: "icloud", name: "iCloud Calendar & Contacts", icon: "calendar", group: "sources", target: "#connections-icloud", blurb: "Direct Apple access from this site", fix: ["Set up", "#connections-icloud"], manage: ["Apple ID", "https://account.apple.com/account/manage"] },
+  { id: "chatgpt", name: "ChatGPT", icon: "spark", group: "sources", target: null, setting: "ChatGPT", blurb: "Notes, contacts and Harvest in ChatGPT", fix: ["Link", "setting:ChatGPT"], manage: ["ChatGPT", "https://chatgpt.com/#settings/Connectors"] },
+  { id: "openai", name: "OpenAI key", icon: "key", group: "sources", target: null, setting: "#ai-settings", blurb: "Living Context and Radar", fix: ["Add key", "setting:#ai-settings"], manage: ["OpenAI", "https://platform.openai.com/api-keys"] },
   { id: "apple-bridge", name: "Apple Notes & Reminders", icon: "note", group: "later", blurb: "Needs an iPhone bridge", fixed: { tone: "off", text: "Not set up", detail: "Requires a separate iPhone bridge." } },
   { id: "notifications", name: "Background notifications", icon: "bell", group: "later", blurb: "Alerts when the site is closed", fixed: { tone: "off", text: "Not available", detail: "Not implemented yet." } },
 ];
@@ -83,16 +91,29 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
   const refresh = el("button", "button secondary", "Refresh all");
   refresh.type = "button";
   summary.append(summaryText, meter, refresh);
-  const groups = { core: el("div", "conn-grid"), sources: el("div", "conn-grid"), later: el("div", "conn-grid conn-grid-later") };
+  const groups = { core: el("div", "conn-grid"), laptop: el("div", "conn-grid conn-grid-laptop"), sources: el("div", "conn-grid"), later: el("div", "conn-grid conn-grid-later") };
   const groupTitle = (t) => el("h3", "conn-group-title", t);
-  root.replaceChildren(summary, groupTitle("Your desktop"), groups.core, groupTitle("Accounts & sources"), groups.sources, groupTitle("Not set up yet"), groups.later);
+  root.replaceChildren(summary, groupTitle("Your desktop"), groups.core, groupTitle("This laptop"), groups.laptop, groupTitle("Accounts & sources"), groups.sources, groupTitle("Not set up yet"), groups.later);
+  // Open a connection's settings: switch to Settings, open that card, and bring it into view.
+  function openSetting(which) {
+    navigate?.("settings");
+    setTimeout(() => {
+      const card = which.startsWith("#") ? document.querySelector(which) : [...document.querySelectorAll("#settings-screen details")].find((d) => d.querySelector("summary")?.textContent.includes(which));
+      if (!card) return; card.open = true; card.scrollIntoView({ behavior: "smooth", block: "start" });
+      card.classList.add("conn-flash"); setTimeout(() => card.classList.remove("conn-flash"), 1200);
+    }, 80);
+  }
 
   const tiles = {};
   for (const def of DEFS) {
-    const tile = el(def.target || def.view ? "button" : "div", "conn-tile");
-    if (tile.tagName === "BUTTON") {
-      tile.type = "button";
-      tile.onclick = () => {
+    const tile = el("div", "conn-tile");
+    const clickable = def.target || def.view || def.setting;
+    if (clickable) {
+      tile.tabIndex = 0; tile.setAttribute("role", "button");
+      tile.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === tile) { e.preventDefault(); tile.click(); } };
+      tile.onclick = (e) => {
+        if (e.target.closest(".conn-acts")) return;
+        if (def.setting) return openSetting(def.setting);
         if (def.view) return navigate?.(def.view);
         const target = document.querySelector(def.target);
         target?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -110,15 +131,75 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
     const when = el("span", "conn-when");
     const top = el("div", "conn-top");
     top.append(name, badge);
-    body.append(top, detail, when);
+    const acts = el("div", "conn-acts conn-acts-tile");
+    body.append(top, detail, when, acts);
     tile.append(icon, body);
     groups[def.group].append(tile);
-    tiles[def.id] = { tile, badge, detail, when, def };
+    tiles[def.id] = { tile, badge, detail, when, def, acts };
   }
+
+  // ----- This laptop: live services from the laptop itself (Tailscale, tunnel, server, Claude, GitHub, Immich, services) -----
+  const LAPTOP_ICON = { tailscale: "mesh", cloudflare: "tunnel", localhost: "server", claude: "terminal", github: "git", "immich-server": "image", "bossmans-data-hub": "gear", "bossmans-desktop-reporter": "monitor" };
+  let laptop = [], laptopErr = null; const openLaptop = new Set();
+  async function loadLaptop() {
+    try {
+      const r = await fetch("/local/connections", { cache: "no-store" });
+      if (!r.ok) throw Object.assign(new Error(r.status === 403 || r.status === 404 ? "Open the desktop from your Tailscale address to see this laptop." : "The laptop didn't answer."), { status: r.status });
+      laptop = (await r.json()).services ?? []; laptopErr = null;
+    } catch (e) { laptop = []; laptopErr = e.status ? e.message : "Can't reach the laptop."; }
+    checkedAt = Date.now(); paintLaptop(); paint();
+  }
+  function runFix(def, btn) {
+    const [label, how] = def.fix;
+    if (how.startsWith("setting:")) return openSetting(how.slice(8));
+    if (how.startsWith("#")) { const target = document.querySelector(how); target?.scrollIntoView({ behavior: "smooth", block: "start" }); target?.classList.add("conn-flash"); setTimeout(() => target?.classList.remove("conn-flash"), 1200); return; }
+    if (how.startsWith("restart:")) return laptopAction({ name: def.name }, how, btn);
+    open(how, "_blank", "noopener");
+  }
+  async function laptopAction(svc, action, btn) {
+    if (action.startsWith("terminal:")) { navigate?.("claude"); setTimeout(() => dispatchEvent(new CustomEvent("desktop:terminal", { detail: { command: action.slice(9) } })), 120); return; }
+    if (action === "open-claude") return navigate?.("claude");
+    if (action === "github-signin") { navigate?.("claude"); setTimeout(() => dispatchEvent(new CustomEvent("desktop:terminal", { detail: { command: "gh auth login" } })), 120); return; }
+    if (!confirm(`${btn.textContent} ${svc.name}?`)) return;
+    btn.disabled = true; const label = btn.textContent; btn.textContent = "…";
+    try {
+      const r = await fetch("/local/connections/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error ?? "Failed.");
+      setTimeout(loadLaptop, 1200);
+    } catch (e) { alert(e.message); } finally { btn.disabled = false; btn.textContent = label; }
+  }
+  function paintLaptop() {
+    groups.laptop.replaceChildren();
+    if (laptopErr) { const t = el("div", "conn-tile"); t.dataset.tone = "off"; const b = el("div", "conn-body"); b.append(el("strong", "conn-name", "Laptop tools"), el("span", "conn-detail", laptopErr)); const i = el("span", "conn-icon"); i.append(svgIcon("monitor")); t.append(i, b); groups.laptop.append(t); return; }
+    for (const svc of laptop) {
+      const card = el("div", "conn-tile conn-lap"); card.dataset.tone = svc.tone;
+      const head = el("button", "conn-lap-head"); head.type = "button"; head.setAttribute("aria-expanded", String(openLaptop.has(svc.id)));
+      const icon = el("span", "conn-icon"); icon.append(svgIcon(LAPTOP_ICON[svc.id] ?? "server")); icon.setAttribute("aria-hidden", "true");
+      const body = el("div", "conn-body"), top = el("div", "conn-top");
+      top.append(el("strong", "conn-name", svc.name), el("span", "conn-badge", svc.text));
+      body.append(top, el("span", "conn-detail", svc.summary ?? (svc.facts ?? []).slice(0, 2).map(([k, v]) => v).join(" · ")));
+      head.append(icon, body);
+      const more = el("div", "conn-lap-more"); more.hidden = !openLaptop.has(svc.id);
+      const facts = el("dl", "conn-facts"); for (const [k, v] of svc.facts ?? []) facts.append(el("dt", "", k), el("dd", "", v));
+      const acts = el("div", "conn-acts");
+      for (const [action, label] of svc.actions ?? []) { const b = el("button", "conn-act", label); b.type = "button"; b.onclick = () => laptopAction(svc, action, b); acts.append(b); }
+      for (const [label, href] of svc.links ?? []) { const a = el("a", "conn-act conn-link", label); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; acts.append(a); }
+      more.append(facts); if (acts.children.length) more.append(acts);
+      head.onclick = () => { const open = more.hidden; more.hidden = !open; head.setAttribute("aria-expanded", String(open)); open ? openLaptop.add(svc.id) : openLaptop.delete(svc.id); };
+      card.append(head, more); groups.laptop.append(card);
+    }
+  }
+  async function loadOpenAI() {
+    try { const d = await api("/api/ai"); set("openai", d.configured ? { tone: "ok", text: "Key saved", detail: d.model } : { tone: "off", text: "No key", detail: "Add a key to use Living Context and Radar" }); }
+    catch (e) { set("openai", { tone: "bad", text: "Check failed", detail: e.message }); }
+  }
+  setInterval(() => { if (!root.closest("[hidden]")) loadLaptop(); }, 30000);
 
   function paint() {
     let ok = 0, attention = 0, total = 0;
     const order = [];
+    for (const svc of laptop) { total++; if (svc.tone === "ok") ok++; if (svc.tone === "warn" || svc.tone === "bad") attention++; order.push(svc.tone); }
     for (const def of DEFS) {
       const s = state[def.id], t = tiles[def.id];
       t.tile.dataset.tone = s.tone;
@@ -127,6 +208,11 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
       t.when.textContent = s.when ? `Updated ${s.when}` : "";
       t.when.hidden = !s.when;
       t.tile.setAttribute("aria-label", `${def.name}: ${s.text ?? LABEL[s.tone]}. ${s.detail ?? def.blurb}`);
+      // A fix when it isn't connected; always a link to the service's own account page.
+      t.acts.replaceChildren();
+      if (def.fix && ["off", "warn", "bad"].includes(s.tone)) { const b = el("button", "conn-act conn-fix", def.fix[0]); b.type = "button"; b.onclick = () => runFix(def, b); t.acts.append(b); }
+      if (def.manage) { const a = el("a", "conn-act conn-link", def.manage[0]); a.href = def.manage[1]; a.target = "_blank"; a.rel = "noopener noreferrer"; t.acts.append(a); }
+      t.acts.hidden = !t.acts.children.length;
       if (def.group === "later") continue;
       total++;
       if (s.tone === "ok") ok++;
@@ -160,7 +246,7 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
   refresh.onclick = async () => {
     if (refreshing) return;
     refreshing = true; refresh.disabled = true; refresh.textContent = "Refreshing…";
-    try { await Promise.allSettled([onRefreshAll?.(), loadChatGPT()]); }
+    try { await Promise.allSettled([onRefreshAll?.(), loadChatGPT(), loadLaptop(), loadOpenAI()]); }
     finally { refreshing = false; refresh.disabled = false; refresh.textContent = "Refresh all"; }
   };
 
@@ -169,7 +255,7 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
   paint();
 
   return {
-    activate() { loadChatGPT(); },
+    activate() { loadChatGPT(); loadLaptop(); loadOpenAI(); },
     hub(result) {
       const hub = result.hub;
       set("firebase", { tone: "ok", text: "Synced", detail: "Signed in · private Firebase account", when: "just now" });
