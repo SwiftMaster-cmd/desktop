@@ -20,6 +20,10 @@ export function createCoop({ dataDir, ownerLogin }) {
   const hash = (k) => createHash("sha256").update(k).digest();
   const listeners = new Map(); // room -> Set(res)
   const presence = new Map(); // device id -> {kind, visible, seen}
+  const members = new Map(); // room -> Map(device id -> {id, kind, role, visible, seen})
+  const memberList = (room) => [...(members.get(room)?.values() ?? [])].map((m) => ({ ...m, ageMs: Date.now() - m.seen }));
+  const pushMembers = (room) => { const msg = `data: ${JSON.stringify({ room, type: "members", members: memberList(room) })}\n\n`; for (const res of listeners.get(room) ?? []) res.write(msg); };
+  setInterval(() => { const now = Date.now(); for (const [room, map] of members) { let changed = false; for (const [id, m] of map) if (now - m.seen > 10_000) { map.delete(id); changed = true; } if (changed) pushMembers(room); } }, 3000).unref?.();
 
   const login = (req) => String(req.headers["tailscale-user-login"] ?? "").trim().toLowerCase();
   // Without a known owner login, every Tailscale user counts as owner (the old behaviour) and pairing stays local-only.
@@ -76,6 +80,15 @@ export function createCoop({ dataDir, ownerLogin }) {
         const now = Date.now(); for (const [k, d] of presence) if (now - d.seen > 45_000) presence.delete(k);
         return send(res, 200, { you: w.id, devices: [...presence.values()].map((d) => ({ ...d, ageSec: Math.round((now - d.seen) / 1000) })) }), true;
       }
+      const pm = /^\/coop\/api\/room\/([a-z0-9-]{1,40})\/presence$/.exec(path);
+      if (pm && req.method === "POST") {
+        const w = who(req); if (!w) return send(res, 401, { error: "Pair this device first" }), true;
+        const room = pm[1], b = await body(req), map = members.get(room) ?? new Map(); members.set(room, map);
+        const before = JSON.stringify(map.get(w.id) && { ...map.get(w.id), seen: 0 });
+        if (b.leave) map.delete(w.id); else map.set(w.id, { id: w.id, name: w.name, kind: String(b.kind || "device").slice(0, 12), role: b.role ? String(b.role).slice(0, 20) : null, visible: !!b.visible, seen: Date.now() });
+        if (b.leave || before !== JSON.stringify(map.get(w.id) && { ...map.get(w.id), seen: 0 })) pushMembers(room);
+        return send(res, 200, { members: memberList(room) }), true;
+      }
       const m = /^\/coop\/api\/room\/([a-z0-9-]{1,40})(\/events)?$/.exec(path);
       if (m) {
         const w = who(req); if (!w) return send(res, 401, { error: "Pair this device first" }), true;
@@ -83,6 +96,7 @@ export function createCoop({ dataDir, ownerLogin }) {
         if (m[2]) {
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
           res.write(`data: ${JSON.stringify({ room, ...db.rooms[room] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ room, type: "members", members: memberList(room) })}\n\n`);
           const set = listeners.get(room) ?? new Set(); set.add(res); listeners.set(room, set);
           const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
           req.on("close", () => { clearInterval(ping); set.delete(res); });
