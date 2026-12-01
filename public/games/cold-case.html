@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f131a">
+<title>Cold Case</title>
+<style>
+:root{--bg:#0f131a;--tile:#1a202b;--soft:#242c3a;--line:#2e3747;--text:#e9ecf3;--muted:#8d96a9;--a1:#7aa2ff;--a2:#c08bff;--a3:#ffb36b;--ok:#3fbf7f;--bad:#ff6b5f;--warn:#f0a030;--r:16px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+#app{max-width:720px;margin:0 auto;height:100%;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px}
+header h1{margin:0;font-size:17px;letter-spacing:-.01em}header p{margin:0;font-size:12px;color:var(--muted)}
+.clock{width:46px;height:46px;flex:none;position:relative}.clock svg{width:100%;height:100%;transform:rotate(-90deg)}
+.clock b{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-variant-numeric:tabular-nums}
+.accuse{margin-left:auto;padding:9px 14px;border-radius:999px;background:linear-gradient(135deg,var(--a2),var(--a1));color:#0f131a;font-weight:750;font-size:13px}
+main{flex:1;overflow:auto;padding:4px 14px 90px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 35%)}
+nav div{display:flex;gap:4px;padding:5px;border-radius:999px;background:var(--tile);border:1px solid var(--line)}
+nav button{padding:8px 14px;border-radius:999px;font-size:13px;font-weight:650;color:var(--muted);position:relative}
+nav button.on{background:var(--soft);color:var(--text)}
+nav button i{position:absolute;top:3px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--bad);display:none}nav button.dot i{display:block}
+.intro{background:var(--tile);border-radius:var(--r);padding:14px;margin-bottom:12px;border:1px solid var(--line)}
+.intro b{color:var(--a3)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}@media(min-width:560px){.grid{grid-template-columns:repeat(3,1fr)}}
+.room{position:relative;text-align:left;padding:14px;border-radius:var(--r);background:var(--tile);border:1px solid var(--line);min-height:96px;display:flex;flex-direction:column;gap:6px;transition:transform .15s}
+.room:active{transform:scale(.97)}.room .e{font-size:28px;line-height:1}.room b{font-size:14px}.room small{color:var(--muted);font-size:11.5px}
+.room.done{background:color-mix(in srgb,var(--tile) 70%,var(--bg))}.room.done .e{filter:grayscale(.7);opacity:.7}
+.cost{position:absolute;top:10px;right:10px;font-size:11px;font-weight:700;color:var(--muted);background:var(--soft);padding:2px 7px;border-radius:9px}
+.people{display:grid;gap:10px}
+.person{display:flex;align-items:center;gap:12px;padding:12px;border-radius:var(--r);background:var(--tile);border:1px solid var(--line);text-align:left;width:100%}
+.av{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:24px;flex:none;position:relative}
+.av.broke::after{content:"💥";position:absolute;right:-6px;bottom:-4px;font-size:16px}
+.person b{display:block}.person small{color:var(--muted);font-size:12px}
+.tag{margin-left:auto;font-size:11px;color:var(--muted);text-align:right}
+.ev{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}@media(min-width:560px){.ev{grid-template-columns:repeat(5,1fr)}}
+.card{aspect-ratio:3/4;border-radius:14px;background:var(--tile);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;text-align:center;font-size:11.5px;font-weight:650;animation:flip .5s cubic-bezier(.34,1.4,.64,1) both}
+.card span{font-size:30px}.card.new{border-color:var(--a3);box-shadow:0 0 0 2px color-mix(in srgb,var(--a3) 35%,transparent)}
+@keyframes flip{from{transform:rotateY(90deg) scale(.8);opacity:0}}
+.empty{color:var(--muted);text-align:center;padding:40px 10px}
+.tl{position:relative;padding-left:62px}.tl::before{content:"";position:absolute;left:52px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.tli{position:relative;margin:0 0 10px;padding:9px 12px;border-radius:12px;background:var(--tile);font-size:13.5px;animation:rise .35s both}
+.tli time{position:absolute;left:-62px;top:9px;width:46px;text-align:right;font-size:12px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.tli::before{content:"";position:absolute;left:-14px;top:13px;width:10px;height:10px;border-radius:50%;background:var(--a1);border:2px solid var(--bg)}
+.tli.claim{background:none;border:1px dashed var(--line)}.tli.claim::before{background:var(--bg);border-color:var(--muted)}
+.tli.clash{box-shadow:inset 3px 0 0 var(--bad)}.tli.clash::before{background:var(--bad)}
+.tli em{display:block;font-style:normal;font-size:11px;color:var(--muted);margin-top:2px}
+.clashes{display:grid;gap:8px;margin-bottom:14px}
+.clashc{padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--bad) 12%,var(--tile));border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);font-size:13px}
+.clashc b{color:var(--bad)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.sheet{position:fixed;inset:0;background:#0009;display:flex;align-items:flex-end;justify-content:center;z-index:5;animation:fade .2s}
+.sheet>div{width:100%;max-width:720px;max-height:88%;overflow:auto;background:var(--tile);border-radius:22px 22px 0 0;padding:16px 16px calc(18px + env(safe-area-inset-bottom));animation:up .35s cubic-bezier(.22,1.2,.36,1)}
+@media(min-width:760px){.sheet{align-items:center}.sheet>div{border-radius:22px;max-width:520px}}
+@keyframes up{from{transform:translateY(40px);opacity:.4}}@keyframes fade{from{opacity:0}}
+.sh-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}.sh-head .x{margin-left:auto;width:32px;height:32px;border-radius:50%;background:var(--soft);font-size:16px}
+.bubble{background:var(--soft);border-radius:4px 16px 16px 16px;padding:10px 12px;margin:0 0 8px;font-size:14px;animation:rise .3s both}
+.bubble.lie{border:1px dashed var(--warn)}.bubble.truth{border:1px solid var(--ok)}
+.bubble small{display:block;color:var(--muted);font-size:11px;margin-bottom:3px;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{padding:8px 12px;border-radius:999px;background:var(--soft);font-size:13px;font-weight:650;display:inline-flex;gap:6px;align-items:center}
+.chip:disabled{opacity:.35}.chip em{font-style:normal;font-size:11px;color:var(--muted)}
+.label{font-size:11px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 4px}
+.big{font-size:44px;text-align:center;margin:6px 0}
+.found{display:grid;gap:8px}.found .row{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:12px;background:var(--soft);animation:rise .35s both}.found .row span{font-size:24px}
+.pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.pick button{padding:12px;border-radius:14px;background:var(--soft);text-align:left;font-size:13.5px;font-weight:650;border:2px solid transparent}.pick button.on{border-color:var(--a2)}
+.go{width:100%;margin-top:14px;padding:14px;border-radius:14px;background:linear-gradient(135deg,var(--a2),var(--a1));color:#0f131a;font-weight:800;font-size:15px}.go:disabled{opacity:.35}
+.toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);padding:10px 16px;border-radius:999px;background:var(--bad);color:#fff;font-weight:750;font-size:13px;z-index:9;animation:toast 2.6s both}
+@keyframes toast{0%{opacity:0;transform:translate(-50%,-20px)}10%,85%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
+.stars{font-size:38px;text-align:center;letter-spacing:6px}
+.shake{animation:shake .45s}@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="clock"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="#242c3a" stroke-width="4"/><circle id="ring" cx="18" cy="18" r="15" fill="none" stroke="url(#g)" stroke-width="4" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1"/><defs><linearGradient id="g"><stop offset="0" stop-color="#c08bff"/><stop offset="1" stop-color="#7aa2ff"/></linearGradient></defs></svg><b id="hrs">14</b></div>
+    <div><h1 id="title"></h1><p id="sub"></p></div>
+    <button class="accuse" id="accuseBtn">Accuse</button>
+  </header>
+  <main id="view"></main>
+  <nav><div id="tabs"></div></nav>
+</div>
+<script>
+const CASE = {
+  id: "002", title: "Last Light at Ferrow", sub: "Mountain observatory · blizzard night", hours: 14,
+  intro: "<b>Prof. Ada Lindqvist, 58,</b> director of Ferrow Observatory, lies dead at the foot of the dome's iron stairs. Owen found her at <b>1:10 AM</b>. A section of catwalk railing hangs loose above her. The road is snowed in until dawn.",
+  rooms: [
+    { id: "dome", name: "Telescope dome", e: "🔭", ev: ["railing", "watch", "tracks"] },
+    { id: "workshop", name: "Workshop", e: "🔧", ev: ["rack", "inspect"] },
+    { id: "generator", name: "Generator room", e: "⚡", ev: ["genlog", "flask"] },
+    { id: "office", name: "Ada's office", e: "📚", ev: ["draft", "obslog"] },
+    { id: "dorm", name: "Mara's dorm", e: "🛏️", ev: ["boots", "lamp"] },
+    { id: "sunli", name: "Sun-li's room", e: "🧳", ev: ["suitcase"] },
+    { id: "felix", name: "Felix's room", e: "💻", ev: ["emails"] },
+    { id: "common", name: "Common room", e: "🧥", ev: ["jacket"] },
+  ],
+  evidence: {
+    railing: { e: "🪛", name: "Loose railing", text: "Two bolts are missing from the catwalk railing. The heads of the rest are scratched bright: they were turned recently.", facts: ["bolts"] },
+    watch: { e: "⌚", name: "Ada's watch", text: "Smartwatch alert: \"Hard fall detected\" at 12:52 AM. Nobody responded.", facts: ["fall"] },
+    tracks: { e: "👣", name: "Boot tracks", text: "Small, fresh boot prints run from the dorm to the dome's back door. Snow stopped at 11:50 PM, so they were made after that.", facts: ["tracks"] },
+    rack: { e: "🧰", name: "Empty wrench slot", text: "The 13 mm wrench is missing from the workshop rack. It fits the railing bolts.", facts: ["wrench"] },
+    inspect: { e: "📋", name: "Inspection log", text: "Owen's log, last Tuesday: \"Catwalk railing: all bolts tight.\"", facts: ["inspect"] },
+    genlog: { e: "📈", name: "Generator log", text: "Entries every 30 minutes all evening, then nothing after midnight.", facts: ["genlog"] },
+    flask: { e: "🥃", name: "Hip flask", text: "Owen's flask, empty, under a blanket on the generator room cot.", facts: [] },
+    draft: { e: "📄", name: "Ada's draft paper", text: "\"Discovery of Comet C/2026 F1\", by A. Lindqvist, sole author. Due to the journal Monday.", facts: ["draft"] },
+    obslog: { e: "📓", name: "Observation log", text: "Night log, initials M.Q., 9 Nov: \"New fuzzy object near Auriga. Comet??\" Three weeks before Ada's draft.", facts: ["obslog"] },
+    boots: { e: "🥾", name: "Mara's boots", text: "Small snow boots by the radiator, still soaked through at 1:30 AM.", facts: ["boots"] },
+    lamp: { e: "🔴", name: "Red headlamp", text: "A red-light headlamp in Mara's drawer. Astronomers use red light so their eyes stay dark-adjusted.", facts: ["lamp"] },
+    suitcase: { e: "🧳", name: "Packed suitcase", text: "Sun-li's suitcase, fully packed, with an unsent note on top: \"Ada, I'm leaving. I'm sorry.\"", facts: [] },
+    emails: { e: "✉️", name: "Felix's emails", text: "From the observatory board: \"We'd like you to replace Dr. Lindqvist as director next spring.\"", facts: [] },
+    jacket: { e: "🧥", name: "Teddy's wet jacket", text: "Teddy's parka on the hook, wet and frosted on the shoulders. Snow from the roof hatch has melted under it.", facts: [] },
+    footage: { e: "📱", name: "Teddy's video", text: "Aurora footage from the roof. At 12:18 AM a red light moves inside the dark dome. At 12:31 a small figure walks from the dome to the dorm.", facts: ["red", "figure"] },
+  },
+  facts: {
+    found: { t: "1:10", text: "Owen finds Ada at the foot of the dome stairs" },
+    fall: { t: "12:52", text: "Ada's watch: hard fall detected" },
+    check: { t: "12:45", text: "Ada always does her telescope check at 12:45", who: "Sun-li" },
+    bolts: { t: "?", text: "Railing bolts turned recently, 2 missing" },
+    tracks: { t: "after 11:50", text: "Fresh small boot tracks, dorm → dome" },
+    wrench: { t: "?", text: "13 mm wrench missing from the workshop" },
+    inspect: { t: "last week", text: "Railing inspected: all bolts tight" },
+    genlog: { t: "12:00", text: "Generator log stops at midnight" },
+    draft: { t: "Mon", text: "Ada's paper claims the comet as hers alone" },
+    obslog: { t: "9 Nov", text: "Mara spotted the comet first" },
+    boots: { t: "1:30", text: "Mara's boots still soaked" },
+    lamp: { t: "?", text: "Red headlamp in Mara's drawer" },
+    red: { t: "12:18", text: "Red light moving inside the dark dome" },
+    figure: { t: "12:31", text: "Small figure walks from the dome to the dorm" },
+    argue: { t: "10:00", text: "Felix and Ada argue loudly in the corridor", who: "Sun-li" },
+    snore: { t: "11:00", text: "Felix snoring through the wall from 11 on", who: "Sun-li" },
+    // claims (what people say)
+    c_mara: { t: "11:30", text: "Mara: \"Asleep in the dorm from 11:30\"", claim: true },
+    c_owen: { t: "all night", text: "Owen: \"Checked the generator every 30 min\"", claim: true },
+    c_felix: { t: "10:15", text: "Felix: \"In bed by quarter past ten\"", claim: true },
+    c_sunli: { t: "11:00", text: "Sun-li: \"Reading in my room from 11\"", claim: true },
+    c_teddy: { t: "all night", text: "Teddy: \"In bed with headphones on\"", claim: true },
+    m_dome: { t: "12:15", text: "Mara admits going to the dome for her log", who: "Mara" },
+    t_roof: { t: "12:10", text: "Teddy on the roof filming, 12:10–12:40", who: "Teddy" },
+    o_doze: { t: "12:00", text: "Owen admits drinking and dozing, 12–1", who: "Owen" },
+  },
+  clashes: [
+    { a: "c_mara", b: "boots", text: "Mara says she slept from 11:30, but her boots were soaked at 1:30." },
+    { a: "c_mara", b: "red", text: "Mara says she was asleep, but someone with a red light was in the dome at 12:18." },
+    { a: "c_owen", b: "genlog", text: "Owen says he checked every 30 minutes, but the log stops at midnight." },
+    { a: "inspect", b: "bolts", text: "The bolts were tight last week and have been turned since." },
+    { a: "c_teddy", b: "red", text: "Teddy says he was in bed, so who filmed the dome?" },
+  ],
+  suspects: [
+    { id: "mara", name: "Mara Quinn", role: "PhD student, 26", e: "🧑‍🔬", c: "#3a2f55",
+      topics: { alibi: { say: "I went to bed at half eleven. Slept straight through until the shouting.", facts: ["c_mara"], lie: true },
+        ada: { say: "She was a brilliant mentor. I owe her everything.", lie: true },
+        saw: { say: "Nothing. I was asleep, I told you." , lie: true } },
+      need: 2, breaks: ["boots", "lamp", "footage", "tracks"],
+      confess: "…Fine. I went to the dome around a quarter past twelve to take my observation log back. She stole my comet. But I never touched that railing. She was alive when I left.", cfacts: ["m_dome"] },
+    { id: "owen", name: "Owen Pike", role: "Engineer, 50", e: "👷", c: "#2f4155",
+      topics: { alibi: { say: "Generator room all night. Checked it every thirty minutes, like always.", facts: ["c_owen"], lie: true },
+        ada: { say: "Tough boss. Never asked twice. We got on fine.", },
+        saw: { say: "Found her at ten past one when I came up to check the dome heaters. Called everyone." , facts: ["found"] } },
+      breaks: ["flask", "genlog"], confess: "Alright. I had a drink or three and dozed off from midnight till nearly one. I didn't hear a thing. But I tightened those bolts myself last week. I'd swear on it.", cfacts: ["o_doze"] },
+    { id: "felix", name: "Dr. Felix Haan", role: "Visiting astronomer, 45", e: "🧔", c: "#4a3a2a",
+      topics: { alibi: { say: "Bed by quarter past ten. That argument wore me out.", facts: ["c_felix"] },
+        ada: { say: "We argued about telescope time. Petty science politics, nothing more.", lie: true },
+        saw: { say: "I sleep like the dead. Ask anyone." } },
+      breaks: ["emails"], confess: "The board offered me her job, yes. That's what we fought about. But I wanted to win it, not inherit it from a corpse." },
+    { id: "sunli", name: "Sun-li Park", role: "Ada's wife · data manager, 38", e: "👩", c: "#2a4a44",
+      topics: { alibi: { say: "Reading in my room from eleven. I could hear Felix snoring through the wall all night.", facts: ["c_sunli", "snore"] },
+        ada: { say: "We were happy. Twenty years. And she never missed her 12:45 telescope check.", facts: ["check"], lie: true },
+        saw: { say: "Felix and Ada had a screaming match in the corridor around ten.", facts: ["argue"] } },
+      breaks: ["suitcase"], confess: "I was leaving her. I'd packed tonight. But listen: last week Ada said Mara had \"found something big\" and that she was \"handling it\". I didn't like how she said it." },
+    { id: "teddy", name: "Teddy Brandt", role: "Caretaker's nephew, 19", e: "🧑", c: "#553a2f",
+      topics: { alibi: { say: "Bed. Headphones on. Didn't hear anything till Owen yelled.", facts: ["c_teddy"], lie: true },
+        ada: { say: "She yelled at me once for using a white flashlight near the dome. Otherwise fine." },
+        saw: { say: "Nothing, man. I was asleep.", lie: true } },
+      breaks: ["jacket"], confess: "Okay, okay. I went up the roof hatch to film the aurora, 12:10 to 12:40. Don't tell my uncle. Here, look at this.", cfacts: ["t_roof"], gives: "footage" },
+  ],
+  methods: [["push", "Pushed down the stairs"], ["railing", "Railing bolts loosened"], ["struck", "Struck on the head"], ["poison", "Poisoned coffee"]],
+  motives: [["comet", "Stolen discovery"], ["leave", "Ending the marriage"], ["job", "Rival for her job"], ["drink", "Covering up drinking"]],
+  answer: "bWFyYXxyYWlsaW5nfGNvbWV0",
+  story: [
+    "Ada took Mara's comet discovery and wrote it up as her own, due to the journal Monday.",
+    "After the snow stopped, Mara took the 13 mm wrench and walked to the dome in the dark with her red headlamp.",
+    "At 12:18 she loosened the catwalk railing bolts that Ada leaned on every night at 12:45, and took two away.",
+    "She was back in the dorm by 12:31. Her boots were still soaked at 1:30.",
+    "At 12:52 Ada leaned on the railing, it gave way, and her watch logged the fall.",
+  ],
+};
+
+const KEY = "coldcase-" + CASE.id;
+const fresh = () => ({ hours: CASE.hours, searched: [], ev: [], facts: ["found"], asked: {}, broke: [], seen: { ev: 0, tl: 0 }, tab: "map", done: null });
+let S = JSON.parse(localStorage.getItem(KEY) || "null") || fresh();
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const $ = (s) => document.querySelector(s);
+const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const sus = (id) => CASE.suspects.find((s) => s.id === id);
+let lastNew = [];
+
+function spend(n = 1) { S.hours = Math.max(0, S.hours - n); }
+function addFacts(ids = []) {
+  const before = new Set(activeClashes().map((c) => c.text));
+  for (const f of ids) if (!S.facts.includes(f)) S.facts.push(f);
+  const fresh = activeClashes().filter((c) => !before.has(c.text));
+  if (fresh.length) { toast(`⚡ ${fresh.length > 1 ? fresh.length + " contradictions" : "Contradiction"} found`); S.seen.tl = -1; }
+}
+function addEvidence(id) { if (!S.ev.includes(id)) { S.ev.push(id); lastNew.push(id); addFacts(CASE.evidence[id].facts); } }
+function activeClashes() { return CASE.clashes.filter((c) => S.facts.includes(c.a) && S.facts.includes(c.b)); }
+function toast(t) { const n = h(`<div class="toast">${t}</div>`); document.body.append(n); setTimeout(() => n.remove(), 2700); navigator.vibrate?.(30); }
+
+function header() {
+  $("#title").textContent = CASE.title; $("#sub").textContent = CASE.sub;
+  $("#hrs").textContent = S.hours; $("#ring").style.strokeDasharray = `${S.hours / CASE.hours} 1`;
+}
+const TABS = [["map", "House"], ["people", "People"], ["ev", "Evidence"], ["tl", "Timeline"]];
+function tabs() {
+  const box = $("#tabs"); box.innerHTML = "";
+  for (const [id, label] of TABS) {
+    const dot = (id === "ev" && S.ev.length > S.seen.ev) || (id === "tl" && S.seen.tl === -1);
+    const b = h(`<button class="${S.tab === id ? "on" : ""} ${dot && S.tab !== id ? "dot" : ""}">${label}<i></i></button>`);
+    b.onclick = () => { S.tab = id; if (id === "ev") S.seen.ev = S.ev.length; if (id === "tl") S.seen.tl = 0; save(); render(); };
+    box.append(b);
+  }
+}
+
+function viewMap() {
+  const v = h(`<div></div>`);
+  v.append(h(`<div class="intro">${CASE.intro}</div>`));
+  const g = h(`<div class="grid"></div>`);
+  for (const r of CASE.rooms) {
+    const done = S.searched.includes(r.id);
+    const b = h(`<button class="room ${done ? "done" : ""}"><span class="e">${r.e}</span><b>${r.name}</b><small>${done ? `✓ searched · ${r.ev.length} found` : "Not searched"}</small>${done ? "" : `<span class="cost">1h</span>`}</button>`);
+    b.onclick = () => done ? showRoom(r) : search(r);
+    g.append(b);
+  }
+  v.append(g); return v;
+}
+function search(r) {
+  if (S.hours <= 0) return outOfTime();
+  spend(); S.searched.push(r.id); lastNew = []; r.ev.forEach(addEvidence); save(); render(); showRoom(r, true);
+}
+function showRoom(r, isNew) {
+  sheet(`<div class="sh-head"><span style="font-size:30px">${r.e}</span><div><b>${r.name}</b><br><small style="color:var(--muted)">${isNew ? "You found:" : "Already searched"}</small></div><button class="x">✕</button></div>
+  <div class="found">${r.ev.map((id, i) => { const e = CASE.evidence[id]; return `<div class="row" style="animation-delay:${i * 120}ms"><span>${e.e}</span><div><b>${e.name}</b><br><small style="color:var(--muted)">${e.text}</small></div></div>`; }).join("")}</div>`);
+}
+
+function viewPeople() {
+  const v = h(`<div class="people"></div>`);
+  for (const s of CASE.suspects) {
+    const n = Object.keys(S.asked[s.id] || {}).length, broke = S.broke.includes(s.id);
+    const b = h(`<button class="person"><span class="av ${broke ? "broke" : ""}" style="background:${s.c}">${s.e}</span><span><b>${s.name}</b><small>${s.role}</small></span><span class="tag">${broke ? "Cracked" : n ? `${n} asked` : ""}</span></button>`);
+    b.onclick = () => openPerson(s); v.append(b);
+  }
+  return v;
+}
+const TOPICS = [["alibi", "Where were you?"], ["ada", "About Ada"], ["saw", "See anything?"]];
+function openPerson(s, flash) {
+  const asked = S.asked[s.id] || {}, broke = S.broke.includes(s.id);
+  const bubbles = TOPICS.filter(([k]) => asked[k]).map(([k, l]) => `<div class="bubble ${broke && s.topics[k].lie ? "lie" : ""}"><small>${l}</small>${s.topics[k].say}</div>`).join("")
+    + (broke ? `<div class="bubble truth"><small>Cracked</small>${s.confess}</div>` : "");
+  const topicChips = TOPICS.map(([k, l]) => `<button class="chip" data-t="${k}" ${asked[k] ? "disabled" : ""}>${l} <em>1h</em></button>`).join("");
+  const evChips = S.ev.length ? S.ev.map((id) => `<button class="chip" data-c="${id}" ${broke ? "disabled" : ""}>${CASE.evidence[id].e} ${CASE.evidence[id].name}</button>`).join("") : `<small style="color:var(--muted)">Find evidence in the house first.</small>`;
+  const n = sheet(`<div class="sh-head"><span class="av ${broke ? "broke" : ""}" style="background:${s.c}">${s.e}</span><div><b>${s.name}</b><br><small style="color:var(--muted)">${s.role}</small></div><button class="x">✕</button></div>
+    ${bubbles || `<div class="empty" style="padding:14px">Ask something.</div>`}
+    <div class="label">Ask</div><div class="chips">${topicChips}</div>
+    <div class="label">Confront with evidence · 1h</div><div class="chips">${evChips}</div>`);
+  if (flash) n.firstElementChild.classList.add("shake");
+  n.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => {
+    if (S.hours <= 0) return outOfTime();
+    spend(); (S.asked[s.id] ||= {})[b.dataset.t] = 1; addFacts(s.topics[b.dataset.t].facts); save(); render(); openPerson(s);
+  });
+  n.querySelectorAll("[data-c]").forEach((b) => b.onclick = () => {
+    if (S.hours <= 0) return outOfTime();
+    spend(); const id = b.dataset.c;
+    S.pressed ||= {}; const p = (S.pressed[s.id] ||= []);
+    if (s.breaks.includes(id) && !p.includes(id)) p.push(id);
+    if (p.length >= (s.need || 1)) { S.broke.push(s.id); addFacts(s.cfacts); if (s.gives) { lastNew = []; addEvidence(s.gives); } toast(`💥 ${s.name.split(" ")[0]} cracked`); save(); render(); openPerson(s); return; }
+    save(); render();
+    openPerson(s, true); toast(s.breaks.includes(id) ? `They flinch… ${p.length} of ${s.need} pieces` : "That means nothing to them");
+  });
+}
+
+function viewEvidence() {
+  if (!S.ev.length) return h(`<div class="empty">No evidence yet.<br>Search rooms in the House.</div>`);
+  const v = h(`<div class="ev"></div>`);
+  S.ev.forEach((id, i) => { const e = CASE.evidence[id]; const c = h(`<button class="card ${lastNew.includes(id) ? "new" : ""}" style="animation-delay:${i * 40}ms"><span>${e.e}</span>${e.name}</button>`); c.onclick = () => sheet(`<div class="sh-head"><span style="font-size:30px">${e.e}</span><b>${e.name}</b><button class="x">✕</button></div><p>${e.text}</p>`); v.append(c); });
+  return v;
+}
+const tval = (t) => { const m = /^(\d+):(\d+)/.exec(t); if (!m) return t.startsWith("after") ? 23.9 : ({ "last week": -2, "9 Nov": -1, "Mon": 99 })[t] ?? 98; let v = +m[1] + m[2] / 60; if (v >= 9 && v < 12) return v; if (v === 12) v = 0; return v + 24; };
+function viewTimeline() {
+  const v = h(`<div></div>`), cl = activeClashes();
+  if (cl.length) { const box = h(`<div class="clashes"></div>`); cl.forEach((c) => box.append(h(`<div class="clashc"><b>⚡ Contradiction</b><br>${c.text}</div>`))); v.append(box); }
+  const clashIds = new Set(cl.flatMap((c) => [c.a, c.b]));
+  const items = S.facts.map((id) => ({ id, ...CASE.facts[id] })).sort((a, b) => tval(a.t) - tval(b.t));
+  const tl = h(`<div class="tl"></div>`);
+  items.forEach((f, i) => tl.append(h(`<div class="tli ${f.claim ? "claim" : ""} ${clashIds.has(f.id) ? "clash" : ""}" style="animation-delay:${i * 30}ms"><time>${f.t}</time>${f.text}${f.who ? `<em>per ${f.who}</em>` : f.claim ? "<em>claim, not proven</em>" : ""}</div>`)));
+  v.append(tl); return v;
+}
+
+function sheet(html) {
+  document.querySelector(".sheet")?.remove();
+  const n = h(`<div class="sheet"><div>${html}</div></div>`);
+  n.onclick = (e) => { if (e.target === n || e.target.closest(".x")) n.remove(); };
+  document.body.append(n); return n;
+}
+function outOfTime() { toast("Out of time: make your accusation"); accuse(); }
+
+function accuse() {
+  const pick = { who: null, how: null, why: null };
+  const n = sheet(`<div class="sh-head"><span style="font-size:28px">⚖️</span><div><b>Accuse</b><br><small style="color:var(--muted)">This is final.</small></div><button class="x">✕</button></div>
+    <div class="label">Who</div><div class="pick" data-k="who">${CASE.suspects.map((s) => `<button data-v="${s.id}">${s.e} ${s.name}</button>`).join("")}</div>
+    <div class="label">How · optional</div><div class="pick" data-k="how">${CASE.methods.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>
+    <div class="label">Why · optional</div><div class="pick" data-k="why">${CASE.motives.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>
+    <button class="go" disabled>Make the accusation</button>`);
+  n.querySelectorAll(".pick").forEach((g) => g.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; g.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); pick[g.dataset.k] = b.dataset.v; n.querySelector(".go").disabled = !pick.who; });
+  n.querySelector(".go").onclick = () => { const [k, m, w] = atob(CASE.answer).split("|"); S.done = { right: pick.who === k, how: pick.how === m, why: pick.why === w, who: pick.who, used: CASE.hours - S.hours }; save(); n.remove(); render(); };
+}
+function viewResult() {
+  const d = S.done, [k] = atob(CASE.answer).split("|"), killer = sus(k);
+  const stars = d.right ? 1 + d.how + d.why : 0, medal = d.right && d.used <= 8;
+  const v = h(`<div style="padding-top:10px"></div>`);
+  v.append(h(`<div class="big">${d.right ? "🔓" : "🧊"}</div>`));
+  v.append(h(`<h2 style="text-align:center;margin:0 0 4px">${d.right ? "Case closed" : "The case goes cold"}</h2>`));
+  v.append(h(`<div class="stars">${d.right ? "★".repeat(stars) + "☆".repeat(3 - stars) : "☆☆☆"}${medal ? " 🏅" : ""}</div>`));
+  v.append(h(`<p style="text-align:center;color:var(--muted);margin:4px 0 16px">${d.right ? `You got ${killer.name}${d.how ? ", the method" : ""}${d.why ? ", the motive" : ""}.` : `It wasn't ${sus(d.who).name}. It was <b style="color:var(--text)">${killer.name}</b>.`} ${d.used} hours used.</p>`));
+  v.append(h(`<div class="label">What really happened</div>`));
+  const tl = h(`<div class="found"></div>`); CASE.story.forEach((t, i) => tl.append(h(`<div class="row" style="animation-delay:${i * 150}ms"><span>${["🌠", "🔦", "🔧", "🥾", "⌚"][i]}</span><div>${t}</div></div>`))); v.append(tl);
+  const again = h(`<button class="go">Play again</button>`); again.onclick = () => { S = fresh(); save(); render(); }; v.append(again);
+  return v;
+}
+
+function render() {
+  header(); tabs();
+  const main = $("#view"); main.innerHTML = "";
+  $("#accuseBtn").style.visibility = S.done ? "hidden" : "visible";
+  $("nav").style.display = S.done ? "none" : "";
+  main.append(S.done ? viewResult() : { map: viewMap, people: viewPeople, ev: viewEvidence, tl: viewTimeline }[S.tab]());
+}
+$("#accuseBtn").onclick = accuse;
+render();
+</script>
+</body>
+</html>

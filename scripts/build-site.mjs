@@ -24,6 +24,8 @@ await build({
   minify: true,
   logLevel: "info",
 });
+await mkdir(resolve(dist,'games'),{recursive:true});
+await cp(resolve(root,'public/games/cold-case.html'),resolve(dist,'games/cold-case.html'));
 await mkdir(resolve(dist,'presence'),{recursive:true});
 for(const name of ['index.html','style.css','app.webmanifest','sw.mjs'])await cp(resolve(root,'public/presence',name),resolve(dist,'presence',name));
 await build({entryPoints:[resolve(root,'public/presence/app.mjs')],outfile:resolve(dist,'presence/app.mjs'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
@@ -32,7 +34,7 @@ for(const name of ['index.html','style.css','app.mjs'])shellVersion.update(await
 const {writeFile}=await import('node:fs/promises');
 await writeFile(resolve(dist,'presence/sw.mjs'),(await readFile(resolve(dist,'presence/sw.mjs'),'utf8')).replace('__PRESENCE_ASSET_VERSION__',shellVersion.digest('hex').slice(0,20)));
 const assets = {};
-for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json']])
+for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json'],['games/cold-case.html','text/html; charset=utf-8']])
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({
