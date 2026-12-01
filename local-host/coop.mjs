@@ -19,6 +19,7 @@ export function createCoop({ dataDir, ownerLogin }) {
   const save = () => (saving = saving.then(async () => { const tmp = file + ".tmp"; await writeFile(tmp, JSON.stringify(db)); await rename(tmp, file); }).catch((e) => console.error("coop save", e)));
   const hash = (k) => createHash("sha256").update(k).digest();
   const listeners = new Map(); // room -> Set(res)
+  const presence = new Map(); // device id -> {kind, visible, seen}
 
   const login = (req) => String(req.headers["tailscale-user-login"] ?? "").trim().toLowerCase();
   // Without a known owner login, every Tailscale user counts as owner (the old behaviour) and pairing stays local-only.
@@ -68,6 +69,12 @@ export function createCoop({ dataDir, ownerLogin }) {
         if (!isOwner(req)) return send(res, 403, { error: "owner only" }), true;
         if (req.method === "GET") return send(res, 200, db.devices.map(({ keyHash, ...d }) => d)), true;
         if (req.method === "DELETE") { const id = url.searchParams.get("id"); db.devices = db.devices.filter((d) => d.id !== id); await save(); return send(res, 200, { ok: true }), true; }
+      }
+      if (path === "/coop/api/presence") {
+        const w = who(req); if (!w) return send(res, 401, { error: "Pair this device first" }), true;
+        if (req.method === "POST") { const b = await body(req); presence.set(w.id, { id: w.id, role: w.role, name: w.name, kind: String(b.kind || "device").slice(0, 12), visible: !!b.visible, page: String(b.page || "").slice(0, 20), seen: Date.now() }); return send(res, 200, { ok: true }), true; }
+        const now = Date.now(); for (const [k, d] of presence) if (now - d.seen > 45_000) presence.delete(k);
+        return send(res, 200, { you: w.id, devices: [...presence.values()].map((d) => ({ ...d, ageSec: Math.round((now - d.seen) / 1000) })) }), true;
       }
       const m = /^\/coop\/api\/room\/([a-z0-9-]{1,40})(\/events)?$/.exec(path);
       if (m) {
