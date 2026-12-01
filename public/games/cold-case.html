@@ -77,14 +77,14 @@ nav button i{position:absolute;top:3px;right:6px;width:7px;height:7px;border-rad
 <div id="app">
   <header>
     <div class="clock"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="#242c3a" stroke-width="4"/><circle id="ring" cx="18" cy="18" r="15" fill="none" stroke="url(#g)" stroke-width="4" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1"/><defs><linearGradient id="g"><stop offset="0" stop-color="#c08bff"/><stop offset="1" stop-color="#7aa2ff"/></linearGradient></defs></svg><b id="hrs">14</b></div>
-    <div><h1 id="title"></h1><p id="sub"></p></div>
+    <button id="back" aria-label="All cases" style="font-size:22px;padding:0 4px;color:var(--muted)">‹</button><div><h1 id="title"></h1><p id="sub"></p></div>
     <button class="accuse" id="accuseBtn">Accuse</button>
   </header>
   <main id="view"></main>
   <nav><div id="tabs"></div></nav>
 </div>
 <script>
-const CASE = {
+const CASES = [{
   id: "002", title: "Last Light at Ferrow", sub: "Mountain observatory · blizzard night", hours: 14,
   intro: "<b>Prof. Ada Lindqvist, 58,</b> director of Ferrow Observatory, lies dead at the foot of the dome's iron stairs. Owen found her at <b>1:10 AM</b>. A section of catwalk railing hangs loose above her. The road is snowed in until dawn.",
   rooms: [
@@ -186,11 +186,100 @@ const CASE = {
     "She was back in the dorm by 12:31. Her boots were still soaked at 1:30.",
     "At 12:52 Ada leaned on the railing, it gave way, and her watch logged the fall.",
   ],
-};
+}, {
+  id: "003", title: "The Vanishing Blue", sub: "Harbor Museum · gala night", hours: 12, start: ["noticed"],
+  topicNames: { ada: "About the stone" }, icons: ["💸", "🧪", "🖐️", "📸", "🔍"],
+  intro: "At <b>10:40 PM</b> during the museum's gala, a guard looks closely at the <b>Tidewater Blue</b>, a $12M sapphire on loan from collector Victor Hale. It's glass. The display case alarm never went off. Nobody leaves until it's solved.",
+  rooms: [
+    { id: "gallery", name: "Blue gallery", e: "💎", ev: ["fake", "alarm"] },
+    { id: "security", name: "Security office", e: "🎥", ev: ["loop", "install"] },
+    { id: "press", name: "Press room", e: "📸", ev: ["pressphoto"] },
+    { id: "archive", name: "Archive", e: "🗄️", ev: ["appraisal"] },
+    { id: "dock", name: "Loading dock", e: "🚚", ev: ["manifest"] },
+    { id: "kitchen", name: "Catering kitchen", e: "🍽️", ev: ["texts"] },
+    { id: "coats", name: "Coat check", e: "🧥", ev: ["receipt", "bank"] },
+    { id: "curator", name: "Curator's office", e: "🖋️", ev: ["letter"] },
+  ],
+  evidence: {
+    fake: { e: "🔷", name: "The fake stone", text: "Cobalt glass, cut to match. Perfectly clear inside, with no flaws at all.", facts: ["flawless"] },
+    alarm: { e: "🚨", name: "Case alarm log", text: "The display case was opened exactly once all day: 3:10 PM, during installation. Never during the gala.", facts: ["opened"] },
+    loop: { e: "🔁", name: "Camera log", text: "East wing cameras looped 9:30 to 9:50 PM, a manual override from R. Dunn's badge.", facts: ["loopf"] },
+    install: { e: "📼", name: "Installation footage", text: "3:10 PM: Victor Hale leans over the open case. His back blocks the camera for about 20 seconds.", facts: ["back"] },
+    pressphoto: { e: "📰", name: "8 PM press photo", text: "High-res photo of the stone at the gala opening. Zoomed in, it's perfectly clear inside.", facts: ["press"] },
+    appraisal: { e: "🔍", name: "Insurance appraisal", text: "The real Tidewater Blue has a tiny inclusion shaped like a flying gull, near the edge. It's in every appraisal photo.", facts: ["gull"] },
+    manifest: { e: "📦", name: "Courier manifest", text: "3:08 PM: stone handed from J. Vale (courier) to V. Hale at Mr. Hale's request. Signed by both.", facts: ["handoff"] },
+    texts: { e: "💬", name: "Lena's phone", text: "From Rafe, 9:24 PM: \"East wing. 9:30. Cameras off 😘\"", facts: [] },
+    receipt: { e: "🧾", name: "Glass studio receipt", text: "In Victor Hale's coat: Fenwick Glass, \"custom cobalt cut, 14 ct, cushion shape\". Paid four months ago.", facts: ["fenwick"] },
+    bank: { e: "🏦", name: "Bank letter", text: "Also in Hale's coat: \"FINAL NOTICE: loan default on Hale Shipping, $9.4M due.\"", facts: ["debt"] },
+    letter: { e: "✉️", name: "Old letter", text: "To Celeste Moreau, 2019: \"The Linde Ruby you authenticated was a forgery. This stays between us.\"", facts: [] },
+  },
+  facts: {
+    noticed: { t: "10:40p", o: 22.7, text: "Guard spots that the stone is glass" },
+    flawless: { t: "?", o: 98, text: "The fake is perfectly clear inside" },
+    opened: { t: "3:10p", o: 15.17, text: "Case opened once, at installation" },
+    loopf: { t: "9:30p", o: 21.5, text: "East wing cameras looped until 9:50" },
+    back: { t: "3:10p", o: 15.18, text: "Hale blocks the camera at the open case" },
+    press: { t: "8:00p", o: 20, text: "Press photo: the stone is perfectly clear" },
+    gull: { t: "appraisal", o: -1, text: "Real stone has a gull-shaped inclusion" },
+    handoff: { t: "3:08p", o: 15.13, text: "Courier hands the stone to Hale" },
+    fenwick: { t: "4 mo ago", o: -2, text: "Hale paid for a custom cobalt glass cut" },
+    debt: { t: "now", o: 97, text: "Hale owes $9.4M, final notice" },
+    c_victor: { t: "3:00p", o: 15, text: "Hale: \"Never touched it. The installers placed it.\"", claim: true },
+    c_rafe: { t: "all night", o: 96, text: "Rafe: \"Cameras ran all night\"", claim: true },
+    c_lena: { t: "9:40p", o: 21.67, text: "Lena saw a man in the dark east gallery", who: "Lena" },
+    super: { t: "3:10p", o: 15.16, text: "Hale insisted on placing it himself", who: "Celeste" },
+    jonah: { t: "3:08p", o: 15.14, text: "Hale wouldn't let anyone else touch it", who: "Jonah" },
+    r_meet: { t: "9:30p", o: 21.51, text: "Rafe looped the cameras to meet Lena", who: "Rafe" },
+  },
+  clashes: [
+    { a: "c_victor", b: "handoff", text: "Hale says he never touched the stone, but he signed for it at 3:08." },
+    { a: "press", b: "gull", text: "The real stone has a gull inclusion. The 8 PM photo shows none, so it was already fake when the gala opened." },
+    { a: "c_rafe", b: "loopf", text: "Rafe says the cameras ran all night, but they looped 9:30 to 9:50." },
+    { a: "c_victor", b: "back", text: "Hale says the installers placed it, yet the footage shows him at the open case." },
+  ],
+  suspects: [
+    { id: "victor", name: "Victor Hale", role: "Collector, owner of the stone, 60", e: "🎩", c: "#4a3a2a",
+      topics: { alibi: { say: "Toasting donors all evening. Dozens of witnesses.", },
+        ada: { say: "I haven't touched it since it left my vault. The installers placed it. I'm the victim here!", facts: ["c_victor"], lie: true },
+        saw: { say: "That security man kept vanishing. Ask him where he went." } },
+      need: 2, breaks: ["manifest", "install", "receipt", "bank"],
+      confess: "…Yes, I placed it myself. Superstition, my grandfather's ritual. That proves nothing. The stone was real when it went in." },
+    { id: "celeste", name: "Celeste Moreau", role: "Curator, 41", e: "👩‍🎨", c: "#3a2f55",
+      topics: { alibi: { say: "Running the gala. I was on stage at nine for the speeches.", },
+        ada: { say: "I'd know a fake instantly. I've handled that stone a dozen times.", lie: true },
+        saw: { say: "At installation, Victor insisted on placing it himself. Some family superstition. I let him.", facts: ["super"] } },
+      breaks: ["letter"], confess: "Fine, I've been fooled before. Don't trust my eyes. Trust the appraisal photos. The real stone has a tiny gull inside it. Compare." },
+    { id: "rafe", name: "Rafe Dunn", role: "Security tech, 35", e: "🕶️", c: "#2f4155",
+      topics: { alibi: { say: "Security office all night, watching every feed.", },
+        ada: { say: "Case alarm's top of the line. Nobody opens it without me knowing." },
+        saw: { say: "Cameras ran all night. Nothing on any of them.", facts: ["c_rafe"], lie: true } },
+      breaks: ["loop", "texts"], confess: "I looped the east wing for twenty minutes to meet Lena. That's it. But the case alarm never tripped. Whatever happened, it wasn't then.", cfacts: ["r_meet"] },
+    { id: "lena", name: "Lena Ortiz", role: "Caterer, 29", e: "👩‍🍳", c: "#553a2f",
+      topics: { alibi: { say: "Serving canapés all night.", lie: true },
+        ada: { say: "Pretty rock. Never got close to it." },
+        saw: { say: "Around 9:40 I saw a man in the dark east gallery. Creepy.", facts: ["c_lena"] } },
+      breaks: ["texts"], confess: "The man I saw was Rafe. We meet there. That's why the cameras were off. We never went near the case." },
+    { id: "jonah", name: "Jonah Vale", role: "Courier, 44", e: "🧑‍✈️", c: "#2a4a44",
+      topics: { alibi: { say: "Delivered at three, left by four. I was home by the gala.", },
+        ada: { say: "Mr. Hale wouldn't let anyone else touch it. I handed it to him at 3:08, and we both signed.", facts: ["jonah"] },
+        saw: { say: "He seemed nervous. Sweating, kept patting his jacket pocket." } },
+      breaks: [], confess: "" },
+  ],
+  methods: [["install", "Swapped at installation"], ["blackout", "Taken in the camera blackout"], ["alarm", "Alarm bypassed at night"], ["transit", "Stolen in transit"]],
+  motives: [["insurance", "Insurance payout"], ["cover", "Hiding a past mistake"], ["collector", "Paid by a collector"], ["revenge", "Revenge on the museum"]],
+  answer: "dmljdG9yfGluc3RhbGx8aW5zdXJhbmNl",
+  story: [
+    "Victor Hale was drowning in debt: $9.4M due on his shipping firm.",
+    "Four months ago he had a glass studio cut a perfect cobalt copy of his own stone.",
+    "At 3:08 PM he took the stone from the courier, insisting on placing it himself, and at 3:10 he swapped it with his back to the camera.",
+    "The 8 PM press photo already shows a stone with no gull inside: the gala thefts everyone suspected never happened.",
+    "He planned to claim the $12M insurance. The camera blackout was just Rafe and Lena.",
+  ],
+}];
 
-const KEY = "coldcase-" + CASE.id;
-const fresh = () => ({ hours: CASE.hours, searched: [], ev: [], facts: ["found"], asked: {}, broke: [], seen: { ev: 0, tl: 0 }, tab: "map", done: null });
-let S = JSON.parse(localStorage.getItem(KEY) || "null") || fresh();
+let CASE = null, KEY = "", S = null;
+function loadCase(id) { CASE = CASES.find((c) => c.id === id) || null; if (!CASE) return; KEY = "coldcase-" + CASE.id; S = JSON.parse(localStorage.getItem(KEY) || "null") || fresh(); }
+const fresh = () => ({ hours: CASE.hours, searched: [], ev: [], facts: [...(CASE.start || ["found"])], asked: {}, broke: [], seen: { ev: 0, tl: 0 }, tab: "map", done: null });
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const $ = (s) => document.querySelector(s);
 const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
@@ -253,12 +342,12 @@ function viewPeople() {
   }
   return v;
 }
-const TOPICS = [["alibi", "Where were you?"], ["ada", "About Ada"], ["saw", "See anything?"]];
+const TOPICS_ = () => [["alibi", "Where were you?"], ["ada", CASE.topicNames?.ada || "About Ada"], ["saw", "See anything?"]];
 function openPerson(s, flash) {
   const asked = S.asked[s.id] || {}, broke = S.broke.includes(s.id);
-  const bubbles = TOPICS.filter(([k]) => asked[k]).map(([k, l]) => `<div class="bubble ${broke && s.topics[k].lie ? "lie" : ""}"><small>${l}</small>${s.topics[k].say}</div>`).join("")
+  const bubbles = TOPICS_().filter(([k]) => asked[k]).map(([k, l]) => `<div class="bubble ${broke && s.topics[k].lie ? "lie" : ""}"><small>${l}</small>${s.topics[k].say}</div>`).join("")
     + (broke ? `<div class="bubble truth"><small>Cracked</small>${s.confess}</div>` : "");
-  const topicChips = TOPICS.map(([k, l]) => `<button class="chip" data-t="${k}" ${asked[k] ? "disabled" : ""}>${l} <em>1h</em></button>`).join("");
+  const topicChips = TOPICS_().map(([k, l]) => `<button class="chip" data-t="${k}" ${asked[k] ? "disabled" : ""}>${l} <em>1h</em></button>`).join("");
   const evChips = S.ev.length ? S.ev.map((id) => `<button class="chip" data-c="${id}" ${broke ? "disabled" : ""}>${CASE.evidence[id].e} ${CASE.evidence[id].name}</button>`).join("") : `<small style="color:var(--muted)">Find evidence in the house first.</small>`;
   const n = sheet(`<div class="sh-head"><span class="av ${broke ? "broke" : ""}" style="background:${s.c}">${s.e}</span><div><b>${s.name}</b><br><small style="color:var(--muted)">${s.role}</small></div><button class="x">✕</button></div>
     ${bubbles || `<div class="empty" style="padding:14px">Ask something.</div>`}
@@ -291,7 +380,7 @@ function viewTimeline() {
   const v = h(`<div></div>`), cl = activeClashes();
   if (cl.length) { const box = h(`<div class="clashes"></div>`); cl.forEach((c) => box.append(h(`<div class="clashc"><b>⚡ Contradiction</b><br>${c.text}</div>`))); v.append(box); }
   const clashIds = new Set(cl.flatMap((c) => [c.a, c.b]));
-  const items = S.facts.map((id) => ({ id, ...CASE.facts[id] })).sort((a, b) => tval(a.t) - tval(b.t));
+  const items = S.facts.map((id) => ({ id, ...CASE.facts[id] })).sort((a, b) => (a.o ?? tval(a.t)) - (b.o ?? tval(b.t)));
   const tl = h(`<div class="tl"></div>`);
   items.forEach((f, i) => tl.append(h(`<div class="tli ${f.claim ? "claim" : ""} ${clashIds.has(f.id) ? "clash" : ""}" style="animation-delay:${i * 30}ms"><time>${f.t}</time>${f.text}${f.who ? `<em>per ${f.who}</em>` : f.claim ? "<em>claim, not proven</em>" : ""}</div>`)));
   v.append(tl); return v;
@@ -324,20 +413,36 @@ function viewResult() {
   v.append(h(`<div class="stars">${d.right ? "★".repeat(stars) + "☆".repeat(3 - stars) : "☆☆☆"}${medal ? " 🏅" : ""}</div>`));
   v.append(h(`<p style="text-align:center;color:var(--muted);margin:4px 0 16px">${d.right ? `You got ${killer.name}${d.how ? ", the method" : ""}${d.why ? ", the motive" : ""}.` : `It wasn't ${sus(d.who).name}. It was <b style="color:var(--text)">${killer.name}</b>.`} ${d.used} hours used.</p>`));
   v.append(h(`<div class="label">What really happened</div>`));
-  const tl = h(`<div class="found"></div>`); CASE.story.forEach((t, i) => tl.append(h(`<div class="row" style="animation-delay:${i * 150}ms"><span>${["🌠", "🔦", "🔧", "🥾", "⌚"][i]}</span><div>${t}</div></div>`))); v.append(tl);
+  const tl = h(`<div class="found"></div>`); CASE.story.forEach((t, i) => tl.append(h(`<div class="row" style="animation-delay:${i * 150}ms"><span>${(CASE.icons || ["🌠", "🔦", "🔧", "🥾", "⌚"])[i] || "•"}</span><div>${t}</div></div>`))); v.append(tl);
   const again = h(`<button class="go">Play again</button>`); again.onclick = () => { S = fresh(); save(); render(); }; v.append(again);
   return v;
 }
 
+function viewPicker() {
+  $("#title").textContent = "Cold Case"; $("#sub").textContent = "Pick a case"; $("#hrs").textContent = CASES.length; $("#ring").style.strokeDasharray = "1 1";
+  $("#back").style.display = "none"; $("#accuseBtn").style.visibility = "hidden"; $("nav").style.display = "none";
+  const v = h(`<div class="people" style="padding-top:6px"></div>`);
+  for (const c of CASES) {
+    const st = JSON.parse(localStorage.getItem("coldcase-" + c.id) || "null"), d = st?.done;
+    const tag = d ? (d.right ? "★".repeat(1 + d.how + d.why) + "☆".repeat(2 - d.how - d.why) : "🧊 cold") : st ? `${st.hours}h left` : "New";
+    const b = h(`<button class="person"><span class="av" style="background:${c.suspects[0].c};font-size:20px">${c.rooms[0].e}</span><span><b>#${c.id} · ${c.title}</b><small>${c.sub}</small></span><span class="tag">${tag}</span></button>`);
+    b.onclick = () => { location.hash = c.id; }; v.append(b);
+  }
+  return v;
+}
 function render() {
-  header(); tabs();
   const main = $("#view"); main.innerHTML = "";
+  if (!CASE) { main.append(viewPicker()); return; }
+  $("#back").style.display = "";
+  header(); tabs();
   $("#accuseBtn").style.visibility = S.done ? "hidden" : "visible";
   $("nav").style.display = S.done ? "none" : "";
   main.append(S.done ? viewResult() : { map: viewMap, people: viewPeople, ev: viewEvidence, tl: viewTimeline }[S.tab]());
 }
 $("#accuseBtn").onclick = accuse;
-render();
+$("#back").onclick = () => { history.replaceState(null, "", location.pathname); CASE = null; render(); };
+const route = () => { const id = location.hash.slice(1); if (id) loadCase(id); else CASE = null; document.querySelector(".sheet")?.remove(); render(); };
+addEventListener("hashchange", route); route();
 </script>
 </body>
 </html>
