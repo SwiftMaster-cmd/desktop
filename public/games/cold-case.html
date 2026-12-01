@@ -277,10 +277,12 @@ const CASES = [{
   ],
 }];
 
+// Storage that never breaks the game: falls back to memory where the browser blocks localStorage (in-app views, private mode).
+const store = (() => { try { localStorage.setItem("__cc", "1"); localStorage.removeItem("__cc"); return localStorage; } catch { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = String(v); } }; } })();
 let CASE = null, KEY = "", S = null;
-function loadCase(id) { CASE = CASES.find((c) => c.id === id) || null; if (!CASE) return; KEY = "coldcase-" + CASE.id; S = JSON.parse(localStorage.getItem(KEY) || "null") || fresh(); }
+function loadCase(id) { CASE = CASES.find((c) => c.id === id) || null; if (!CASE) return; KEY = "coldcase-" + CASE.id; S = JSON.parse(store.getItem(KEY) || "null") || fresh(); }
 const fresh = () => ({ hours: CASE.hours, searched: [], ev: [], facts: [...(CASE.start || ["found"])], asked: {}, broke: [], seen: { ev: 0, tl: 0 }, tab: "map", done: null });
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => store.setItem(KEY, JSON.stringify(S));
 const $ = (s) => document.querySelector(s);
 const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const sus = (id) => CASE.suspects.find((s) => s.id === id);
@@ -423,10 +425,10 @@ function viewPicker() {
   $("#back").style.display = "none"; $("#accuseBtn").style.visibility = "hidden"; $("nav").style.display = "none";
   const v = h(`<div class="people" style="padding-top:6px"></div>`);
   for (const c of CASES) {
-    const st = JSON.parse(localStorage.getItem("coldcase-" + c.id) || "null"), d = st?.done;
+    const st = JSON.parse(store.getItem("coldcase-" + c.id) || "null"), d = st?.done;
     const tag = d ? (d.right ? "★".repeat(1 + d.how + d.why) + "☆".repeat(2 - d.how - d.why) : "🧊 cold") : st ? `${st.hours}h left` : "New";
     const b = h(`<button class="person"><span class="av" style="background:${c.suspects[0].c};font-size:20px">${c.rooms[0].e}</span><span><b>#${c.id} · ${c.title}</b><small>${c.sub}</small></span><span class="tag">${tag}</span></button>`);
-    b.onclick = () => { location.hash = c.id; }; v.append(b);
+    b.onclick = () => { loadCase(c.id); try { history.replaceState(null, "", "#" + c.id); } catch {} render(); }; v.append(b);
   }
   return v;
 }
