@@ -142,10 +142,20 @@ async function accessUser(jwt) {
 await mkdir(bucketDir, { recursive: true });
 const { createLocalTools } = await import("./local-tools.mjs");
 const localTools = createLocalTools({ ...env, DATA_DIR: dataDir });
+const { createCoop } = await import("./coop.mjs");
+// The owner's Tailscale login: from .env, else asked from tailscale itself (never hard-coded in the repo).
+let ownerLogin = String(env.OWNER_TAILSCALE_LOGIN ?? process.env.OWNER_TAILSCALE_LOGIN ?? "").toLowerCase();
+if (!ownerLogin) try {
+  const { execFileSync } = await import("node:child_process");
+  const st = JSON.parse(execFileSync("tailscale", ["status", "--json"], { encoding: "utf8", timeout: 5000 }));
+  ownerLogin = String(st.User?.[String(st.Self?.UserID)]?.LoginName ?? "").toLowerCase();
+} catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
+const coop = createCoop({ dataDir, ownerLogin });
 const worker = (await import(pathToFileURL(workerPath).href)).default;
 
 createServer(async (req, res) => {
   try {
+    if (coop.wall(req, res)) return; // guests never get past this line except into /coop
     if (await localTools(req, res)) return;
     const viaCloudflare = Boolean(req.headers["cf-ray"] || req.headers["cf-connecting-ip"]);
     if (viaCloudflare && !(await accessUser(req.headers["cf-access-jwt-assertion"]).catch(() => null))) {
@@ -153,6 +163,7 @@ createServer(async (req, res) => {
       res.writeHead(403, { "content-type": "text/plain" });
       return res.end("This desktop requires a Cloudflare Access login.");
     }
+    if (await coop.handle(req, res)) return;
     // Devices listed in PRESENCE_IPS (Tailscale IPs; default: the Pixel) open Presence at "/".
     // "/?desktop" still opens the full Desktop on those devices.
     const clientIp = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
