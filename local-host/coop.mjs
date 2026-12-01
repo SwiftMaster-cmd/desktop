@@ -28,7 +28,13 @@ export function createCoop({ dataDir, ownerLogin }) {
     if (key.length < 20) return null; const h = hash(key);
     return db.devices.find((d) => { const b = Buffer.from(d.keyHash, "hex"); return b.length === h.length && timingSafeEqual(b, h); }) ?? null;
   };
-  const who = (req) => { if (isOwner(req)) return { role: "owner", name: "Owner", id: "owner" }; const d = deviceFor(req); return d ? { role: "guest", name: d.name, id: d.id } : null; };
+  // Each of the owner's devices is its own player (so you can play yourself across phone and laptop).
+  const ownerDevice = (req) => {
+    const id = String(req.headers["x-coop-device"] ?? "").replace(/[^a-z0-9]/gi, "").slice(0, 12);
+    const ua = String(req.headers["user-agent"] ?? ""), kind = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Laptop" : "Device";
+    return { role: "owner", name: `You · ${kind}`, id: id ? "owner-" + id : "owner" };
+  };
+  const who = (req) => { if (isOwner(req)) return ownerDevice(req); const d = deviceFor(req); return d ? { role: "guest", name: d.name, id: d.id } : null; };
 
   const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
   const body = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > ROOM_MAX) throw new Error("too large"); } return s ? JSON.parse(s) : {}; };

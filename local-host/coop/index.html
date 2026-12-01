@@ -41,7 +41,8 @@ h1{font-size:20px;margin:0}.sub{color:var(--muted);font-size:13px;margin:2px 0 1
 const store = (() => { try { localStorage.setItem("_c", "1"); localStorage.removeItem("_c"); return localStorage; } catch { const m = {}; return { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; } }; } })();
 const app = document.getElementById("app");
 let key = store.getItem("coop-key") || "", me = null;
-const api = async (path, opts = {}) => { const r = await fetch("/coop/api/" + path, { ...opts, headers: { "content-type": "application/json", ...(key ? { "x-coop-key": key } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status, data: j }); return j; };
+let dev = store.getItem("coop-device"); if (!dev) { dev = Math.random().toString(36).slice(2, 12); store.setItem("coop-device", dev); }
+const api = async (path, opts = {}) => { const r = await fetch("/coop/api/" + path, { ...opts, headers: { "content-type": "application/json", "x-coop-device": dev, ...(key ? { "x-coop-key": key } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status, data: j }); return j; };
 const h = (x) => { const t = document.createElement("template"); t.innerHTML = x.trim(); return t.content.firstElementChild; };
 
 async function start() { try { me = await api("me"); } catch { me = { role: "none" }; } me.role === "none" ? pairScreen() : home(); }
@@ -67,7 +68,7 @@ function pairScreen() {
 
 async function home() {
   app.innerHTML = "";
-  app.append(h(`<div><h1>Co-op</h1><p class="sub">${me.role === "owner" ? "You're the host" : `Connected as ${me.name}`} · <span class="live"><i></i>live</span></p></div>`));
+  app.append(h(`<div><h1>Co-op</h1><p class="sub">${me.role === "owner" ? `Host · ${me.name.replace("You · ", "")}` : `Connected as ${me.name}`} · <span class="live"><i></i>live</span></p></div>`));
   const apps = h(`<div class="card"><b>Play together</b><button class="app" data-a="c4"><span>🔴</span><div><b>Four in a Row</b><br><span class="muted">Drop discs, line up four. Turn-based.</span></div></button></div>`);
   apps.querySelector("[data-a=c4]").onclick = () => fourInARow();
   app.append(apps);
