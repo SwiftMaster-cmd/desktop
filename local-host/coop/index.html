@@ -45,7 +45,10 @@ let dev = store.getItem("coop-device"); if (!dev) { dev = Math.random().toString
 const api = async (path, opts = {}) => { const r = await fetch("/coop/api/" + path, { ...opts, headers: { "content-type": "application/json", "x-coop-device": dev, ...(key ? { "x-coop-key": key } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined }); const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status, data: j }); return j; };
 const h = (x) => { const t = document.createElement("template"); t.innerHTML = x.trim(); return t.content.firstElementChild; };
 
-async function start() { try { me = await api("me"); } catch { me = { role: "none" }; } me.role === "none" ? pairScreen() : home(); }
+async function start() { try { me = await api("me"); } catch { me = { role: "none" }; } if (me.role === "none") return pairScreen(); route(); }
+let closeApp = null;
+function route() { closeApp?.(); closeApp = null; const a = location.hash.slice(1); if (a === "chat") chat(); else if (a === "c4") fourInARow(); else home(); }
+addEventListener("hashchange", () => { if (me && me.role !== "none") route(); });
 
 function pairScreen() {
   app.innerHTML = "";
@@ -60,7 +63,7 @@ function pairScreen() {
   });
   go.onclick = async () => {
     go.disabled = true; err.textContent = "";
-    try { const r = await api("pair", { method: "POST", body: { code: val(), name: c.querySelector(".name").value.trim() || "Guest" } }); key = r.key; store.setItem("coop-key", key); start(); }
+    try { const r = await api("pair", { method: "POST", body: { code: val(), name: c.querySelector(".name").value.trim() || "Guest" } }); key = r.key; store.setItem("coop-key", key); location.hash = "chat"; start(); }
     catch (e) { err.textContent = e.message; ins.forEach((i) => (i.value = "")); ins[0].focus(); }
   };
   app.append(c); setTimeout(() => ins[0].focus(), 50);
@@ -69,8 +72,9 @@ function pairScreen() {
 async function home() {
   app.innerHTML = "";
   app.append(h(`<div><h1>Co-op</h1><p class="sub">${me.role === "owner" ? `Host · ${me.name.replace("You · ", "")}` : `Connected as ${me.name}`} · <span class="live"><i></i>live</span></p></div>`));
-  const apps = h(`<div class="card"><b>Play together</b><button class="app" data-a="c4"><span>🔴</span><div><b>Four in a Row</b><br><span class="muted">Drop discs, line up four. Turn-based.</span></div></button></div>`);
-  apps.querySelector("[data-a=c4]").onclick = () => fourInARow();
+  const apps = h(`<div class="card"><b>Together</b><button class="app" data-a="chat"><span>💬</span><div><b>Chat</b><br><span class="muted">Synced between your screens.</span></div></button><button class="app" data-a="c4"><span>🔴</span><div><b>Four in a Row</b><br><span class="muted">Drop discs, line up four. Turn-based.</span></div></button></div>`);
+  apps.querySelector("[data-a=c4]").onclick = () => { location.hash = "c4"; };
+  apps.querySelector("[data-a=chat]").onclick = () => { location.hash = "chat"; };
   app.append(apps);
   if (me.role === "owner") {
     const inv = h(`<div class="card"><b>Invite someone</b><p class="muted" style="margin:4px 0 10px">Their device must be on your Tailscale. The code lasts 5 minutes and works once.</p><div class="code" hidden></div><button class="go">Get a code</button></div>`);
@@ -91,7 +95,7 @@ function fourInARow() {
   const empty = () => ({ cells: Array(42).fill(""), turn: "R", R: null, Y: null, names: {}, winner: null, win: [], last: -1 });
   app.innerHTML = "";
   const top = h(`<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><button class="ghost">‹ Back</button><h1 style="font-size:17px">Four in a Row</h1><span class="live" style="margin-left:auto"><i></i>live</span></div>`);
-  top.querySelector("button").onclick = () => { es?.close(); home(); };
+  top.querySelector("button").onclick = () => { location.hash = ""; }; closeApp = () => es?.close();
   const status = h(`<div class="turn"></div>`), board = h(`<div class="board"></div>`), seat = h(`<div style="display:flex;gap:8px"></div>`), again = h(`<button class="go" style="margin-top:8px" hidden>New game</button>`);
   for (let i = 0; i < 42; i++) board.append(h(`<button class="cell" data-c="${i % 7}"></button>`));
   app.append(top, status, board, seat, again);
@@ -117,6 +121,34 @@ function fourInARow() {
   api("room/" + ROOM).then((r) => { v = r.v; st = r.state?.cells ? r.state : null; if (!st) write(empty()); else draw(); });
   es = new EventSource("/coop/api/room/" + ROOM + "/events" + (key ? "?key=" + encodeURIComponent(key) : ""));
   es.onmessage = (e) => { const d = JSON.parse(e.data); if (d.v >= v && d.state?.cells) { v = d.v; st = d.state; draw(); } };
+}
+// ----- Chat: room "chat". state: {msgs:[{id,by,name,text,t}]} (last 200) -----
+function chat() {
+  const ROOM = "chat"; let msgs = [], v = 0, es = null;
+  app.innerHTML = "";
+  const top = h(`<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><button class="ghost">‹ Back</button><h1 style="font-size:17px">Chat</h1><span class="live" style="margin-left:auto"><i></i>live</span></div>`);
+  top.querySelector("button").onclick = () => { location.hash = ""; };
+  const list = h(`<div style="display:flex;flex-direction:column;gap:6px;min-height:50vh;max-height:calc(100vh - 190px);overflow:auto;padding:4px 0"></div>`);
+  const form = h(`<form style="display:flex;gap:8px;position:sticky;bottom:0;padding:10px 0 calc(10px + env(safe-area-inset-bottom));background:var(--bg)"><input class="name" placeholder="Message" autocomplete="off" style="flex:1"><button class="go" style="width:auto;padding:0 18px">Send</button></form>`);
+  app.append(top, list, form);
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  function draw() {
+    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    list.innerHTML = msgs.length ? "" : `<p class="muted" style="text-align:center">Say hi 👋</p>`;
+    msgs.forEach((m) => { const mine = m.by === me.id; list.append(h(`<div style="align-self:${mine ? "flex-end" : "flex-start"};max-width:80%;padding:8px 12px;border-radius:${mine ? "16px 16px 4px 16px" : "16px 16px 16px 4px"};background:${mine ? "linear-gradient(135deg,var(--a2),var(--a1))" : "var(--soft)"};color:${mine ? "#0f131a" : "var(--text)"}">${mine ? "" : `<div style="font-size:11px;font-weight:700;opacity:.7">${esc(m.name)}</div>`}${esc(m.text)}</div>`)); });
+    if (atEnd) list.scrollTop = list.scrollHeight;
+  }
+  async function sendMsg(text, tries = 3) {
+    const next = [...msgs, { id: Math.random().toString(36).slice(2), by: me.id, name: me.name, text, t: Date.now() }].slice(-200);
+    try { const r = await api("room/" + ROOM, { method: "POST", body: { v, state: { msgs: next }, reset: true } }); v = r.v; msgs = r.state.msgs; draw(); }
+    catch (e) { if (e.status === 409 && tries) { v = e.data.v; msgs = e.data.state?.msgs || []; return sendMsg(text, tries - 1); } }
+  }
+  form.onsubmit = (e) => { e.preventDefault(); const inp = form.querySelector("input"), t = inp.value.trim(); if (!t) return; inp.value = ""; sendMsg(t.slice(0, 1000)); };
+  api("room/" + ROOM).then((r) => { v = r.v; msgs = r.state?.msgs || []; draw(); list.scrollTop = list.scrollHeight; });
+  es = new EventSource("/coop/api/room/" + ROOM + "/events" + (key ? "?key=" + encodeURIComponent(key) : ""));
+  es.onmessage = (e) => { const d = JSON.parse(e.data); if (d.v >= v) { v = d.v; msgs = d.state?.msgs || []; draw(); } };
+  closeApp = () => es.close();
+  setTimeout(() => form.querySelector("input").focus(), 50);
 }
 start();
 </script>
