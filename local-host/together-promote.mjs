@@ -13,7 +13,8 @@ function acceptanceFor(task, i) {
     try { const command=JSON.parse(task.verify.replace(/^command\s+/i,''));if(Array.isArray(command)&&command.length&&command.every(v=>typeof v==='string'))return {...base,kind:'command',command}; } catch {}
   }
   const file=/^file\s+([^\r\n]+)$/i.exec(task.verify??'');
-  if(file)return {...base,kind:'file',path:file[1].trim()};
+  // Prose after "file PLAN.md." is not a path; only a bare path is machine-checkable, the rest stays manual.
+  if(file&&/^[\w./@+-]+$/.test(file[1].trim()))return {...base,kind:'file',path:file[1].trim()};
   return {...base,kind:'manual'};
 }
 const strip = (s) => String(s ?? "")

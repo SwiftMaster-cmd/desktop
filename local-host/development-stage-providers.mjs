@@ -8,6 +8,8 @@ import { performance } from 'node:perf_hooks';
 import { validateStageResult } from '../src/development-orchestration.mjs';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+// Models sometimes wrap the JSON in prose or a fence; accept the outermost object, still validated afterwards.
+function parseLoose(t){try{return JSON.parse(t);}catch(e){const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)try{return JSON.parse(t.slice(a,b+1));}catch{}throw e;}}
 export function stagePrompt(context, resultPath) {
   return [
     `You are ${context.stage.agent}, assigned ${context.stage.type === 'P' ? 'PLANNING' : context.stage.type === 'E' ? 'EXECUTION' : 'INDEPENDENT REVIEW'} in an owner-approved development objective.`,
@@ -45,7 +47,7 @@ export class DevelopmentStageProviders {
     }
     const args = agent === 'codex'
       ? ['exec', '--ephemeral', '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${JSON.stringify(execution ? 'workspace-write' : 'read-only')}`, '-c', 'approval_policy="never"', '-c', `developer_instructions=${JSON.stringify(rules)}`, '-']
-      : ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--no-chrome', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', execution ? 'Read,Grep,Glob,Edit,Write,Bash' : 'Read,Grep,Glob,WebSearch,WebFetch', '--permission-mode', execution ? 'acceptEdits' : 'plan', '--permission-prompts', 'none', '--append-system-prompt', rules];
+      : ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--no-chrome', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', execution ? 'Read,Grep,Glob,Edit,Write,Bash' : 'Read,Grep,Glob,WebSearch,WebFetch', '--permission-mode', execution ? 'acceptEdits' : 'plan', ...(execution ? ['--allowedTools', 'Bash(node --test:*)', 'Bash(npm test:*)', 'Bash(npm run build:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)'] : []), '--permission-prompts', 'none', '--append-system-prompt', rules];
     if (signal.aborted) throw Object.assign(new Error('Stage cancelled before starting.'), { name: 'AbortError' });
     // Step 6: background stages ask the allocator first and hold a lease while running, so they never eat
     // the interactive reserve, exceed policy, or silently move to a paid API. (RESOURCE_GATE=off disables.)
@@ -120,7 +122,7 @@ export class DevelopmentStageProviders {
           const text = await readFile(resultPath, 'utf8').catch(() => finalText);
           const clean = text.trim().replace(/^```(?:json)?\s*\n/, '').replace(/\n```\s*$/, '');
           if (Buffer.byteLength(clean) > 150_000) throw new Error('Stage result exceeded its bound.');
-          result = JSON.parse(clean); validateStageResult(result);
+          result = parseLoose(clean); validateStageResult(result);
           result.resources = { measured, estimated: result.resources?.estimated ?? null };
           await writeFile(resultPath, JSON.stringify(result, null, 2), { mode: 0o600 });
           resolve({ result, measured, artifact: resultPath });
