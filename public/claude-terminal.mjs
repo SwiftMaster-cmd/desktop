@@ -545,6 +545,263 @@ const rand = (i, n) => { const v = Math.sin(i * 9301 + n * 49297) * 233280; retu
 const frogStats = () => { try { return JSON.parse(localStorage.getItem("ct.frog") || "{}"); } catch { return {}; } };
 const saveStats = (s) => { try { localStorage.setItem("ct.frog", JSON.stringify(s)); } catch {} };
 
+// ---------- Together (planning) kit ----------
+// Planning isn't work, so no pond: a stage track shows whose turn it is (You → Codex → Claude → you),
+// and each reply sits in its own labelled card.
+const VOICES = { you: "You", codex: "Codex", claude: "Claude", development: "Development" };
+const SETTLED = new Set(["completed", "failed", "stopped", "deferred", "uncertain"]);
+
+// Development has its own lifetime: watching a handed-off job never puts the planning
+// composer in its Stop state, and no model-generated reply is treated as a job receipt.
+const CLOSED = new Set(["cancelled", "completed", "failed"]);
+const tidyTitle = (t) => String(t || "Development task").replace(/`/g, "").replace(/(?:\/[\w.@-]+){3,}\/?/g, (m) => "…/" + m.split("/").filter(Boolean).pop()).replace(/\s+/g, " ").trim();
+const handoffHeadline = (jobs) => {
+  const counts = new Map(); for (const j of jobs) for (const b of new Set((j.blockers ?? []).map((x) => x.label))) counts.set(b, (counts.get(b) ?? 0) + 1);
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return `Sent to dev (${jobs.length})` + (top ? ` · ${top}` : "");
+};
+export function mountTogetherHandoffs({ root, request = async (path, body) => {
+  const response = await (body ? post(path, body) : fetch(path, { cache: "no-store" }));
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error ?? "Couldn't check Development.");
+  return result;
+}, onOpen = () => {}, pollMs = 4000, pausedPollMs = 15000, schedule = setTimeout, cancel = clearTimeout,
+newRequestId = () => crypto.randomUUID() } = {}) {
+  let roomId = null, generation = 0, serial = 0, timer = null, visible = false, jobs = [], error = "", sending = false, requestId = null, busyAction = null, expanded = false;
+  const actionRequests = new Map();
+  root.className = "ct-dev-handoffs"; root.setAttribute("aria-label", "Development handoffs"); root.setAttribute("aria-live", "polite");
+  const clear = () => { if (timer !== null) cancel(timer); timer = null; };
+  const paint = () => {
+    root.replaceChildren(); root.hidden = !jobs.length && !sending && !error;
+    if (root.hidden) return;
+    const header = el("div", "ct-dev-handoff-head");
+    const live = jobs.filter(j => !CLOSED.has(j.status));
+    const label = sending ? "Sending to dev…" : busyAction?.startsWith('check:') ? 'Checking blockers…' : live.length ? handoffHeadline(live) : jobs.length ? "Queue clear" : "Development";
+    const toggle = el("button", "ct-dev-handoff-toggle", label); toggle.type = "button"; toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.onclick = () => { expanded = !expanded; paint(); };
+    header.append(toggle);
+    const open = el("button", "ct-dev-handoff-open", "Open Development"); open.type = "button"; open.onclick = onOpen; header.append(open);
+    root.append(header);
+    const checkable = job => job.canCheckNow ?? (job.status === 'queued' && !job.runId);
+    if (jobs.some(checkable)) {
+      const check = el('button', 'ct-dev-handoff-control', busyAction === 'check:all' ? 'Checking…' : 'Check now');
+      check.type = 'button'; check.disabled = sending || !!busyAction; check.setAttribute('aria-label', 'Check queued tasks now');
+      check.onclick = () => checkNow().catch(() => {}); header.append(check);
+    }
+    const list = el("div", "ct-dev-handoff-list");
+    const done = el("details", "ct-dev-done");
+    const closedN = jobs.filter(j => CLOSED.has(j.status)).length;
+    if (closedN) done.append(el("summary", "ct-dev-done-sum", `${closedN} finished`));
+    for (const job of [...jobs.filter(j => !CLOSED.has(j.status)), ...jobs.filter(j => CLOSED.has(j.status))]) {
+      const into = CLOSED.has(job.status) ? done : list;
+      const card = el("details", "ct-dev-handoff"), summary = el("summary", "ct-dev-handoff-summary");
+      const status = String(job.status ?? "queued"), agent = VOICES[job.agent] ?? "Agent";
+      const label = status === "awaiting-verification" ? "Awaiting verification" : `${agent} ${status}`;
+      card.dataset.status = status;
+      summary.append(el("span", "ct-dev-handoff-state", label), el("span", "ct-dev-handoff-title", tidyTitle(job.title)));
+      const blockers = Array.isArray(job.blockers) ? job.blockers : [];
+      if (blockers.length) {
+        const labels = [...new Set(blockers.map(blocker => blocker.label))];
+        summary.append(el('span', 'ct-dev-handoff-blocker-peek', 'Waiting: ' + labels.slice(0,2).join(' · ') + (labels.length > 2 ? ` +${labels.length - 2} more` : '')));
+      }
+      card.append(summary);
+      if (blockers.length) {
+        const blocked = el('ul', 'ct-dev-handoff-blockers');
+        for (const blocker of blockers) {
+          const item = el('li'); item.append(el('strong', '', blocker.label), el('p', '', blocker.detail));
+          if (blocker.action) item.append(el('p', 'ct-dev-handoff-next', blocker.action));
+          blocked.append(item);
+        }
+        card.append(blocked);
+      } else if (job.reason) card.append(el("p", "ct-dev-handoff-reason", job.reason));
+      card.append(el('p', 'ct-dev-handoff-meta', job.executionStarted ? 'Execution started' : job.runId ? 'Run created · execution not confirmed' : 'Execution not started'));
+      const timing = [];
+      if (job.checkedAt) timing.push('Checked ' + new Date(job.checkedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}));
+      if (job.retry?.automatic) timing.push(`Checks automatically every ${Math.round(job.retry.intervalMs / 1000)}s`);
+      else if (['paused','blocked','awaiting-verification'].includes(status)) timing.push('Needs action before execution can continue');
+      if (timing.length) card.append(el('p', 'ct-dev-handoff-meta', timing.join(' · ')));
+      if (job.readyAt && job.retry?.automatic) card.append(el('p', 'ct-dev-handoff-meta', 'Resource estimate: ' + new Date(job.readyAt).toLocaleString() + ' · other blockers must also clear'));
+      const actions = status === "paused" ? [["resume", "Resume"], ["cancel", "Cancel"]]
+        : ["queued", "running"].includes(status) ? [["pause", "Pause"], ["cancel", "Cancel"]]
+        : ["blocked", "failed"].includes(status) && !job.runId ? [["cancel", "Dismiss"]] : [];
+      if (checkable(job)) actions.unshift(['check', 'Check now']);
+      if (actions.length) {
+        const controls = el("div", "ct-dev-handoff-controls");
+        for (const [action, text] of actions) {
+          const button = el("button", "ct-dev-handoff-control", text); button.type = "button";
+          button.disabled = sending || !!busyAction; button.setAttribute("aria-label", `${text}: ${job.title || "Development task"}`);
+          button.onclick = () => (action === 'check' ? checkNow(job.id) : control(job.id, action)).catch(() => {}); controls.append(button);
+        }
+        card.append(controls);
+      }
+      const canBack = ["queued", "paused"].includes(status), swipeable = (canBack || ["blocked", "failed"].includes(status)) && !job.runId;
+      if (swipeable) {
+        const wrap = el("div", "ct-dev-swipe"); wrap.dataset.dir = "";
+        wrap.append(el("span", "ct-dev-swipe-back", "To back"), el("span", "ct-dev-swipe-del", "Delete"));
+        card.className += " ct-dev-swipe-card"; wrap.append(card);
+        let x0 = null, y0 = 0, dx = 0, locked = false;
+        card.addEventListener?.("pointerdown", (e) => { if (e.target.closest?.("button")) return; x0 = e.clientX; y0 = e.clientY; dx = 0; locked = false; });
+        card.addEventListener?.("pointermove", (e) => {
+          if (x0 === null) return; dx = e.clientX - x0; const dy = e.clientY - y0;
+          if (!locked && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.5) { locked = true; card.setPointerCapture?.(e.pointerId); }
+          if (!locked) return; card.style.transition = "none"; card.style.transform = `translateX(${dx}px)`; wrap.dataset.dir = dx < 0 ? "del" : "back";
+        });
+        const end = () => {
+          if (x0 === null) return; const go = locked ? dx : 0; x0 = null; card.style.transition = ""; card.style.transform = ""; wrap.dataset.dir = "";
+          if (Math.abs(go) < 90) return;
+          card.dataset.swiped = "1";
+          if (go > 0 && !canBack) { card.dataset.swiped = ""; return; }
+          control(job.id, go < 0 ? "cancel" : "back").catch(() => {});
+        };
+        card.addEventListener?.("pointerup", end); card.addEventListener?.("pointercancel", end);
+        card.addEventListener?.("click", (e) => { if (locked) { e.preventDefault(); locked = false; } }, true);
+        into.append(wrap);
+      } else into.append(card);
+    }
+    if (closedN) list.append(done);
+    root.append(list); root.dataset.open = expanded ? "1" : "0";
+    if (error) root.append(el("p", "ct-dev-handoff-error", error));
+  };
+  const queue = (retry = false) => {
+    clear(); if (!visible || !roomId) return;
+    const pending = jobs.some(job => ["queued", "running"].includes(job.status));
+    const waiting = jobs.some(job => ["paused", "awaiting-verification", "blocked"].includes(job.status));
+    const delay = retry || pending ? pollMs : waiting ? pausedPollMs : 0;
+    if (delay > 0) timer = schedule(() => { timer = null; refresh(); }, delay);
+  };
+  async function refresh() {
+    if (!roomId || !visible || sending || busyAction) return;
+    const id = roomId, epoch = generation, attempt = ++serial;
+    try {
+      const result = await request(`/local/together/handoffs?id=${encodeURIComponent(id)}`);
+      if (epoch !== generation || id !== roomId || attempt !== serial) return;
+      jobs = (result.handoffs ?? []).filter(job => job.roomId === id); error = ""; paint(); queue();
+    } catch {
+      if (epoch !== generation || id !== roomId || attempt !== serial) return;
+      error = "Development status unavailable · retrying"; paint(); queue(true);
+    }
+  }
+  async function control(id, action) {
+    if (!roomId || !jobs.some(job => job.id === id)) throw new Error("This task is not in the current Together conversation.");
+    if (!["pause", "resume", "cancel", "back"].includes(action)) throw new Error("Unknown development action.");
+    if (sending || busyAction) return;
+    const sourceRoom = roomId, epoch = generation, attempt = ++serial, key = `${id}:${action}`;
+    if (!actionRequests.has(key)) actionRequests.set(key, newRequestId());
+    busyAction = key; error = ""; clear(); paint();
+    try {
+      const result = await request("/local/together/handoffs/control", { sessionId: sourceRoom, id, action, requestId: actionRequests.get(key) });
+      if (epoch !== generation || sourceRoom !== roomId || attempt !== serial) return;
+      jobs = (result.handoffs ?? []).filter(job => job.roomId === sourceRoom); actionRequests.delete(key); return result;
+    } catch (e) {
+      if (epoch !== generation || sourceRoom !== roomId || attempt !== serial) return;
+      error = e.message || "Couldn't update Development."; throw e;
+    } finally {
+      if (epoch === generation && sourceRoom === roomId && attempt === serial) { busyAction = null; paint(); queue(!!error); }
+    }
+  }
+  async function checkNow(id) {
+    if (!roomId || (id && !jobs.some(job => job.id === id && (job.canCheckNow ?? (job.status === 'queued' && !job.runId))))) throw new Error('Choose a queued task in this conversation.');
+    if (sending || busyAction) return;
+    const sourceRoom = roomId, epoch = generation, attempt = ++serial;
+    busyAction = 'check:' + (id || 'all'); error = ''; clear(); paint();
+    try {
+      const result = await request('/local/together/handoffs/check', {sessionId:sourceRoom,...(id ? {id} : {})});
+      if (epoch !== generation || sourceRoom !== roomId || attempt !== serial) return;
+      jobs = (result.handoffs ?? []).filter(job => job.roomId === sourceRoom); return result;
+    } catch (e) {
+      if (epoch !== generation || sourceRoom !== roomId || attempt !== serial) return;
+      error = e.message || "Couldn't check Development."; throw e;
+    } finally {
+      if (epoch === generation && sourceRoom === roomId && attempt === serial) { busyAction = null; paint(); queue(!!error); }
+    }
+  }
+  paint();
+  return {
+    setRoom(id) {
+      if (roomId === id) return;
+      generation++; serial++; clear(); roomId = id || null; jobs = []; error = ""; sending = false; requestId = null; busyAction = null; actionRequests.clear(); paint();
+      if (visible) refresh();
+    },
+    show() { visible = true; refresh(); },
+    hide() { visible = false; clear(); },
+    refresh,
+    control,
+    checkNow,
+    acceptReceipt(receipt) {
+      if (!roomId || receipt.sessionId !== roomId || sending || busyAction) return;
+      serial++; clear(); jobs = (receipt.handoffs ?? []).filter(job => job.roomId === roomId); error = ''; paint(); queue();
+    },
+    async send({ requestedAgent = null } = {}) {
+      if (!roomId) throw new Error("Run a planning round before sending to Development.");
+      if (sending || busyAction) return;
+      const id = roomId, epoch = generation, attempt = ++serial;
+      requestId ??= newRequestId(); sending = true; error = ""; clear(); paint();
+      try {
+        const result = await request("/local/together/handoff", { sessionId: id, requestId, ...(requestedAgent ? { requestedAgent } : {}) });
+        if (epoch !== generation || id !== roomId || attempt !== serial) return;
+        jobs = (result.handoffs ?? []).filter(job => job.roomId === id); requestId = null; return result;
+      } catch (e) {
+        if (epoch !== generation || id !== roomId || attempt !== serial) return;
+        error = e.message || "Couldn't send to Development."; throw e;
+      } finally {
+        if (epoch === generation && id === roomId && attempt === serial) { sending = false; paint(); queue(!!error); }
+      }
+    },
+    lock() { generation++; serial++; clear(); roomId = null; visible = false; sending = false; jobs = []; error = ""; requestId = null; busyAction = null; actionRequests.clear(); paint(); },
+  };
+}
+
+function createStage() {
+  const root = el("div", "ct-stage"); root.setAttribute("role", "status");
+  const track = el("div", "ct-stage-track"), label = el("div", "ct-stage-label");
+  root.append(track, label);
+  let steps = [], activity = null;
+  const paint = () => {
+    const done = steps.length > 0 && steps.every((x) => SETTLED.has(x.status));
+    const all = [{ speaker: "you", status: "completed" }, ...steps, { speaker: "you", status: done ? "thinking" : "queued", turn: true }];
+    track.replaceChildren();
+    all.forEach((x, i) => {
+      if (i) track.append(el("span", "ct-stage-line" + (SETTLED.has(all[i - 1].status) ? " is-on" : "")));
+      track.append(el("span", `ct-stage-pill ct-v-${x.speaker} is-${x.status}`, x.turn ? "Your turn" : VOICES[x.speaker] ?? x.speaker));
+    });
+    const at = steps.findIndex((x) => x.status === "thinking"), live = steps[at];
+    label.textContent = live && activity?.speaker === live.speaker ? `${VOICES[live.speaker]} · ${activity.label}…` : live
+      ? (at > 0 && steps[at - 1].status === "completed" ? `${VOICES[live.speaker]} is reading ${VOICES[steps[at - 1].speaker]} and weighing in…` : `${VOICES[live.speaker]} is thinking it over…`)
+      : done ? "Your turn. Push back on either idea, or ask for another round." : steps.length ? "Up next…" : "Sharing your message with both…";
+  };
+  paint();
+  return {
+    el: root,
+    setSteps(next) { steps = (next ?? []).map(({ speaker, status }) => ({ speaker, status })); paint(); },
+    setActivity(speaker, label) { activity = { speaker, label }; paint(); },
+    hopTo() {}, setTodos() {}, stepStart() {}, stepEnd() {}, fixBugs() {},
+    finish() { root.classList.add("ct-stage-done"); setTimeout(() => root.remove(), 700); },
+  };
+}
+// "#### Codex" / "#### Claude" sections → one card per voice; notes and choices stay outside.
+function groupVoices(root) {
+  let card = null;
+  for (const n of [...root.children]) {
+    const name = n.matches("p.ct-h") ? n.textContent.trim().toLowerCase() : "";
+    if (name === "codex" || name === "claude" || name === "development") {
+      card = el("div", `ct-voice ct-v-${name}`); card.append(el("div", "ct-voice-tag", VOICES[name]));
+      n.replaceWith(card); continue;
+    }
+    if (n.matches(".ct-choices, .ct-callout")) { card = null; continue; }
+    if (card) card.append(n);
+  }
+  // Every voice stays up front: its opening line and first view/widget show; anything after folds inside its own card.
+  for (const c of root.querySelectorAll(":scope > .ct-voice")) {
+    const kids = [...c.children].slice(1);
+    const lead = kids.find((n) => n.matches("p")), main = kids.find((n) => n.matches(".ct-view, .ct-w, ul, ol, pre"));
+    const rest = kids.filter((n) => n !== lead && n !== main);
+    if (rest.length < 2) continue;
+    const more = el("details", "ct-voice-more"), sum = el("summary");
+    sum.append(el("span", "", `More from ${c.querySelector(".ct-voice-tag").textContent}`), el("span", "ct-tier-count", String(rest.length)));
+    more.append(sum, ...rest); c.append(more);
+  }
+}
+
 function createPond(start = 0) {
   const root = el("div", "ct-pond"); root.setAttribute("role", "img");
   const sky = el("div", "ct-sky"), hills = el("div", "ct-hills"), water = el("div", "ct-water");
@@ -773,9 +1030,193 @@ function stepDetail(name, i) {
   return i.description || i.prompt || "";
 }
 
-export function mountClaudeTerminal({ toast }) {
-  const root = document.querySelector("#claude-screen");
-  let active = false, checked = false, available = false, tab = pref("tab") || "claude";
+// A conversation owns its controller for its whole lifetime. Navigating changes which
+// controller is visible; it never changes a running controller's provider or session.
+export function createParallelChatRouter({ mount, initialSession = () => null, remember = () => {} }) {
+  const surfaces = new Map(), latest = new Map();
+  let current = null, visible = false, sequence = 0;
+  const isWorking = () => [...new Set(surfaces.values())].some((surface) => surface.ui?.isWorking());
+  const hasPendingInput = () => [...new Set(surfaces.values())].some(surface => surface.ui?.hasPendingInput?.());
+  const select = (provider, { sessionId, fresh = false, tab = provider } = {}) => {
+    if (!['claude', 'codex', 'together'].includes(provider)) throw new Error('Unknown chat provider.');
+    let surface = !fresh && sessionId === undefined ? latest.get(provider) : null;
+    const id = sessionId === undefined ? initialSession(provider) : sessionId;
+    if (!surface && !fresh && id) surface = surfaces.get(provider + ':' + id);
+    if (!surface) {
+      const key = provider + ':' + (!fresh && id || 'new-' + ++sequence);
+      surface = { key, provider, sessionId: fresh ? null : id, ui: null };
+      surfaces.set(key, surface);
+      surface.ui = mount({
+        provider, sessionId: surface.sessionId, isAnyWorking: isWorking, hasAnyPendingInput: hasPendingInput,
+        onProvider: (next) => select(next),
+        onSession: (next) => select(provider, { sessionId: next }),
+        onNew: () => select(provider, { fresh: true }),
+        // Together → a fresh Claude/Codex chat that starts working from the shared plan.
+        onHandoff: (target, text) => { const ui = select(target, { fresh: true }); setTimeout(() => ui.send?.(text), 50); },
+        onIdentity: (next) => {
+          if (!next) return;
+          surfaces.delete(surface.key); surface.key = provider + ':' + next;
+          surface.sessionId = next; surfaces.set(surface.key, surface);
+          remember(provider, next);
+        },
+      });
+    }
+    if (current && current !== surface) current.ui.hide();
+    current = surface; surface.tab = tab; latest.set(provider, surface);
+    if (visible) surface.ui.show(tab);
+    return surface.ui;
+  };
+  return {
+    select,
+    setVisible(next) { visible = next; if (current) next ? current.ui.show(current.tab) : current.ui.hide(); },
+    isWorking,
+    hasPendingInput,
+    lock() { visible = false; for (const surface of new Set(surfaces.values())) surface.ui.lock(); surfaces.clear(); latest.clear(); current = null; },
+    get current() { return current; },
+    get size() { return surfaces.size; },
+    get all() { return [...new Set(surfaces.values())]; },
+  };
+}
+
+// The dock: one place to switch between Claude, Codex, Together and Terminal, see who is working
+// and what is happening right now. Everything else (shared tasks, other devices' runs) is one tap away.
+const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["terminal", "Terminal"]];
+// One symbol per assistant (stroke icons, coloured by voice): spark = Claude, hexagon = Codex,
+// two rings = Together, prompt = Terminal.
+const DOCK_ICON = {
+  claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
+  codex: '<path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="M9.5 10 7.5 12l2 2M14.5 10l2 2-2 2"/>',
+  together: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15.5h4"/>',
+};
+const dockIcon = (id) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DOCK_ICON[id]}</svg>`;
+const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// How much you page back through earlier exchanges (swipes and ‹ count). Decays as you send new
+// messages, so the pager is prominent only for people who actually use it.
+const pagerUse = { get: () => Number(pref('pagerUse') || 0), bump() { pref('pagerUse', String(Math.min(10, this.get() + 1))); }, decay() { pref('pagerUse', String(Math.round(this.get() * 80) / 100)); } };
+export function mountClaudeTerminal({ toast, root = document.querySelector('#claude-screen') }) {
+  // The island: one centred, living bar. The open assistant's bead grows to show what it's doing
+  // (label, step meter, time); other beads are symbols with a light when they work.
+  const dock = el('div', 'ct-dock'), island = el('div', 'ct-island');
+  island.setAttribute('role', 'tablist'); island.setAttribute('aria-label', 'Assistants');
+  const beads = new Map();
+  for (const [id, label] of DOCK) {
+    const b = el('button', `ct-bead ct-v-${id}`); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.id = id; b.setAttribute('aria-label', label);
+    const ico = el('span', 'ct-bead-ico'); ico.innerHTML = dockIcon(id);
+    const ctx = el('span', 'ct-bead-ctx'), what = el('span', 'ct-bead-what'), meter = el('span', 'ct-bead-meter'), time = el('span', 'ct-bead-time');
+    for (let k = 0; k < 5; k++) meter.append(el('i'));
+    ctx.append(what, meter, time);
+    b.append(ico, el('span', 'ct-bead-light'), ctx);
+    b.onclick = () => go(id); beads.set(id, { b, what, meter, time }); island.append(b);
+  }
+  // Pager: full arrows if you page back often (or you're not on the latest exchange), otherwise a quiet count.
+  const pg = el('div', 'ct-island-pager'), pgPrev = el('button', 'ct-pg-btn', '‹'), pgLabel = el('button', 'ct-pg-label'), pgNext = el('button', 'ct-pg-btn', '›');
+  [pgPrev, pgLabel, pgNext].forEach((x) => { x.type = 'button'; });
+  pgPrev.setAttribute('aria-label', 'Earlier exchange'); pgNext.setAttribute('aria-label', 'Later exchange');
+  pgPrev.onclick = () => { router.current?.ui.page?.(-1); paint(); };
+  pgNext.onclick = () => { router.current?.ui.page?.(1); paint(); };
+  pgLabel.onclick = () => { const info = router.current?.ui.pagerInfo?.(); if (info && info.at < info.n - 1) router.current.ui.page('latest'); else router.current?.ui.page?.(-1); paint(); };
+  pg.append(pgPrev, pgLabel, pgNext);
+  const menu = el('button', 'ct-island-menu'), badge = el('span', 'ct-island-badge');
+  menu.type = 'button'; menu.setAttribute('aria-label', 'Conversations, new chat and settings');
+  menu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>';
+  menu.append(badge); badge.hidden = true;
+  menu.onclick = (e) => { e.stopPropagation(); router.current?.ui.openPanel?.(serverTasks); };
+  island.append(pg, menu);
+  dock.append(island);
+  const surfaces = el('div', 'ct-chat-surfaces');
+  root.replaceChildren(dock, surfaces);
+  let visible = false, generation = 0, tasksLoading = false, serverTasks = [], dockTab = pref('tab') || 'claude';
+  // Opened from a notification (?chat=codex&session=…): land on that chat.
+  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
+  if (linked) { dockTab = linked.chat; if (linked.session) pref(linked.chat === 'claude' ? 'session' : 'session.' + linked.chat, linked.session); }
+  const router = createParallelChatRouter({
+    initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
+    remember: (provider, id) => pref(provider === 'claude' ? 'session' : 'session.' + provider, id),
+    mount(options) {
+      const surface = el('section', 'ct-chat-surface'); surface.hidden = true;
+      surfaces.append(surface);
+      return mountChatSurface({ ...options, root: surface, toast, sharedTasks: () => serverTasks });
+    },
+  });
+  function go(id) {
+    dockTab = id;
+    if (id === 'terminal') router.select(router.current?.provider ?? 'claude', { tab: 'terminal' });
+    else router.select(id, { tab: id });
+    paint();
+  }
+  function statusOf(id) {
+    const mine = router.all.filter((x) => x.provider === id).map((x) => x.ui.status?.()).filter(Boolean);
+    const live = mine.find((x) => x.working);
+    if (live) return { working: true, label: live.label, since: live.since, steps: live.steps };
+    const remote = serverTasks.find((t) => t.provider === id && t.status === 'running');
+    if (remote) return { working: true, label: remote.summary || remote.title || 'working on another device', remote: true };
+    return { working: false, error: mine.some((x) => x.error) };
+  }
+  const short = (label) => String(label || '').replace(/…$/, '').replace(/\b(?:\/?[\w.-]+\/)+([\w.-]+)/g, '$1');
+  function paint() {
+    const cur = router.current?.ui.currentTab?.() ?? dockTab;
+    const active = cur === 'terminal' ? 'terminal' : router.current?.provider ?? dockTab;
+    let busy = 0;
+    for (const [id] of DOCK) {
+      const { b, what, meter, time } = beads.get(id), st = id === 'terminal' ? { working: false } : statusOf(id), on = id === active;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+      b.classList.toggle('is-working', !!st.working); b.classList.toggle('is-error', !st.working && !!st.error);
+      // Context only where there's something to say: the open bead while it works (or any working bead on wide screens).
+      const open = !!st.working && (on || matchMedia('(min-width: 900px)').matches);
+      b.classList.toggle('is-open', open);
+      if (st.working) busy++;
+      if (open) {
+        what.textContent = short(st.label) || (st.remote ? 'on another device' : 'thinking');
+        const n = Math.min(5, st.steps ?? 0); [...meter.children].forEach((x, k) => x.classList.toggle('on', k < n)); meter.hidden = !st.steps;
+        time.textContent = st.since ? clock(performance.now() - st.since) : '';
+      }
+      b.title = `${DOCK.find((d) => d[0] === id)[1]}${st.working ? ' · ' + (st.label || 'working') : st.error ? ' · last reply had a problem' : ''}`;
+    }
+    island.classList.toggle('is-busy', busy > 0);
+    // Adaptive pager.
+    const info = cur === 'terminal' ? null : router.current?.ui.pagerInfo?.();
+    const show = info && info.n > 1, behind = show && info.at < info.n - 1, often = pagerUse.get() >= 2;
+    pg.hidden = !show; pg.classList.toggle('is-full', !!(behind || often)); pg.classList.toggle('is-behind', !!behind);
+    if (show) { pgLabel.textContent = behind ? `${info.at + 1}/${info.n}` : String(info.n); pgLabel.title = behind ? 'Back to the latest exchange' : `${info.n} exchanges · tap to go back`; pgPrev.disabled = info.at <= 0; pgNext.disabled = !behind; }
+    const runningTasks = serverTasks.filter((t) => t.status === 'running').length;
+    badge.hidden = !runningTasks; badge.textContent = String(runningTasks);
+  }
+  async function loadTasks() {
+    if (!visible || tasksLoading) return;
+    const epoch = generation; tasksLoading = true;
+    try {
+      const response = await fetch('/local/agents/tasks', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Task status unavailable.');
+      const { tasks: rows = [] } = await response.json();
+      if (epoch !== generation || !visible) return;
+      serverTasks = rows; paint();
+    } catch {} finally { tasksLoading = false; }
+  }
+  setInterval(() => { if (visible) loadTasks(); }, 5000);
+  setInterval(() => { if (visible) paint(); }, 1000);
+  const initialProvider = ['codex', 'together'].includes(dockTab) ? dockTab : 'claude';
+  router.select(initialProvider, { tab: dockTab });
+  paint();
+  return {
+    setView(view) {
+      const next = view === 'claude' || view === 'codex';
+      if (next && !router.current) router.select(view === 'codex' ? 'codex' : 'claude');
+      if (view === 'codex' && router.current?.provider !== 'codex') go('codex');
+      visible = next; router.setVisible(next); if (next) { loadTasks(); paint(); }
+    },
+    lock() { generation++; visible = false; router.lock(); surfaces.replaceChildren(); serverTasks = []; },
+  };
+}
+
+function mountChatSurface({ toast, root, provider, sessionId: initialSession, onProvider, onSession, onNew, onIdentity, onHandoff, isAnyWorking, hasAnyPendingInput = () => false, sharedTasks = () => [] }) {
+  let active = false, checked = false, available = false, tab = provider, generation = 0;
+  const chat = provider;
+  const storageKey = provider + '.' + (initialSession || 'new-' + Math.random().toString(36).slice(2));
+  const chatPref = (key, value) => pref(storageKey + '.' + key, value);
+  // "together" = you + Codex + Claude in one planning conversation (discussion only, no tools).
+  const who = () => ({ codex: "Codex", together: "Codex & Claude" })[chat] ?? "Claude";
+  const api = () => ({ codex: "/local/codexchat", together: "/local/together" })[chat] ?? "/local/claude";
 
   // ---------- layout ----------
   // Top: one button (conversation title ▾) that opens a panel holding everything else.
@@ -795,32 +1236,35 @@ export function mountClaudeTerminal({ toast }) {
 
   const tabs = el("div", "ct-tabs"); tabs.setAttribute("role", "tablist");
   const tabBtn = (id, label) => { const b = el("button", "ct-tab", label); b.type = "button"; b.setAttribute("role", "tab"); b.onclick = () => { setTab(id); openPanel(false); }; b.dataset.tab = id; return b; };
-  tabs.append(tabBtn("claude", "Claude"), tabBtn("terminal", "Terminal"));
-  const newChat = el("button", "ct-new", "New chat"); newChat.type = "button";
+  tabs.append(tabBtn("claude", "Claude"), tabBtn("codex", "Codex"), tabBtn("together", "Together"), tabBtn("terminal", "Terminal"));
+  const newChat = el("button", "ct-new"); newChat.type = "button";
+  newChat.innerHTML = `<span class="ct-new-ico ct-v-${chat}">${dockIcon(chat)}</span><span>New ${({ codex: "Codex", together: "Together" })[chat] ?? "Claude"} chat</span><span class="ct-new-plus">＋</span>`;
   const convoList = el("div", "ct-convos"); convoList.setAttribute("role", "list");
   const panelTop = el("div", "ct-panel-top"); panelTop.append(tabs, newChat);
 
   function openPanel(open = !isOpen(panel)) {
     reveal(panel, open); reveal(backdrop, open); topBtn.setAttribute("aria-expanded", String(open));
-    if (open) { loadSessions(); if (matchMedia("(pointer:fine)").matches) (convoList.querySelector("[aria-current=true]") ?? newChat).focus({ preventScroll: true }); }
+    if (open) { loadSessions(); paintActivity(); paintResources(); if (matchMedia("(pointer:fine)").matches) (convoList.querySelector("[aria-current=true]") ?? newChat).focus({ preventScroll: true }); }
   }
   topBtn.onclick = (e) => { e.stopPropagation(); openPanel(); };
   document.addEventListener("click", (e) => { if (isOpen(panel) && !panel.contains(e.target) && !topBtn.contains(e.target)) openPanel(false); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isOpen(panel)) { openPanel(false); topBtn.focus(); } });
+  document.addEventListener("keydown", (e) => { if (active && e.key === "Escape" && isOpen(panel)) { openPanel(false); topBtn.focus(); } });
 
   function setTab(id) {
+    if (id !== 'terminal' && id !== chat) { onProvider(id); return; }
     tab = id; pref("tab", id);
     for (const b of tabs.children) { const on = b.dataset.tab === id; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); }
-    claudePane.hidden = id !== "claude"; termPane.hidden = id !== "terminal";
-    (id === "claude" ? claudePane : termPane).classList.remove("ct-fade"); void claudePane.offsetWidth;
-    (id === "claude" ? claudePane : termPane).classList.add("ct-fade");
+    claudePane.hidden = id === "terminal"; termPane.hidden = id !== "terminal";
+    (id !== "terminal" ? claudePane : termPane).classList.remove("ct-fade"); void claudePane.offsetWidth;
+    (id !== "terminal" ? claudePane : termPane).classList.add("ct-fade");
     paintTitle(); paintPager?.();
     if (id === "terminal" && available) openTerminal();
-    if (id === "claude") setTimeout(() => { if (matchMedia("(pointer:fine)").matches) input.focus({ preventScroll: true }); scroll(); }, 0);
+    if (id !== "terminal") setTimeout(() => { if (!active) return; if (matchMedia("(pointer:fine)").matches) input.focus({ preventScroll: true }); scroll(); }, 0);
   }
 
   // ---------- Claude chat ----------
-  let sessionId = pref("session") || null, running = null, controller = null, poll = null, lastSig = "", knownSessions = [], convoSig = "";
+  let planPath = null, sessionId = initialSession || null, running = null, controller = null, poll = null, lastSig = "", knownSessions = [], convoSig = "";
+  root.dataset.chat = chat;
   function paintTitle() {
     if (tab === "terminal") { topTitle.textContent = "Terminal"; return; }
     topTitle.textContent = knownSessions.find((s) => s.id === sessionId)?.title ?? "New conversation";
@@ -828,7 +1272,7 @@ export function mountClaudeTerminal({ toast }) {
 
   const log = el("div", "ct-log"); log.setAttribute("aria-live", "polite");
   const form = el("form", "ct-compose");
-  const input = el("textarea", "ct-input"); input.rows = 1; input.placeholder = "Message Claude…"; input.setAttribute("aria-label", "Message Claude");
+  const input = el("textarea", "ct-input"); input.rows = 1; input.placeholder = `Message ${who()}…`; input.setAttribute("aria-label", `Message ${who()}`);
   const send = el("button", "ct-send"); send.type = "submit"; send.setAttribute("aria-label", "Send"); send.innerHTML = SEND_ICON;
   const iconBtn = (cls, label, glyph) => { const b = el("button", `ct-icon ${cls}`, glyph); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; return b; };
   // ≡ opens the app's own navigation (other pages and tools); + attaches photos and files.
@@ -892,8 +1336,8 @@ export function mountClaudeTerminal({ toast }) {
   const settings = el("div", "ct-settings");
   const modeSelect = el("select", "ct-select"); modeSelect.setAttribute("aria-label", "Permission mode");
   for (const [v, label, help] of MODES) { const o = el("option", "", label); o.value = v; o.title = help; modeSelect.append(o); }
-  modeSelect.value = pref("mode") || "auto";
-  const cwdInput = el("input", "ct-cwd"); cwdInput.placeholder = "~ (home folder)"; cwdInput.value = pref("cwd") || ""; cwdInput.setAttribute("aria-label", "Working folder"); cwdInput.spellcheck = false; cwdInput.autocapitalize = "off";
+  modeSelect.value = chatPref("mode") || pref(chat + ".mode") || pref("mode") || "auto";
+  const cwdInput = el("input", "ct-cwd"); cwdInput.placeholder = "~ (home folder)"; cwdInput.value = chatPref("cwd") || pref(chat + ".cwd") || ""; cwdInput.setAttribute("aria-label", "Working folder"); cwdInput.spellcheck = false; cwdInput.autocapitalize = "off";
   const modeLabel = el("label", "ct-field"); modeLabel.append(el("span", "", "Permissions"), modeSelect);
   const cwdLabel = el("label", "ct-field ct-field-grow"); cwdLabel.append(el("span", "", "Folder"), cwdInput);
   const modeHelp = el("p", "ct-mode-help");
@@ -903,6 +1347,7 @@ export function mountClaudeTerminal({ toast }) {
   handToggle.append(el("span", "", "Fingertip tour"), handBox);
   handBox.onchange = () => { pref("hand", handBox.checked ? "on" : "off"); if (handBox.checked) { const t = turns[view]; if (t) { t.agenda = null; t.agendaAt = 0; present(t); } } else presenter++; paintSettings(); };
   settings.append(modeLabel, cwdLabel, handToggle, modeHelp);
+  if (chat === "together") { modeLabel.hidden = cwdLabel.hidden = modeHelp.hidden = true; } // planning only: no folder, no permissions
   const convoSearch = el("input", "ct-convo-search"); convoSearch.type = "search"; convoSearch.placeholder = "Search conversations"; convoSearch.setAttribute("aria-label", "Search conversations"); convoSearch.autocapitalize = "off";
   convoSearch.oninput = () => filterConvos();
   function filterConvos() {
@@ -918,7 +1363,259 @@ export function mountClaudeTerminal({ toast }) {
   const settingsPeek = el("span", "ct-settings-peek");
   settingsSum.append(el("span", "ct-settings-name", "Settings"), settingsPeek);
   settingsBox.append(settingsSum, settings);
-  panel.append(panelTop, convoSearch, convoList, settingsBox);
+  // Activity: shared tasks from both assistants (other devices too), folded until you want it.
+  const activity = el("details", "ct-activity"), activitySum = el("summary"), activityRows = el("div", "ct-activity-rows");
+  activity.append(activitySum, activityRows);
+  function paintActivity() {
+    const rows = sharedTasks() ?? [], running = rows.filter((x) => x.status === "running");
+    activity.hidden = !rows.length;
+    activitySum.replaceChildren(el("span", "ct-activity-name", "Activity"), el("span", "ct-activity-peek", running.length ? `${running.length} working now` : `${rows.length} recent`));
+    activityRows.replaceChildren(...rows.slice(0, 12).map((x) => {
+      const row = el("div", `ct-act is-${x.status}`), ico = el("span", `ct-act-ico ct-v-${x.provider}`); ico.innerHTML = dockIcon(x.provider === "codex" ? "codex" : "claude");
+      const main = el("span", "ct-act-main"); main.append(el("strong", "", x.title || "Task"), el("small", "", [(x.cwd || "").replace(/^\/home\/[^/]+/, "~"), x.summary].filter(Boolean).join(" · ")));
+      row.append(ico, main, el("span", "ct-act-state", x.status === "running" ? "working" : x.status)); return row;
+    }));
+  }
+  // Resources: live allowance windows for both plans + the laptop, folded; summary shows the tightest window.
+  const resBox = el("details", "ct-activity ct-res"), resSum = el("summary"), resBody = el("div", "ct-res-body");
+  resBox.append(resSum, resBody); resSum.append(el("span", "ct-activity-name", "Resources"), el("span", "ct-activity-peek", "…"));
+  const until = (iso) => { if (!iso) return ""; const m = Math.round((Date.parse(iso) - Date.now()) / 60000); return m <= 0 ? "resetting" : m < 90 ? `resets in ${m}m` : m < 2880 ? `resets in ${Math.round(m / 60)}h` : `resets in ${Math.round(m / 1440)}d`; };
+  async function paintResources() {
+    let s; try { const r = await fetch("/local/resources", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { resSum.lastChild.textContent = "unavailable"; return; }
+    const rows = [], tight = [];
+    for (const [id, name] of [["claude", "Claude"], ["codex", "Codex"]]) {
+      const q = s.quota[id], row = el("div", `ct-res-row ct-v-${id}`), head = el("div", "ct-res-head"), ico = el("span", "ct-act-ico"); ico.innerHTML = dockIcon(id);
+      head.append(ico, el("strong", "", name), el("small", "", q?.primary ? `${q.plan ? q.plan + " · " : ""}${q.freshness === "stale" ? "last seen " + new Date(q.observedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "live"}` : "no reading yet"));
+      row.append(head);
+      for (const [w, label] of [[q?.primary, "5 hours"], [q?.secondary, "Week"]]) {
+        if (!w) continue; const used = Math.max(0, Math.min(100, w.usedPercent ?? 0)); tight.push(used);
+        const bar = el("div", "ct-res-bar"), fill = el("i"); fill.style.width = used + "%"; fill.dataset.level = used >= 80 ? "high" : used >= 60 ? "mid" : "low"; bar.append(fill);
+        const line = el("div", "ct-res-line"); line.append(el("span", "", label), bar, el("span", "ct-res-pct", `${Math.round(used)}%`), el("small", "", until(w.resetsAt)));
+        row.append(line);
+      }
+      rows.push(row);
+    }
+    const sys = s.system, lap = el("div", "ct-res-row"), lh = el("div", "ct-res-head");
+    lh.append(el("strong", "", "Laptop"), el("small", "", `CPU ${Math.round(sys.cpu.loadPerCore * 100)}% · memory ${100 - sys.memory.freePercent}% · ${sys.disk ? sys.disk.freeGb + " GB free" : ""} · local AI ${sys.localLlm.status}`)); lap.append(lh); rows.push(lap);
+    const dev = s.decisions?.development, note = el("p", "ct-res-note", dev?.choice ? `Background work can run on ${dev.choice === "codex" ? "Codex" : "Claude"} now.` : `Background work is waiting: ${dev?.options?.[0]?.reasons?.[0] ?? "no allowance reading"}.`);
+    rows.push(note);
+    // Saver: what's being done automatically to stretch the limits, with an on/off switch.
+    const sv = s.saver;
+    if (sv) {
+      const box = el("div", "ct-res-row ct-saver"), head = el("div", "ct-res-head");
+      const label = { balanced: "Balanced", saving: "Saving", strict: "Strict", off: "Off" }[sv.mode] ?? sv.mode;
+      const tip = sv.mode === "off" ? "Claude's defaults for everything." : sv.mode === "strict" ? "Limits are tight: every chat uses Sonnet." : sv.mode === "saving" ? "New chats use Sonnet until limits ease." : "Light messages use Sonnet; building and fixing keep the strongest model.";
+      const sw = el("button", "ct-saver-toggle", sv.saver === "off" ? "Turn on" : "Turn off"); sw.type = "button";
+      sw.onclick = async (e) => { e.stopPropagation(); sw.disabled = true; await post("/local/resources/policy", { saver: sv.saver === "off" ? "auto" : "off" }).catch(() => {}); sw.disabled = false; paintResources(); };
+      head.append(el("strong", "", "Saver"), el("span", `ct-saver-mode is-${sv.mode}`, label), sw);
+      box.append(head, el("p", "ct-res-note", `${tip} Chats summarize themselves at ${Math.round(sv.contextCap / 1000)}k tokens of context instead of re-reading everything. Together and planning/review stages use Sonnet.`));
+      const by = s.today?.bySurface ?? {}, parts = Object.entries(by).map(([k, v]) => `${({ "claude-chat": "Claude chat", "codex-chat": "Codex chat", together: "Together", development: "Development" })[k] ?? k} ${v.runs}`);
+      if (parts.length) box.append(el("p", "ct-res-note", `Runs today: ${parts.join(" · ")}`));
+      rows.push(box);
+    }
+    rows.push(...costSections(s, await fetch("/local/resources/usage", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null)));
+    resBody.replaceChildren(...rows);
+    const max = tight.length ? Math.max(...tight) : null;
+    resSum.lastChild.textContent = max == null ? "no readings" : `tightest ${Math.round(max)}%`;
+    resBox.classList.toggle("is-tight", max != null && max >= 80);
+  }
+  // Costs: where allowance went (per conversation, work item and message), the wait queue, and the rules.
+  const SURF = { "claude-chat": "claude", "codex-chat": "codex", together: "together", development: "terminal" };
+  const money = (c) => c == null ? "" : c >= 100 ? `≈$${(c / 100).toFixed(2)}` : `≈${Math.round(c)}¢`;
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(0, Math.round(n / 1000))}k`;
+  const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
+  function costRow(icon, title, meta, value, share) {
+    const r = el("div", "ct-cost-row"), i = el("span", "ct-act-ico"); i.innerHTML = dockIcon(icon);
+    const body = el("div", "ct-cost-main"); body.append(el("span", "ct-cost-title", title || "Untitled"), el("small", "", meta));
+    const bar = el("i", "ct-cost-share"); bar.style.width = Math.max(2, Math.round((share ?? 0) * 100)) + "%";
+    r.append(i, body, el("span", "ct-res-pct", value), bar); return r;
+  }
+  function fold(name, peek, build, open = false) {
+    const d = el("details", "ct-cost-fold"), sm = el("summary"); d.open = open;
+    sm.append(el("strong", "", name), el("small", "", peek)); d.append(sm);
+    let built = false; const fill = () => { if (!built) { built = true; d.append(...build()); } };
+    if (open) fill(); d.addEventListener("toggle", () => d.open && fill());
+    return d;
+  }
+  // Workloads: what's running now (ticking), today's spend split by surface, by hour, and per workload with
+  // its message-by-message cost. Refreshes in place every few seconds while Resources is open.
+  const SURF_NAME = { "claude-chat": "Claude chat", "codex-chat": "Codex chat", together: "Together", development: "Development", "resource-ask": "Cost questions" };
+  const SURF_CLASS = { "claude-chat": "claude", "codex-chat": "codex", together: "together", development: "dev" };
+  const secs = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
+  const workloads = (() => {
+    const root = el("div", "ct-wl"), stats = el("div", "ct-wl-stats"), mix = el("div", "ct-wl-mix"), legend = el("div", "ct-wl-legend");
+    const liveBox = el("div", "ct-wl-live"), hours = el("div", "ct-wl-hours"), list = el("div", "ct-wl-list"), foot = el("p", "ct-res-note");
+    const hoursWrap = el("div", "ct-wl-hourswrap"); hoursWrap.append(el("small", "", "Last 24 hours"), hours);
+    // Ask a small model about the numbers (the digest is sent, not your chats). A workload row can focus the question.
+    const askBox = el("details", "ct-wl-ask"), askSum = el("summary", "", "Ask about these costs"), askForm = el("form", "ct-wl-askform");
+    const askIn = el("input"), askGo = el("button", "", "Ask"), askFocus = el("span", "ct-wl-focus"), askOut = el("div", "ct-wl-answer"), askChips = el("div", "ct-wl-chips");
+    askIn.placeholder = "Why was today expensive?"; askIn.setAttribute("aria-label", "Ask about costs"); askIn.maxLength = 300; askGo.type = "submit"; askFocus.hidden = true; askOut.hidden = true; askOut.setAttribute("aria-live", "polite");
+    let focus = null;
+    const setFocus = (f) => { focus = f; askFocus.hidden = !f; askFocus.replaceChildren(); if (f) { askFocus.append(document.createTextNode(f.label), Object.assign(el("button", "", "×"), { type: "button", ariaLabel: "Clear focus", onclick: () => setFocus(null) })); } };
+    async function sendAsk(q) {
+      if (!q.trim()) return; askGo.disabled = true; askOut.hidden = false; askOut.classList.add("is-busy"); askOut.textContent = "Asking…";
+      try {
+        const r = await fetch("/local/resources/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: q, session: focus?.id ?? null, days: 1 }) });
+        const j = await r.json(); askOut.textContent = r.ok ? j.answer : (j.error || "Couldn't answer.");
+      } catch { askOut.textContent = "Couldn't reach the desktop."; }
+      askOut.classList.remove("is-busy"); askGo.disabled = false;
+    }
+    askForm.onsubmit = (e) => { e.preventDefault(); sendAsk(askIn.value); };
+    for (const q of ["Why was today expensive?", "Which chat should I restart?", "Where can I save the most?"]) askChips.append(Object.assign(el("button", "", q), { type: "button", onclick: () => { askIn.value = q; sendAsk(q); } }));
+    askForm.append(askIn, askGo); askBox.append(askSum, askFocus, askChips, askForm, askOut);
+    root.append(stats, mix, legend, liveBox, hoursWrap, list, askBox, foot);
+    const open = new Set(); let last = null, liveAt = 0;
+    const stat = (v, l) => { const d = el("div", "ct-wl-stat"); d.append(el("strong", "", v), el("small", "", l)); return d; };
+    function spark(vals) {
+      const w = 120, h = 28, m = Math.max(...vals, 0.01), step = vals.length > 1 ? w / (vals.length - 1) : w;
+      const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(h - 2 - (v / m) * (h - 4)).toFixed(1)}`).join(" ");
+      return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+    }
+    function paintLive() {
+      if (!last) return;
+      const items = last.live ?? [], drift = Date.now() - liveAt;
+      liveBox.hidden = !items.length;
+      liveBox.replaceChildren(...items.map((x) => {
+        const r = el("div", `ct-wl-liverow ct-wl-${SURF_CLASS[x.surface] ?? "dev"}`), dot = el("i", "ct-wl-pulse");
+        const main = el("div", "ct-cost-main");
+        main.append(el("span", "ct-cost-title", x.label || SURF_NAME[x.surface] || "Working"),
+          el("small", "", [SURF_NAME[x.surface], x.model, x.calls ? `${x.calls} call${x.calls > 1 ? "s" : ""}` : "", x.steps ? `${x.steps} step${x.steps > 1 ? "s" : ""}` : "", x.read ? `${tok(x.read)} read` : ""].filter(Boolean).join(" · ")));
+        r.append(dot, main, el("span", "ct-res-pct", secs(x.elapsedMs + drift))); return r;
+      }));
+    }
+    function row(w, max, isWork) {
+      const key = (isWork ? "w:" : "c:") + w.key, cls = isWork ? "dev" : SURF_CLASS[w.surface] ?? "dev";
+      const d = el("div", `ct-wl-row ct-wl-${cls}`); d.tabIndex = 0; d.setAttribute("role", "button"); d.setAttribute("aria-expanded", open.has(key));
+      const ico = el("span", "ct-act-ico"); ico.innerHTML = dockIcon(isWork ? "terminal" : SURF[w.surface] ?? "terminal");
+      const main = el("div", "ct-cost-main");
+      main.append(el("span", "ct-cost-title", w.label || (isWork ? "Development" : "Untitled")),
+        el("small", "", isWork ? `${w.stages ?? w.runs} stages · ${tok(w.context)} read` : `${w.runs} msg · ${tok(w.context)} read · ${ago(w.lastAt)} ago`));
+      const bar = el("i", "ct-wl-share"); bar.style.width = Math.max(2, Math.round(w.cents / max * 100)) + "%";
+      d.append(ico, main, el("span", "ct-res-pct", money(w.cents)), bar);
+      if (open.has(key)) {
+        const more = el("div", "ct-wl-more");
+        const avg = w.runs ? w.cents / w.runs : 0;
+        const facts = el("div", "ct-wl-facts");
+        facts.append(stat(money(avg), "per message"), stat(money(w.peak ?? avg), "biggest"), stat(tok(w.runs ? w.context / w.runs : 0), "read / msg"));
+        more.append(facts);
+        if (w.spark?.length > 1) { const s = el("div", "ct-wl-spark"); s.innerHTML = spark(w.spark); more.append(s); }
+        const tip = !isWork && w.context / Math.max(1, w.runs) > 400e3 ? "Each message re-reads a lot of context. A new chat (or a lower context cap in Rules) makes messages cheaper." : w.model ? `Model: ${w.model.replace(/^claude-/, "")}` : "";
+        if (tip) more.append(el("p", "ct-res-note", tip));
+        const why = Object.assign(el("button", "ct-wl-why", "Ask why"), { type: "button", onclick: (e) => { e.stopPropagation(); setFocus({ id: w.key, label: w.label || "this workload" }); askBox.open = true; askIn.value = "Why did this cost what it did, and how do I cut it?"; askIn.focus(); } });
+        more.append(why);
+        d.append(more);
+      }
+      const toggle = (e) => { e.stopPropagation(); open.has(key) ? open.delete(key) : open.add(key); paint(); };
+      d.onclick = toggle; d.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(e); } };
+      return d;
+    }
+    function paint() {
+      const u = last; if (!u?.totals) return;
+      stats.replaceChildren(stat(money(u.totals.cents) || "≈0¢", "today"), stat(String(u.totals.runs), "messages"), stat(String(u.live?.length ?? 0), "running now"));
+      const total = Math.max(0.01, u.bySurface.reduce((a, x) => a + x.cents, 0));
+      mix.replaceChildren(...u.bySurface.map((x) => { const seg = el("i", `ct-wl-${SURF_CLASS[x.key] ?? "dev"}`); seg.style.flexGrow = String(Math.max(0.6, x.cents / total * 100)); seg.title = `${SURF_NAME[x.key] ?? x.key} ${money(x.cents)}`; return seg; }));
+      legend.replaceChildren(...u.bySurface.map((x) => { const s = el("span", `ct-wl-${SURF_CLASS[x.key] ?? "dev"}`); s.append(el("i"), document.createTextNode(`${SURF_NAME[x.key] ?? x.key} ${money(x.cents)} · ${Math.round(x.cents / total * 100)}%`)); return s; }));
+      const hm = Math.max(0.01, ...u.byHour.map((h) => h.cents));
+      hours.replaceChildren(...u.byHour.map((h) => { const b = el("i"); b.style.height = Math.max(4, Math.round(h.cents / hm * 100)) + "%"; b.title = `${new Date(h.at).toLocaleTimeString([], { hour: "numeric" })} ${money(h.cents)}`; if (!h.cents) b.className = "is-zero"; return b; }));
+      const max = Math.max(0.01, ...u.conversations.map((c) => c.cents), ...u.work.map((w) => w.cents));
+      const rows = [...u.conversations.map((c) => [c, false]), ...u.work.map((w) => [w, true])].sort((a, b) => b[0].cents - a[0].cents);
+      list.replaceChildren(...(rows.length ? rows.map(([w, isWork]) => row(w, max, isWork)) : [el("p", "ct-res-note", "Nothing recorded today yet.")]));
+      foot.textContent = u.note;
+      paintLive();
+    }
+    return { el: root, update(u) { if (!u?.totals) return; last = u; liveAt = Date.now(); paint(); }, tick: paintLive };
+  })();
+  setInterval(() => workloads.tick(), 1000);
+  setInterval(async () => {
+    if (!resBox.open || !resBox.isConnected || document.hidden || !resBox.offsetParent) return;
+    const u = await fetch("/local/resources/usage", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (u) workloads.update(u);
+  }, 4000);
+  function costSections(s, u) {
+    const out = [];
+    if (u?.totals) {
+      const max = Math.max(1, ...u.conversations.map((c) => c.cents), ...u.work.map((w) => w.cents));
+      workloads.update(u); out.push(workloads.el);
+      if (false) out.push(fold("Where it went", `today ${money(u.totals.cents)} · ${u.totals.runs} messages`, () => {
+        const list = [];
+        for (const c of u.conversations) list.push(costRow(SURF[c.surface] ?? "terminal", c.label, `${c.runs} msg · ${tok(c.context)} read · ${ago(c.lastAt)} ago`, money(c.cents), c.cents / max));
+        for (const w of u.work) list.push(costRow("terminal", w.label ?? "Development", `${w.stages ?? w.runs} stages · ${tok(w.context)} read`, money(w.cents), w.cents / max));
+        if (!list.length) list.push(el("p", "ct-res-note", "Nothing recorded today yet."));
+        const surf = u.bySurface.map((x) => `${({ "claude-chat": "Claude", "codex-chat": "Codex", together: "Together", development: "Development" })[x.key] ?? x.key} ${money(x.cents)}`).join(" · ");
+        list.push(el("p", "ct-res-note", surf + ". " + u.note));
+        return list;
+      }, true));
+      out.push(fold("Messages", u.recent[0] ? `last ${money(u.recent[0].cents)}` : "", () => u.recent.slice(0, 12).map((r) =>
+        costRow(SURF[r.surface] ?? "terminal", r.label ?? (r.stage ? `${r.stage} stage` : r.surface), [r.plan || r.model?.replace(/^claude-|-\d.*$/g, "") || (r.provider === "codex" ? "Codex" : ""), `${tok(r.context)} read`, `${ago(r.at)} ago`, r.outcome === "failed" ? "failed" : ""].filter(Boolean).join(" · "), money(r.cents), 0))));
+    }
+    const q = s.queue ?? [];
+    out.push(fold("Queue", q.length ? `${q.length} waiting` : "empty", () => q.length ? q.map((x) => costRow(x.agent, x.title, [x.reason, x.readyAt ? `resource estimate ${new Date(x.readyAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}; other checks still apply` : 'waiting for updated resource evidence'].filter(Boolean).join(' · '), x.kind, 0))
+      : [el("p", "ct-res-note", "Approved development runs that hit a limit wait here and resume on their own when there's room.")]));
+    out.push(fold("Rules", `you ${s.policy.interactiveReservePercent}% · Together ${s.policy.togetherReservePercent ?? 10}% kept`, () => rulesForm(s.policy)));
+    return out;
+  }
+  function rulesForm(p) {
+    const box = el("div", "ct-rules");
+    const save = async (patch) => { await post("/local/resources/policy", patch).catch(() => {}); paintResources(); };
+    const pick = (label, value, opts, onPick) => {
+      const row = el("label", "ct-rule"), sel = el("select");
+      for (const [v, t] of opts) { const o = el("option", "", t); o.value = String(v); o.selected = String(v) === String(value); sel.append(o); }
+      sel.onchange = () => onPick(sel.value); row.append(el("span", "", label), sel); return row;
+    };
+    const pct = (vals) => vals.map((v) => [v, `${v}%`]);
+    const hours = (h) => h.from === h.to ? "any" : `${h.from}-${h.to}`;
+    box.append(
+      pick("Kept for you", p.interactiveReservePercent, pct([10, 15, 20, 30, 40]), (v) => save({ interactiveReservePercent: +v })),
+      pick("Kept for Together", p.togetherReservePercent ?? 10, pct([0, 5, 10, 15, 20, 30]), (v) => save({ togetherReservePercent: +v })),
+      pick("Background weekly max", p.developmentWeeklyMaxPercent, pct([40, 60, 70, 80, 90]), (v) => save({ developmentWeeklyMaxPercent: +v })),
+      pick("Spread over the week", p.pacing === false ? "off" : "on", [["on", "Even pace"], ["off", "As available"]], (v) => save({ pacing: v === "on" })),
+      pick("Background runs", hours(p.backgroundHours ?? { from: 0, to: 0 }), [["any", "Any time"], ["23-7", "Nights 23–7"], ["8-23", "Days 8–23"], ["9-17", "Work hours 9–17"]], (v) => { const [f, t] = v === "any" ? [0, 0] : v.split("-").map(Number); save({ backgroundHours: { from: f, to: t } }); }),
+      pick("Claude chat model", p.chatModel ?? "auto", [["auto", "Auto (saver)"], ["default", "Strongest"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]], (v) => save({ chatModel: v })),
+      pick("Codex effort", p.codexEffort ?? "auto", [["auto", "Auto (saver)"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["null", "Your config"]], (v) => save({ codexEffort: v === "null" ? null : v })),
+      pick("Together · Claude", p.togetherClaudeModel ?? "null", [["sonnet", "Sonnet"], ["haiku", "Haiku"], ["null", "Strongest"]], (v) => save({ togetherClaudeModel: v === "null" ? null : v })),
+      pick("Together · Codex", p.togetherCodexEffort ?? "null", [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["null", "Your config"]], (v) => save({ togetherCodexEffort: v === "null" ? null : v })),
+      pick("Chat context cap", p.chatContextTokens, [[100000, "100k"], [120000, "120k"], [160000, "160k"], [250000, "250k"], [500000, "500k"]], (v) => save({ chatContextTokens: +v })),
+    );
+    box.querySelectorAll("select").forEach((x) => x.addEventListener("click", (e) => e.stopPropagation()));
+    return [box];
+  }
+  const panelHead = el("div", "ct-panel-head"); panelHead.append(newChat, convoSearch);
+  // Server update: shown only while a completed build is waiting. Restart is always the owner's tap.
+  const upBox = el("div", "ct-upd"); upBox.hidden = true;
+  let upBusy = false, upMsg = "", upErr = "";
+  async function paintUpdate() {
+    let s; try { const r = await fetch("/local/update-status", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { if (!upBusy) upBox.hidden = true; return; }
+    if (!s.pendingBuildId) { upBox.hidden = true; return; }
+    upBox.hidden = false; upBox.replaceChildren();
+    const safe = s.safe, head = el("div", "ct-upd-head");
+    head.append(el("strong", "", "Update ready"), el("small", "", s.pendingSince ? "built " + new Date(s.pendingSince).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""));
+    upBox.append(head);
+    for (const c of s.checks ?? []) { const row = el("div", "ct-upd-row"); row.dataset.ok = c.ok ? "1" : "0"; row.append(el("span", "ct-upd-dot"), el("span", "", c.detail || c.label)); upBox.append(row); }
+    const err = upErr || s.error; if (err) upBox.append(el("div", "ct-upd-err", err));
+    if (upMsg) upBox.append(el("div", "ct-upd-msg", upMsg));
+    const btn = el("button", "ct-upd-btn", upBusy ? "Restarting…" : safe ? "Restart now" : "Restart anyway"); btn.type = "button"; btn.disabled = upBusy || !s.canApply;
+    if (!safe) btn.classList.add("is-warn");
+    btn.onclick = async () => {
+      if (!safe && !confirm("Work is still running. Restarting now will interrupt it. Restart anyway?")) return;
+      upBusy = true; upErr = ""; upMsg = ""; paintUpdate();
+      try {
+        const r = await fetch("/local/update-apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force: !safe }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { upBusy = false; upErr = j.error || "Restart failed (" + r.status + ")."; paintUpdate(); return; }
+        upMsg = "Restarting — the page reloads when the server is back.";
+        const was = s.bootBuildId;
+        for (let i = 0; i < 40; i++) {
+          await new Promise((res) => setTimeout(res, 1500));
+          try { const r2 = await fetch("/local/update-status", { cache: "no-store" }); if (r2.ok) { const n = await r2.json(); if (n.bootBuildId !== was) { location.reload(); return; } } } catch {}
+        }
+        upBusy = false; upErr = "The server did not come back within a minute. Check the service."; paintUpdate();
+      } catch (e) { upBusy = false; upErr = "Could not reach the server: " + e.message; paintUpdate(); }
+    };
+    upBox.append(btn);
+  }
+  paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 8000);
+  panel.append(el("span", "ct-panel-grip"), panelHead, upBox, convoList, activity, resBox, settingsBox);
+  if (chat === "together") settingsBox.querySelector(".ct-settings-name").textContent = "Display";
 
   // Pager: one exchange (your message + the reply) at a time; swipe or tap ‹ › for earlier ones.
   const pager = el("div", "ct-pager"); pager.hidden = true;
@@ -933,18 +1630,23 @@ export function mountClaudeTerminal({ toast }) {
   const conn = el("div", "ct-conn"); conn.hidden = true; conn.setAttribute("role", "status");
   const connText = el("span", "ct-conn-text"), connRetry = el("button", "ct-conn-retry", "Retry now"); connRetry.type = "button";
   conn.append(el("span", "ct-conn-dot"), connText, connRetry);
-  claudePane.append(conn, log, jump, quick, form);   // suggestions float in their own row above the box
+  const developmentHandoffs = chat === "together" ? el("section") : null;
+  const handoffUI = developmentHandoffs ? mountTogetherHandoffs({ root: developmentHandoffs, onOpen() {
+    history.pushState({ desktopView: "development" }, "", "/?view=development"); dispatchEvent(new PopStateEvent("popstate"));
+  } }) : null;
+  handoffUI?.setRoom(sessionId);
+  claudePane.append(conn, ...(developmentHandoffs ? [developmentHandoffs] : []), log, jump, quick, form);   // suggestions float in their own row above the box
   log.addEventListener("scroll", () => { jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
   function paintSettings() {
     const m = MODES.find((x) => x[0] === modeSelect.value);
-    modeHelp.textContent = m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
-    topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = m[0] !== "bypassPermissions";
+    modeHelp.textContent = chat === 'codex' ? ({plan:'Codex can read files and plan.',acceptEdits:'Codex can edit the selected folder; system access is restricted.',auto:'Codex uses the access configured by the laptop owner.',bypassPermissions:'Codex runs with your laptop user permissions, without its command sandbox or approval prompts.'})[m[0]] : m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
+    topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = chat === "together" || m[0] !== "bypassPermissions";
     settingsPeek.textContent = `${m[1]} · ${cwdInput.value.trim() || "~"}${handBox.checked ? " · tour" : ""}`;
   }
-  modeSelect.onchange = () => { pref("mode", modeSelect.value); paintSettings(); };
-  cwdInput.onchange = () => { pref("cwd", cwdInput.value.trim()); paintSettings(); };
+  modeSelect.onchange = () => { chatPref("mode", modeSelect.value); pref(chat + '.mode', modeSelect.value); paintSettings(); };
+  cwdInput.onchange = () => { chatPref("cwd", cwdInput.value.trim()); pref(chat + '.cwd', cwdInput.value.trim()); paintSettings(); };
   paintSettings();
   // Grow/shrink smoothly: measure the new height, then let CSS animate from the old one.
   function fitInput() {
@@ -969,7 +1671,10 @@ export function mountClaudeTerminal({ toast }) {
       for (const o of opts) {
         const b = el("button", "ct-quick-opt", o); b.type = "button";
         b.onpointerdown = (e) => e.preventDefault(); // keep the keyboard up
-        b.onclick = () => { input.value = o; input.oninput(); form.requestSubmit(); };
+        if (chat === "together" && o === "Send to Development") {
+          b.title = "Authorize a bounded development run. Agent selected by available resources; publishing and integration remain separate.";
+          b.onclick = () => sendToDevelopment(b);
+        } else b.onclick = () => { input.value = o; input.oninput(); form.requestSubmit(); };
         quick.append(b);
       }
       requestAnimationFrame(markCenter);
@@ -986,8 +1691,8 @@ export function mountClaudeTerminal({ toast }) {
   quick.addEventListener("scroll", () => requestAnimationFrame(markCenter), { passive: true });
   input.addEventListener("focus", () => { form.classList.add("ct-focus"); paintQuick(); });
   input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
-  input.oninput = () => { fitInput(); paintCompose(); pref("draft", input.value); paintQuick(); };
-  input.value = pref("draft") || "";
+  input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); };
+  input.value = chatPref("draft") || "";
   input.addEventListener("blur", () => { if (!input.value) form.classList.remove("ct-tools-open"); });
   const HINTS = ["Message"];
   let hint = 0;
@@ -998,7 +1703,7 @@ export function mountClaudeTerminal({ toast }) {
     setTimeout(() => { ph.textContent = text; ph.classList.remove("ct-ph-out"); ph.classList.add("ct-ph-in"); setTimeout(() => ph.classList.remove("ct-ph-in"), 400); }, 220);
   }
   showHint(HINTS[0]); paintCompose(); if (input.value) requestAnimationFrame(fitInput);
-  setInterval(() => { if (form.classList.contains("ct-working") || input.value || document.activeElement === input || document.hidden) return; hint = (hint + 1) % HINTS.length; showHint(HINTS[hint]); }, 4500);
+  setInterval(() => { if (!active || form.classList.contains("ct-working") || input.value || document.activeElement === input || document.hidden) return; hint = (hint + 1) % HINTS.length; showHint(HINTS[hint]); }, 4500);
   input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer:fine)").matches) { e.preventDefault(); form.requestSubmit(); } };
 
   // Only follow new output if the reader is already near the bottom.
@@ -1070,13 +1775,25 @@ export function mountClaudeTerminal({ toast }) {
     turns.push(t); log.append(t.el);
     return t;
   }
+  // What this message used: model (or effort), context read, and notional cost. Tokens are what limits count.
+  const kTok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1000))}k`;
+  function costLine(ev) {
+    const u = ev.usage; if (!u) return "";
+    const ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    const model = Object.keys(ev.modelUsage ?? {})[0]?.match(/opus|sonnet|haiku|fable/i)?.[0];
+    const name = model ? model[0].toUpperCase() + model.slice(1).toLowerCase() : ev.local_plan?.replace(/^effort /, "") || "";
+    const usd = Number.isFinite(ev.turn_cost_usd) ? ev.turn_cost_usd : Number.isFinite(ev.total_cost_usd) ? ev.total_cost_usd : null;
+    const cents = usd == null ? null : Math.round(usd * 100);
+    return [name, ctx ? `${kTok(ctx)} read` : "", cents != null ? (cents >= 100 ? `≈$${(cents / 100).toFixed(2)}` : `≈${cents}¢`) : ""].filter(Boolean).join(" · ");
+  }
   const dur = (ms) => ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.max(1, Math.round(ms / 1000))}s`;
   function paintWork(t, live) {
-    t.work.hidden = !t.steps && !t.workBody.children.length && !live;
+    t.work.hidden = !t.steps && !t.workBody.children.length && !live && !t.cost;
     t.work.classList.toggle("ct-live", !!live);
     const bits = [];
     if (t.steps) bits.push(`${t.steps} step${t.steps === 1 ? "" : "s"}`);
     if (!live && t.ms) bits.push(dur(t.ms));
+    if (!live && t.cost) bits.push(t.cost);
     if (live && t.startedAt) { const sec = Math.floor((performance.now() - t.startedAt) / 1000); bits.push(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`); }
     t.workSum.replaceChildren(el("span", "ct-work-label", live ? (t.status || "Thinking…") : "Worked"), el("span", "ct-work-count", bits.join(" · ")));
   }
@@ -1109,6 +1826,7 @@ export function mountClaudeTerminal({ toast }) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
     renderInto(t.answerText, text);
+    if (chat === "together") groupVoices(t.answerText);
     prose(t.answerText, !running || t !== turns.at(-1));
     t.answerText.querySelectorAll(".ct-calc").forEach(calcRows);
     if (!running || t !== turns.at(-1)) mountViews(t.answerText);
@@ -1118,7 +1836,7 @@ export function mountClaudeTerminal({ toast }) {
   // The pond survives history refreshes (every 3s while a run is going) so the frog keeps hopping.
   let livePond = null;
   function attachPond(t, steps) {
-    if (!livePond || livePond.session !== sessionId) livePond = { session: sessionId, pond: createPond(steps) };
+    if (!livePond || livePond.session !== sessionId) livePond = { session: sessionId, pond: chat === "together" ? createStage() : createPond(steps) };
     t.pond = livePond.pond; t.el.insertBefore(t.pond.el, t.answer); t.pond.hopTo(steps);
   }
   function endPond(t) { if (t.pond) { t.pond.finish(); t.pond = null; } livePond = null; }
@@ -1127,7 +1845,7 @@ export function mountClaudeTerminal({ toast }) {
 
   function paintPager() {
     const n = turns.length;
-    pager.hidden = n < 2 || tab !== "claude";
+    pager.hidden = n < 2 || tab === "terminal";
     prevBtn.disabled = view <= 0; nextBtn.disabled = view >= n - 1;
     pageLabel.textContent = `${view + 1}/${n}`; pageLabel.title = view >= n - 1 ? "Latest exchange" : `Exchange ${view + 1} of ${n}`;
   }
@@ -1160,7 +1878,7 @@ export function mountClaudeTerminal({ toast }) {
       sum.append(name, peek, cnt); card.append(sum, body);
       blocks.at(-1).after(card);
       for (let k = blocks.length - 1; k >= 1 && (overflows() || pending()); k--) {
-        if (blocks[k].matches(".ct-view")) continue; // live views stay up front; they size themselves
+        if (blocks[k].matches(".ct-view, .ct-voice")) continue; // live views and each agent's card stay up front
         const b = blocks[k], lis = b.matches("ul, ol") ? [...b.children].filter((n) => n.tagName === "LI") : [];
         if (lis.length > 2 && !pending()) {
           // Split a long list: keep what fits on screen, fold the rest (as a continuation of the same list).
@@ -1227,6 +1945,7 @@ export function mountClaudeTerminal({ toast }) {
   log.addEventListener("toggle", (e) => { if (e.target.matches?.(".ct-auto-more") && !e.target.open) refit(); }, true);
 
   function showTurn(i, dir = 0) {
+    if (dir < 0 && i >= 0) pagerUse.bump();
     if (!turns.length) { view = -1; paintPager(); return; }
     i = Math.max(0, Math.min(turns.length - 1, i));
     turns.forEach((t, k) => { t.el.hidden = k !== i; });
@@ -1251,6 +1970,7 @@ export function mountClaudeTerminal({ toast }) {
     if (dir) setTimeout(() => { if (view === i) { fitTurn(turns[i]); log.scrollTop = 0; jump.hidden = nearBottom(); } }, 380);
   }
   prevBtn.onclick = () => showTurn(view - 1, -1);
+  // Paging back (button or swipe) teaches the dock that you use the pager.
   nextBtn.onclick = () => showTurn(view + 1, 1);
   // Swipe left/right through exchanges (vertical scrolling inside one still works normally).
   // Swipe follows the finger, resists at the ends, and springs back if it doesn't go far enough.
@@ -1463,6 +2183,28 @@ export function mountClaudeTerminal({ toast }) {
   });
   log.addEventListener("pointerout", (e) => { const w = e.target.closest?.(".ct-w"); if (w && !w.contains(e.relatedTarget)) { w.classList.remove("ct-tilt"); w.style.removeProperty("--rx"); w.style.removeProperty("--ry"); } });
 
+  // ----- this device: identity + presence, so views can show different things on phone and laptop -----
+  const DEVICE = (() => {
+    let id = pref("device"); if (!id) { id = Math.random().toString(36).slice(2, 12); pref("device", id); }
+    const coarse = matchMedia("(pointer: coarse)").matches, kind = coarse && Math.min(screen.width, screen.height) < 760 ? "phone" : coarse ? "tablet" : "laptop";
+    return { id: "owner-" + id, raw: id, kind, name: kind === "phone" ? "Phone" : kind === "tablet" ? "Tablet" : "Laptop" };
+  })();
+  const coopFetch = (path, opts = {}) => fetch("/coop/api/" + path, { cache: "no-store", ...opts, headers: { "content-type": "application/json", "x-coop-device": DEVICE.raw, ...(opts.headers || {}) } });
+  const ping = () => { if (active) coopFetch("presence", { method: "POST", body: JSON.stringify({ kind: DEVICE.kind, visible: document.visibilityState === "visible", page: "chat" }) }).catch(() => {}); };
+  ping(); setInterval(ping, 15000); document.addEventListener("visibilitychange", ping);
+  // Is each live view actually on screen? (scrolled away / another exchange showing / tab hidden → not "here")
+  const frameShown = new WeakMap();
+  const tellFrame = (f) => f.contentWindow?.postMessage({ ctVisible: document.visibilityState === "visible" && frameShown.get(f) !== false }, "*");
+  const frameIO = new IntersectionObserver((es) => es.forEach((e) => { frameShown.set(e.target, e.isIntersecting && e.intersectionRatio > 0.15); tellFrame(e.target); }), { threshold: [0, 0.15, 0.5] });
+  document.addEventListener("visibilitychange", () => root.querySelectorAll(".ct-view-frame").forEach(tellFrame));
+  const roomStreams = new Map(); // ns -> {es, frames:Set}
+  function watchRoom(ns, f) {
+    let r = roomStreams.get(ns);
+    if (!r) { r = { frames: new Set(), es: new EventSource(`/coop/api/room/${encodeURIComponent(ns)}/events`) }; roomStreams.set(ns, r);
+      r.es.onmessage = (e) => { const d = JSON.parse(e.data); for (const fr of r.frames) { if (!fr.isConnected) { r.frames.delete(fr); continue; } fr.contentWindow?.postMessage({ ctRoomEvent: ns, data: d }, "*"); } if (!r.frames.size) { r.es.close(); roomStreams.delete(ns); } }; }
+    r.frames.add(f);
+  }
+
   // ----- views: sandboxed live pages with the kit preloaded; they grow to fit what they show -----
   const VIEW_VARS = ["--text", "--muted", "--canvas", "--aur1", "--aur2", "--aur3", "--aur4", "--aur-glow", "--ct-tile", "--ct-soft", "--ct-line", "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
   const viewFrames = new Map();
@@ -1477,12 +2219,12 @@ export function mountClaudeTerminal({ toast }) {
       const bottom = Math.min(lr.bottom, fr.top > lr.top ? fr.top : lr.bottom); // the message box floats over the log's bottom edge
       const maxH = Math.max(320, Math.round(bottom - Math.max(lr.top, vr.top) - 10));
       const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
-      f.setAttribute("sandbox", "allow-scripts"); f.className = "ct-view-frame"; f.title = "Live view";
+      f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
       f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
-      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};(${kitMain.toString()})()<\/script></head><body>${src}</body></html>`;
+      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})()<\/script></head><body>${src}</body></html>`;
       viewFrames.set(id, f);
       f.addEventListener("load", () => v.classList.add("ct-view-ready"), { once: true });
-      v.append(f);
+      v.append(f); frameIO.observe(f);
     }
   }
   window.addEventListener("message", (e) => {
@@ -1492,6 +2234,26 @@ export function mountClaudeTerminal({ toast }) {
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
       input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
       form.animate?.([{ scale: "1" }, { scale: "1.02" }, { scale: "1" }], { duration: 320, easing: "cubic-bezier(.34,1.56,.64,1)" }); return;
+    }
+    if (e.data.room) { // kit.room / kit.devices: live state shared by every device showing this view (via the co-op service)
+      const { req, op, ns, state, v, reset } = e.data.room, reply = (m) => f.contentWindow?.postMessage({ ctRoom: req, ...m }, "*");
+      const safe = String(ns || "").toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40) || "room";
+      if (op === "watch") { watchRoom(safe, f); return reply({ data: true }); }
+      if (op === "presence") { // a view saying "I'm in this game" (heartbeat), with whether it's actually on screen
+        const vis = document.visibilityState === "visible" && frameShown.get(f) !== false;
+        return coopFetch("room/" + safe + "/presence", { method: "POST", body: JSON.stringify({ kind: DEVICE.kind, role: e.data.room.role, visible: vis, leave: e.data.room.leave }) })
+          .then(async (x) => { const j = await x.json().catch(() => ({})); reply(x.ok ? { data: { ...j, visible: vis } } : { error: j.error || "Failed" }); }).catch(() => reply({ error: "Laptop unreachable" }));
+      }
+      const r = op === "devices" ? coopFetch("presence") : op === "get" ? coopFetch("room/" + safe) : coopFetch("room/" + safe, { method: "POST", body: JSON.stringify({ state, v, reset }) });
+      r.then(async (x) => { const j = await x.json().catch(() => ({})); reply(x.ok ? { data: j } : { error: j.error || "Failed", status: x.status, data: j }); }).catch(() => reply({ error: "Laptop unreachable" }));
+      return;
+    }
+    if (e.data.store) { // kit.store: the sealed view asks the page to read or save its small JSON namespace on this laptop
+      const { req, op, ns, key, value } = e.data.store, reply = (m) => f.contentWindow?.postMessage({ ctStore: req, ...m }, "*");
+      const r = op === "get" ? fetch(`/local/store?ns=${encodeURIComponent(ns)}`, { cache: "no-store" })
+        : fetch("/local/store", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ns, op, key, value }) });
+      r.then(async (x) => { const j = await x.json().catch(() => ({})); reply(x.ok ? { data: j.data ?? {} } : { error: j.error || "Save failed" }); }).catch(() => reply({ error: "Laptop unreachable" }));
+      return;
     }
     if (!e.data.h) return;
     f.style.height = `${Math.min(12000, Math.max(40, e.data.h))}px`; f.closest(".ct-view")?.classList.add("ct-view-ready"); refit(120);
@@ -1578,7 +2340,17 @@ export function mountClaudeTerminal({ toast }) {
   // Taps inside replies: choices send, Copy copies, long items/code/your long messages expand.
   log.addEventListener("click", async (e) => {
     const choice = e.target.closest(".ct-choice");
-    if (choice) { if (running || poll) return toast?.("Claude is still working."); input.value = choice.dataset.send; input.oninput(); form.requestSubmit(); return; }
+    // This explicit owner action authorizes bounded queued work, using the current shared plan.
+    if (choice && chat === "together" && choice.dataset.send === "Send to Development") {
+      sendToDevelopment(choice);
+      return;
+    }
+    const handoff = choice && chat === "together" && /^Hand off to (Claude|Codex)$/.exec(choice.dataset.send);
+    if (handoff) {
+      if (running || poll) return toast?.("Wait for this round to finish first.");
+      return sendToDevelopment(choice, handoff[1].toLowerCase());
+    }
+    if (choice) { if (running || poll) return toast?.(`${who()} is still working.`); input.value = choice.dataset.send; input.oninput(); form.requestSubmit(); return; }
     const copy = e.target.closest(".ct-copy");
     if (copy) { try { await navigator.clipboard.writeText(copy.closest(".ct-code").querySelector("pre").textContent); copy.textContent = "Copied"; } catch { copy.textContent = "Can't copy"; } setTimeout(() => (copy.textContent = "Copy"), 1500); return; }
     const more = e.target.closest(".ct-code-more");
@@ -1622,7 +2394,36 @@ export function mountClaudeTerminal({ toast }) {
     if (clamp && !e.target.closest("a")) clamp.classList.toggle("ct-expanded");
   });
 
-  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(el("p", "ct-empty")); };
+  async function sendToDevelopment(button, requestedAgent = null) {
+    if (running || poll) return toast?.("Wait for this round to finish first.");
+    if (!sessionId) return toast?.("Run a planning round before sending to Development.");
+    button.disabled = true; handoffUI?.setRoom(sessionId);
+    try { await handoffUI?.send({ requestedAgent }); }
+    catch (e) { toast?.(e.message); }
+    finally { button.disabled = false; }
+  }
+
+  // Together's start screen: who's in the room, what they do, and a few ways to begin.
+  function togetherWelcome() {
+    const w = el("div", "ct-tw"), trio = el("div", "ct-tw-trio");
+    for (const [id, label] of [["you", "You"], ["codex", "Codex"], ["claude", "Claude"]]) {
+      const p = el("div", `ct-tw-who ct-v-${id}`), ico = el("span", "ct-tw-ico");
+      ico.innerHTML = id === "you" ? '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.4 3.9-5 7-5s5.8 1.6 7 5"/></svg>' : dockIcon(id);
+      p.append(ico, el("span", "", label)); trio.append(p);
+      if (id !== "claude") trio.append(el("span", "ct-tw-link"));
+    }
+    const facts = el("div", "ct-tw-facts");
+    for (const [k, v] of [["Research", "code, notes, connectors, web"], ["Challenge", "each reads and tests the other"], ["Plan", "one shared PLAN.md, then hand off"]]) { const f = el("div", "ct-tw-fact"); f.append(el("strong", "", k), el("span", "", v)); facts.append(f); }
+    const starts = el("div", "ct-choices ct-tw-starts");
+    for (const [label, text] of [["Plan a new feature", "Plan a new feature for Desktop: "], ["Challenge my idea", "Challenge this idea before I build it: "], ["What should I fix first?", "Look at my Desktop repo and notes. What should I fix or finish first, and why?"]]) {
+      const b = el("button", "ct-choice", label); b.type = "button";
+      b.onclick = (e) => { e.stopPropagation(); input.value = text; input.oninput(); input.focus(); if (!text.endsWith(": ")) form.requestSubmit(); };
+      starts.append(b);
+    }
+    w.append(trio, el("p", "ct-tw-line", "Bring an idea. Codex and Claude research it, push back on each other, and build a plan you can hand off."), facts, starts);
+    return w;
+  }
+  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : el("p", "ct-empty")); };
 
   function setBusy(on) {
     form.classList.toggle("ct-working", on); setTimeout(() => paintQuick(), 0);
@@ -1634,11 +2435,14 @@ export function mountClaudeTerminal({ toast }) {
   // Rebuild the conversation from the laptop's transcript (survives refreshes and works across devices).
   async function loadHistory(id) {
     clearInterval(poll); poll = null;
+    handoffUI?.setRoom(id);
+    if (active) handoffUI?.refresh();
     if (!id) { lastSig = ""; return empty(); }
     try {
-      const r = await fetch(`/local/claude/history?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+      const r = await fetch(`${api()}/history?id=${encodeURIComponent(id)}`, { cache: "no-store" });
       if (!r.ok) throw Object.assign(new Error("history " + r.status), { status: r.status });
-      const { messages = [], running: stillRunning } = await r.json();
+      const { messages = [], running: stillRunning, steps: roundSteps, planPath: savedPlan } = await r.json();
+      if (savedPlan) planPath = savedPlan;
       connOk();
       if (id !== sessionId || running) return;
       const sig = `${id}:${messages.length}:${messages.at(-1)?.text?.length ?? 0}:${stillRunning}`;
@@ -1663,8 +2467,8 @@ export function mountClaudeTerminal({ toast }) {
       if (turns.length) showTurn(restoreTo ?? (wasLatest ? turns.length - 1 : keep));
       if (stillRunning) {
         const lt = lastTurn();
-        lt.status = "Claude is still working…"; paintWork(lt, true);
-        attachPond(lt, lt.steps);
+        lt.status = `${who()} is still working…`; paintWork(lt, true);
+        attachPond(lt, lt.steps); if (roundSteps) lt.pond?.setSteps?.(roundSteps);
         const lastUser = messages.map((m) => m.role).lastIndexOf("user");
         const todo = messages.slice(lastUser + 1).filter((m) => m.role === "tool" && m.name === "TodoWrite").at(-1);
         if (todo) lt.pond?.setTodos(todo.input?.todos, true);
@@ -1682,9 +2486,11 @@ export function mountClaudeTerminal({ toast }) {
   }
 
   async function loadSessions() {
+    const epoch = generation;
     try {
-      const r = await fetch("/local/claude/sessions", { cache: "no-store" });
+      const r = await fetch(`${api()}/sessions`, { cache: "no-store" });
       const { sessions = [] } = await r.json();
+      if (epoch !== generation) return;
       knownSessions = sessions;
       const sig = JSON.stringify([sessionId, sessions.map((x) => [x.id, x.title, x.running, x.updatedAt])]);
       if (sig === convoSig && convoList.children.length) { paintTitle(); return; }
@@ -1697,7 +2503,7 @@ export function mountClaudeTerminal({ toast }) {
         if (s.id === sessionId) b.setAttribute("aria-current", "true");
         const titleEl = el("span", "ct-convo-title", s.title);
         b.append(titleEl, el("span", "ct-convo-meta", `${s.running ? "● working · " : ""}${when(s.updatedAt)}`));
-        b.onclick = () => { if (running && s.id !== sessionId) return toast?.("Stop the current reply first."); setTab("claude"); selectSession(s.id); openPanel(false); };
+        b.onclick = () => { openPanel(false); if (s.id !== sessionId) onSession(s.id); else { setTab(chat); if (!running) loadHistory(sessionId); } };
         const edit = el("button", "ct-convo-edit", "✎"); edit.type = "button"; edit.setAttribute("aria-label", `Rename “${s.title}”`); edit.title = "Rename";
         edit.onclick = (e) => {
           e.stopPropagation();
@@ -1709,7 +2515,7 @@ export function mountClaudeTerminal({ toast }) {
             const name = field.value.trim();
             if (!save || !name || name === s.title) { b.replaceChild(titleEl, field); return; }
             titleEl.textContent = name; b.replaceChild(titleEl, field); rowEl.dataset.title = name;
-            const r = await post("/local/claude/rename", { id: s.id, title: name }).catch(() => null);
+            const r = await post(`${api()}/rename`, { id: s.id, title: name }).catch(() => null);
             if (!r?.ok) { titleEl.textContent = s.title; rowEl.dataset.title = s.title; toast?.("Couldn't rename that one."); return; }
             s.title = name; if (s.id === sessionId) paintTitle(); loadSessions();
           };
@@ -1721,34 +2527,35 @@ export function mountClaudeTerminal({ toast }) {
         return rowEl;
       };
       const mine = sessions.filter((s) => !s.external), older = sessions.filter((s) => s.external);
-      for (const s of mine) convoList.append(item(s));
+      // Grouped: working now, today, yesterday, earlier.
+      const day = (d) => { const t = new Date(d), n = new Date(); const diff = Math.floor((new Date(n.toDateString()) - new Date(t.toDateString())) / 864e5); return diff <= 0 ? "Today" : diff === 1 ? "Yesterday" : "Earlier"; };
+      let lastGroup = "";
+      for (const s of [...mine.filter((x) => x.running), ...mine.filter((x) => !x.running)]) {
+        const g = s.running ? "Working now" : day(s.updatedAt);
+        if (g !== lastGroup) { convoList.append(el("p", "ct-convo-group", g)); lastGroup = g; }
+        convoList.append(item(s));
+      }
       if (older.length) {
         const box = el("details", "ct-convo-others"), sum = el("summary", "", `Other chats (${older.length})`);
         box.append(sum); for (const s of older) box.append(item(s));
         if (older.some((s) => s.id === sessionId)) box.open = true;
         convoList.append(box);
       }
-      convoSearch.hidden = sessions.length <= 6;
+      convoSearch.hidden = sessions.length <= 6; panel.classList.toggle("ct-has-search", !convoSearch.hidden);
       if (!sessions.length) convoList.append(el("p", "ct-convo-group", "No conversations yet."));
       filterConvos();
-      if (!sessions.some((s) => s.id === sessionId) && !running) sessionId = null;
+      const selected = sessions.find((s) => s.id === sessionId);
+      if (selected?.cwd && !running) { cwdInput.value = selected.cwd; chatPref('cwd', selected.cwd); paintSettings(); }
       paintTitle();
     } catch {}
   }
-  function selectSession(id) {
-    sessionId = id || null; pref("session", sessionId ?? "");
-    paintTitle();
-    const s = knownSessions.find((x) => x.id === sessionId);
-    if (s?.cwd) { cwdInput.value = s.cwd.replace(/^\/home\/[^/]+(?=\/|$)/, "~").replace(/^~$/, ""); pref("cwd", cwdInput.value); paintSettings(); }
-    turns = []; view = -1; lastSig = "";
-    loadHistory(sessionId);
-  }
-  newChat.onclick = () => { if (running) return toast?.("Stop the current reply first."); setTab("claude"); selectSession(null); openPanel(false); input.focus(); };
+  newChat.onclick = () => { openPanel(false); onNew(); };
 
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (poll) { post("/local/claude/stop", { sessionId }); return; }
-    if (running) { if (running.runId) post("/local/claude/stop", { runId: running.runId }); controller?.abort(); return; }
+    const turnGeneration = generation;
+    if (poll) { post(`${api()}/stop`, { sessionId }); return; }
+    if (running) { if (running.runId) post(`${api()}/stop`, { runId: running.runId }); controller?.abort(); return; }
     const typed = input.value.trim();
     if (!typed && !attachments.length) { if (!reduceMotion()) { form.classList.remove("ct-shake"); void form.offsetWidth; form.classList.add("ct-shake"); } input.focus(); return; }
     if (typed && !reduceMotion()) {
@@ -1760,11 +2567,13 @@ export function mountClaudeTerminal({ toast }) {
     if (attachments.length) {
       let paths;
       send.disabled = true;
-      try { paths = await uploadAll(); } catch (err) { toast?.(err.message); return; } finally { send.disabled = false; }
+      try { paths = await uploadAll(); } catch (err) { if (turnGeneration === generation) toast?.(err.message); return; } finally { send.disabled = false; }
+      if (turnGeneration !== generation) return;
       prompt = `${typed || "Take a look at the attached file(s)."}\n\nAttached files (on this laptop):\n${paths.map((p) => "- " + p).join("\n")}`;
       attachments.forEach((a) => a.url && URL.revokeObjectURL(a.url)); attachments = []; paintTray();
     }
-    log.querySelector(".ct-empty, .ct-hint")?.remove();
+    log.querySelector(".ct-empty, .ct-hint, .ct-tw")?.remove();
+    pagerUse.decay();
     const t = makeTurn(prompt);
     showTurn(turns.length - 1, turns.length > 1 ? 1 : 0);
     input.value = ""; input.oninput(); openPanel(false); form.classList.remove("ct-tools-open");
@@ -1778,7 +2587,7 @@ export function mountClaudeTerminal({ toast }) {
     const toolIds = new Map();
     const markSeen = () => { if (!seen) { seen = true; receipt("", "ct-r-seen"); } };
     running = {}; setBusy(true);
-    controller = new AbortController();
+    const runController = new AbortController(); controller = runController;
     // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
     // Scrambled letters type in at a steady pace; the descramble runs once the whole reply is in.
     let lastPaint = 0, cleared = 0; const typedWaiters = [];
@@ -1801,26 +2610,33 @@ export function mountClaudeTerminal({ toast }) {
     });
     const flush = () => { const was = frame; if (frame) cancelAnimationFrame(frame); frame = 0; if (current && (shown < current.length || was)) { shown = current.length; setAnswer(t, current); } };
     try {
-      const r = await fetch("/local/claude", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim() }), signal: controller.signal });
+      const r = await fetch(api(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim(), ...(chat === 'together' ? { requestId: crypto.randomUUID() } : {}) }), signal: runController.signal });
+      if (turnGeneration !== generation) return;
       if (r.status === 409) {
         input.value = typed; input.oninput();
         running = null; controller = null; lastSig = "";
-        toast?.("Claude is still working on this conversation. Your message is still in the box.");
+        toast?.(`${who()} is still working on this conversation. Your message is still in the box.`);
         return loadHistory(sessionId);
       }
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Claude is unavailable.");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${who()} is unavailable.`);
       const reader = r.body.getReader(), dec = new TextDecoder();
       let buf = "";
       for (;;) {
         const { value, done } = await reader.read();
+        if (turnGeneration !== generation) { reader.cancel().catch(() => {}); return; }
         if (done) break;
         buf += dec.decode(value, { stream: true });
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i); buf = buf.slice(i + 1);
           let ev; try { ev = JSON.parse(line); } catch { continue; }
-          if (ev.type === "local_run") { running.runId = ev.runId; receipt("", "ct-r-delivered"); }
-          else if (ev.type === "system" && ev.session_id) { if (sessionId !== ev.session_id) { sessionId = ev.session_id; pref("session", sessionId); loadSessions(); } }
+          if (ev.type === "local_run") {
+            running.runId = ev.runId; receipt("", "ct-r-delivered");
+            if (chat === 'codex' && MODES.some(mode => mode[0] === ev.mode)) { modeSelect.value = ev.mode; chatPref('mode', ev.mode); pref(chat + '.mode', ev.mode); paintSettings(); }
+            if (ev.cwd) { cwdInput.value = ev.cwd; chatPref('cwd', ev.cwd); paintSettings(); }
+            if (ev.taskId) root.dataset.taskId = ev.taskId;
+          }
+          else if (ev.type === "system" && ev.session_id) { if (sessionId !== ev.session_id) { sessionId = ev.session_id; handoffUI?.setRoom(sessionId); onIdentity(sessionId); loadSessions(); } }
           else if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta") {
             markSeen(); closeStep(t); current += ev.event.delta.text; t.answer.classList.add("ct-streaming");
             if (!frame) frame = requestAnimationFrame(paint);
@@ -1849,21 +2665,29 @@ export function mountClaudeTerminal({ toast }) {
             flush();
             if (!current.trim() && ev.result) setAnswer(t, ev.result);
             t.ms = ev.duration_ms;
-            if (ev.is_error) addError(t, ev.result || "Claude stopped with an error.");
+            t.cost = costLine(ev);
+            if (ev.is_error) addError(t, ev.result || `${who()} stopped with an error.`);
           } else if (ev.type === "local_error") addError(t, ev.error);
+          else if (ev.type === "together_plan") planPath = ev.path;
+          else if (ev.type === "together_handoff") { markSeen(); handoffUI?.acceptReceipt(ev); t.status = 'Submitted to Development'; paintWork(t, true); }
+          else if (ev.type === "together_activity") { t.pond?.setActivity?.(ev.speaker, ev.label); t.status = `${VOICES[ev.speaker] ?? ""} ${ev.label}`.trim(); paintWork(t, true); }
+          else if (ev.type === "together_steps") { t.pond?.setSteps?.(ev.steps); const live = ev.steps?.find((x) => x.status === "thinking"); t.status = live ? `${VOICES[live.speaker]} is thinking…` : "Discussing…"; }
         }
       }
     } catch (err) {
+      if (turnGeneration !== generation) return;
       if (err.name === "AbortError") t.el.append(el("p", "ct-meta", "Stopped."));
       else if (err instanceof TypeError || !navigator.onLine) {
         // Network dropped: Claude keeps working on the laptop; reconnect and follow it from there.
-        t.el.append(el("p", "ct-meta", "Connection lost — Claude keeps working on your laptop. Reconnecting…"));
+        t.el.append(el("p", "ct-meta", `Connection lost — ${who()} keeps working on your laptop. Reconnecting…`));
         reconnectAfter = true;
       } else addError(t, err.message);
     } finally {
-      const streamed = !!current.trim() && !reduceMotion() && !controller?.signal.aborted;
+      if (turnGeneration !== generation) { clearInterval(clock); if (frame) cancelAnimationFrame(frame); return; }
+      const streamed = !!current.trim() && !reduceMotion() && !runController.signal.aborted;
       if (streamed) { await typedOut(); if (frame) cancelAnimationFrame(frame); frame = 0; shown = current.length; setAnswer(t, current); }
       else flush();
+      if (turnGeneration !== generation) { clearInterval(clock); return; }
       closeStep(t); clearInterval(clock);
       if (t.receipt) { t.receipt.classList.add("ct-r-done"); setTimeout(() => { if (t.receipt) t.receipt.hidden = true; }, 2600); }
         countUp(t.answerText); buzz([6, 40, 6]);
@@ -2055,15 +2879,18 @@ export function mountClaudeTerminal({ toast }) {
   // happens, offer a one-tap reload, and reload on our own when it can't interrupt anything.
   let bootVersion = null, updateReady = false, lastTouch = Date.now();
   const updatePill = el("button", "ct-update", "↻"); updatePill.setAttribute("aria-label", "Reload to update"); updatePill.type = "button"; updatePill.hidden = true;
-  updatePill.onclick = () => location.reload();
+  updatePill.onclick = () => {
+    if (isAnyWorking() || hasAnyPendingInput() || !quiet()) return toast?.('Update is ready. Finish the reply or save your draft and attachments first.');
+    location.reload();
+  };
   root.append(updatePill);
   // Only real interaction counts (the screen's own scroll adjustments don't).
   for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "touchmove"]) root.addEventListener(ev, () => (lastTouch = Date.now()), { passive: true, capture: true });
   // Watching a run (poll) is fine to reload — it picks the run back up; a reply streaming to this page isn't.
   const quiet = () => !running && !input.value.trim() && !attachments.length && !isOpen(panel) && document.activeElement !== cmd && !String(getSelection?.() ?? "").trim();
   function maybeReload(force) {
-    if (!updateReady) return;
-    if (document.hidden || (quiet() && (force || Date.now() - lastTouch > 20000))) location.reload();
+    if (!active || !updateReady || isAnyWorking() || hasAnyPendingInput() || !quiet()) return;
+    if (document.hidden || force || Date.now() - lastTouch > 20000) location.reload();
   }
   async function checkVersion() {
     if (!active || !bootVersion) return;
@@ -2078,14 +2905,17 @@ export function mountClaudeTerminal({ toast }) {
 
   // ---------- availability ----------
   async function check() {
+    const epoch = generation;
     try {
       const r = await fetch("/local/status", { cache: "no-store" });
       const data = await r.json().catch(() => ({}));
+      if (epoch !== generation) return;
       if (r.status === 404 || !data.available) throw Object.assign(new Error(data.error ?? "This only works on your laptop's Tailscale address."), { hard: r.status === 404 });
       available = true; notice.hidden = true; claudePane.classList.remove("ct-disabled"); termPane.classList.remove("ct-disabled");
       if (data.version && !bootVersion) bootVersion = data.version;
       loadSessions().then(() => { if (!running) loadHistory(sessionId); });
     } catch (e) {
+      if (epoch !== generation) return;
       available = false; notice.hidden = false;
       notice.replaceChildren(el("strong", "", "Not available here"), el("span", "", e.hard || e instanceof TypeError ? "Open the desktop from your Tailscale address (https://pop-os.tail9425a0.ts.net) on a device signed in to your Tailscale account." : e.message));
       claudePane.classList.add("ct-disabled"); termPane.classList.add("ct-disabled");
@@ -2095,12 +2925,29 @@ export function mountClaudeTerminal({ toast }) {
 
   setTab(tab);
   return {
-    setView(view) {
-      const next = view === "claude";
-      if (next && !active) { active = true; check().then(() => setTab(tab)); }
-      else if (next) setTimeout(doFit, 0);
-      active = next;
+    send(text) { input.value = text; input.oninput(); form.requestSubmit(); },
+    show(nextTab = tab) {
+      root.hidden = false; root.style.display = 'flex'; active = true;
+      handoffUI?.setRoom(sessionId); handoffUI?.show();
+      setTab(nextTab); check(); setTimeout(() => { doFit(); if (turns[view]) fitTurn(turns[view]); }, 0);
     },
-    lock() { source?.close(); source = null; clearInterval(poll); poll = null; turns = []; view = -1; log.replaceChildren(); },
+    hide() { active = false; root.hidden = true; root.style.display = 'none'; handoffUI?.hide(); openPanel(false); presenter++; },
+    isWorking() { return !!(running || poll); },
+    hasPendingInput() { return !!(input.value.trim() || attachments.length || cmd.value.trim()); },
+    currentTab() { return tab; },
+    pagerInfo() { return { n: turns.length, at: view }; },
+    page(d) { if (d === 'latest') showTurn(turns.length - 1, 1); else showTurn(view + d, d); },
+    openPanel() { openPanel(true); },
+    status() { const lt = turns.at(-1); return { working: !!(running || poll), label: (running || poll) ? (lt?.status || "") : "", since: (running || poll) ? lt?.startedAt : null, steps: lt?.steps ?? 0, title: topTitle.textContent, error: !running && !poll && !!lt?.el.querySelector(".ct-error") }; },
+    lock() {
+      generation++; active = false; controller?.abort(); controller = null; running = null;
+      handoffUI?.lock();
+      source?.close(); source = null; clearInterval(poll); poll = null;
+      clearTimeout(connTimer); clearInterval(connTick); connRetryFn = null; presenter++;
+      for (const stream of roomStreams.values()) stream.es.close(); roomStreams.clear();
+      turns = []; view = -1; sessionId = null; input.value = ''; chatPref('draft', '');
+      attachments.forEach((attachment) => attachment.url && URL.revokeObjectURL(attachment.url)); attachments = [];
+      log.replaceChildren(); root.hidden = true; root.style.display = 'none';
+    },
   };
 }

@@ -141,8 +141,41 @@ async function accessUser(jwt) {
 
 await mkdir(bucketDir, { recursive: true });
 const { createLocalTools } = await import("./local-tools.mjs");
-const localTools = createLocalTools({ ...env, DATA_DIR: dataDir });
-const { createCodexTools } = await import("./codex-tools.mjs");
+const { createAgentLaunches } = await import('./agent-launch.mjs');
+const { initResources } = await import("./resources.mjs");
+const resourceTracker = initResources({ ...env, DATA_DIR: dataDir });
+// Codex allowance: a read-only account check every 10 minutes (no model turn). Claude's arrives with each Claude reply.
+setInterval(() => resourceTracker.readCodexQuota().catch(() => {}), 10 * 60e3).unref();
+resourceTracker.readCodexQuota().catch(() => {});
+const agentLaunches = createAgentLaunches({ ...env, DATA_DIR: dataDir });
+agentLaunches.coordination.reconcile();
+const localTools = createLocalTools({ ...env, DATA_DIR: dataDir }, { agentLaunches });
+const { createOrchestrationTools } = await import('./orchestration-tools.mjs');
+const orchestration = createOrchestrationTools({ ...env, DATA_DIR: dataDir }, { });
+process.once('exit', () => orchestration.close());
+const { createCodexChatBridge } = await import("./codex-chat-bridge.mjs");
+const { REPLY_FORMAT } = await import("./local-tools.mjs");
+const codexChat = createCodexChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line." });
+process.once("exit", () => codexChat.close());
+const { createTogetherBridge } = await import("./together-bridge.mjs");
+const together = createTogetherBridge({ ...env, DATA_DIR: dataDir }, { repoPath: resolve(here, "..") });
+together.setEngine(orchestration.engine);
+// Runs paused for allowance resume automatically when their provider has room (oldest first).
+const { startResourceQueue } = await import("./resource-queue.mjs");
+startResourceQueue({ engine: orchestration.engine, isAgentBusy:agent=>together.isAgentBusy(agent), log: (m) => console.log(m) });
+process.once("exit", () => together.close());
+const { createNotifier } = await import("./notify.mjs");
+const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
+// Together rounds: tell the owner when it's their turn (or a round stopped/failed).
+together.room.on("event", (ev) => {
+  if (ev.type !== "snapshot" || !ev.room) return;
+  const round = ev.room.rounds.at(-1);
+  if (round && !["queued", "running"].includes(round.status) && Date.parse(round.finishedAt ?? 0) > Date.now() - 600e3)
+    notifier.togetherRound({ roomId: ev.room.id, roundId: round.id, title: ev.room.title, status: round.status, steps: round.steps }).catch(() => {});
+});
+notifier.start();
+process.once("exit", () => notifier.close());
+const { createCodexTools, codexAccessError } = await import("./codex-tools.mjs");
 const codexTools = createCodexTools({ ...env, DATA_DIR: dataDir });
 process.once("exit", () => codexTools.close());
 const { createCoop } = await import("./coop.mjs");
@@ -154,11 +187,41 @@ if (!ownerLogin) try {
   ownerLogin = String(st.User?.[String(st.Self?.UserID)]?.LoginName ?? "").toLowerCase();
 } catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
 const coop = createCoop({ dataDir, ownerLogin });
+const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
+const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;
 
-createServer(async (req, res) => {
+let automaticRefresh = null, mutatingRequests = 0, refreshing = false, applyingRefresh = false;
+const server = createServer(async (req, res) => {
+  if(refreshing){res.writeHead(503,{'content-type':'text/plain','retry-after':'3'});res.end('A completed update is being activated. Retry shortly.');return;}
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+    mutatingRequests++;let counted=true;
+    const finished=()=>{if(counted){counted=false;mutatingRequests--;}};
+    res.once('finish',finished);res.once('close',finished);
+  }
   try {
     if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
+      const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
+      res.writeHead(denied?403:200,{'content-type':'application/json','cache-control':'private, no-store'});
+      res.end(JSON.stringify(denied?{error:denied}:automaticRefresh?.status()??{automaticRefresh:false}));return;
+    }
+    if(req.url.split('?')[0]==='/local/update-apply'&&req.method==='POST'){
+      const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
+      const send=(code,body)=>{res.writeHead(code,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(body));};
+      if(denied)return send(403,{ok:false,error:denied});
+      if(!automaticRefresh)return send(503,{ok:false,code:'unavailable',error:'Update watcher is not running.'});
+      let force=false;try{const chunks=[];for await(const c of req)chunks.push(c);force=JSON.parse(Buffer.concat(chunks).toString()||'{}').force===true;}catch{return send(400,{ok:false,error:'Send JSON like {"force":false}.'});}
+      applyingRefresh=true;
+      try{const result=await automaticRefresh.apply({force});return send(result.ok?200:409,result);}
+      catch(e){return send(500,{ok:false,code:'error',error:e.message});}
+      finally{applyingRefresh=false;}
+    }
+    if (await orchestration(req, res)) return;
+    if (await resourceTracker.handler(req, res, codexAccessError)) return;
+    if (await notifier(req, res)) return;
+    if (await together(req, res)) return;
+    if (await codexChat(req, res)) return;
     if (await codexTools(req, res)) return;
     if (await localTools(req, res)) return;
     const viaCloudflare = Boolean(req.headers["cf-ray"] || req.headers["cf-connecting-ip"]);
@@ -199,3 +262,18 @@ createServer(async (req, res) => {
     res.end("Local host error");
   }
 }).listen(port, host, () => console.log(`Bossman's Desktop (worker build) on http://${host}:${port}  bucket: ${bucketDir}`));
+// The unit already has Restart=always. Exit only our idle host; systemd starts it with the completed build.
+const autoMode = process.env.DESKTOP_AUTO_REFRESH === '1';
+automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),bootId:bootBuild?.id??null,base:`http://127.0.0.1:${port}`,manual:!autoMode,restart:({force=false}={})=>{
+  if(!process.env.INVOCATION_ID)throw new Error('This host was started outside systemd; it was left running instead of exiting without a supervisor.');
+  if(!force){
+    // Final synchronous check closes the observation gap: new requests or launches defer the refresh.
+    agentLaunches.coordination.reconcile();
+    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||together.room.active.size)throw new Error('New work arrived while the update was waiting; restart deferred.');
+  }
+  refreshing=true;
+  console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');
+  // Let the apply response flush before the supervisor restarts us.
+  setTimeout(()=>{server.close(); server.closeIdleConnections?.(); process.exit(0);},force||applyingRefresh?500:0);
+}});
+process.once('exit',()=>automaticRefresh.close());

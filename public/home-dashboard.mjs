@@ -1,3 +1,4 @@
+import { syncReminderSchedule } from "./notifications.mjs";
 // Home dashboard: greeting, quick actions, today's plan, pinned & recent items,
 // connection health and favourite tools. Search lives in its own tool ("search").
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -188,7 +189,7 @@ export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTool
     const jobs = [];
     if (now - planAt > 60000) {
       planAt = now;
-      jobs.push(api("/api/organizer").then((r) => { if (generation === epoch) { plan = r; planError = null; } }).catch((e) => { if (generation === epoch) planError = e.message; }));
+      jobs.push(api("/api/organizer").then((r) => { syncReminderSchedule(r?.reminders ?? []).catch(() => {}); if (generation === epoch) { plan = r; planError = null; } }).catch((e) => { if (generation === epoch) planError = e.message; }));
     }
     if (now - healthAt > 60000) {
       healthAt = now;

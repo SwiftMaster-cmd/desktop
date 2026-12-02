@@ -595,8 +595,7 @@ function render() {
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#search-screen").hidden = !searchView;
-  $("#claude-screen").hidden = state.view !== "claude";
-  codexUI?.setView(state.view);
+  $("#claude-screen").hidden = !claudeView; $("#codex-screen").hidden = true; // Codex lives in the shared chat screen
   claudeUI?.setView(state.view);
   $("#settings-screen").hidden = !settingsView;
   $(".page-heading").hidden = homeView || searchView || claudeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView;
@@ -1279,8 +1278,6 @@ foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>sta
 });
 connectionsUI = mountConnections({api,toast,navigate:changeView});
 claudeUI = mountClaudeTerminal({toast});
-codexUI = mountCodexChat({navigate:changeView,toast});
-const codexTab=document.createElement("button");codexTab.type="button";codexTab.className="ct-tab";codexTab.textContent="Codex";codexTab.setAttribute("role","tab");codexTab.setAttribute("aria-selected","false");codexTab.onclick=()=>changeView("codex");$("#claude-screen .ct-tabs")?.append(codexTab);
 // Phones: tool-page descriptions are folded to a line; tapping one reads the rest.
 document.addEventListener("click",(e)=>{if(!matchMedia("(max-width: 650px)").matches||e.target.closest("a,button,input,select,textarea,label"))return;const p=e.target.closest(".dev-header > p:not(.eyebrow), .composition-header > p:not(.eyebrow), .analytics-heading p.muted, .search-heading p.muted, .dev-panel > p");if(p)p.classList.toggle("is-open");});
 homeUI = mountHome({api,firebaseMode,icon,navigate:changeView,getItems:()=>state.items,getTools:desktopTools,openEditor:(item,kind)=>openEditor(item,kind),openItem:item=>item.kind==="note"?readerUI.open(item):openEditor(item)});

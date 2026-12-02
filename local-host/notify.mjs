@@ -1,0 +1,236 @@
+// Reminder notifications that arrive while the site is closed (first trigger: reminder dueAt).
+// Reminders live in Firebase and are read in the browser, so the app syncs open reminders' due
+// times here; this laptop service keeps durable jobs and sends standard Web Push at the due time.
+// Owner-only (same boundary as /local/codex); the co-op guest wall runs before this in serve.mjs.
+import { readFile, writeFile, rename, mkdir, open, unlink, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { loadVapid, sendPush } from "./web-push.mjs";
+import { codexAccessError } from "./codex-tools.mjs";
+
+// Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/, /^android\.googleapis\.com$/];
+const GRACE_MS = 10 * 60 * 1000;          // a reminder already this overdue when first synced is not alerted
+const LATE_MS = 12 * 60 * 60 * 1000;      // if the laptop was off, still alert up to 12h late
+const BACKOFF = [30e3, 2 * 60e3, 10 * 60e3];
+const MAX_ATTEMPTS = BACKOFF.length + 1;
+const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+
+export function validSubscription(sub) {
+  try {
+    const u = new URL(sub?.endpoint);
+    if (u.protocol !== "https:" || !PUSH_HOSTS.some((re) => re.test(u.hostname))) return false;
+    return typeof sub.keys?.p256dh === "string" && typeof sub.keys?.auth === "string" && sub.keys.p256dh.length >= 80 && sub.keys.auth.length >= 16;
+  } catch { return false; }
+}
+
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3 } = {}) {
+  const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
+  const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
+  let vapidP = null, chain = Promise.resolve(), timer = null;
+  const vapid = () => (vapidP ??= loadVapid(join(dir, "vapid.json")));
+  const blank = () => ({ schema: 1, devices: [], reminders: {}, jobs: {}, attempts: [] });
+  // What to be told about. Work alerts cover Claude/Codex chats (from the shared task list) and Together rounds.
+  const PREFS = { reminders: true, workStart: true, workDone: true, workFailed: true, together: true };
+  const prefsOf = (s) => ({ ...PREFS, ...(s.prefs ?? {}) });
+  const load = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return v?.schema === 1 ? v : blank(); } catch { return blank(); } };
+  const save = async (state) => { await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${owner}.tmp`; await writeFile(tmp, JSON.stringify(state), { mode: 0o600 }); await rename(tmp, file); };
+  // All state changes go through one serialized transaction per process; the tick lock covers other processes.
+  const tx = (fn) => { const work = chain.then(async () => { const s = await load(); const out = await fn(s); await save(s); return out; }); chain = work.catch(() => {}); return work; };
+  const log = (s, entry) => { s.attempts.push({ at: new Date(now()).toISOString(), ...entry }); s.attempts = s.attempts.slice(-200); };
+
+  async function subscribe({ subscription, label, kind }) {
+    if (!validSubscription(subscription)) throw Object.assign(new Error("That push subscription isn't from a supported browser push service."), { status: 400 });
+    return tx((s) => {
+      let d = s.devices.find((x) => x.endpoint === subscription.endpoint);
+      if (!d) { d = { id: randomUUID(), createdAt: new Date(now()).toISOString(), failures: 0 }; s.devices.push(d); }
+      Object.assign(d, { endpoint: subscription.endpoint, keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth }, label: clip(label, 60) || "Device", kind: clip(kind, 20) || "device", disabled: false, failures: 0 });
+      if (s.devices.length > 20) s.devices = s.devices.slice(-20);
+      return { id: d.id };
+    });
+  }
+  const unsubscribe = ({ endpoint }) => tx((s) => { const before = s.devices.length; s.devices = s.devices.filter((d) => d.endpoint !== endpoint); return { removed: before - s.devices.length }; });
+
+  // The browser's view of open reminders replaces the schedule. Jobs are keyed by reminder + due time,
+  // so a rescheduled reminder gets a new job and the old one is cancelled; completed ones are cancelled.
+  async function sync({ reminders }) {
+    if (!Array.isArray(reminders) || reminders.length > 2000) throw Object.assign(new Error("Send a list of reminders."), { status: 400 });
+    return tx((s) => {
+      const t = now(), next = {};
+      for (const r of reminders) {
+        const id = clip(r?.id, 128), due = Date.parse(r?.dueAt ?? "");
+        if (!id || !Number.isFinite(due) || r.completed || r.archived) continue;
+        next[id] = { id, title: clip(r.title, 160) || "Reminder", dueAt: new Date(due).toISOString(), version: clip(r.updatedAt ?? r.version ?? "", 64) };
+      }
+      s.reminders = next;
+      for (const r of Object.values(next)) {
+        const key = `${r.id}@${r.dueAt}`;
+        if (!s.jobs[key]) s.jobs[key] = { key, reminderId: r.id, dueAt: r.dueAt, status: Date.parse(r.dueAt) < t - GRACE_MS ? "skipped" : "pending", attempts: 0, nextAt: Date.parse(r.dueAt), delivered: {}, createdAt: new Date(t).toISOString() };
+        else s.jobs[key].title = r.title;
+      }
+      for (const j of Object.values(s.jobs)) if (["pending", "claimed"].includes(j.status) && s.reminders[j.reminderId]?.dueAt !== j.dueAt) j.status = "cancelled";
+      // Keep job history bounded: drop settled jobs older than a week.
+      for (const [k, j] of Object.entries(s.jobs)) if (!["pending", "claimed"].includes(j.status) && Date.parse(j.dueAt) < t - 7 * 864e5) delete s.jobs[k];
+      return { scheduled: Object.values(s.jobs).filter((j) => j.status === "pending").length };
+    });
+  }
+
+  // Cross-process claim: an exclusive lock file; a stale lock (crashed process) expires after a minute.
+  async function withLock(fn) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    let fh;
+    try { fh = await open(lockFile, "wx", 0o600); }
+    catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      // Lock age is measured against the real clock (file times are real even when `now` is injected).
+      const age = Date.now() - (await stat(lockFile).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs;
+      if (age < 60e3) return null;
+      await unlink(lockFile).catch(() => {});
+      try { fh = await open(lockFile, "wx", 0o600); } catch { return null; }
+    }
+    try { await fh.writeFile(owner); return await fn(); } finally { await fh.close().catch(() => {}); await unlink(lockFile).catch(() => {}); }
+  }
+
+  const payloadFor = (job, r) => ({ title: "Reminder", body: r.title, tag: `reminder-${r.id}`, url: `/?view=reminders&reminder=${encodeURIComponent(r.id)}`, reminderId: r.id, dueAt: r.dueAt });
+
+  async function deliver(devices, payload, job) {
+    const v = await vapid(), results = {};
+    for (const d of devices) {
+      try { results[d.id] = await sendPush(d, payload, { vapid: v, subject: subject ?? env.PUSH_SUBJECT ?? "mailto:owner@localhost", fetchImpl }); }
+      catch (e) { results[d.id] = { ok: false, status: 0, error: clip(e.message, 120) }; }
+    }
+    return results;
+  }
+
+  // One scheduler pass: claim due jobs, recheck the reminder, send, record every attempt.
+  async function tick() {
+    return withLock(async () => {
+      const due = await tx((s) => {
+        const t = now(), list = [];
+        for (const j of Object.values(s.jobs)) {
+          if (j.status === "claimed" && t - Date.parse(j.claimedAt) > 5 * 60e3) j.status = "pending"; // a crashed sender's claim lapses
+          if (j.status !== "pending" || j.nextAt > t) continue;
+          const r = s.reminders[j.reminderId];
+          if (!r || r.dueAt !== j.dueAt) { j.status = "cancelled"; continue; }      // completed / rescheduled since
+          if (t - Date.parse(j.dueAt) > LATE_MS) { j.status = "skipped"; j.reason = "too late"; continue; }
+          j.status = "claimed"; j.claimedBy = owner; j.claimedAt = new Date(t).toISOString();
+          list.push({ job: { ...j }, reminder: { ...r } });
+        }
+        return list;
+      });
+      for (const { job, reminder } of due) {
+        const st0 = await load(); if (!prefsOf(st0).reminders) { await tx((s) => { const j = s.jobs[job.key]; if (j) { j.status = "skipped"; j.reason = "reminder alerts off"; } }); continue; }
+        const devices = st0.devices.filter((d) => !d.disabled && !job.delivered?.[d.id]);
+        const results = devices.length ? await deliver(devices, payloadFor(job, reminder), job) : {};
+        await tx((s) => {
+          const j = s.jobs[job.key]; if (!j || j.claimedBy !== owner) return;
+          j.attempts = (j.attempts ?? 0) + 1; j.delivered ??= {};
+          for (const [id, r] of Object.entries(results)) {
+            const d = s.devices.find((x) => x.id === id);
+            log(s, { job: j.key, device: d?.label ?? id, status: r.status, ok: r.ok });
+            if (r.ok) { j.delivered[id] = new Date(now()).toISOString(); if (d) { d.lastOkAt = j.delivered[id]; d.failures = 0; } }
+            else if (r.gone) s.devices = s.devices.filter((x) => x.id !== id);        // expired subscription cleanup
+            else if (d) d.failures = (d.failures ?? 0) + 1;
+          }
+          const remaining = s.devices.filter((d) => !d.disabled && !j.delivered[d.id]);
+          if (!s.devices.length) { j.status = "skipped"; j.reason = "no devices"; }
+          else if (!remaining.length) { j.status = "sent"; j.sentAt = new Date(now()).toISOString(); }
+          else if (j.attempts >= MAX_ATTEMPTS) { j.status = "failed"; }
+          else { j.status = "pending"; j.nextAt = now() + BACKOFF[Math.min(j.attempts - 1, BACKOFF.length - 1)]; }
+        });
+      }
+      return due.length;
+    });
+  }
+
+  const NAME = { claude: "Claude", codex: "Codex", together: "Together" };
+  const chatUrl = (chat, sessionId) => `/?view=claude&chat=${encodeURIComponent(chat)}${sessionId ? "&session=" + encodeURIComponent(sessionId) : ""}`;
+  // Send a one-off alert once (dedupe key remembered), honouring the owner's preferences.
+  async function notifyEvent(key, pref, payload) {
+    const go = await tx((s) => {
+      s.sent ??= {};
+      if (s.sent[key] || !prefsOf(s)[pref] || !s.devices.length) return false;
+      s.sent[key] = new Date(now()).toISOString();
+      const keys = Object.keys(s.sent); if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete s.sent[k];
+      return true;
+    });
+    if (!go) return false;
+    const devices = (await load()).devices.filter((d) => !d.disabled);
+    const results = await deliver(devices, payload);
+    await tx((s) => { for (const [id, r] of Object.entries(results)) { const d = s.devices.find((x) => x.id === id); log(s, { job: key, device: d?.label ?? id, status: r.status, ok: r.ok }); if (r.gone) s.devices = s.devices.filter((x) => x.id !== id); else if (r.ok && d) d.lastOkAt = new Date(now()).toISOString(); } });
+    return true;
+  }
+  // Claude/Codex chats: "working" once a run passes startDelayMs (short replies stay quiet), then done/failed/stopped.
+  // The same tag is reused so the finish replaces the "working" alert instead of stacking.
+  async function watchTasks() {
+    if (!listTasks) return;
+    let tasks; try { tasks = listTasks(); } catch { return; }
+    const t = now();
+    // First run on this data: everything already on the list is history, not news.
+    const fresh = await tx((s) => { if (s.tasksSeeded) return false; s.sent ??= {}; for (const x of tasks) { s.sent[`${x.id}:start`] = s.sent[`${x.id}:end`] = "seeded"; } s.tasksSeeded = true; return true; });
+    if (fresh) return;
+    for (const task of tasks.slice(0, 50)) {
+      const who = NAME[task.provider] ?? "Assistant", title = clip(task.title, 90) || "a task", tag = `task-${task.id}`, url = chatUrl(task.provider, task.sessionId);
+      const age = t - Date.parse(task.createdAt);
+      if (task.status === "running" && age >= startDelayMs && age < 6 * 3600e3)
+        await notifyEvent(`${task.id}:start`, "workStart", { title: `${who} is working`, body: title, tag, url, quiet: true });
+      else if (task.status === "completed" && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
+        await notifyEvent(`${task.id}:end`, "workDone", { title: `${who} finished`, body: [title, task.summary && clip(task.summary, 120)].filter(Boolean).join(" · "), tag, url });
+      else if (["failed", "interrupted", "cancelled"].includes(task.status) && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
+        await notifyEvent(`${task.id}:end`, "workFailed", { title: `${who} ${task.status === "cancelled" ? "stopped" : task.status === "interrupted" ? "was interrupted" : "hit a problem"}`, body: title, tag, url });
+    }
+  }
+  // Together: called by the room when a round settles.
+  const togetherRound = ({ roomId, roundId, title, status, steps = [] }) => {
+    const names = steps.filter((x) => x.status === "completed").map((x) => NAME[x.speaker]).join(" & ");
+    return notifyEvent(`together:${roundId}`, "together", {
+      title: status === "completed" ? "Together: your turn" : status === "stopped" ? "Together round stopped" : "Together round had a problem",
+      body: [clip(title, 80), names && `${names} replied`].filter(Boolean).join(" · "), tag: `together-${roomId}`, url: chatUrl("together", roomId),
+    });
+  };
+  const setPrefs = (patch) => tx((s) => { const next = prefsOf(s); for (const k of Object.keys(PREFS)) if (typeof patch?.[k] === "boolean") next[k] = patch[k]; s.prefs = next; return next; });
+
+  async function test() {
+    const s = await load();
+    if (!s.devices.length) throw Object.assign(new Error("No devices have notifications turned on yet."), { status: 409 });
+    const results = await deliver(s.devices.filter((d) => !d.disabled), { title: "Desktop", body: "Test notification: reminders will arrive like this.", tag: "desktop-test", url: "/?view=reminders" });
+    await tx((st) => { for (const [id, r] of Object.entries(results)) { const d = st.devices.find((x) => x.id === id); log(st, { job: "test", device: d?.label ?? id, status: r.status, ok: r.ok }); if (r.gone) st.devices = st.devices.filter((x) => x.id !== id); else if (r.ok && d) d.lastOkAt = new Date(now()).toISOString(); } });
+    return { sent: Object.values(results).filter((r) => r.ok).length, total: Object.keys(results).length };
+  }
+
+  async function status() {
+    const s = await load(), pending = Object.values(s.jobs).filter((j) => j.status === "pending").sort((a, b) => a.nextAt - b.nextAt);
+    return {
+      publicKey: (await vapid()).publicKey,
+      devices: s.devices.map(({ id, label, kind, createdAt, lastOkAt, failures, disabled, endpoint }) => ({ id, label, kind, createdAt, lastOkAt, failures, disabled, endpoint })),
+      scheduled: pending.length,
+      next: pending[0] ? { title: s.reminders[pending[0].reminderId]?.title, dueAt: pending[0].dueAt } : null,
+      recent: s.attempts.slice(-10).reverse(),
+      prefs: prefsOf(s),
+    };
+  }
+
+  const json = (res, code, v) => { res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" }); res.end(JSON.stringify(v)); };
+  const body = async (req) => { let t = ""; for await (const c of req) { t += c; if (t.length > 400000) throw Object.assign(new Error("Too large."), { status: 413 }); } try { return JSON.parse(t || "{}"); } catch { throw Object.assign(new Error("Send valid JSON."), { status: 400 }); } };
+  const handler = async (req, res) => {
+    const p = new URL(req.url, "http://localhost").pathname;
+    if (!p.startsWith("/local/notify/")) return false;
+    const denied = codexAccessError(req, env.TAILSCALE_OWNER ?? "");
+    if (denied) return json(res, 403, { error: denied }), true;
+    try {
+      if (p === "/local/notify/status" && req.method === "GET") json(res, 200, await status());
+      else if (p === "/local/notify/subscribe" && req.method === "POST") json(res, 200, await subscribe(await body(req)));
+      else if (p === "/local/notify/unsubscribe" && req.method === "POST") json(res, 200, await unsubscribe(await body(req)));
+      else if (p === "/local/notify/sync" && req.method === "POST") json(res, 200, await sync(await body(req)));
+      else if (p === "/local/notify/test" && req.method === "POST") json(res, 200, await test());
+      else if (p === "/local/notify/prefs" && req.method === "POST") json(res, 200, { prefs: await setPrefs(await body(req)) });
+      else json(res, 404, { error: "Not found." });
+    } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }
+    return true;
+  };
+  const pass = () => tick().then(() => withLock(watchTasks)).catch(() => {});
+  handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
+  handler.close = () => { clearInterval(timer); timer = null; };
+  Object.assign(handler, { tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
+  return handler;
+}

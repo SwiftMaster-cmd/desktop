@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createECDH, randomBytes } from 'node:crypto';
+import { createNotifier, validSubscription } from '../local-host/notify.mjs';
+
+const keys = () => { const e = createECDH('prime256v1'); e.generateKeys(); return { p256dh: e.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') }; };
+const sub = (n = 1) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/device-${n}`, keys: keys() });
+async function fixture(t, { statuses = [] } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'notify-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  let clock = Date.parse('2026-12-02T12:00:00Z'); const sent = [];
+  const fetchImpl = async (url, init) => { sent.push({ url, headers: init.headers, bytes: init.body.length }); return { status: statuses.length ? statuses.shift() : 201 }; };
+  const make = () => createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, subject: 'mailto:test@example.test' });
+  return { dir, sent, make, n: make(), at: (iso) => { clock = Date.parse(iso); }, advance: (ms) => { clock += ms; } };
+}
+const reminder = (id, dueAt, extra = {}) => ({ id, title: 'Call the bank', dueAt, completed: false, archived: false, ...extra });
+
+test('only real browser push endpoints with keys are accepted', () => {
+  assert.ok(validSubscription(sub()));
+  assert.ok(!validSubscription({ ...sub(), endpoint: 'http://fcm.googleapis.com/x' }));
+  assert.ok(!validSubscription({ ...sub(), endpoint: 'https://192.168.1.10/push' }));
+  assert.ok(!validSubscription({ endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'short', auth: 'x' } }));
+});
+
+test('a due reminder is sent once per device, encrypted, with VAPID; replays and later ticks do not duplicate', async (t) => {
+  const f = await fixture(t); await f.n.subscribe({ subscription: sub(1), label: 'iPhone' }); await f.n.subscribe({ subscription: sub(2), label: 'Laptop' });
+  await f.n.sync({ reminders: [reminder('r1', '2026-12-02T12:05:00Z')] });
+  assert.equal(await f.n.tick(), 0); assert.equal(f.sent.length, 0);
+  f.at('2026-12-02T12:05:01Z'); await f.n.tick();
+  assert.equal(f.sent.length, 2);
+  assert.match(f.sent[0].headers.Authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/);
+  assert.equal(f.sent[0].headers['Content-Encoding'], 'aes128gcm');
+  await f.n.sync({ reminders: [reminder('r1', '2026-12-02T12:05:00Z')] }); f.advance(60e3); await f.n.tick();
+  assert.equal(f.sent.length, 2);
+  const st = await f.n.load(); assert.equal(Object.values(st.jobs)[0].status, 'sent');
+  assert.ok(!JSON.stringify(await f.n.status()).includes('"d"'), 'private key never leaves the laptop');
+  assert.equal(((await stat(join(f.dir, 'notify', 'vapid.json'))).mode & 0o777), 0o600);
+});
+
+test('completed and rescheduled reminders never alert at their old time; overdue-at-sync is not spammed', async (t) => {
+  const f = await fixture(t); await f.n.subscribe({ subscription: sub() });
+  await f.n.sync({ reminders: [reminder('done', '2026-12-02T12:05:00Z'), reminder('moved', '2026-12-02T12:05:00Z'), reminder('old', '2026-12-01T09:00:00Z')] });
+  await f.n.sync({ reminders: [reminder('done', '2026-12-02T12:05:00Z', { completed: true }), reminder('moved', '2026-12-02T15:00:00Z'), reminder('old', '2026-12-01T09:00:00Z')] });
+  f.at('2026-12-02T12:06:00Z'); await f.n.tick();
+  assert.equal(f.sent.length, 0);
+  const jobs = Object.values((await f.n.load()).jobs);
+  assert.deepEqual(jobs.map((j) => [j.key.split('@')[0], j.status]).sort(), [['done', 'cancelled'], ['moved', 'cancelled'], ['moved', 'pending'], ['old', 'skipped']].sort());
+  f.at('2026-12-02T15:00:30Z'); await f.n.tick(); assert.equal(f.sent.length, 1);
+});
+
+test('failures retry with backoff without re-sending to devices that already got it; expired devices are removed', async (t) => {
+  const f = await fixture(t, { statuses: [201, 500, 410] });
+  await f.n.subscribe({ subscription: sub(1), label: 'A' }); await f.n.subscribe({ subscription: sub(2), label: 'B' }); await f.n.subscribe({ subscription: sub(3), label: 'C' });
+  await f.n.sync({ reminders: [reminder('r', '2026-12-02T12:01:00Z')] });
+  f.at('2026-12-02T12:01:05Z'); await f.n.tick();
+  let s = await f.n.load(); const job = Object.values(s.jobs)[0];
+  assert.equal(job.status, 'pending'); assert.equal(Object.keys(job.delivered).length, 1); assert.equal(s.devices.length, 2, 'C (410) removed');
+  f.advance(10e3); await f.n.tick(); assert.equal(f.sent.length, 3, 'backoff respected');
+  f.advance(30e3); await f.n.tick();
+  assert.equal(f.sent.length, 4, 'only the failed device is retried');
+  s = await f.n.load(); assert.equal(Object.values(s.jobs)[0].status, 'sent'); assert.ok(s.attempts.length >= 4);
+});
+
+test('two schedulers on the same data claim a due job once', async (t) => {
+  const f = await fixture(t); await f.n.subscribe({ subscription: sub() });
+  await f.n.sync({ reminders: [reminder('r', '2026-12-02T12:01:00Z')] });
+  f.at('2026-12-02T12:02:00Z');
+  const other = f.make();
+  await Promise.all([f.n.tick(), other.tick(), f.n.tick()]);
+  await other.tick(); await f.n.tick();
+  assert.equal(f.sent.length, 1);
+});
+
+test('notify routes are owner-only: public tunnel and cross-site writes are refused before any state is read', async (t) => {
+  const f = await fixture(t);
+  const call = async (headers, method = 'POST') => { let code, body = ''; const res = { writeHead: (c) => { code = c; }, end: (b) => { body = b; }, headersSent: false };
+    const req = Object.assign((async function* () { yield '{}'; })(), { url: '/local/notify/test', method, headers, socket: { remoteAddress: '127.0.0.1' } });
+    await f.n(req, res); return { code, body }; };
+  assert.equal((await call({ host: 'localhost', 'cf-ray': 'x' })).code, 403);
+  assert.equal((await call({ host: 'localhost', origin: 'https://evil.example' })).code, 403);
+});
+
+test('work alerts: existing tasks are history, short runs stay quiet, long runs say working then finished, failures and Together notify once, prefs are honoured', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'notify-work-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  let clock = Date.parse('2026-12-02T12:00:00Z'); const sent = []; let tasks = [];
+  const fetchImpl = async (url, init) => { sent.push(url); return { status: 201 }; };
+  const n = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, listTasks: () => tasks });
+  await n.subscribe({ subscription: sub(1) });
+  const iso = (ms) => new Date(ms).toISOString();
+  tasks = [{ id: 'old', provider: 'claude', title: 'Old', status: 'completed', createdAt: iso(clock - 9e5), finishedAt: iso(clock - 6e5) }];
+  await n.watchTasks(); assert.equal(sent.length, 0, 'seeded history');
+  tasks.push({ id: 'quick', provider: 'codex', title: 'Quick', status: 'running', createdAt: iso(clock - 5e3) });
+  tasks.push({ id: 'long', provider: 'claude', title: 'Long job', status: 'running', createdAt: iso(clock - 30e3) });
+  await n.watchTasks(); assert.equal(sent.length, 1, 'only the long run announces working');
+  await n.watchTasks(); assert.equal(sent.length, 1, 'no repeat');
+  tasks = tasks.map((x) => x.id === 'quick' ? { ...x, status: 'completed', finishedAt: iso(clock) } : x.id === 'long' ? { ...x, status: 'failed', finishedAt: iso(clock) } : x);
+  await n.watchTasks(); assert.equal(sent.length, 3, 'quick finished + long failed');
+  await n.togetherRound({ roomId: 'room', roundId: 'r1', title: 'Plan', status: 'completed', steps: [{ speaker: 'codex', status: 'completed' }] });
+  await n.togetherRound({ roomId: 'room', roundId: 'r1', title: 'Plan', status: 'completed', steps: [] });
+  assert.equal(sent.length, 4, 'Together once per round');
+  await n.setPrefs({ workDone: false });
+  tasks.push({ id: 'next', provider: 'codex', title: 'Next', status: 'completed', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
+  await n.watchTasks(); assert.equal(sent.length, 4, 'finished alerts turned off');
+  assert.equal((await n.status()).prefs.workDone, false);
+});

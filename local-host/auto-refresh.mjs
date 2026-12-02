@@ -1,0 +1,90 @@
+// Completed builds are an atomic handoff to the host. Source edits and partial builds never restart it.
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { assistantActivity, activitySummary } from '../scripts/safe-reload.mjs';
+
+const digest = data => createHash('sha256').update(data).digest('hex');
+const FILES = ['server/index.js','app.mjs','style.css'];
+export async function publishCompletedBuild(dist) {
+  const files = Object.fromEntries(await Promise.all(FILES.map(async file=>[file,digest(await readFile(join(dist,file)))])));
+  const marker={schema:1,id:randomUUID(),completedAt:new Date().toISOString(),files};
+  await writeFile(join(dist,'build-ready.json.tmp'),JSON.stringify(marker));
+  await rename(join(dist,'build-ready.json.tmp'),join(dist,'build-ready.json'));
+  return marker;
+}
+export async function completedBuild(dist, {verifyOutputs=true}={}) {
+  try {
+    const marker=JSON.parse(await readFile(join(dist,'build-ready.json'),'utf8'));
+    if(marker.schema!==1||!/^[a-f0-9-]{36}$/i.test(marker.id??'')||!Number.isFinite(Date.parse(marker.completedAt))||FILES.some(f=>!/^[a-f0-9]{64}$/.test(marker.files?.[f]??'')))return null;
+    // A build marker left behind next to changed/partial outputs is not proof of a completed build.
+    if(verifyOutputs&&!(await Promise.all(FILES.map(async f=>digest(await readFile(join(dist,f)))===marker.files[f]))).every(Boolean))return null;
+    return marker;
+  } catch { return null; }
+}
+
+export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs=15000,now=Date.now,log=()=>{},manual=false}) {
+  let pendingId=null,pendingAt=null,idleSince=null,busy=false,closed=false,restarting=false,lastError=null,lastCheck=null,lastActivity=null;
+  const summary=state=>activitySummary(state);
+  const status=()=>{
+    const pending=Boolean(pendingId),idle=Boolean(lastActivity?.known&&lastActivity.busy===0);
+    const checks=pending?[
+      {ok:true,label:'Build verified',detail:'Completed build '+pendingId.slice(0,8)+' matches its recorded hashes'},
+      {ok:idle,label:idle?'Nothing running':'Work in progress',detail:lastActivity?summary(lastActivity):'not checked yet'},
+    ]:[];
+    return {automaticRefresh:!manual,mode:manual?'manual':'automatic',bootBuildId:bootId,pendingBuildId:pendingId,pendingSince:pendingAt,lastCheckedAt:lastCheck,
+      state:restarting?'restarting':pendingId?(manual?'ready-to-apply':'waiting-for-idle'):'current',
+      canApply:pending&&!restarting,safe:pending&&idle,checks,error:lastError};
+  };
+  async function observe(){
+    const build=await readBuild({verifyOutputs:false});if(closed)return null;
+    lastCheck=new Date(now()).toISOString();
+    if(!build){pendingId=null;pendingAt=null;idleSince=null;return null;}
+    if(build.id===bootId){pendingId=null;pendingAt=null;idleSince=null;lastError=null;return null;}
+    if(pendingId!==build.id){
+      const verified=await readBuild({verifyOutputs:true});if(closed)return null;
+      if(verified?.id!==build.id){idleSince=null;return null;}
+      pendingId=build.id;pendingAt=build.completedAt??lastCheck;idleSince=null;lastError=null;
+      log(manual?'refresh: completed update ready; waiting for a manual restart.':'auto-refresh: completed update detected; waiting for assistants to be idle.');
+    }
+    lastActivity=await activity();if(closed)return null;
+    return build;
+  }
+  async function tick(){
+    if(busy||closed||restarting)return;busy=true;
+    try{
+      const build=await observe();if(!build||manual)return;
+      if(!lastActivity.known||lastActivity.busy!==0){idleSince=null;return;}
+      idleSince??=now();if(now()-idleSince<idleMs)return;
+      const latest=await readBuild({verifyOutputs:true});if(closed)return;
+      if(latest?.id!==pendingId){idleSince=null;return;}
+      restarting=true;lastError=null;await restart({force:false});
+    }catch(e){restarting=false;idleSince=null;lastError=e.message;log('auto-refresh: '+e.message);}
+    finally{busy=false;}
+  }
+  // Manual push: re-verify the build, re-read activity, refuse when unsafe unless the owner forces it.
+  async function apply({force=false}={}){
+    if(restarting)return{ok:false,code:'restarting',error:'A restart is already in progress.'};
+    if(busy)return{ok:false,code:'busy',error:'A check is running. Try again in a moment.'};
+    busy=true;
+    try{
+      let build;
+      try{build=await observe();}catch(e){lastError='Could not check the update: '+e.message;return{ok:false,code:'check-failed',error:lastError};}
+      if(!build)return{ok:false,code:'nothing-pending',error:'No completed update is waiting.'};
+      const latest=await readBuild({verifyOutputs:true});
+      if(latest?.id!==pendingId)return{ok:false,code:'build-changed',error:'The build changed while checking. Review the update and try again.'};
+      const safe=lastActivity.known&&lastActivity.busy===0;
+      if(!safe&&!force)return{ok:false,code:lastActivity.known?'work-active':'unverified',error:'Not restarted: '+summary(lastActivity)+'.',checks:status().checks};
+      restarting=true;lastError=null;
+      try{await restart({force});}catch(e){restarting=false;lastError=e.message;return{ok:false,code:'restart-refused',error:e.message};}
+      return{ok:true,forced:force&&!safe,buildId:pendingId};
+    }finally{busy=false;}
+  }
+  return {tick,status,apply,close(){closed=true;}};
+}
+export async function startAutoRefresh({dist,base,restart,bootId,intervalMs=5000,log=console.log,manual=true}) {
+  if(bootId===undefined)bootId=(await completedBuild(dist))?.id??null;
+  const monitor=createAutoRefresh({bootId,readBuild:options=>completedBuild(dist,options),activity:()=>assistantActivity(base),restart,log,manual});
+  const timer=setInterval(()=>monitor.tick(),intervalMs);timer.unref?.();
+  return {...monitor,close(){clearInterval(timer);monitor.close();}};
+}

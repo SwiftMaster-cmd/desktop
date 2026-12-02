@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14151a">
+<title>Hot Streak</title>
+<style>
+:root{color-scheme:dark;--bg:#14151a;--tile:#1e2027;--soft:#262933;--text:#eef0f5;--muted:#9aa0ad}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,sans-serif;display:flex;justify-content:center}
+#hs{width:100%;max-width:460px;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+</style>
+</head>
+<body>
+<div id="hs"></div>
+<script>
+// Hot Streak: push-your-luck for two on one phone. Same code runs in a chat view (saves through kit.store)
+// and as this page (saves straight to /local/store on the laptop).
+function hotStreak(root, store) {
+  const C = [["#e5534b", "♦"], ["#4a8cff", "●"], ["#e8a92a", "▲"], ["#36a874", "■"]], GOAL = 100, RAINBOW = 10;
+  const css = `
+  .hs{display:grid;gap:10px;user-select:none;-webkit-user-select:none}
+  .hs-top{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .hs-p{background:var(--tile,#1e2027);border-radius:14px;padding:8px 10px;transition:box-shadow .2s,opacity .2s;opacity:.6}
+  .hs-p.on{opacity:1;box-shadow:inset 0 0 0 2px var(--text,#eee)}
+  .hs-p input{all:unset;font-weight:700;width:100%;font-size:14px}
+  .hs-p b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+  .hs-bar{height:5px;border-radius:3px;background:var(--soft,#262933);overflow:hidden}.hs-bar i{display:block;height:100%;background:var(--text,#eee);transition:width .4s}
+  .hs-msg{text-align:center;font-size:17px;min-height:26px}
+  .hs-row{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;min-height:80px;align-content:center}
+  .hs-c{width:48px;height:70px;border-radius:10px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font:800 21px system-ui;animation:hs-in .28s cubic-bezier(.34,1.5,.64,1) both}
+  .hs-c span{font-size:13px}.hs-c.bust{animation:hs-bust .45s both;outline:3px solid #fff}
+  .hs-info{display:flex;justify-content:space-between;font-size:13px;color:var(--muted,#9aa0ad)}
+  .hs-dots{display:flex;gap:5px}.hs-dots i{width:10px;height:10px;border-radius:50%;opacity:.25}.hs-dots i.got{opacity:1}
+  .hs-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .hs-btns button,.hs-foot button{font:700 18px system-ui;padding:14px;border-radius:14px;border:0;background:var(--soft,#262933);color:var(--text,#eee);touch-action:manipulation}
+  .hs-btns button:disabled{opacity:.35}.hs-btns button:active{transform:scale(.97)}
+  .hs-foot{display:flex;gap:8px;justify-content:center}.hs-foot button{font-size:13px;padding:7px 12px;font-weight:600;opacity:.8}
+  .hs-stats{background:var(--tile,#1e2027);border-radius:14px;padding:10px 12px;font-size:13.5px;display:grid;gap:4px}
+  .hs-stats div{display:flex;justify-content:space-between}.hs-stats em{color:var(--muted,#9aa0ad);font-style:normal}
+  .hs-save{text-align:center;font-size:11.5px;color:var(--muted,#9aa0ad)}
+  @keyframes hs-in{from{transform:translateY(-14px) rotate(-6deg);opacity:0}}
+  @keyframes hs-bust{30%{transform:rotate(-10deg) scale(1.1)}60%{transform:rotate(8deg)}100%{transform:rotate(-6deg)}}`;
+  root.innerHTML = `<style>${css}</style><div class="hs">
+    <div class="hs-top">${[0, 1].map((i) => `<div class="hs-p" data-i="${i}"><input maxlength="14" aria-label="Player ${i + 1} name"><b>0</b><div class="hs-bar"><i></i></div></div>`).join("")}</div>
+    <div class="hs-msg"></div><div class="hs-row"></div>
+    <div class="hs-info"><span class="hs-odds"></span><span class="hs-dots">${C.map((c) => `<i style="background:${c[0]}"></i>`).join("")}</span></div>
+    <div class="hs-btns"><button class="hs-draw">Draw</button><button class="hs-bank">Bank</button></div>
+    <div class="hs-stats" hidden></div>
+    <div class="hs-foot"><button class="hs-new">New game</button><button class="hs-rec">Records</button></div>
+    <div class="hs-save"></div></div>`;
+  const q = (s) => root.querySelector(s), P = [...root.querySelectorAll(".hs-p")];
+  let saved = {}, g;
+  const fresh = () => { const d = []; C.forEach((_, ci) => { for (let v = 1; v <= 10; v++) d.push({ v, ci }); }); for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; } return d; };
+  const colors = () => new Set(g.row.map((c) => c.ci)).size;
+  const val = () => g.row.reduce((a, c) => a + c.v, 0) + (colors() === 4 ? RAINBOW : 0);
+  const names = () => saved.names || ["You", "Aubree"];
+  const note = (t) => { q(".hs-save").textContent = t; };
+  const save = (k, v) => store[k === "games" ? "append" : "set"](k, v).then((d) => { saved = d; note("Saved on your laptop"); }).catch((e) => note("Not saved: " + e.message));
+
+  function newGame() { g = { deck: fresh(), row: [], p: 0, score: [0, 0], round: 1, over: false, lock: false, turns: [[], []], busts: [0, 0], started: Date.now() }; save("current", g); render(); }
+  function render(msg) {
+    const n = names();
+    P.forEach((el, i) => { el.classList.toggle("on", i === g.p && !g.over); const inp = el.querySelector("input"); if (document.activeElement !== inp) inp.value = n[i]; el.querySelector("b").textContent = g.score[i]; el.querySelector("i").style.width = Math.min(100, g.score[i] / GOAL * 100) + "%"; });
+    q(".hs-row").innerHTML = g.row.map((c, i) => `<div class="hs-c${g.bust && i === g.row.length - 1 ? " bust" : ""}" style="background:${C[c.ci][0]};animation-delay:${i === g.row.length - 1 ? 0 : -1}s">${c.v}<span>${C[c.ci][1]}</span></div>`).join("");
+    const got = new Set(g.row.map((c) => c.ci)); root.querySelectorAll(".hs-dots i").forEach((d, i) => d.classList.toggle("got", got.has(i)));
+    const last = g.row.at(-1), risk = last && g.deck.length ? Math.round(100 * g.deck.filter((c) => c.ci === last.ci).length / g.deck.length) : 0;
+    q(".hs-odds").textContent = g.over ? "" : last ? `Bust next: ${risk}%` : `Round ${g.round} · ${g.deck.length} cards left`;
+    q(".hs-msg").innerHTML = msg || (g.over ? q(".hs-msg").innerHTML : `<b>${esc(n[g.p])}</b> · this turn <b>${val()}</b>${colors() === 4 ? " 🌈" : ""}`);
+    q(".hs-draw").disabled = g.over || g.lock; q(".hs-bank").disabled = g.over || g.lock || !g.row.length;
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  function draw() {
+    if (g.lock || g.over) return;
+    if (!g.deck.length) g.deck = fresh().filter((c) => !g.row.some((r) => r.v === c.v && r.ci === c.ci));
+    const c = g.deck.pop(), last = g.row.at(-1); g.row.push(c);
+    if (last && last.ci === c.ci) { g.bust = true; g.lock = true; g.busts[g.p]++; g.turns[g.p].push({ pts: 0, cards: g.row.length, bust: true }); render(`💥 <b>${esc(names()[g.p])}</b> busted`); navigator.vibrate?.(120); setTimeout(next, 1400); }
+    else render();
+  }
+  function bank() {
+    if (g.lock || g.over || !g.row.length) return;
+    const pts = val(); g.score[g.p] += pts; g.lock = true; g.turns[g.p].push({ pts, cards: g.row.length, rainbow: colors() === 4 });
+    render(`✅ <b>${esc(names()[g.p])}</b> banks ${pts}`); setTimeout(next, 1000);
+  }
+  function next() {
+    g.row = []; g.bust = false; g.lock = false;
+    if (g.p === 1 && Math.max(...g.score) >= GOAL && g.score[0] !== g.score[1]) return finish();
+    if (g.p === 1) g.round++;
+    g.p = 1 - g.p; save("current", g); render(`Pass to <b>${esc(names()[g.p])}</b> 👉`); setTimeout(() => !g.over && !g.row.length && render(), 1000);
+  }
+  function finish() {
+    g.over = true; const n = names(), w = g.score[0] > g.score[1] ? 0 : 1;
+    const best = g.turns.map((t) => Math.max(0, ...t.map((x) => x.pts)));
+    render(`🏆 <b>${esc(n[w])}</b> wins ${g.score[w]}–${g.score[1 - w]}`);
+    save("games", { at: new Date().toISOString(), players: n, score: g.score, winner: n[w], rounds: g.round, best, busts: g.busts, rainbows: g.turns.map((t) => t.filter((x) => x.rainbow).length) }).then(() => save("current", null));
+  }
+  function records() {
+    const box = q(".hs-stats"); if (!box.hidden) { box.hidden = true; return; }
+    const games = saved.games || [], wins = {}; let top = null, close = null;
+    for (const x of games) { wins[x.winner] = (wins[x.winner] || 0) + 1; x.players.forEach((p, i) => { if (!top || x.best[i] > top.pts) top = { who: p, pts: x.best[i] }; }); const m = Math.abs(x.score[0] - x.score[1]); if (!close || m < close.m) close = { m, x }; }
+    box.innerHTML = games.length ? [
+      ...Object.entries(wins).sort((a, b) => b[1] - a[1]).map(([p, w]) => `<div><span>${esc(p)}</span><b>${w} win${w > 1 ? "s" : ""}</b></div>`),
+      `<div><em>Games played</em><span>${games.length}</span></div>`,
+      top && `<div><em>Best single turn</em><span>${top.pts} · ${esc(top.who)}</span></div>`,
+      close && `<div><em>Closest game</em><span>${close.x.score.join("–")}</span></div>`,
+      `<div><em>Last game</em><span>${new Date(games.at(-1).at).toLocaleDateString()} · ${esc(games.at(-1).winner)}</span></div>`].filter(Boolean).join("")
+      : `<div><em>No finished games yet</em></div>`;
+    box.hidden = false;
+  }
+  P.forEach((el, i) => el.querySelector("input").addEventListener("change", (e) => { const n = [...names()]; n[i] = e.target.value.trim() || ["You", "Aubree"][i]; saved.names = n; save("names", n); render(); }));
+  q(".hs-draw").onclick = draw; q(".hs-bank").onclick = bank; q(".hs-rec").onclick = records;
+  q(".hs-new").onclick = () => { if (g.over || !g.turns.flat().length || confirm("Start over? This game won't be saved.")) newGame(); };
+  g = { deck: fresh(), row: [], p: 0, score: [0, 0], round: 1, over: false, lock: true, turns: [[], []], busts: [0, 0] }; render("Loading…");
+  store.get().then((d) => { saved = d || {}; if (saved.current && !saved.current.over) { g = { ...saved.current, row: [], lock: false, bust: false }; render(`Welcome back · <b>${esc(names()[g.p])}</b>'s turn`); } else newGame(); note(saved.games?.length ? `${saved.games.length} games saved` : "Saves on your laptop"); })
+    .catch(() => { note("Can't reach the laptop, so nothing will be saved"); newGame(); });
+}
+// Standalone page: talk to the laptop directly.
+if (!window.kit) {
+  const call = (body) => fetch("/local/store", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ns: "hot-streak", ...body }) }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j.data; });
+  hotStreak(document.getElementById("hs"), {
+    get: () => fetch("/local/store?ns=hot-streak", { cache: "no-store" }).then((r) => r.json()).then((j) => j.data),
+    set: (key, value) => call({ op: "set", key, value }), append: (key, value) => call({ op: "append", key, value }),
+  });
+}
+</script>
+</body>
+</html>

@@ -3,10 +3,12 @@
 // `tailscale serve` with the owner's Tailscale login. Cloudflare tunnel traffic is refused.
 import { spawn, execFile } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
-import { readFile, writeFile, stat, readdir, mkdir } from "node:fs/promises";
+import { readFile, writeFile, rename, stat, readdir, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createAgentLaunches } from "./agent-launch.mjs";
+import { resources } from "./resources.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOME = homedir();
@@ -15,7 +17,7 @@ const BACKLOG = 256 * 1024;
 // Changes whenever the server restarts (i.e. a new build is live); the page uses it to offer a reload.
 const BOOT_ID = Date.now().toString(36);
 // The chat UI renders replies in layers; this tells Claude how to shape them for it.
-const REPLY_FORMAT = `You are replying inside a phone chat screen that renders Markdown into interactive pieces. Only your final message is shown up front; text you write between tool calls is folded away, so keep it to one short line.
+export const REPLY_FORMAT = `You are replying inside a phone chat screen that renders Markdown into interactive pieces. Only your final message is shown up front; text you write between tool calls is folded away, so keep it to one short line.
 
 Be terse. The user wants ability, not explanation: no describing the UI or how to use things, no meta commentary, no restating what they asked.
 Visualize, don't narrate: if something can be shown, show it instead of writing it. Proof and state (tests passed, checked on phone/desktop, deployed, waiting on the user) → a "checks" row; counts → stats; before/after → compare; per-item health → status; to-dos → "- [ ]". Write a sentence only for what no widget can carry.
@@ -48,10 +50,11 @@ Formatting the screen understands:
     kit.compare([["old","new"]], {a:"Before", b:"Now"}); kit.calc([["Hours",40],["Rate","$15"],["= Pay","Hours * Rate"]]); kit.people([["Addison","note","warn"]]);
     kit.gauge("Sources live", 2, 5); kit.heat({"2026-12-02": 8}, {heading:"Shifts", unit:"h"}); kit.grid(() => { kit.card(...); kit.card(...); }); // side by side on wide screens
     kit.code("npm test"); kit.quote("text", "who"); kit.spark([3,5,8]) /* svg string */; kit.ask(["Fix OnePay"]) /* tap fills the message box */;
+    const db = kit.store("hot-streak"); await db.get() /* {key: value} */; db.set("best", 42); db.append("games", {...}) /* saved on this laptop; the only way a view keeps data */;
   Everything must fit one screen without scrolling. A view with more than ~4 pieces must be a master board — kit.title(...) then kit.board(tiles) and kit.know(...): each tile is a headline (title + short value + tone + one mini visual: spark:[…] | ring:0..1 | bar:0..1 | dots:[0..1,…], span:2 for wide) and peek: () => { …the full kit pieces… }. Tap opens the tile's full piece, hold peeks, the board sizes itself to the screen and folds extras into "+N". Order tiles by importance (problems first).
   When the tour is on, your cursor presents inside views too (warn/bad row details, other tabs, the "before" side, the know layers) when the user waits — so tuck secondary detail into those instead of showing it all.
     </script>
-  When you reply with a view, put the Should know / Can know layers inside it with kit.know(...) as its last call — not as "##" sections outside. Use a view when the answer is data-rich or interactive; keep quick answers as plain Markdown (it streams instantly). Keep the one-sentence opening outside the view. Views are sealed: no network, no site data — put the data you gathered into the script. Embed only what's needed.
+  When you reply with a view, put the Should know / Can know layers inside it with kit.know(...) as its last call — not as "##" sections outside. Use a view when the answer is data-rich or interactive; keep quick answers as plain Markdown (it streams instantly). Keep the one-sentence opening outside the view. Views are sealed: no network, no site data (only kit.store saves) — put the data you gathered into the script. Embed only what's needed.
   "chart": first line "bar | Title" (or "line" / "donut"), then "label | value" per line; for several series add a header line "label | Series A | Series B" and more values per row. Units in values carry through ($, %, h). Bars/lines get tap tooltips; donut shows the total. Use for trends, comparisons, shares.
   "calc": "Name | value" lines are editable inputs; "= Name | formula | $ (optional unit)" lines compute live from earlier names (+ - * / ^ %, min, max, round, abs, sqrt). Use whenever the user may want to tweak numbers (pay, budgets, time).
   "diagram": "A -> B" or "A -> B: label" or "A -> B -> C" per line → a layered flow diagram, top to bottom. Use for how things connect or a process.
@@ -69,13 +72,15 @@ Formatting the screen understands:
 For work with 3 or more distinct steps, keep a TodoWrite to-do list and update it as you go (mark each item in_progress when you start it and completed as soon as it's done) — the user watches the list live in the chat.
 Don't add a "Need to know" heading, and skip the optional sections when a reply is short. Prefer putting detail in "Should know"/"Can know" over making the opening longer. Include only what the user needs; leave out "just in case" detail entirely (they can ask), and keep each optional section to a few short bullets.`;
 
-export function createLocalTools(env) {
+export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = {}) {
   const sessionsFile = join(env.DATA_DIR ?? here, "claude-sessions.json");
   const owner = (env.TAILSCALE_OWNER ?? "").toLowerCase();
   const claudeBin = env.CLAUDE_BIN ?? join(HOME, ".local/bin/claude");
   const terms = new Map();
   const runs = new Map();
   const runBySession = new Map(); // sessionId -> runId, so a reloaded page can see/stop a run
+  const startingSessions = new Set();
+  const launches = agentLaunches ?? createAgentLaunches({ ...env, DATA_DIR: env.DATA_DIR ?? here });
 
   function allowed(req) {
     if (req.headers["cf-ray"] || req.headers["cf-connecting-ip"]) return "Not available through the public tunnel.";
@@ -108,10 +113,17 @@ export function createLocalTools(env) {
     throw Object.assign(new Error("Folder not found: " + p), { status: 400 });
   }
   async function loadSessions() { try { return JSON.parse(await readFile(sessionsFile, "utf8")); } catch { return []; } }
-  async function saveSession(entry) {
-    const list = (await loadSessions()).filter((s) => s.id !== entry.id);
-    list.unshift(entry);
-    await writeFile(sessionsFile, JSON.stringify(list.slice(0, 50), null, 1));
+  let sessionWrites = Promise.resolve();
+  function saveSession(entry) {
+    const work = sessionWrites.then(async () => {
+      const list = (await loadSessions()).filter((s) => s.id !== entry.id);
+      list.unshift(entry);
+      await mkdir(dirname(sessionsFile), { recursive: true, mode: 0o700 });
+      await writeFile(sessionsFile + '.tmp', JSON.stringify(list.slice(0, 50), null, 1), { mode: 0o600 });
+      await rename(sessionsFile + '.tmp', sessionsFile);
+    });
+    sessionWrites = work.catch(() => {});
+    return work;
   }
 
   // ---- terminal ----
@@ -143,18 +155,39 @@ export function createLocalTools(env) {
     const prompt = String(input.prompt ?? "").trim();
     if (!prompt) return json(res, 400, { error: "Type a message first." });
     const mode = MODES.has(input.mode) ? input.mode : "auto";
-    const cwd = await dirOrHome(input.cwd);
-    const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--append-system-prompt", REPLY_FORMAT];
-    if (input.sessionId && /^[0-9a-f-]{36}$/i.test(input.sessionId)) args.push("--resume", input.sessionId);
-    if (input.model && /^[\w.\-\[\]]{1,80}$/.test(input.model)) args.push("--model", input.model);
-    if (input.sessionId && (await isRunning(input.sessionId))) return json(res, 409, { error: "Claude is still working on this conversation.", running: true });
+    if (input.sessionId && !/^[0-9a-f-]{36}$/i.test(input.sessionId)) return json(res, 400, { error: 'Bad conversation id.' });
+    if (input.sessionId && startingSessions.has(input.sessionId)) return json(res, 409, { error: 'Claude is still starting this conversation.', running: true });
+    if (input.sessionId) startingSessions.add(input.sessionId);
     const runId = randomUUID();
-    const proc = spawn(claudeBin, args, { cwd, env: { ...process.env }, stdio: ["pipe", "pipe", "pipe"] });
+    let launch, proc, saver = null;
+    try {
+      if (input.sessionId && await isRunning(input.sessionId)) return json(res, 409, { error: 'Claude is still working on this conversation.', running: true });
+      const known = input.sessionId ? (await loadSessions()).find(s => s.id === input.sessionId) : null;
+      const requestedCwd = await dirOrHome(known?.cwd ?? input.cwd);
+      launch = await launches.prepare({ provider: 'claude', sessionId: input.sessionId, known, prompt, cwd: requestedCwd, mode, runId, isolate: input.isolate === true });
+      const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--append-system-prompt", REPLY_FORMAT + '\n\n' + launch.instructions];
+      if (input.sessionId) args.push('--resume', input.sessionId);
+      // Automatic saver: lighter model/effort for light turns and a context cap so long chats don't re-read everything.
+      if (input.model && /^[\w.\-\[\]]{1,80}$/.test(input.model)) args.push('--model', input.model);
+      else { saver = await resources()?.costPlan({ surface: 'claude-chat', prompt, sessionId: input.sessionId }).catch(() => null); if (saver?.model) args.push('--model', saver.model); }
+      if (saver?.effort) args.push('--effort', saver.effort);
+      if (saver?.autocompact) args.push('--autocompact', String(saver.autocompact));
+      proc = spawnProcess(claudeBin, args, { cwd: launch.workspace.cwd, env: launch.processEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+      if (proc.pid) launches.coordination.attachProcess(launch.task.id, proc.pid);
+      runs.set(runId, proc);
+      if (input.sessionId) runBySession.set(input.sessionId, runId);
+      resources()?.liveStart(runId, { surface: 'claude-chat', provider: 'claude', label: prompt, model: saver?.model ?? input.model ?? null, sessionId: input.sessionId ?? null });
+    } catch (e) {
+      if (launch) launches.coordination.finish(launch.task.id, 'failed', 'Could not start the assistant process.');
+      proc?.kill('SIGINT');
+      throw e;
+    } finally { if (input.sessionId) startingSessions.delete(input.sessionId); }
+    const cwd = launch.workspace.cwd;
     runs.set(runId, proc);
     proc.stdin.end(prompt);
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" });
-    res.write(JSON.stringify({ type: "local_run", runId, cwd, mode }) + "\n");
-    let buf = "", sessionId = input.sessionId ?? null, stderr = "";
+    res.write(JSON.stringify({ type: "local_run", runId, taskId: launch.task.id, cwd, sourceCwd: launch.workspace.sourceCwd, isolated: launch.workspace.isolated, mode, provider: 'claude' }) + "\n");
+    let buf = "", sessionId = input.sessionId ?? null, stderr = "", resultError = false;
     // The run keeps going if the page is closed or refreshed; the reloaded page picks it
     // back up from the transcript. Only the Stop button ends it early.
     const out = (s) => { if (!res.destroyed && !res.writableEnded) res.write(s); };
@@ -173,16 +206,27 @@ export function createLocalTools(env) {
         if (!line) continue;
         try {
           const ev = JSON.parse(line);
-          if (ev.session_id && !runBySession.has(ev.session_id)) { sessionId = ev.session_id; runBySession.set(sessionId, runId); remember(); }
+          if (ev.session_id && !runBySession.has(ev.session_id)) { sessionId = ev.session_id; runBySession.set(sessionId, runId); launches.coordination.update(launch.task.id, { sessionId }); remember(); resources()?.rememberSession(sessionId, saver?.model); }
+          if (ev.type === 'result' && ev.is_error) resultError = true;
+          // Resource ledger: live allowance windows + this run's measured usage.
+          if (ev.type === 'rate_limit_event') resources()?.claudeRateLimit(ev);
+          if (ev.type === 'stream_event' && ev.event?.type === 'message_start') { const mu = ev.event.message?.usage ?? {}, c = (mu.input_tokens ?? 0) + (mu.cache_read_input_tokens ?? 0) + (mu.cache_creation_input_tokens ?? 0); resources()?.liveTick(runId, { calls: 1, context: c, read: c }); }
+          if (ev.type === 'stream_event' && ev.event?.type === 'message_delta' && ev.event.usage?.output_tokens) resources()?.liveTick(runId, { output: ev.event.usage.output_tokens });
+          if (ev.type === 'assistant' && ev.message?.content?.some?.((c) => c.type === 'tool_use')) { const tu = ev.message.content.filter((c) => c.type === 'tool_use'); resources()?.liveTick(runId, { steps: tu.length, tools: tu.map((c) => c.name) }); }
+          if (ev.type === 'user' && Array.isArray(ev.message?.content)) { const bad = ev.message.content.filter((c) => c.type === 'tool_result' && c.is_error).length; if (bad) resources()?.liveTick(runId, { errors: bad }); }
+          if (ev.type === 'result') resources()?.claudeUsage(ev, { runId, surface: 'claude-chat', taskId: launch.task.id, sessionId, label: prompt, plan: saver ? [saver.model, saver.effort && `effort ${saver.effort}`].filter(Boolean).join(' · ') || null : null });
+          // Per-message cost line in the chat: which model/effort the saver picked for this turn.
+          if (ev.type === 'result' && saver) { ev.local_plan = [saver.model, saver.effort && `effort ${saver.effort}`].filter(Boolean).join(' · ') || null; out(JSON.stringify(ev) + "\n"); continue; }
         } catch { continue; }
         out(line + "\n");
       }
     });
     proc.stderr.on("data", (d) => { stderr = (stderr + d.toString("utf8")).slice(-4000); });
-    proc.on("error", (e) => { out(JSON.stringify({ type: "local_error", error: "Could not start Claude: " + e.message }) + "\n"); });
-    proc.on("close", async (code) => {
-      runs.delete(runId);
+    proc.on("error", (e) => { resultError = true; out(JSON.stringify({ type: "local_error", error: "Could not start Claude: " + e.message }) + "\n"); });
+    proc.on("close", async (code, signal) => {
+      runs.delete(runId); resources()?.liveEnd(runId);
       if (sessionId && runBySession.get(sessionId) === runId) runBySession.delete(sessionId);
+      launches.coordination.finish(launch.task.id, signal ? 'cancelled' : code || resultError ? 'failed' : 'completed');
       if (code && stderr) out(JSON.stringify({ type: "local_error", error: stderr.trim().split("\n").slice(-3).join("\n") }) + "\n");
       if (!res.writableEnded) res.end();
       if (sessionId) await remember();
@@ -317,6 +361,8 @@ export function createLocalTools(env) {
     briefs ??= JSON.parse(await readFile(briefsFile, "utf8").catch(() => "{}"));
     const key = createHash("sha1").update(src).digest("hex");
     if (briefs[key]) return briefs[key];
+    // Saver: when limits are tight, skip the optional Haiku rewrite (the original message is shown instead).
+    if ((await resources()?.savings().catch(() => null))?.mode !== "balanced" && resources()) return "";
     if (briefing.has(key)) return briefing.get(key);
     const job = new Promise((done) => {
       const proc = spawn(claudeBin, ["-p", "--model", "haiku", "--no-session-persistence", "--output-format", "text",
@@ -333,6 +379,19 @@ export function createLocalTools(env) {
     if (result) { briefs[key] = result; await writeFile(briefsFile, JSON.stringify(briefs)).catch(() => {}); }
     return result;
   }
+  // Small model for "ask about my costs": Haiku, no tools, answers only from the digest. Recorded as its own cheap run.
+  const askSmall = ({ question, context }) => new Promise((done, fail) => {
+    const runId = randomUUID();
+    const proc = spawn(claudeBin, ["-p", "--model", "haiku", "--no-session-persistence", "--output-format", "json", "--disallowedTools", "Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "Task",
+      "--append-system-prompt", "You answer questions about the owner's AI usage costs. Use ONLY the digest on stdin. Be terse: at most 5 short bullets or 4 sentences, lead with the answer, cite the workload label and numbers. Costs are API-list-price equivalents on subscriptions, not bills. If the digest cannot answer, say what is missing."],
+      { cwd: HOME, env: { ...process.env }, stdio: ["pipe", "pipe", "ignore"] });
+    let out = ""; const timer = setTimeout(() => { proc.kill(); fail(new Error("The model took too long.")); }, 60000);
+    proc.stdout.on("data", (d) => { out += d; });
+    proc.on("close", () => { clearTimeout(timer); try { const ev = JSON.parse(out); resources()?.claudeUsage(ev, { runId, surface: "resource-ask", label: question, model: "haiku" }); done(String(ev.result ?? "").trim() || "No answer."); } catch { fail(new Error("No answer came back.")); } });
+    proc.on("error", () => { clearTimeout(timer); fail(new Error("Claude isn't available.")); });
+    proc.stdin.end(`Question: ${question}\n\n${context}`);
+  });
+  resources()?.setAsker(askSmall);
   async function history(id) {
     const f = await transcriptPath(id);
     if (!f) return [];
@@ -355,14 +414,44 @@ export function createLocalTools(env) {
     return out.slice(-400);
   }
 
-  return async function handle(req, res) {
+  // Saved data for chat views and games: one small JSON file per namespace in DATA_DIR/view-store.
+  // Views are sealed iframes, so they reach this through the chat page (kit.store), never directly.
+  const storeDir = join(env.DATA_DIR ?? here, "view-store");
+  const STORE_MAX = 256 * 1024, LOG_MAX = 500;
+  const badReq = (m) => Object.assign(new Error(m), { status: 400 });
+  const nsOf = (ns) => { if (!/^[a-z0-9-]{1,40}$/.test(String(ns ?? ""))) throw badReq("Bad store name."); return String(ns); };
+  const keyOf = (k) => { if (!/^[\w-]{1,40}$/.test(String(k ?? ""))) throw badReq("Bad store key."); return String(k); };
+  async function storeRead(ns) { try { return JSON.parse(await readFile(join(storeDir, ns + ".json"), "utf8")); } catch { return {}; } }
+  let storeChain = Promise.resolve();
+  function storeWrite({ ns, op, key, value }) {
+    const run = async () => {
+      ns = nsOf(ns); key = keyOf(key);
+      const data = await storeRead(ns);
+      if (op === "set") data[key] = value;
+      else if (op === "append") data[key] = [...(Array.isArray(data[key]) ? data[key] : []), value].slice(-LOG_MAX);
+      else if (op === "delete") delete data[key];
+      else throw badReq("Unknown store operation.");
+      const text = JSON.stringify(data);
+      if (text.length > STORE_MAX) throw Object.assign(new Error("Saved data is too large."), { status: 413 });
+      await mkdir(storeDir, { recursive: true });
+      await writeFile(join(storeDir, ns + ".json"), text);
+      return data;
+    };
+    const next = storeChain.then(run, run); storeChain = next.catch(() => {}); return next;
+  }
+  const gamesDir = join(here, "games");
+
+  const handle = async function handle(req, res) {
     const url = new URL(req.url, "http://local");
     if (!url.pathname.startsWith("/local/")) return false;
     const denied = allowed(req);
     if (denied) { json(res, 403, { error: denied }); return true; }
     try {
       const p = url.pathname;
-      if (p === "/local/status" && req.method === "GET") {
+      if (p === '/local/agents/tasks' && req.method === 'GET') {
+        launches.coordination.reconcile();
+        json(res, 200, { tasks: launches.coordination.list(), assistants: ['codex', 'claude'] });
+      } else if (p === "/local/status" && req.method === "GET") {
         json(res, 200, { available: true, version: BOOT_ID, home: HOME, user: req.headers["tailscale-user-login"] ?? "local", terminals: [...terms.values()].filter((t) => t.alive).map((t) => ({ id: t.id, startedAt: t.startedAt })) });
       } else if (p === "/local/term" && req.method === "POST") {
         const { cols = 100, rows = 30 } = await body(req);
@@ -446,6 +535,16 @@ export function createLocalTools(env) {
         const r = await run("systemctl", ["--user", "restart", unit], 15000);
         laptopCache = null;
         json(res, r.ok ? 200 : 500, r.ok ? { ok: true } : { error: (r.err || r.out).trim().slice(0, 300) || "Restart failed." });
+      } else if (p === "/local/store" && req.method === "GET") {
+        json(res, 200, { data: await storeRead(nsOf(url.searchParams.get("ns"))) });
+      } else if (p === "/local/store" && req.method === "POST") {
+        json(res, 200, { data: await storeWrite(await body(req)) });
+      } else if (p.startsWith("/local/games/") && req.method === "GET") {
+        const name = p.slice("/local/games/".length).replace(/\/$/, "");
+        if (!/^[a-z0-9-]{1,40}$/.test(name)) return json(res, 404, { error: "Not found." }), true;
+        const html = await readFile(join(gamesDir, name + ".html")).catch(() => null);
+        if (!html) return json(res, 404, { error: "Not found." }), true;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(html);
       } else if (p === "/local/claude/history" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!/^[0-9a-f-]{36}$/i.test(id)) return json(res, 400, { error: "Bad conversation id." }), true;
@@ -457,4 +556,6 @@ export function createLocalTools(env) {
     }
     return true;
   };
+  handle.refreshBusy = () => runs.size + startingSessions.size + briefing.size + [...terms.values()].filter(t=>t.alive).length;
+  return handle;
 }

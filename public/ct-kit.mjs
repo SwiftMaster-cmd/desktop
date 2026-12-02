@@ -5,7 +5,7 @@ export function kitMain() {
   const ID = window.__VIEW_ID;
   const css = `
   *{box-sizing:border-box}html,body{margin:0;overflow:hidden;background:transparent;color:var(--text);font:14px/1.45 system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
-  body{padding:2px 1px 6px;display:grid;gap:10px}
+  body{padding:2px 1px 6px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
   .k-title{margin:0;font-size:17px;font-weight:750;letter-spacing:-.01em;background:linear-gradient(90deg,var(--text),var(--aur1),var(--aur2),var(--aur3),var(--text));background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:k-aur 10s ease-in-out infinite alternate}
   .k-sub{margin:-6px 0 0;color:var(--muted);font-size:12.5px}
   .k-card{position:relative;background:var(--tile);border-radius:16px;padding:10px 12px;box-shadow:0 1px 2px #0000001a;animation:k-in .55s cubic-bezier(.22,1,.36,1) both}
@@ -39,7 +39,12 @@ export function kitMain() {
   .k-line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;animation:k-draw 1.1s cubic-bezier(.45,.05,.3,1) both}
   .k-has-on .k-barm:not(.on),.k-has-on .k-slice:not(.on){opacity:.4}
   .k-slice{transform-origin:90px 90px;animation:k-slice .7s cubic-bezier(.34,1.3,.64,1) both;cursor:pointer}
-  .k-fold{border-radius:14px;background:var(--tile);margin-top:6px}.k-fold>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;font-size:13px;font-weight:650}.k-fold>summary::-webkit-details-marker{display:none}.k-fold>summary em{flex:1;min-width:0;font-style:normal;font-weight:500;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-fold>summary b{font-size:11px;color:var(--muted);background:var(--soft);border-radius:9px;padding:1px 7px}.k-fold[open]>summary{border-bottom:1px solid var(--soft)}.k-fold-body{display:grid;gap:8px;padding:8px}.k-hbars{display:grid;gap:7px}.k-hbar{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12.5px;cursor:pointer;animation:k-rise .4s both}.k-hbar span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-hbar b{font-variant-numeric:tabular-nums}.k-hbar i{grid-column:1/-1;height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-hbar s{display:block;height:100%;border-radius:inherit;background:var(--s1);transform-origin:left;animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
+  .k-remote{position:relative;min-height:var(--rm-h,340px);border-radius:24px;background:radial-gradient(circle at 50% 45%,color-mix(in srgb,var(--aur1) 10%,var(--tile)),var(--tile) 70%);touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden;outline:none;display:grid;place-items:center;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--muted) 18%,transparent)}.k-rm-status{position:absolute;top:14px;left:0;right:0;text-align:center;font-weight:750;font-size:15px}.k-rm-hint{position:absolute;bottom:14px;left:0;right:0;text-align:center;font-size:12px;color:var(--muted)}.k-rm-glyph{font-size:64px;opacity:.25;line-height:1;pointer-events:none}.k-remote.has-body .k-rm-glyph{position:absolute;opacity:0}.k-remote.has-body .k-rm-glyph.go{opacity:.9}.k-rm-body{pointer-events:none}.k-rm-glyph.go{animation:k-rm .45s cubic-bezier(.22,1,.36,1)}.k-rm-glyph.sw-up.go{--tx:0;--ty:-40px}.k-rm-glyph.sw-down.go{--tx:0;--ty:40px}.k-rm-glyph.sw-left.go{--tx:-40px;--ty:0}.k-rm-glyph.sw-right.go{--tx:40px;--ty:0}@keyframes k-rm{0%{opacity:.9;transform:translate(0,0) scale(1.2)}100%{opacity:.25;transform:translate(var(--tx,0),var(--ty,0)) scale(1)}}.k-rm-ring{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:50%;border:2px solid var(--aur1);pointer-events:none;animation:k-rmr .6s ease-out forwards}@keyframes k-rmr{to{transform:scale(5);opacity:0}}.k-lobby{background:var(--tile);border-radius:16px;padding:14px}.k-lobby p{margin:0 0 10px;font-size:13.5px}.k-lb-roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.k-lobby .k-lb-role{all:unset;box-sizing:border-box;cursor:pointer;padding:12px;border-radius:14px;background:var(--soft);text-align:center;display:grid;gap:2px}.k-lb-role b{font-size:26px}.k-lb-role span{font-weight:750}.k-lb-role em{font-style:normal;font-size:11px;color:var(--muted)}.k-lobby .k-lb-role.here{box-shadow:inset 0 0 0 2px color-mix(in srgb,#3fbf7f 70%,transparent)}.k-lobby .k-lb-role.mine{box-shadow:inset 0 0 0 2px var(--aur2)}.k-lobby .k-lb-go{all:unset;box-sizing:border-box;cursor:pointer;display:block;width:100%;margin-top:10px;padding:13px;border-radius:14px;text-align:center;font-weight:800;color:#0f131a;background:linear-gradient(135deg,var(--aur2),var(--aur1))}
+  .k-lobby .k-lb-role.active{box-shadow:inset 0 0 0 2px color-mix(in srgb,#3fbf7f 75%,transparent)}.k-lobby .k-lb-role.away{box-shadow:inset 0 0 0 2px color-mix(in srgb,#f0a030 70%,transparent)}.k-lobby .k-lb-role.missing{opacity:.75}.k-lb-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--muted);vertical-align:1px}.k-lb-role.active .k-lb-dot{background:#3fbf7f}.k-lb-role.away .k-lb-dot{background:#f0a030}.k-lobby .k-lb-go:disabled{opacity:.45;cursor:default}.k-lb-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}.k-lb-tip{font-size:11px;color:var(--muted)}.k-lobby .k-lb-snd{all:unset;cursor:pointer;font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;background:var(--soft)}.k-veil{position:absolute;inset:0;display:grid;place-content:center;gap:6px;text-align:center;background:color-mix(in srgb,var(--canvas,#0f131a) 78%,transparent);backdrop-filter:blur(3px);z-index:5;border-radius:inherit;font-weight:700}.k-veil b{font-size:34px}
+  .k-fx{position:absolute;left:0;top:0;width:100%;pointer-events:none;z-index:50}.k-flash{position:fixed;inset:0;pointer-events:none;z-index:49;animation:k-flash .45s ease-out forwards}@keyframes k-flash{from{opacity:.55}to{opacity:0}}.k-banner{position:fixed;left:50%;top:38%;z-index:60;display:grid;gap:2px;text-align:center;padding:14px 26px;border-radius:20px;transform:translate(-50%,-50%);background:color-mix(in srgb,var(--tile) 88%,transparent);backdrop-filter:blur(8px);box-shadow:0 18px 50px #0008,inset 0 0 0 1px color-mix(in srgb,var(--text) 12%,transparent);animation:k-ban 1.5s cubic-bezier(.22,1.4,.36,1) both;pointer-events:none}.k-banner b{font-size:clamp(24px,7vw,40px);font-weight:900;letter-spacing:-.02em;background:linear-gradient(135deg,var(--aur2),var(--aur1));-webkit-background-clip:text;background-clip:text;color:transparent}.k-banner.win b{background-image:linear-gradient(135deg,#ffd77a,#6be0c8)}.k-banner.lose b{background-image:linear-gradient(135deg,#ff8fa3,#ff6b5f)}.k-banner span{font-size:13px;color:var(--muted);font-weight:650}@keyframes k-ban{0%{opacity:0;transform:translate(-50%,-50%) scale(.6)}18%{opacity:1;transform:translate(-50%,-50%) scale(1)}80%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-62%) scale(.96)}}.k-card3{--cw:84px;position:relative;width:var(--cw);aspect-ratio:5/7;perspective:600px;flex:none}.k-card3>div{position:absolute;inset:0;border-radius:calc(var(--cw)*.13);backface-visibility:hidden;transition:transform .5s cubic-bezier(.3,1.3,.5,1)}.k-c-face{background:linear-gradient(160deg,#fffdf6,#ece6d6);color:#1d1b2a;box-shadow:0 8px 22px #0007,inset 0 0 0 1px #0001;display:grid;place-items:center;overflow:hidden}.k-c-face::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,#fff8 48%,transparent 60%);transform:translateX(-60%);transition:transform .8s}.k-card3:hover .k-c-face::after{transform:translateX(60%)}.k-c-face b{font-size:calc(var(--cw)*.46);font-weight:900;letter-spacing:-.04em;line-height:1}.k-c-face i{position:absolute;font-style:normal;font-weight:850;font-size:calc(var(--cw)*.16)}.k-c-face .tl{top:7%;left:10%}.k-c-face .br{bottom:7%;right:10%}.k-c-face em{position:absolute;bottom:4%;left:0;right:0;text-align:center;font-style:normal;font-size:calc(var(--cw)*.11);font-weight:700;color:#0008;text-transform:uppercase;letter-spacing:.08em}.k-card3.accent .k-c-face{background:linear-gradient(160deg,#ffe49a,#ffb36b)}.k-c-back{transform:rotateY(180deg);background:radial-gradient(circle at 30% 25%,#ffffff30,transparent 40%),repeating-linear-gradient(45deg,var(--aur1) 0 7px,var(--aur2) 7px 14px);box-shadow:0 8px 22px #0007,inset 0 0 0 4px #ffffffd0,inset 0 0 0 5px #0002}.k-card3.back .k-c-face{transform:rotateY(180deg)}.k-card3.back .k-c-back{transform:rotateY(0)}.k-card3.flipping{animation:k-cardpop .52s cubic-bezier(.3,1.5,.5,1)}@keyframes k-cardpop{40%{transform:translateY(-10px) scale(1.06)}}.k-chip2{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:var(--soft);font-size:12px;font-weight:750}.k-chip2.win{background:color-mix(in srgb,#3fbf7f 25%,var(--soft))}.k-chip2.lose{background:color-mix(in srgb,#ff6b5f 25%,var(--soft))}.k-btn{all:unset;box-sizing:border-box;cursor:pointer;display:block;width:100%;padding:13px;border-radius:14px;text-align:center;font-weight:800;transition:transform .12s}.k-btn:active{transform:scale(.97)}.k-btn.primary{color:#0f131a;background:linear-gradient(135deg,var(--aur2),var(--aur1));box-shadow:0 8px 20px color-mix(in srgb,var(--aur2) 30%,transparent)}.k-btn.ghost{background:var(--soft);color:var(--text)}.k-remote .k-rm-body{will-change:transform}
+  .k-seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin-top:10px}.k-seg button{all:unset;cursor:pointer;padding:9px 6px;border-radius:12px;background:var(--soft);text-align:center;display:grid;gap:1px}.k-seg b{font-size:13px}.k-seg span{font-size:10.5px;color:var(--muted)}.k-seg button.on{box-shadow:inset 0 0 0 2px var(--aur2);background:color-mix(in srgb,var(--aur2) 14%,var(--soft))}.k-set{position:fixed;inset:0;z-index:70;background:#0008;display:grid;place-items:end center;animation:k-in .2s}.k-set-card{width:min(100%,420px);background:var(--tile);border-radius:20px 20px 0 0;padding:16px;display:grid;gap:12px;box-shadow:0 -10px 40px #0008}.k-set-h{display:flex;align-items:center}.k-set-h button{all:unset;cursor:pointer;margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--soft);text-align:center;line-height:28px}.k-set-row{display:flex;align-items:center;gap:12px;font-weight:650}.k-set-row input[type=range]{flex:1;accent-color:var(--aur2)}.k-set-row input[type=checkbox]{margin-left:auto;width:20px;height:20px;accent-color:var(--aur2)}.k-set-test{display:flex;flex-wrap:wrap;gap:6px}.k-set-test button{all:unset;cursor:pointer;padding:7px 11px;border-radius:999px;background:var(--soft);font-size:12px;font-weight:700;text-transform:capitalize}.k-set-tip{margin:0;font-size:11.5px;color:var(--muted)}.k-say{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:16px;background:color-mix(in srgb,var(--tile) 92%,transparent);box-shadow:0 8px 24px #0007,inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);backdrop-filter:blur(6px)}.k-say-face{font-size:22px;line-height:1;filter:drop-shadow(0 0 8px var(--aur1))}.k-say em{display:block;font-style:normal;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--aur1)}.k-say p{margin:1px 0 0;font-size:13.5px;font-weight:600;min-height:1.3em}.k-say[data-mood=warn] em{color:#ff8f7a}.k-say[data-mood=warn] .k-say-face{filter:drop-shadow(0 0 10px #ff6b5f)}.k-say[data-mood=gloat] em{color:#ffc94d}
+  .k-pad{position:relative;display:grid;grid-template-columns:1.3fr 1fr;gap:10px;min-height:var(--pad-h,320px);touch-action:none;user-select:none;-webkit-user-select:none}.k-pad-status{position:absolute;top:10px;left:0;right:0;text-align:center;font-weight:750;font-size:14px;pointer-events:none;z-index:1}.k-pad-l{position:relative;border-radius:22px;background:radial-gradient(circle at 50% 55%,color-mix(in srgb,var(--aur1) 10%,var(--tile)),var(--tile) 70%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--muted) 18%,transparent);overflow:hidden;touch-action:none}.k-pad-l span{position:absolute;bottom:10px;left:0;right:0;text-align:center;font-size:11px;color:var(--muted)}.k-pad-ring{position:absolute;left:50%;top:55%;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--muted) 35%,transparent);opacity:.5;transition:opacity .15s}.k-pad-ring.on{opacity:1}.k-pad-ring i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:radial-gradient(circle at 35% 30%,var(--aur1),color-mix(in srgb,var(--aur2) 70%,#000));box-shadow:0 6px 18px #0008}.k-pad-r{display:grid;gap:10px;align-content:stretch}.k-pad .k-pad-btn{all:unset;cursor:pointer;border-radius:22px;display:grid;place-items:center;font-weight:900;font-size:18px;letter-spacing:.02em;color:#0f131a;background:linear-gradient(145deg,var(--aur2),var(--aur1));box-shadow:0 10px 26px color-mix(in srgb,var(--aur2) 35%,transparent),inset 0 -6px 0 #0003;touch-action:none;transition:transform .06s}.k-pad .k-pad-btn.on{transform:scale(.95) translateY(2px);box-shadow:0 4px 12px color-mix(in srgb,var(--aur2) 30%,transparent),inset 0 -2px 0 #0003}
+  .k-fold{border-radius:14px;background:var(--tile);margin-top:6px;min-width:0;max-width:100%;overflow:hidden}.k-fold>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;font-size:13px;font-weight:650}.k-fold>summary::-webkit-details-marker{display:none}.k-fold>summary em{flex:1;min-width:0;font-style:normal;font-weight:500;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-fold>summary b{font-size:11px;color:var(--muted);background:var(--soft);border-radius:9px;padding:1px 7px}.k-fold[open]>summary{border-bottom:1px solid var(--soft)}.k-fold-body{display:grid;gap:8px;padding:8px}.k-hbars{display:grid;gap:7px}.k-hbar{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:12.5px;cursor:pointer;animation:k-rise .4s both}.k-hbar span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-hbar b{font-variant-numeric:tabular-nums}.k-hbar i{grid-column:1/-1;height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-hbar s{display:block;height:100%;border-radius:inherit;background:var(--s1);transform-origin:left;animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
   .k-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted);margin:2px 0 6px}.k-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
   .k-tip{position:fixed;z-index:9;padding:5px 9px;border-radius:9px;background:var(--text);color:var(--canvas);font:600 12px system-ui;pointer-events:none;transform:translate(-50%,-120%);white-space:nowrap;animation:k-in .2s both}
   .k-node rect{fill:var(--soft);stroke:color-mix(in srgb,var(--aur1) 50%,transparent)}.k-node text{font:600 11px system-ui;fill:var(--text)}
@@ -141,6 +146,12 @@ export function kitMain() {
   const fnum = (v, u = ["", ""]) => { if (!isFinite(v)) return "—"; const a = Math.abs(v), money = /^[$€£]/.test(u[0]); const s = money && Math.round(v) !== v ? v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : a >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v * 100) / 100); return u[0] + s + u[1]; };
   const nice = (v) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p; };
   let mount = null; // the kit loads in <head>; until a card redirects it, things go into <body>
+  const roomCall = (msg) => new Promise((ok, fail) => {
+    const req = Math.random().toString(36).slice(2);
+    const on = (e) => { if (e.data?.ctRoom !== req) return; removeEventListener("message", on); clearTimeout(t); e.data.error ? fail(Object.assign(new Error(e.data.error), { status: e.data.status, data: e.data.data })) : ok(e.data.data); };
+    const t = setTimeout(() => { removeEventListener("message", on); fail(new Error("No answer from the laptop")); }, 8000);
+    addEventListener("message", on); parent.postMessage({ ctView: window.__VIEW_ID, room: { req, ...msg } }, "*");
+  });
   const add = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); const n = t.content.firstElementChild; (mount || document.body).append(t.content); return n; };
   const tip = (() => { let el; return { show(e, text) { if (!el) { el = document.createElement("div"); el.className = "k-tip"; document.body.append(el); } el.textContent = text; el.style.left = e.clientX + "px"; el.style.top = e.clientY + "px"; el.hidden = false; clearTimeout(el.t); el.t = setTimeout(() => (el.hidden = true), 2400); } }; })();
   document.addEventListener("pointerdown", (e) => { const m = e.target.closest("[data-tip]"); if (!m) return; tip.show(e, m.dataset.tip); const host = m.closest(".k-chart"); if (host) { host.querySelectorAll(".on").forEach((n) => n.classList.remove("on")); m.classList.add("on"); host.classList.add("k-has-on"); } });
@@ -256,12 +267,12 @@ export function kitMain() {
       for (const ln of lines) { const [ch, lab = ""] = ln.split(":").map((x) => x.trim()); const ps = ch.split(/\s*-+>\s*/); if (ps.length < 2) { nd(ps[0]); continue; } for (let k = 0; k < ps.length - 1; k++) { const a = nd(ps[k]), b = nd(ps[k + 1]); E.push({ a, b, lab: k === ps.length - 2 ? lab : "" }); b.inn.push(a); } }
       for (let p = 0; p < N.size; p++) { let ch = false; for (const e of E) if (e.b.l < e.a.l + 1 && e.a.l + 1 < N.size) { e.b.l = e.a.l + 1; ch = true; } if (!ch) break; }
       const ly = []; for (const n of N.values()) (ly[n.l] ??= []).push(n); const cw = (t) => Math.min(150, 22 + t.length * 6.4); let W = 200;
-      ly.forEach((r) => { if (r) W = Math.max(W, r.reduce((a, n) => a + cw(n.t), 0) + 14 * (r.length - 1)); }); W += 16;
+      ly.forEach((r) => { if (r) W = Math.max(W, r.reduce((a, n) => a + cw(n.t), 0) + 14 * (r.length - 1)); }); W += 16; const labW = Math.max(0, ...E.map((e) => e.lab.length * 5.6)); W = Math.max(W, 2 * (labW + 10));
       ly.forEach((r, k) => { if (!r) return; if (k) r.sort((p, q) => (p.inn[0]?.cx ?? 0) - (q.inn[0]?.cx ?? 0)); let x = (W - (r.reduce((a, n) => a + cw(n.t), 0) + 14 * (r.length - 1))) / 2; r.forEach((n) => { n.w = cw(n.t); n.x = x; n.cx = x + n.w / 2; n.y = 8 + k * 76; x += n.w + 14; }); });
       const H = 8 + ly.length * 76 - 46 + 8; let s = `<defs><marker id="ka" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L8,4L0,8z" fill="var(--muted)"/></marker></defs>`;
       E.forEach((e, k) => { const y1 = e.a.y + 30, y2 = e.b.y; s += `<path class="k-edge" style="animation-delay:${k * 110 + 200}ms" pathLength="1" marker-end="url(#ka)" d="M${e.a.cx},${y1} C${e.a.cx},${(y1 + y2) / 2} ${e.b.cx},${(y1 + y2) / 2} ${e.b.cx},${y2 - 2}"/>`; if (e.lab) s += `<text class="k-axis" x="${(e.a.cx + e.b.cx) / 2 + 4}" y="${(y1 + y2) / 2}">${esc(e.lab)}</text>`; });
       for (const n of N.values()) s += `<g class="k-node" style="animation:k-in .5s ${n.l * 130}ms both"><rect x="${n.x}" y="${n.y}" width="${n.w}" height="30" rx="10"/><text x="${n.cx}" y="${n.y + 19}" text-anchor="middle">${esc(n.t)}</text></g>`;
-      return kit.card(heading, `<svg class="k-svg" viewBox="0 0 ${W} ${H}" style="max-height:420px">${s}</svg>`);
+      return kit.card(heading, `<svg class="k-svg" viewBox="0 0 ${W} ${H}" style="max-height:420px;width:min(100%,${Math.round(W * 1.15)}px);margin:0 auto">${s}</svg>`);
     },
     /** proof badges: checks([["ok","Tests","373"],["wait","Live","after reply"]]) — tones ok/warn/bad/wait */
     checks(items) {
@@ -325,6 +336,290 @@ export function kitMain() {
       return kit.card(opts.heading || "", `<div class="k-heat-wrap"><div class="k-heat-days">${["S", "M", "T", "W", "T", "F", "S"].map((x) => `<span>${x}</span>`).join("")}</div><div class="k-heat">${cells}</div></div>`);
     },
     /** reply buttons inside a view: ask(["Fix OnePay", "Link iCloud"]) — a tap puts the text in your message box */
+    // Saved data on the laptop (DATA_DIR/view-store/<ns>.json), through the chat page. Resolves to the whole namespace.
+    /** this device: {id, kind:"phone"|"laptop"|"tablet", name}. Same view, different device → show different things. */
+    /** synthesized game sounds (no files). kit.sfx("tap"|"tick"|"flip"|"deal"|"swoosh"|"coin"|"win"|"lose"|"alarm"|"start"). kit.sfx.muted = true to silence. */
+    sfx: (() => {
+      // Sound is acquired only for a requested effect, never for an ordinary tap or an idle view.
+      let ac = null, idle = null, epoch = 0, requestedEpoch = -1, endAt = 0, muted = false, viewVisible = true, suspending = null;
+      const sources = new Set();
+      const release = () => {
+        epoch++; clearTimeout(idle); idle = null; endAt = 0;
+        for (const source of sources) { try { source.stop(); } catch {} }
+        sources.clear(); play.ready = false;
+        if (bus) { bus.master.disconnect?.(); bus.verb.disconnect?.(); bus = null; }
+        if (ac && ac.state !== "closed") {
+          try { const pending = ac.suspend(); suspending = pending; pending.catch(() => {}).finally(() => { if (suspending === pending) suspending = null; }); } catch {}
+        }
+      };
+      const track = (source, end) => { sources.add(source); endAt = Math.max(endAt, end); source.onended = () => sources.delete(source); };
+      const rest = () => { clearTimeout(idle); idle = setTimeout(release, Math.max(0, endAt + 1.2 - ac.currentTime) * 1000); };
+      document.addEventListener("visibilitychange", () => { if (document.hidden) release(); });
+      addEventListener("pagehide", release);
+      addEventListener("message", e => { if (e.source === parent && typeof e.data?.ctVisible === "boolean") { viewVisible = e.data.ctVisible; if (!viewVisible) release(); } });
+      // Mixing bus: everything → master gain → gentle compressor → speakers, with a short room reverb send.
+      let bus = null;
+      const mix = () => {
+        if (bus) return bus;
+        const master = ac.createGain(), comp = ac.createDynamicsCompressor(), verb = ac.createConvolver(), wet = ac.createGain();
+        comp.threshold.value = -18; comp.ratio.value = 3; comp.attack.value = 0.003; comp.release.value = 0.15;
+        const len = ac.sampleRate * 1.1, ir = ac.createBuffer(2, len, ac.sampleRate);
+        for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3.2; }
+        verb.buffer = ir; wet.gain.value = 0.18; master.gain.value = play.volume;
+        master.connect(comp).connect(ac.destination); verb.connect(wet).connect(comp);
+        return (bus = { master, verb });
+      };
+      const T = () => ac.currentTime;
+      const env = (g, t, a, peak, d, sustain = 0.0001) => { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(Math.max(sustain, 0.0001), t + a + d); };
+      const out = (node, send = 0.3) => { const m = mix(); node.connect(m.master); if (send) { const s = ac.createGain(); s.gain.value = send; node.connect(s).connect(m.verb); } };
+      // one partial: osc → gain envelope (optional pitch glide)
+      const osc = (type, f, t, a, d, peak, f2, send) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + a + d); env(g, t, a, peak, d); o.connect(g); out(g, send); track(o, t + a + d + 0.05); o.start(t); o.stop(t + a + d + 0.05); };
+      // filtered noise burst (bandpass/high/low), optional frequency sweep
+      const nz = (t, dur, peak, type, f, f2, q = 1, send) => { const n = ac.createBufferSource(), len = Math.max(1, ac.sampleRate * dur), b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; n.buffer = b; const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + dur); fl.Q.value = q; const g = ac.createGain(); env(g, t, Math.min(0.004, dur / 4), peak, dur); n.connect(fl).connect(g); out(g, send); track(n, t + dur + 0.02); n.start(t); n.stop(t + dur + 0.02); };
+      // metallic ring: inharmonic partials (bells, tumblers, coins)
+      const ring = (t, base, ratios, d, peak, send = 0.4) => ratios.forEach((r, i) => osc("sine", base * r, t, 0.002, d / (1 + i * 0.6), peak / (1 + i * 0.8), 0, send));
+      const S = {
+        tap: () => { const t = T(); nz(t, 0.025, 0.25, "bandpass", 3200, 0, 2, 0); osc("sine", 1400, t, 0.001, 0.03, 0.05, 900, 0); },
+        tick: () => { const t = T(); nz(t, 0.018, 0.3, "bandpass", 2400, 0, 6, 0.05); },
+        click: () => { const t = T(); nz(t, 0.012, 0.22, "highpass", 4500, 0, 0.7, 0); osc("triangle", 2600, t, 0.0005, 0.012, 0.04, 0, 0); },
+        clunk: () => { const t = T(); osc("sine", 110, t, 0.002, 0.18, 0.55, 55, 0.15); nz(t, 0.06, 0.5, "lowpass", 900, 200, 0.8, 0.1); ring(t + 0.005, 520, [1, 2.76, 5.4], 0.22, 0.12, 0.25); },
+        decoy: () => { const t = T(); osc("sine", 150, t, 0.002, 0.1, 0.3, 90, 0.1); nz(t, 0.04, 0.32, "lowpass", 1200, 300, 0.8, 0.05); ring(t + 0.004, 610, [1, 2.4], 0.12, 0.08, 0.2); },
+        flip: () => { const t = T(); nz(t, 0.09, 0.32, "bandpass", 1800, 4200, 1.2, 0.1); nz(t + 0.06, 0.03, 0.25, "highpass", 3000, 0, 0.8, 0.05); },
+        deal: () => { const t = T(); nz(t, 0.16, 0.28, "bandpass", 900, 3200, 0.9, 0.12); nz(t + 0.14, 0.025, 0.3, "bandpass", 2200, 0, 3, 0.05); },
+        swoosh: () => { const t = T(); nz(t, 0.32, 0.35, "bandpass", 400, 3000, 1.1, 0.25); },
+        coin: () => { const t = T(); ring(t, 1568, [1, 2.0, 3.01, 4.17], 0.5, 0.14); ring(t + 0.075, 2093, [1, 2.0, 3.01], 0.7, 0.16); },
+        win: () => { const t = T(); [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { osc("triangle", f, t + i * 0.09, 0.01, 0.6, 0.12, 0, 0.45); osc("sine", f * 2, t + i * 0.09, 0.01, 0.4, 0.04, 0, 0.45); }); osc("sine", 1046.5 * 1.5, t + 0.42, 0.02, 0.9, 0.05, 0, 0.6); },
+        lose: () => { const t = T(); [[392, 0], [349.2, 0.18], [311.1, 0.36], [261.6, 0.6]].forEach(([f, d]) => osc("triangle", f, t + d, 0.02, 0.45, 0.12, f * 0.97, 0.35)); },
+        alarm: () => { const t = T(); for (let k = 0; k < 3; k++) { osc("sawtooth", 660, t + k * 0.24, 0.01, 0.2, 0.06, 990, 0.2); osc("square", 330, t + k * 0.24, 0.01, 0.2, 0.03, 495, 0.1); } },
+        warn: () => { const t = T(); osc("sine", 220, t, 0.05, 0.5, 0.22, 180, 0.3); osc("sine", 233, t, 0.05, 0.5, 0.12, 190, 0.3); nz(t, 0.4, 0.08, "lowpass", 400, 120, 0.5, 0.2); },
+        start: () => { const t = T(); [659.25, 880, 1318.5].forEach((f, i) => ring(t + i * 0.08, f, [1, 2.0, 3.0], 0.6, 0.1, 0.5)); },
+        step: () => { const t = T(); nz(t, 0.05, 0.22, "lowpass", 500, 150, 1, 0.15); osc("sine", 90, t, 0.003, 0.08, 0.2, 60, 0.1); },
+      };
+      const play = (name) => {
+        if (muted || play.volume === 0 || document.hidden || !viewVisible || !Object.hasOwn(S, name)) return;
+        try {
+          // Mobile browsers can discard an audio context while a page is in the background.
+          if (ac?.state === "closed") { release(); ac = null; }
+          // Ambient effects mix with music instead of taking the exclusive playback session.
+          try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch {}
+          ac ||= new (window.AudioContext || window.webkitAudioContext)();
+          const current = epoch;
+          requestedEpoch = current;
+          const render = () => {
+            if (current !== epoch || muted || play.volume === 0 || document.hidden || !viewVisible) {
+              if (requestedEpoch !== epoch || muted || play.volume === 0 || document.hidden || !viewVisible) release();
+              return;
+            }
+            try { S[name](); play.ready = true; rest(); } catch { release(); }
+          };
+          if (ac.state !== "running" || suspending) ac.resume().then(render).catch(() => {});
+          else render();
+        } catch {}
+      };
+      Object.defineProperty(play, "muted", { get: () => muted, set: v => { muted = !!v; if (muted) release(); } });
+      play.ready = false; play.volume = 0.8;
+      // Retain compatibility with games calling unlock(), without opening silent playback.
+      play.unlock = () => play.ready;
+      play.setVolume = (v) => { play.volume = Math.max(0, Math.min(1, Number(v) || 0)); if (bus) bus.master.gain.setTargetAtTime(play.volume, ac.currentTime, 0.02); if (!play.volume) release(); };
+      play.names = Object.keys(S);
+      return play;
+    })(),
+    /** screen effects over the whole view: kit.fx.burst(xOrEl, y, {color,count}), kit.fx.confetti(), kit.fx.shake(el, px), kit.fx.flash(color) */
+    fx: (() => {
+      let cv = null, g = null, parts = [], running = false;
+      const ensure = () => { if (cv) return; cv = document.createElement("canvas"); cv.className = "k-fx"; document.body.append(cv); g = cv.getContext("2d"); const fit = () => { const d = devicePixelRatio || 1; cv.width = innerWidth * d; cv.height = Math.max(innerHeight, document.documentElement.scrollHeight) * d; cv.style.height = cv.height / d + "px"; g.setTransform(d, 0, 0, d, 0, 0); }; fit(); addEventListener("resize", fit); new ResizeObserver(fit).observe(document.body); };
+      const loop = () => { g.clearRect(0, 0, cv.width, cv.height); parts = parts.filter((p) => (p.life -= 1 / 60) > 0); for (const p of parts) { p.vy += p.g; p.vx *= 0.985; p.vy *= 0.985; p.x += p.vx; p.y += p.vy; p.rot += p.vr; g.globalAlpha = Math.min(1, p.life / p.max * 1.4); g.fillStyle = p.c; g.save(); g.translate(p.x, p.y); g.rotate(p.rot); p.sq ? g.fillRect(-p.r, -p.r / 2, p.r * 2, p.r) : (g.beginPath(), g.arc(0, 0, p.r, 0, 7), g.fill()); g.restore(); } g.globalAlpha = 1; if (parts.length) requestAnimationFrame(loop); else running = false; };
+      const go = () => { if (!running) { running = true; requestAnimationFrame(loop); } };
+      const at = (x, y) => { if (x && x.getBoundingClientRect) { const r = x.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + scrollY]; } return [x, y]; };
+      const COLORS = ["#ffd77a", "#ff8fa3", "#7aa2ff", "#c08bff", "#6be0c8"];
+      return {
+        burst(x, y, o = {}) { ensure(); const [px, py] = at(x, y), n = o.count || 24; for (let i = 0; i < n; i++) { const a = Math.random() * 7, v = (o.speed || 4) * (0.4 + Math.random()); parts.push({ x: px, y: py, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.06, r: 2 + Math.random() * 3, c: o.color || COLORS[i % COLORS.length], life: 0.9, max: 0.9, rot: 0, vr: 0 }); } go(); },
+        confetti(o = {}) { ensure(); const w = innerWidth; for (let i = 0; i < (o.count || 90); i++) parts.push({ x: Math.random() * w, y: -10 - Math.random() * 60 + scrollY, vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 3, g: 0.05, r: 3 + Math.random() * 3, sq: 1, c: COLORS[i % COLORS.length], life: 2.6, max: 2.6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.3 }); go(); },
+        shake(el, px = 8) { el?.animate?.([0, 1, 2, 3, 4, 5].map((k) => ({ transform: `translate(${k === 5 ? 0 : (Math.random() - 0.5) * px * 2}px,${k === 5 ? 0 : (Math.random() - 0.5) * px}px)` })), { duration: 380, easing: "ease-out" }); },
+        flash(color = "#fff") { const f = document.createElement("div"); f.className = "k-flash"; f.style.background = color; document.body.append(f); setTimeout(() => f.remove(), 450); },
+      };
+    })(),
+    /** animate a number: await kit.tween(0, 100, 400, (v) => …, "out") — eases: linear|in|out|inout|back|spring */
+    tween(from, to, ms, fn, ease = "out") {
+      const E = { linear: (t) => t, in: (t) => t * t * t, out: (t) => 1 - (1 - t) ** 3, inout: (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2), back: (t) => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2, spring: (t) => 1 - Math.cos(t * 4.5 * Math.PI) * Math.exp(-t * 6) };
+      return new Promise((done) => { const t0 = performance.now(), f = E[ease] || E.out; const step = (now) => { const t = Math.min(1, (now - t0) / ms); fn(from + (to - from) * f(t)); t < 1 ? requestAnimationFrame(step) : done(); }; requestAnimationFrame(step); });
+    },
+    /** big announcement that pops in and out over the view: kit.banner("Round 2", {sub:"Prize 6", tone:"win"|"lose"|"info"}) */
+    banner(text, o = {}) { const b = document.createElement("div"); b.className = "k-banner " + (o.tone || "info"); b.innerHTML = `<b>${esc(text)}</b>${o.sub ? `<span>${esc(o.sub)}</span>` : ""}`; document.body.append(b); if (o.sound !== false) kit.sfx(o.tone === "win" ? "win" : o.tone === "lose" ? "lose" : "start"); setTimeout(() => b.remove(), o.ms || 1500); return b; },
+    /** game art. kit.art.card(value, {back, label, accent, size}) → element with .reveal(v) / .hide(); kit.art.chip(text, tone) */
+    art: {
+      card(value, o = {}) {
+        const c = document.createElement("div"); c.className = "k-card3" + (o.back ? " back" : "") + (o.accent ? " accent" : ""); if (o.size) c.style.setProperty("--cw", o.size + "px");
+        const paint = (v) => { c.innerHTML = `<div class="k-c-face"><i class="tl">${v ?? ""}</i><b>${v ?? ""}</b><i class="br">${v ?? ""}</i>${o.label ? `<em>${esc(o.label)}</em>` : ""}</div><div class="k-c-back"></div>`; };
+        paint(value);
+        c.reveal = (v) => { paint(v); c.classList.remove("back"); c.classList.add("flipping"); kit.sfx("flip"); setTimeout(() => c.classList.remove("flipping"), 520); };
+        c.hide = () => c.classList.add("back"); c.set = (v) => paint(v);
+        return c;
+      },
+      chip(text, tone = "") { const c = document.createElement("span"); c.className = "k-chip2 " + tone; c.textContent = text; return c; },
+    },
+    /** consistent game button: kit.button("Start", fn, {tone:"primary"|"ghost"}) */
+    button(label, fn, o = {}) { const b = document.createElement("button"); b.className = "k-btn " + (o.tone || "primary"); b.innerHTML = label; b.onclick = (e) => { kit.sfx("tap"); fn?.(e); }; return b; },
+    /** eyes-free remote: one big gesture surface. kit.remote({onSwipe(dir:"up"|"down"|"left"|"right"), onTap(), onDouble(), onHold(), label, status})
+     *  Works without looking: the whole surface listens, every gesture buzzes, arrow keys / space / enter work on a laptop. Returns {el, status(text)}. */
+    remote(o = {}) {
+      const el = add(`<div class="k-remote" tabindex="0"><div class="k-rm-status">${esc(o.status || "")}</div><div class="k-rm-hint">${esc(o.label || "Swipe to move · tap · hold")}</div><div class="k-rm-glyph">◎</div></div>`);
+      if (o.body) { const slot = document.createElement("div"); slot.className = "k-rm-body"; slot.append(o.body); el.append(slot); el.classList.add("has-body"); }
+      const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
+      const glyph = el.querySelector(".k-rm-glyph"), show = (t, cls) => { glyph.textContent = t; glyph.className = "k-rm-glyph " + cls; void glyph.offsetWidth; glyph.classList.add("go"); };
+      const fire = (kind, dir) => {
+        if (kind === "swipe") { buzz(12); kit.sfx("tick"); show({ up: "↑", down: "↓", left: "←", right: "→" }[dir], "sw-" + dir); o.onSwipe?.(dir); }
+        else if (kind === "tap") { buzz(20); kit.sfx("tap"); show("•", "tap"); o.onTap?.(); }
+        else if (kind === "double") { buzz([20, 40, 20]); show("••", "tap"); o.onDouble?.(); }
+        else if (kind === "hold") { buzz([40, 30, 40]); show("◉", "hold"); o.onHold?.(); }
+      };
+      let st = null, lastTap = 0, tapTimer = 0, holdTimer = 0;
+      el.addEventListener("pointerdown", (e) => {
+        el.setPointerCapture?.(e.pointerId); st = { x: e.clientX, y: e.clientY, t: performance.now(), held: false };
+        const r = el.getBoundingClientRect(), ring = document.createElement("i"); ring.className = "k-rm-ring"; ring.style.left = e.clientX - r.left + "px"; ring.style.top = e.clientY - r.top + "px"; el.append(ring); setTimeout(() => ring.remove(), 600);
+        clearTimeout(holdTimer); holdTimer = setTimeout(() => { if (st && Math.hypot(st.dx || 0, st.dy || 0) < 18 && !(st.turned > 6)) { st.held = true; fire("hold"); } }, 480);
+      });
+      const body = el.querySelector(".k-rm-body");
+      el.addEventListener("pointermove", (e) => {
+        if (!st) return; st.dx = e.clientX - st.x; st.dy = e.clientY - st.y;
+        (st.trail ||= []).push([e.clientX, e.clientY, performance.now()]); if (st.trail.length > 6) st.trail.shift();
+        if (o.drag && body) { body.style.transition = "none"; body.style.transform = `translate(${st.dx * 0.9}px,${st.dy * 0.9}px) rotate(${st.dx * 0.06}deg)`; }
+        if (o.onRotate) { // circular drag around the centre → degrees turned (clockwise positive)
+          const r = el.getBoundingClientRect(), a = (Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180) / Math.PI;
+          if (st.ang != null) { let d = a - st.ang; if (d > 180) d -= 360; if (d < -180) d += 360; if (Math.abs(d) < 90) { o.onRotate(d); st.turned = (st.turned || 0) + Math.abs(d); } }
+          st.ang = a;
+        }
+      });
+      el.addEventListener("pointerup", (e) => {
+        clearTimeout(holdTimer); if (!st || st.held || (o.onRotate && (st.turned || 0) > 12)) { st = null; return; }
+        const dx = e.clientX - st.x, dy = e.clientY - st.y, d = Math.hypot(dx, dy), tr = st.trail || [], a = tr[0], b = tr[tr.length - 1];
+        const vy = a && b && b[2] > a[2] ? (b[1] - a[1]) / (b[2] - a[2]) : 0; st = null; // px per ms (negative = upward)
+        if (o.drag && body) {
+          if (o.onFling && (vy < -0.6 || dy < -110)) { body.style.transition = "transform .32s cubic-bezier(.4,0,1,1),opacity .32s"; body.style.transform = `translate(${dx}px,-${el.clientHeight}px) rotate(${dx * 0.08}deg) scale(.7)`; body.style.opacity = "0"; kit.sfx("swoosh"); buzz([15, 25, 40]); setTimeout(() => { body.style.transition = "none"; body.style.transform = ""; body.style.opacity = ""; o.onFling("up"); }, 320); return; }
+          body.style.transition = "transform .45s cubic-bezier(.22,1.5,.36,1)"; body.style.transform = "";
+        }
+        if (d > 28) return fire("swipe", Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up");
+        const now = performance.now();
+        if (o.onDouble && now - lastTap < 300) { clearTimeout(tapTimer); lastTap = 0; return fire("double"); }
+        lastTap = now; if (o.onDouble) tapTimer = setTimeout(() => fire("tap"), 300); else fire("tap");
+      });
+      el.addEventListener("pointercancel", () => { clearTimeout(holdTimer); st = null; });
+      el.addEventListener("keydown", (e) => { const k = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key]; if (k) { e.preventDefault(); fire("swipe", k); } else if (e.key === " ") { e.preventDefault(); fire("tap"); } else if (e.key === "Enter") { e.preventDefault(); fire(o.onDouble ? "double" : "hold"); } });
+      return { el, status: (t) => { el.querySelector(".k-rm-status").textContent = t; } };
+    },
+    /** two-thumb gamepad: left half = analogue stick (drag), right side = buttons. Multi-touch, works blind.
+     *  kit.pad({buttons:[{id:"a",label:"Jump"}], status, onChange(state)}) → {el, status(t)}; state = {x:-1..1, y:-1..1, a:bool, …, presses:{a:n}} */
+    pad(o = {}) {
+      const btns = o.buttons || [{ id: "a", label: "A" }];
+      const el = add(`<div class="k-pad"><div class="k-pad-status">${esc(o.status || "")}</div><div class="k-pad-l"><div class="k-pad-ring"><i></i></div><span>drag</span></div><div class="k-pad-r">${btns.map((b) => `<button data-b="${esc(b.id)}" class="k-pad-btn">${esc(b.label)}</button>`).join("")}</div></div>`);
+      const st = { x: 0, y: 0, presses: {} }; btns.forEach((b) => { st[b.id] = false; st.presses[b.id] = 0; });
+      const ring = el.querySelector(".k-pad-ring"), knob = ring.querySelector("i"), L = el.querySelector(".k-pad-l");
+      const emit = () => o.onChange?.({ ...st, presses: { ...st.presses } });
+      let stickId = null, cx = 0, cy = 0;
+      const R = () => ring.getBoundingClientRect().width / 2 || 50;
+      L.addEventListener("pointerdown", (e) => { e.preventDefault(); stickId = e.pointerId; L.setPointerCapture(e.pointerId); const r = L.getBoundingClientRect(); cx = e.clientX; cy = e.clientY; ring.style.left = cx - r.left + "px"; ring.style.top = cy - r.top + "px"; ring.classList.add("on"); kit.sfx("tick"); });
+      L.addEventListener("pointermove", (e) => { if (e.pointerId !== stickId) return; const max = R(), dx = e.clientX - cx, dy = e.clientY - cy, d = Math.min(max, Math.hypot(dx, dy)), a = Math.atan2(dy, dx); knob.style.transform = `translate(${Math.cos(a) * d}px,${Math.sin(a) * d}px)`; const nx = Math.round((Math.cos(a) * d / max) * 100) / 100, ny = Math.round((Math.sin(a) * d / max) * 100) / 100, x = Math.abs(nx) < 0.18 ? 0 : nx, y = Math.abs(ny) < 0.18 ? 0 : ny; if (Math.sign(x) !== Math.sign(st.x)) navigator.vibrate?.(8); if (Math.abs(x - st.x) > 0.04 || Math.abs(y - st.y) > 0.04 || Math.sign(x) !== Math.sign(st.x)) { st.x = x; st.y = y; emit(); } });
+      const up = (e) => { if (e.pointerId !== stickId) return; stickId = null; knob.style.transform = ""; ring.classList.remove("on"); if (st.x || st.y) { st.x = 0; st.y = 0; emit(); } };
+      L.addEventListener("pointerup", up); L.addEventListener("pointercancel", up);
+      el.querySelectorAll(".k-pad-btn").forEach((b) => {
+        const id = b.dataset.b;
+        b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add("on"); st[id] = true; st.presses[id]++; navigator.vibrate?.(12); kit.sfx("tap"); emit(); });
+        const rel = () => { if (!st[id]) return; b.classList.remove("on"); st[id] = false; emit(); };
+        b.addEventListener("pointerup", rel); b.addEventListener("pointercancel", rel);
+      });
+      addEventListener("keydown", (e) => { if (e.repeat) return; const k = { ArrowLeft: -1, ArrowRight: 1, a: -1, d: 1 }[e.key]; if (k) { st.x = k; emit(); } else if (e.key === " " || e.key === "ArrowUp" || e.key === "w") { const id = btns[0].id; if (!st[id]) { st[id] = true; st.presses[id]++; emit(); } } });
+      addEventListener("keyup", (e) => { const k = { ArrowLeft: -1, ArrowRight: 1, a: -1, d: 1 }[e.key]; if (k && st.x === k) { st.x = 0; emit(); } else if (e.key === " " || e.key === "ArrowUp" || e.key === "w") { const id = btns[0].id; st[id] = false; emit(); } });
+      return { el, status: (t) => { el.querySelector(".k-pad-status").textContent = t; } };
+    },
+    /** multi-screen lobby: who is here, which screen plays which role, one Start button.
+     *  kit.lobby({blurb, roles:[{id, icon, label, prefer:"laptop"|"phone"}], mine:"roleId", devices, onPick(id), onStart()}) */
+    lobby(o) {
+      // members: from room.members. Each role card shows the real device in it: active / open but away / not here.
+      const ms = o.members || [], icon = (k) => (k === "phone" ? "📱" : k === "tablet" ? "📲" : "💻");
+      const card = (r) => {
+        const m = ms.find((x) => x.role === r.id && x.active) || ms.find((x) => x.role === r.id && x.away) || ms.find((x) => x.role === r.id);
+        const st = !m ? ["missing", `open this on your ${r.prefer || "other device"}`] : m.active ? ["active", m.me ? "this screen" : `${icon(m.kind)} ${m.kind} · active`] : m.away ? ["away", `${icon(m.kind)} ${m.kind} · open but not on this message`] : ["missing", "lost connection"];
+        return `<button class="k-lb-role ${st[0]} ${r.id === o.mine ? "mine" : ""}" data-r="${esc(r.id)}"><b>${r.icon}</b><span>${esc(r.label)}</span><em><i class="k-lb-dot"></i>${esc(st[1])}</em></button>`;
+      };
+      const ready = o.roles.every((r) => ms.some((m) => m.role === r.id && m.active));
+      const box = add(`<div class="k-lobby">${o.blurb ? `<p>${o.blurb}</p>` : ""}<div class="k-lb-roles">${o.roles.map(card).join("")}</div>${o.difficulties ? `<div class="k-seg">${o.difficulties.map((d) => `<button data-d="${esc(d.id)}" class="${d.id === o.difficulty ? "on" : ""}"><b>${esc(d.label)}</b>${d.sub ? `<span>${esc(d.sub)}</span>` : ""}</button>`).join("")}</div>` : ""}<button class="k-lb-go" ${ready || o.allowSolo ? "" : "disabled"}>${ready ? "Start" : "Waiting for every screen…"}</button><div class="k-lb-foot"><span class="k-lb-tip">Tap a card to put this screen in that role.</span><button class="k-lb-snd">⚙ Sound</button></div></div>`);
+      box.querySelectorAll(".k-seg button").forEach((b) => (b.onclick = () => { kit.sfx("tap"); o.onDifficulty?.(b.dataset.d); }));
+      box.querySelector(".k-lb-snd").onclick = () => kit.settings();
+      box.querySelectorAll(".k-lb-role").forEach((b) => (b.onclick = () => o.onPick?.(b.dataset.r)));
+      box.querySelector(".k-lb-go").onclick = () => o.onStart?.();
+      return box;
+    },
+    /** device sound settings sheet (volume, mute, test), saved on the laptop: kit.settings() */
+    settings() {
+      kit.sfx.unlock?.();
+      document.querySelector(".k-set")?.remove();
+      const w = document.createElement("div"); w.className = "k-set";
+      w.innerHTML = `<div class="k-set-card"><div class="k-set-h"><b>Sound on this ${esc(kit.device.name.toLowerCase())}</b><button class="k-set-x">✕</button></div>
+        <label class="k-set-row"><span>Volume</span><input type="range" min="0" max="100" value="${Math.round(kit.sfx.volume * 100)}"></label>
+        <label class="k-set-row"><span>Mute</span><input type="checkbox" ${kit.sfx.muted ? "checked" : ""}></label>
+        <div class="k-set-test">${["clunk", "coin", "flip", "win", "alarm"].map((n) => `<button data-n="${n}">${n}</button>`).join("")}</div>
+        <p class="k-set-tip">Effects mix with your music. Device silent mode may mute them.</p></div>`;
+      const save = () => kit.store("kit-prefs").set("sound", { volume: kit.sfx.volume, muted: kit.sfx.muted }).catch(() => {});
+      w.querySelector("input[type=range]").oninput = (e) => { kit.sfx.setVolume(e.target.value / 100); };
+      w.querySelector("input[type=range]").onchange = () => { kit.sfx("coin"); save(); };
+      w.querySelector("input[type=checkbox]").onchange = (e) => { kit.sfx.muted = e.target.checked; save(); };
+      w.querySelectorAll(".k-set-test button").forEach((b) => (b.onclick = () => kit.sfx(b.dataset.n)));
+      w.onclick = (e) => { if (e.target === w || e.target.closest(".k-set-x")) w.remove(); };
+      document.body.append(w); return w;
+    },
+    /** a character speaking in a game: kit.say(container, "I heard that.", {who:"Claude", face:"🤖", mood:"warn"|"calm"|"gloat"}) — replaces its last line, types out */
+    say(container, text, o = {}) {
+      let b = container.querySelector(":scope > .k-say");
+      if (!b) { b = document.createElement("div"); b.className = "k-say"; b.innerHTML = `<span class="k-say-face"></span><div><em></em><p></p></div>`; container.append(b); }
+      b.dataset.mood = o.mood || "calm"; b.querySelector(".k-say-face").textContent = o.face || "🤖"; b.querySelector("em").textContent = o.who || "Claude";
+      const p = b.querySelector("p"); clearInterval(b._t); p.textContent = ""; let i = 0;
+      b.animate([{ transform: "translateY(-6px)", opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: 260, easing: "cubic-bezier(.22,1.3,.36,1)" });
+      b._t = setInterval(() => { p.textContent = text.slice(0, ++i); if (i % 3 === 0) kit.sfx("tick"); if (i >= text.length) clearInterval(b._t); }, 22);
+      return b;
+    },
+    /** pause veil for multi-screen play: kit.paused(el, "Phone left: paused") shows/hides an overlay inside el */
+    paused(el, text) { let v = el.querySelector(":scope > .k-veil"); if (!text) { v?.remove(); return; } if (!v) { v = document.createElement("div"); v.className = "k-veil"; el.style.position ||= "relative"; el.append(v); } v.innerHTML = `<b>⏸</b><span>${esc(text)}</span>`; },
+    device: window.__VIEW_DEVICE || { id: "unknown", kind: "laptop", name: "Device" },
+    /** is this view on screen right now (chat scrolled to it, tab visible) */
+    visible: true,
+    /** devices active in this chat right now: await kit.devices() → [{id, kind, name, visible, ageSec}] */
+    devices() { return roomCall({ op: "devices" }).then((d) => d.devices || []); },
+    /** live state shared by every device showing this view: const r = kit.room("game"); await r.get(); r.set({...}); r.on(s => …) */
+    room(ns) {
+      let v = 0, members = [], role = null, beat = 0; const fns = new Set(), mfns = new Set();
+      const ACTIVE_MS = 9000;
+      addEventListener("message", (e) => {
+        if (e.data?.ctVisible != null) { kit.visible = e.data.ctVisible; if (role !== null) ping(); return; }
+        if (e.data?.ctRoomEvent !== ns) return; const d = e.data.data;
+        if (d.type === "members") { members = d.members || []; mfns.forEach((fn) => fn(api.members)); return; }
+        if (d.v < v) return; v = d.v; fns.forEach((fn) => fn(d.state, d));
+      });
+      const ping = (leave) => roomCall({ op: "presence", ns, role, leave }).then((d) => { if (d?.members) { members = d.members; mfns.forEach((fn) => fn(api.members)); } }).catch(() => {});
+      const api = {
+        get: async () => { const d = await roomCall({ op: "get", ns }); v = d.v; return d.state; },
+        set: async (state, o = {}) => { try { const d = await roomCall({ op: "set", ns, state, v: o.v, reset: o.reset }); v = d.v; return d.state; } catch (e) { if (e.status === 409) { v = e.data.v; throw Object.assign(new Error("stale"), { state: e.data.state }); } throw e; } },
+        on: (fn) => { if (!fns.size && !mfns.size) roomCall({ op: "watch", ns }).catch(() => {}); fns.add(fn); return () => fns.delete(fn); },
+        get v() { return v; },
+        /** say "this device is in the game" (heartbeat every 3 s, with whether the view is on screen). Call again to change role. */
+        join(r = "") { role = r; ping(); clearInterval(beat); beat = setInterval(ping, 3000); addEventListener("pagehide", () => ping(true)); },
+        leave() { clearInterval(beat); ping(true); role = null; },
+        /** devices in this game: [{id, kind, role, name, here, active, away, me}] — active = heartbeat fresh AND on screen */
+        get members() { return members.map((m) => { const fresh = m.ageMs < ACTIVE_MS; return { ...m, me: m.id === kit.device.id, here: fresh, active: fresh && m.visible, away: fresh && !m.visible }; }); },
+        onMembers(fn) { if (!fns.size && !mfns.size) roomCall({ op: "watch", ns }).catch(() => {}); mfns.add(fn); return () => mfns.delete(fn); },
+        /** true when every listed role has an active device: room.ready(["planet","shields"]) */
+        ready(roles) { const ms = api.members; return roles.every((r) => ms.some((m) => m.role === r && m.active)); },
+      };
+      return api;
+    },
+    store(ns) {
+      const call = (op, key, value) => new Promise((ok, fail) => {
+        const req = Math.random().toString(36).slice(2);
+        const on = (e) => { if (e.data?.ctStore !== req) return; removeEventListener("message", on); clearTimeout(t); e.data.error ? fail(new Error(e.data.error)) : ok(e.data.data); };
+        const t = setTimeout(() => { removeEventListener("message", on); fail(new Error("No answer from the laptop")); }, 8000);
+        addEventListener("message", on); parent.postMessage({ ctView: ID, store: { req, op, ns, key, value } }, "*");
+      });
+      return { get: () => call("get"), set: (k, v) => call("set", k, v), append: (k, v) => call("append", k, v), remove: (k) => call("delete", k) };
+    },
     ask(options) { const box = add(`<div class="k-ask">${options.map((o) => `<button>${esc(o)}</button>`).join("")}</div>`); box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, ask: b.textContent }, "*"); b.classList.add("sent"); }); return box; },
     /** decode an element's text in (scramble → settle), the chat's signature motion */
     decode(el) {
@@ -433,6 +728,8 @@ export function kitMain() {
     hand().classList.remove("on");
   }
   addEventListener("load", present);
+  // Device sound prefs (saved on the laptop by kit.settings)
+  setTimeout(() => kit.store("kit-prefs").get().then((d) => { const p = d?.sound; if (p) { kit.sfx.setVolume(p.volume ?? 0.8); kit.sfx.muted = !!p.muted; } }).catch(() => {}), 0);
   // Fit one screen: if a non-board view runs taller than the room it has, later pieces fold into "More" (in order).
   let fitted = false;
   const fitView = () => {

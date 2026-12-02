@@ -1,4 +1,5 @@
 import { eventOccursOnDay } from "../src/organizer.mjs";
+import { notificationControl, syncReminderSchedule } from "./notifications.mjs";
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -53,7 +54,7 @@ export function mountOrganizer({
   );
   optionBody.append(
     connectionNote,
-    el("p", "people-help", "Background notifications are not enabled."),
+    notificationControl({ toast }),
   );
   const status = el("p", "people-status");
   status.setAttribute("role", "status");
@@ -574,6 +575,11 @@ export function mountOrganizer({
       data = records;
       contacts = people.contacts;
       render();
+      // Keep the laptop's notification schedule in step with what's open here.
+      syncReminderSchedule(data.reminders ?? []).catch(() => {});
+      // Opened from a notification: show that reminder.
+      const wanted = new URL(location.href).searchParams.get("reminder");
+      if (wanted) { const rec = data.reminders?.find((x) => x.id === wanted); const url = new URL(location.href); url.searchParams.delete("reminder"); history.replaceState(history.state, "", url); if (rec) edit("reminders", rec); }
     } catch (e) {
       if (generation === epoch) status.textContent = e.message;
     } finally {

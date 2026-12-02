@@ -1,5 +1,21 @@
 # Codex chat on the laptop Desktop
 
+## Shared phone chat (`/local/codexchat`)
+
+The shared Claude/Codex chat uses `codex exec` for each turn. Read-only uses `read-only`; Edit files uses `workspace-write`; explicit Full access uses `danger-full-access` with no approval prompts. This also applies to resumed conversations. The launch receipt reports the effective mode and sandbox, and the saved session records the most recent effective sandbox.
+
+To enable full system access for Auto turns, the laptop owner runs:
+
+```sh
+/home/misha/.local/share/node-v24.22.3-linux-x64/bin/node /home/misha/Documents/Codex/2026-11-24/fir/work/desktop/scripts/enable-codex-system-access.mjs
+```
+
+The helper first checks that the laptop user can read the active host service state, writes the private `codex-chat/access.json` opt-in, then runs the existing idle-safe reload. From a native laptop terminal it waits for that reload to complete. From Desktop Terminal it detects the host service cgroup and schedules the same helper in an independent systemd user unit, so it can return instead of waiting for its own terminal to close. A scheduled message does not mean the reload is complete: after the command returns, close that Desktop Terminal with `exit` or Close. Reload still waits for every assistant and terminal to be idle, and the scheduling unit survives the host restart. No terminal or assistant is stopped automatically.
+
+`--disable` removes the Auto opt-in. Read-only and Edit files remain explicit restricted choices. Missing, malformed, or disabled opt-in data does not expand Auto access. Full access is the operating-system user's access, not root, and managed restrictions can still apply. The helper does not change a running turn's permissions; the next turn uses the new mode after host activation.
+
+## Separate native app-server route (`/local/codex`)
+
 Open the owner’s Tailscale Desktop, select **Codex** in the Claude chat selector (or Tools → Codex), and send a message. Claude and Terminal remain separate. Codex offers native saved conversations, streamed assistant messages, tool progress, explicit approvals/questions, Stop, and Previous/Next reading pages that fit phone and keyboard-sized viewports.
 
 The local host launches the installed `codex app-server --listen stdio://`, using Codex’s existing sign-in and configured model by default. It does not read, copy or expose an OAuth token or Site AI key. Optional model choices come from the installed app-server catalog; a catalog entry is not an entitlement guarantee. A completed real turn is the access check. Codex ChatGPT plan usage and its limits are separate from Site AI’s dollar ledger. No new provider, credential, paid service or scheduler is provisioned.
