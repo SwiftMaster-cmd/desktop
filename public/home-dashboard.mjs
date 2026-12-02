@@ -12,7 +12,7 @@ const ago = (v) => {
   if (s < 7 * 86400) return `${Math.round(s / 86400)} d ago`;
   return new Date(v).toLocaleDateString([], { month: "short", day: "numeric" });
 };
-const FAVORITES = ["claude", "harvest", "calendar", "contacts", "photos", "finance", "connections", "radar"];
+const FAVORITES = ["claude", "codex", "harvest", "calendar", "contacts", "photos", "finance", "connections", "radar"];
 
 export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTools, openEditor, openItem }) {
   const root = document.querySelector("#home-dashboard");

@@ -142,6 +142,9 @@ async function accessUser(jwt) {
 await mkdir(bucketDir, { recursive: true });
 const { createLocalTools } = await import("./local-tools.mjs");
 const localTools = createLocalTools({ ...env, DATA_DIR: dataDir });
+const { createCodexTools } = await import("./codex-tools.mjs");
+const codexTools = createCodexTools({ ...env, DATA_DIR: dataDir });
+process.once("exit", () => codexTools.close());
 const { createCoop } = await import("./coop.mjs");
 // The owner's Tailscale login: from .env, else asked from tailscale itself (never hard-coded in the repo).
 let ownerLogin = String(env.OWNER_TAILSCALE_LOGIN ?? process.env.OWNER_TAILSCALE_LOGIN ?? "").toLowerCase();
@@ -156,6 +159,7 @@ const worker = (await import(pathToFileURL(workerPath).href)).default;
 createServer(async (req, res) => {
   try {
     if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    if (await codexTools(req, res)) return;
     if (await localTools(req, res)) return;
     const viaCloudflare = Boolean(req.headers["cf-ray"] || req.headers["cf-connecting-ip"]);
     if (viaCloudflare && !(await accessUser(req.headers["cf-access-jwt-assertion"]).catch(() => null))) {

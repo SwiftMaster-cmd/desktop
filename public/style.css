@@ -4220,3 +4220,18 @@ details.ct-tier {position:relative;}
 .ct-switch:focus-visible {outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--muted) 50%,transparent);}
 .ct-settings .ct-switch-row input.ct-switch {width:44px!important;height:26px!important;min-height:0!important;max-width:44px;padding:0!important;border:0!important;border-radius:999px!important;flex:none!important;box-shadow:none;}
 .ct-settings .ct-switch-row {grid-column:1/-1;}
+
+/* Codex shares the owner-only laptop chat surface; the transcript is paged to fit. */
+#codex-screen{width:min(860px,100%);margin:0 auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;position:relative}
+#codex-screen[hidden]{display:none}
+body:has(#codex-screen:not([hidden])) .desktop-main{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;overflow:hidden}
+.cdx-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}.cdx-head .ct-tabs{margin-right:auto}.cdx-head button{min-height:40px}.cdx-conversations{min-width:0;max-width:230px;font:inherit;font-size:16px;min-height:40px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:10px;padding:6px}
+.cdx-status,.cdx-progress{font-size:.875rem;line-height:1.4;color:var(--muted);margin:0;overflow-wrap:anywhere;flex:none}.cdx-progress:empty{display:none}
+.cdx-stage{min-height:0;flex:1;padding:18px;border-radius:20px;background:var(--surface);border:1px solid var(--border);overflow:hidden;display:flex;flex-direction:column;gap:10px}.cdx-stage .eyebrow{flex:none;margin:0}.cdx-page-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.55;flex:none}
+.cdx-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}.cdx-pages span{font-size:.8125rem;color:var(--muted);text-align:center}.cdx-pages button{min-height:40px}
+.cdx-compose{display:flex;align-items:flex-end;gap:8px;flex:none;margin:0}.cdx-compose textarea{flex:1;min-width:0;height:72px;max-height:100px;resize:none;font:inherit;font-size:16px;line-height:1.4;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text)}.cdx-compose button{min-height:44px}
+.cdx-work{flex:none;max-height:25vh;overflow:auto;font-size:.875rem}.cdx-work summary{cursor:pointer}.cdx-work pre,.cdx-pending pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.cdx-pending{flex:none;max-height:40vh;overflow:auto}.cdx-pending:empty{display:none}.cdx-approval{border:1px solid var(--border);border-radius:14px;padding:12px;background:var(--surface)}.cdx-approval button{margin:4px;min-height:44px}.cdx-approval label{display:grid;gap:6px}.cdx-approval input{width:100%;font-size:16px}
+.cdx-fields{display:grid;gap:14px;margin:16px 0}.cdx-fields label{display:grid;gap:6px}.cdx-fields input,.cdx-fields select{width:100%;min-width:0;font:inherit;font-size:16px;min-height:44px}.cdx-settings p{font-size:14px;line-height:1.6}.cdx-settings{max-width:500px}
+@media(max-width:650px){.cdx-head{gap:6px}.cdx-head .ct-tabs{width:100%;justify-content:center}.cdx-conversations{flex:1;max-width:none;width:100px}.cdx-stage{padding:12px}.cdx-head .button{font-size:14px;padding:6px 10px}.cdx-pages .button{font-size:13px;padding:4px 8px}.cdx-compose textarea{height:60px}}
+@media(max-height:600px){.cdx-stage{padding:8px}.cdx-head{gap:4px}.cdx-head .ct-tabs{width:auto}.cdx-head .button,.cdx-conversations{min-height:36px}.cdx-compose textarea{height:48px}.cdx-status{font-size:12px}.cdx-pages button{min-height:36px}}

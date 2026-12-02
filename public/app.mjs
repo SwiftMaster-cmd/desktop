@@ -28,6 +28,8 @@ let homeUI;
 import { mountClaudeTerminal } from "./claude-terminal.mjs";
 import { mountNetStatus, reasonFor, isConnectionProblem } from "./net-status.mjs";
 let claudeUI;
+import {mountCodexChat} from "./codex-chat.mjs";
+let codexUI;
 import { mountNoteReader } from "./note-reader.mjs";
 import { mountAppearance } from "./appearance.mjs";
 import { mountMobileShell } from "./mobile.mjs";
@@ -254,6 +256,7 @@ function showAuth(configured) {
   connectionsUI?.lock();
   homeUI?.lock();
   claudeUI?.lock();
+  codexUI?.lock();
   statsEpoch++;
   $("#stats-data").replaceChildren();
   $("#analytics-connections").replaceChildren();
@@ -365,7 +368,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "search", "claude", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
+      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "search", "claude", "codex", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -559,7 +562,8 @@ function render() {
   readerUI?.refresh();
   const homeView = state.view === "home";
   const searchView = state.view === "search";
-  const claudeView = state.view === "claude";
+  const codexView = state.view === "codex";
+  const claudeView = state.view === "claude" || codexView;
   const toolsView = state.view === "tools";
   $("#tools-screen").hidden = !toolsView;
   $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
@@ -591,7 +595,8 @@ function render() {
   organizerUI?.setView(state.view);
   $("#home-screen").hidden = !homeView;
   $("#search-screen").hidden = !searchView;
-  $("#claude-screen").hidden = !claudeView;
+  $("#claude-screen").hidden = state.view !== "claude";
+  codexUI?.setView(state.view);
   claudeUI?.setView(state.view);
   $("#settings-screen").hidden = !settingsView;
   $(".page-heading").hidden = homeView || searchView || claudeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView;
@@ -634,7 +639,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = {claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = {codex:"Codex",claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -1274,6 +1279,8 @@ foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>sta
 });
 connectionsUI = mountConnections({api,toast,navigate:changeView});
 claudeUI = mountClaudeTerminal({toast});
+codexUI = mountCodexChat({navigate:changeView,toast});
+const codexTab=document.createElement("button");codexTab.type="button";codexTab.className="ct-tab";codexTab.textContent="Codex";codexTab.setAttribute("role","tab");codexTab.setAttribute("aria-selected","false");codexTab.onclick=()=>changeView("codex");$("#claude-screen .ct-tabs")?.append(codexTab);
 // Phones: tool-page descriptions are folded to a line; tapping one reads the rest.
 document.addEventListener("click",(e)=>{if(!matchMedia("(max-width: 650px)").matches||e.target.closest("a,button,input,select,textarea,label"))return;const p=e.target.closest(".dev-header > p:not(.eyebrow), .composition-header > p:not(.eyebrow), .analytics-heading p.muted, .search-heading p.muted, .dev-panel > p");if(p)p.classList.toggle("is-open");});
 homeUI = mountHome({api,firebaseMode,icon,navigate:changeView,getItems:()=>state.items,getTools:desktopTools,openEditor:(item,kind)=>openEditor(item,kind),openItem:item=>item.kind==="note"?readerUI.open(item):openEditor(item)});
