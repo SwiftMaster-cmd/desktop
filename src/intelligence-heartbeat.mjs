@@ -42,6 +42,12 @@ export function recoverWork(root,now=new Date().toISOString()){
   root.runs.push({id:'recovery_'+job.id+'_'+job.attempts,jobId:job.id,status:job.state,finishedAt:now,notice:job.failure});
  }
 }
+// Rotate receipt inspection only; this never changes execution priority or resubmits work.
+export function publicationRecoveryBatch(root){
+ const ids=Object.keys(root.jobs).filter(id=>id.length>0&&id.length<=200&&root.jobs[id]?.state==='uncertain'&&root.jobs[id].aiRequestId).sort();
+ const cursor=typeof root.publicationRecoveryCursor==='string'&&root.publicationRecoveryCursor.length<=200?root.publicationRecoveryCursor:'';
+ return [...ids.filter(id=>id>cursor),...ids.filter(id=>id<=cursor)].slice(0,5);
+}
 export function reserveAutomatic(root,job,now=new Date().toISOString()){
  const day=chicagoDay(now),budget=root.budgets[day]??={reservedCents:0,reportedMicroDollars:0,count:0};
  if(budget.reservedCents+5>root.config.dailyLimitCents||budget.count>=root.config.maxRunsPerDay)fail(429,'Automatic intelligence reached its daily spending/execution limit.');
@@ -58,5 +64,5 @@ export function intelligenceRuntime(root,now=new Date().toISOString()){
  return {kind:'cloud-worker',status,websiteRequired:false,laptopRequired:false,lastTickAt:root.lastTickAt??null,scheduleId:root.config.scheduleId??null,notice:'A recent tick is execution evidence, not a continuous-process or uptime guarantee. Provider adapters on the laptop still require the laptop.'};
 }
 export function heartbeatSummary(root,now=new Date().toISOString()){
- const {events,snapshots,operations,cognitiveRegistry,...safe}=root;return {...safe,runtime:intelligenceRuntime(root,now),jobs:undefined,jobCounts:Object.fromEntries(['queued','claimed','retry','complete','failed','uncertain','deferred'].map(state=>[state,Object.values(root.jobs).filter(j=>j.state===state).length])),runs:root.runs.slice(-20).reverse(),receiptCount:root.runs.length,eventCursor:String(root.sequence),eventCount:events.length,sourceCount:Object.values(snapshots).reduce((n,rows)=>n+Object.keys(rows).length,0),budget:{day:chicagoDay(now),...(root.budgets[chicagoDay(now)]??{reservedCents:0,reportedMicroDollars:0,count:0}),limitCents:root.config.dailyLimitCents},notice:'Source changes are observed by scheduled polling, not provider push. Interaction events contain registered control metadata only. In-flight provider requests can still be billed after pause.'};
+ const {events,snapshots,operations,cognitiveRegistry,publicationRecoveryCursor,...safe}=root;return {...safe,runtime:intelligenceRuntime(root,now),jobs:undefined,jobCounts:Object.fromEntries(['queued','claimed','retry','complete','failed','uncertain','deferred'].map(state=>[state,Object.values(root.jobs).filter(j=>j.state===state).length])),runs:root.runs.slice(-20).reverse(),receiptCount:root.runs.length,eventCursor:String(root.sequence),eventCount:events.length,sourceCount:Object.values(snapshots).reduce((n,rows)=>n+Object.keys(rows).length,0),budget:{day:chicagoDay(now),...(root.budgets[chicagoDay(now)]??{reservedCents:0,reportedMicroDollars:0,count:0}),limitCents:root.config.dailyLimitCents},notice:'Source changes are observed by scheduled polling, not provider push. Interaction events contain registered control metadata only. In-flight provider requests can still be billed after pause.'};
 }
