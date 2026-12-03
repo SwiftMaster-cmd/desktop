@@ -4686,3 +4686,16 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-dev-more>summary::-webkit-details-marker{display:none}
 .ct-dev-more[open]>summary{margin-bottom:.2rem}
 .ct-tw-facts{display:none}
+
+/* Chat in the Dot style: grey reply bubbles, blue sent pill, floating pill composer */
+:root{--bub-me:#4aa8f5;--bub-me-ink:#fff}
+.ct-user,.ct-turn>.ct-user{background:var(--bub-me);color:var(--bub-me-ink);border-radius:22px;padding:.6rem 1rem;box-shadow:none;max-width:82%}
+.ct-user .ct-user-file{background:#ffffff30}
+.ct-assistant{background:color-mix(in srgb,var(--text) 8%,var(--surface));border-radius:22px;padding:.7rem 1rem;max-width:92%;box-shadow:none}
+.ct-assistant:empty,.ct-assistant[hidden]{display:none}
+.ct-compose{border-radius:999px;padding:.3rem .4rem .3rem .5rem;background:color-mix(in srgb,var(--text) 8%,var(--surface));border-color:transparent;box-shadow:none}
+.ct-compose:focus-within{border-color:color-mix(in srgb,var(--text) 18%,transparent);box-shadow:none;transform:none}
+.ct-input{padding:.6rem .5rem}
+.ct-compose.ct-has-text .ct-send,.ct-send{background:var(--bub-me);color:var(--bub-me-ink);box-shadow:none}
+.ct-compose:not(.ct-has-text):not(.ct-working) .ct-send{background:transparent;color:var(--muted);transform:none}
+@media (max-width:650px){.ct-user{max-width:86%}.ct-assistant{max-width:96%;padding:.65rem .9rem}}
