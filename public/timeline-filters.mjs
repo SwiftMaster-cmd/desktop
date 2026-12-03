@@ -12,7 +12,7 @@ export function timelineFormFilters(values){
 }
 export function mountTimelineFilters(onChange){
  const panel=el('details'),form=el('form'),fields={},status=el('p');panel.id='timeline-source-filters';panel.className='timeline-source-filters';status.setAttribute('role','status');
- panel.append(el('summary','Source & observation filters'),el('p','Find records from an exact original source reference. Observation time means when the source was recorded, not when an event occurred or a future target is due. Dates below use your browser’s local time; both endpoints are inclusive.'));
+ panel.append(el('summary','Source & observation filters'),el('p','Match the current source reference exactly. Observation time is when the source was recorded, separate from event dates and future targets. Dates use your browser’s local time and include both endpoints. Records with unknown observation times do not match a date range.'));
  for(const [key,name,type]of [['sourceReference','Exact source reference','text'],['observedFrom','Observed from (local time)','datetime-local'],['observedUntil','Observed through (local time)','datetime-local']]){const label=el('label',name),input=el('input');input.type=type;input.setAttribute('aria-label',name);if(type==='text')input.maxLength=1000;label.append(input);fields[key]=input;form.append(label);}
  const apply=el('button','Apply source filters'),clear=el('button','Clear source filters');apply.type='submit';clear.type='button';form.append(apply,clear);panel.append(form,status);let applied={};
  const reset=()=>{for(const input of Object.values(fields))input.value='';applied={};status.textContent='No source or observation filter applied.';};reset();
