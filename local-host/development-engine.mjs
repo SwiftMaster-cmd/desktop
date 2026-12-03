@@ -255,7 +255,14 @@ export class DevelopmentEngine extends EventEmitter {
       const r=state.runs.find(r=>r.id===runId);if(!r)fail(404,'Run not found.');
       if(action==='resume'){
         const objective=state.objectives.find(o=>o.id===r.objectiveId);if(!isApprovalCurrent(objective)||objective.planVersion!==r.approvalPlanVersion)fail(403,'Current objective scope requires approval.');
-        if(!['paused','interrupted','blocked'].includes(r.status))fail(409,'This run cannot be resumed.');
+        if(!['paused','interrupted','blocked','exhausted'].includes(r.status))fail(409,'This run cannot be resumed.');
+        // Resume after a spent budget grants one more pass of the same sequence (bounded), so it can finish instead of dead-ending.
+        if(r.status==='exhausted'||/allocation is exhausted/i.test(r.reason||'')){
+          const c=r.configSnapshot,n=c.sequence.length;
+          if(c.maxStages+n>24)fail(409,'This run has used its maximum extended budget. Cancel and send a new handoff.');
+          c.maxStages+=n;c.maxCycles+=1;for(const k of Object.keys(c.providerCallLimits||{}))c.providerCallLimits[k]+=n;
+          if(r.cycle>c.maxCycles)r.cycle=c.maxCycles;r.extensions=(r.extensions||0)+1;
+        }
         if(alive(r.childPid,r.childIdentity))fail(409,'The previous stage process is still alive. Cancel it before recovery.');
         if(this.active.has(runId))fail(409,'The previous stage is still stopping.');
         assertParallelAllocation(state, r.configSnapshot, runId);

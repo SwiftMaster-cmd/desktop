@@ -51,7 +51,7 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
     let blockers=run?[]:item.blockers??[];
     const spent=/allocation is exhausted/i.test(reason||''),unmet=(run?.acceptance?.checks||[]).filter(c=>c.status!=='passed').length,stages=run?.stages?.length||0;
     const facts=run?`${stages} stage${stages===1?'':'s'} ran · ${unmet} check${unmet===1?'':'s'} unmet · not merged or pushed`:'';
-    if(status==='paused')blockers=[{code:spent?'budget':'paused',label:spent?'Stage budget used up':/No valid structured stage result/i.test(reason||'')?'Stage returned no usable result':'Paused',detail:[reason||'Paused; automatic retries are off.',facts].filter(Boolean).join(' — '),action:spent?'Resume does not add budget; cancel and send a new handoff.':'Resume when you want execution to continue.'}];
+    if(status==='paused')blockers=[{code:spent?'budget':'paused',label:spent?'Stage budget used up':/No valid structured stage result/i.test(reason||'')?'Stage returned no usable result':'Paused',detail:[reason||'Paused; automatic retries are off.',facts].filter(Boolean).join(' — '),action:spent?'Resume adds one more pass of the same stages.':'Resume when you want execution to continue.'}];
     else if(status==='blocked'){
       const objective=state.objectives.find(o=>o.id===item.objectiveId);
       const changed=!run&&(!objective||scope(objective)!==item.scope||objective.planVersion!==item.planVersion);
