@@ -49,13 +49,15 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
     const retryInterval=run?.resourceWait?60000:intervalMs,checkedAt=timestamp(item.checkedAt),readyAt=timestamp(run?.resourceWait?.readyAt??item.readyAt);
     const retry={automatic,intervalMs:retryInterval,...(automatic&&!run?{nextCheckAt:nextAutomaticCheckAt}:{})};
     let blockers=run?[]:item.blockers??[];
-    if(status==='paused')blockers=[{code:'paused',label:'Paused',detail:reason||'Paused; automatic retries are off.',action:'Resume when you want execution to continue.'}];
+    const spent=/allocation is exhausted/i.test(reason||''),unmet=(run?.acceptance?.checks||[]).filter(c=>c.status!=='passed').length,stages=run?.stages?.length||0;
+    const facts=run?`${stages} stage${stages===1?'':'s'} ran · ${unmet} check${unmet===1?'':'s'} unmet · not merged or pushed`:'';
+    if(status==='paused')blockers=[{code:spent?'budget':'paused',label:spent?'Stage budget used up':/No valid structured stage result/i.test(reason||'')?'Stage returned no usable result':'Paused',detail:[reason||'Paused; automatic retries are off.',facts].filter(Boolean).join(' — '),action:spent?'Resume does not add budget; cancel and send a new handoff.':'Resume when you want execution to continue.'}];
     else if(status==='blocked'){
       const objective=state.objectives.find(o=>o.id===item.objectiveId);
       const changed=!run&&(!objective||scope(objective)!==item.scope||objective.planVersion!==item.planVersion);
       blockers=changed?[{code:'scope-changed',label:'Plan changed after handoff',detail:'Objective scope changed after handoff; execution needs a new handoff.',action:'Review the updated plan and send a new handoff.'}]:blockers.length?blockers:[{code:'handoff-blocked',label:'Needs attention',detail:reason||'The handoff requires attention.',action:'Review the captured scope and send a revised plan if needed.'}];
     }
-    else if(status==='awaiting-verification')blockers=[{code:'verification',label:'Awaiting verification',detail:reason||'Acceptance evidence is still required.'}];
+    else if(status==='awaiting-verification')blockers=[{code:spent?'budget':'verification',label:spent?'Budget used up, checks unmet':'Awaiting verification',detail:[reason||'Acceptance evidence is still required.',facts].filter(Boolean).join(' — ')}];
     else if(run?.resourceWait)blockers=[{code:'run-resources',label:`${name(run.resourceWait.agent)} resources`,detail:reason||'Waiting for provider allowance.'}];
     else if(['completed','cancelled','failed'].includes(status))blockers=[];
     return { id:item.id, roomId:item.roomId, objectiveId:item.objectiveId, title:item.title, status, agent:item.agent, requestedAgent:item.requestedAgent??null, reason, blockers, checkedAt, retry, readyAt, canCheckNow:!closed&&!run&&item.status==='queued', executionStarted:!!run?.stages?.length, assignmentReason:item.assignmentReason??null, resourceDecision:item.resourceDecision??null, runId:run?.id??null, createdAt:item.createdAt, updatedAt:run?.updatedAt??item.updatedAt, stage:run?.stages?.at(-1)?{type:run.stages.at(-1).type,agent:run.stages.at(-1).agent}:null };
