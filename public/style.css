@@ -4470,6 +4470,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .dev-pipe-step b{font-size:1.05rem;color:var(--text);font-variant-numeric:tabular-nums}
 .dev-pipe-step[data-phase=running] b{color:var(--claude)}
 .dev-pipe-step[data-phase=failed]{color:#d9a441}.dev-pipe-step[data-phase=failed] b{color:#d9a441}
+.dev-pipe-step[data-phase=paused]{color:#d9a441}.dev-pipe-step[data-phase=paused] b{color:#d9a441}
 .dev-prefs{display:flex;align-items:center;gap:.5rem;font-size:.8rem}
 .dev-prefs .button{min-height:34px;padding:0 .7rem;font-size:.82rem}
 .dev-new{position:relative}
@@ -4492,6 +4493,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .dev-pill[data-phase=approved]{color:var(--codex)}
 .dev-pill[data-phase=running]{color:var(--claude)}
 .dev-pill[data-phase=running]::before{animation:ct-bead-breathe 1.6s ease-in-out infinite}
+.dev-pill[data-phase=paused]{color:#d9a441}
 .dev-pill[data-phase=verified]{color:var(--text);background:var(--surface)}
 .dev-pill[data-phase=failed]{color:#d9a441}
 .dev-src{font-size:.68rem;font-weight:650;padding:.1rem .45rem;border-radius:999px;color:#a08bd6;box-shadow:inset 0 0 0 1px color-mix(in srgb,#a08bd6 45%,transparent)}

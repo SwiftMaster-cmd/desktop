@@ -556,9 +556,9 @@ const SETTLED = new Set(["completed", "failed", "stopped", "deferred", "uncertai
 const CLOSED = new Set(["cancelled", "completed", "failed"]);
 const tidyTitle = (t) => String(t || "Development task").replace(/`/g, "").replace(/(?:\/[\w.@-]+){3,}\/?/g, (m) => "…/" + m.split("/").filter(Boolean).pop()).replace(/\s+/g, " ").trim();
 const handoffHeadline = (jobs) => {
-  const counts = new Map(); for (const j of jobs) for (const b of new Set((j.blockers ?? []).map((x) => x.label))) counts.set(b, (counts.get(b) ?? 0) + 1);
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  return `Sent to dev (${jobs.length})` + (top ? ` · ${top}` : "");
+  const n = (f) => jobs.filter(f).length, running = n((j) => j.status === "running"), paused = n((j) => ["paused", "awaiting-verification", "blocked"].includes(j.status)), queued = n((j) => j.status === "queued");
+  const parts = [running && `${running} running`, queued && `${queued} waiting`, paused && `${paused} paused`].filter(Boolean);
+  return `Sent to dev (${jobs.length})` + (parts.length ? " · " + parts.join(" · ") : "");
 };
 export function mountTogetherHandoffs({ root, request = async (path, body) => {
   const response = await (body ? post(path, body) : fetch(path, { cache: "no-store" }));

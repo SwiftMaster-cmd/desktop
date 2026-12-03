@@ -12,6 +12,7 @@ const date = value => value ? new Date(value).toLocaleString() : 'Not recorded';
 const lines = value => String(value || '').split('\n').map(line => line.trim()).filter(Boolean);
 const stringList = value => Array.isArray(value) ? value.join('\n') : value || '';
 const defaultSequence = [{ type: 'P', agent: 'codex' }, { type: 'E', agent: 'claude' }, { type: 'R', agent: 'codex' }];
+const runPaused = run => ['paused', 'interrupted', 'exhausted'].includes(run.status);
 const runActive = run => ['queued', 'running', 'starting', 'pausing', 'paused', 'interrupted', 'waiting', 'awaiting-review', 'awaiting_review'].includes(run.status);
 
 export function parseOrchestrationSequence(value) {
@@ -254,10 +255,11 @@ export function mountDevelopmentOrchestration({ root, api, toast = () => {}, req
 
   // ---- Visual helpers (pipeline, status pills, stage tracks) ----
   const clean = value => String(value ?? '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
-  const STEP = { proposed: 'Proposed', configured: 'Planned', approved: 'Approved', running: 'Running', verified: 'Verified', failed: 'Needs attention' };
+  const STEP = { proposed: 'Proposed', configured: 'Planned', approved: 'Approved', running: 'Running', paused: 'Paused', verified: 'Verified', failed: 'Needs attention' };
   function phaseOf(objective) {
     const runs = rows(snapshot.state.runs).filter(run => run.objectiveId === objective.id);
-    if (runs.some(runActive)) return 'running';
+    if (runs.some(r => runActive(r) && !runPaused(r))) return 'running';
+    if (runs.some(runPaused)) return 'paused';
     if (objective.verificationStatus === 'verified' || runs.some(run => run.acceptance?.verified)) return 'verified';
     if (runs.some(run => ['failed', 'interrupted'].includes(run.status))) return 'failed';
     const approved = objective.status === 'approved' || Boolean(objective.approval && objective.approval.planVersion === objective.planVersion);
@@ -282,7 +284,7 @@ export function mountDevelopmentOrchestration({ root, api, toast = () => {}, req
     const bar = el('div', undefined, 'dev-work-bar');
     const pipe = el('div', undefined, 'dev-pipe'); pipe.setAttribute('aria-label', 'Objective pipeline');
     const counts = Object.fromEntries(Object.keys(STEP).map(key => [key, 0])); for (const objective of objectives) counts[phaseOf(objective)]++;
-    for (const key of ['proposed', 'configured', 'approved', 'running', 'verified']) { const step = el('span', undefined, 'dev-pipe-step'); step.setAttribute('data-phase', key); step.append(el('b', String(counts[key])), el('span', STEP[key])); pipe.append(step); }
+    for (const key of ['proposed', 'configured', 'approved', 'running', 'paused', 'verified'].filter(k => k !== 'paused' || counts.paused)) { const step = el('span', undefined, 'dev-pipe-step'); step.setAttribute('data-phase', key); step.append(el('b', String(counts[key])), el('span', STEP[key])); pipe.append(step); }
     if (counts.failed) { const step = el('span', undefined, 'dev-pipe-step'); step.setAttribute('data-phase', 'failed'); step.append(el('b', String(counts.failed)), el('span', STEP.failed)); pipe.append(step); }
     const prefs = el('div', undefined, 'dev-prefs'); prefs.append(button('Planning preferences', preferencesEditor), el('span', 'Speed ' + (preferences.speed ?? 2) + ' · Quality ' + (preferences.quality ?? 5) + ' · Efficiency ' + (preferences.resourceEfficiency ?? 5), 'muted'));
     const menu = el('details', undefined, 'dev-new'), menuBody = el('div', undefined, 'dev-new-body'); menu.append(el('summary', '＋ New'), menuBody);
