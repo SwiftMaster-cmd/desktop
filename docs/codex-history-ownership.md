@@ -1,0 +1,7 @@
+# Live Codex conversation ownership
+
+A delayed history page must not replace a newer streamed reply, running state, approval change or connection notice. Each history request captures the live event revision for the selected conversation. A later relevant same-thread stream event makes that snapshot and its error obsolete. The current request still releases its own loading controls; an older request cannot release a newer request's controls.
+
+The prior cursor and existing content remain available when a snapshot is discarded. Earlier messages can be explicitly requested again after the live update. Unrelated-thread and connection handshake events do not invalidate history. Account, selection and request sequence guards remain in place. No messages, approvals or turns are automatically resent, and no native protocol, provider, permission or server execution behavior changes.
+
+`test/codex-history-ownership.test.mjs` exercises actual controller races with held synthetic delivery. `scripts/qa/codex-history-server.mjs CHECKOUT PORT` serves the actual UI and disposable read-only history/SSE fixture for desktop and mobile comparison. It never launches Codex or calls a provider. Select the synthetic conversation, hold history, request Earlier messages, stream the newer reply, then release the old snapshot. The latest reply and status must remain visible, and Earlier messages must be enabled for an explicit retry. The shared Codex/Claude/user conversation and planning workflow remains separate unfinished work.
