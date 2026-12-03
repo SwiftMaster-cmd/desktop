@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DevelopmentStageProviders } from '../local-host/development-stage-providers.mjs';
+import {initResources} from '../local-host/resources.mjs';
 
 const result = () => ({ workPerformed: 'Implemented a candidate ✓', discoveries: [], decisions: [], changes: [], tests: [{ passed: true, source: 'model-report' }], unresolvedIssues: [], resources: { measured: { inputTokens: 99999, costCents: 99999 }, estimated: { estimatedTokens: 42, basis: 'Planning estimate' } }, recommendedNextAction: 'review' });
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -105,4 +106,23 @@ test('timeouts stop the selected stage and pre-cancelled stages never spawn', as
   assert.deepEqual(f.children[0].signals,['SIGTERM']);
   const controller = new AbortController(); controller.abort();
   await assert.rejects(f.provider.run(f.options('claude','R',{signal:controller.signal})),error=>error.name==='AbortError'); assert.equal(f.children.length,1);
+});
+
+test('native stage output is schema-constrained and Claude structured_output is the actual receipt',async t=>{
+ const f=await fixture(t,child=>{const value=result();value.resources={measured:null,estimated:null};child.event({type:'result',is_error:false,result:'A human-readable summary.',structured_output:value,usage:{input_tokens:3,output_tokens:2}});child.close(0);});
+ const reply=await f.provider.run(f.options('claude','E'));assert.equal(reply.result.workPerformed,'Implemented a candidate ✓');
+ const args=f.calls[0].args;assert.ok(args.includes('--json-schema'));const schema=JSON.parse(args[args.indexOf('--json-schema')+1]);assert.equal(schema.additionalProperties,false);assert.ok(schema.required.includes('unresolvedIssues'));
+ const codex=await fixture(t,child=>complete(child,'codex'));await codex.provider.run(codex.options('codex','E'));
+ const argv=codex.calls[0].args;assert.ok(argv.includes('--output-schema'));const saved=JSON.parse(await readFile(argv[argv.indexOf('--output-schema')+1],'utf8'));assert.deepEqual(saved,schema);
+});
+
+test('a final record without a newline reaches both stage evidence and the usage ledger',async t=>{
+ const f=await fixture(t,child=>{child.stdout.write(JSON.stringify({type:'result',is_error:false,structured_output:result(),usage:{input_tokens:3,output_tokens:2},total_cost_usd:0.001}));child.close(0);});
+ const clock=Date.parse('2026-12-03T04:00:00Z');const tracker=initResources({DATA_DIR:f.dir},{now:()=>clock,fetchImpl:async()=>{throw Error('No model server');},spawnProcess:()=>{throw Error('No quota probe');}});
+ t.after(()=>tracker.close());await tracker.setPolicy({pacing:false,backgroundHours:{from:0,to:0},localCpuLoadMax:1000,localMinFreeMemPercent:0});
+ await tracker.claudeRateLimit({type:'rate_limit_event',written_at:new Date(clock).toISOString(),rate_limit_info:{status:'allowed',unifiedWindows:{five_hour:{utilization:0.1,resetsAt:(clock+3600000)/1000}}}});
+ const reply=await f.provider.run(f.options('claude','E'));assert.equal(reply.measured.inputTokens,3);
+ await tracker.record({id:'ledger-barrier',kind:'fixture'});
+ const rows=(await readFile(join(f.dir,'resources','ledger.jsonl'),'utf8')).trim().split('\n').map(JSON.parse),usage=rows.find(row=>row.kind==='usage');
+ assert.equal(usage.tokens.input,3);assert.equal(usage.tokens.output,2);assert.equal(usage.evidenceKind,'measured');assert.equal(usage.outcome,'completed');
 });

@@ -269,7 +269,7 @@ automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),bootId:b
   if(!force){
     // Final synchronous check closes the observation gap: new requests or launches defer the refresh.
     agentLaunches.coordination.reconcile();
-    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||together.room.active.size)throw new Error('New work arrived while the update was waiting; restart deferred.');
+    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size)throw new Error('New work arrived while the update was waiting; restart deferred.');
   }
   refreshing=true;
   console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');

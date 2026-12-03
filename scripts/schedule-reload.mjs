@@ -7,7 +7,7 @@ const exec = promisify(execFile);
 export async function scheduleReload({root=dirname(dirname(fileURLToPath(import.meta.url))),base=process.env.DESKTOP_URL??'http://127.0.0.1:3000',fetchImpl=fetch,probe=()=>exec('systemctl',['--user','show','bossmans-desktop-local','--property=ActiveState','--value'],{timeout:3000}),spawnProcess=spawn}={}) {
   try{
     const response=await fetchImpl(base+'/local/update-status',{cache:'no-store',signal:AbortSignal.timeout(2000)});
-    if(response.ok&&(await response.json()).automaticRefresh===true)return {state:'host-watching'};
+    if(response.ok){const status=await response.json();if(status.automaticRefresh===true)return {state:'host-watching'};if(status.mode==='manual'&&status.automaticRefresh===false)return {state:'manual-update-ready',reason:'completed build retained for the owner update action'};}
   }catch{}
   try{const result=await probe();if(result.stdout?.trim()!=='active')return {state:'pending-host',reason:'local service is not active; completed build retained'};}
   catch{return {state:'pending-host',reason:'user service control is unavailable here; completed build retained'};}

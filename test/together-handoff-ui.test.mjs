@@ -170,3 +170,16 @@ test('failed Check now keeps the last receipt and cannot restore another room af
  pending.resolve({handoffs:[job('running',{title:'Private old room'})]});await checking;
  assert.doesNotMatch(f.root.textContent,/Private old room/);
 });
+
+test('nine-step progress distinguishes verified implementation from unfinished release and delivered feedback',async t=>{
+ const steps=['discussion','plan','handoff','objective','resources','execution','verification','release','feedback'].map((id,index)=>({id,title:'Step '+(index+1),status:index<7?'passed':'pending'}));
+ const f=fixture(t,()=>({handoffs:[job('completed',{executionStarted:true,loop:{steps,releasePermissions:{integrate:true,push:true}},feedback:{deliveredAt:'2026-12-03T04:00:00Z'}})]}));
+ f.ui.setRoom('room-1');f.ui.show();await flush();assert.match(f.root.textContent,/verified · release pending/);assert.match(f.root.textContent,/7\/9 steps evidenced/);assert.match(f.root.textContent,/Latest result saved back to Together/);assert.match(f.root.textContent,/push authorized/);
+});
+
+ test('verified work keeps polling until release and feedback receipts arrive',async t=>{
+ let steps=[{id:'release',status:'pending'},{id:'feedback',status:'pending'}];
+ const f=fixture(t,()=>({handoffs:[job('completed',{loop:{steps}})]}));f.ui.setRoom('room-1');f.ui.show();await flush();
+ assert.doesNotMatch(f.root.textContent,/Queue clear/);assert.equal(f.timers.size,1);
+ steps=[{id:'release',status:'passed'},{id:'feedback',status:'recorded'}];await f.tick();assert.match(f.root.textContent,/Queue clear/);assert.equal(f.timers.size,0);
+ });

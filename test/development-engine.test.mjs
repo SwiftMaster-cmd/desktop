@@ -83,6 +83,28 @@ test('discussion/proposal never starts a process; stale or unapproved execution 
   assert.equal(f.engine.read().runs.length,0);
 });
 
+test('resource denial records a waiting gate without inventing an executed or unmeasured model stage',async t=>{
+ const f=await fixture(t,{provider:async()=>{throw Object.assign(new Error('Waiting for quota evidence.'),{name:'ResourceWait',kind:'development',readyAt:null,measured:{elapsedMs:0,source:'allocator'}});}});
+ const objective=await f.objective(),run=await f.settled(await f.start(objective));
+ assert.equal(run.status,'paused');assert.equal(run.resourceWait.agent,'claude');assert.equal(run.stages.length,0);
+ assert.equal(run.consumption.unknownTokenStages,0);assert.equal(run.consumption.unknownCostStages,0);assert.deepEqual(run.consumption.providerCalls,{codex:0,claude:0});
+});
+
+test('cancellation during a pending resource gate cannot revive the run as queued work',async t=>{
+ let entered,release;const ready=new Promise(resolve=>{entered=resolve;}),wait=new Promise(resolve=>{release=resolve;});
+ const f=await fixture(t,{provider:async()=>{entered();await wait;throw Object.assign(new Error('Waiting for quota.'),{name:'ResourceWait'});}});
+ const objective=await f.objective(),started=await f.start(objective);await ready;await f.control(started,'cancel');release();
+ const run=await f.settled(started);assert.equal(run.status,'cancelled');assert.equal(run.resourceWait,null);assert.equal(run.stages.length,0);assert.equal(run.consumption.unknownTokenStages,0);
+});
+
+test('manual Git reconciliation remains visible to host idle checks until it finishes',async t=>{
+ let entered,release;const ready=new Promise(resolve=>{entered=resolve;}),wait=new Promise(resolve=>{release=resolve;});
+ const f=await fixture(t,{verificationRunner:async({command,workspace,timeoutMs,signal})=>{if(workspace.includes('orchestration-reconciliation')){entered();await wait;}return execute(command[0],command.slice(1),{cwd:workspace,encoding:'utf8',timeout:timeoutMs,signal,env:{PATH:'/usr/bin:/bin'}});}});
+ const objective=await f.objective(),run=await f.settled(await f.start(objective));const integrating=f.control(run,'reconcile');await ready;
+ assert.ok(f.engine.snapshot().runtime.activeRunIds.includes(run.id));assert.deepEqual(f.engine.snapshot().runtime.activeGitRunIds,[run.id]);release();await integrating;
+ assert.equal(f.engine.snapshot().runtime.activeGitRunIds.length,0);
+});
+
 test('dependent objectives wait for verified implementation reconciled into the source', async t => {
   const f = await fixture(t), first = await f.objective('Prerequisite'), second = await f.objective('Dependent',{dependencies:[first.id]});
   await assert.rejects(f.start(second),error=>error.status===409&&/prerequisite/i.test(error.message));

@@ -5,6 +5,10 @@ import { scheduleReload } from '../scripts/schedule-reload.mjs';
 test('updated hosts own refresh scheduling without extra restart helpers',async()=>{
   const result=await scheduleReload({fetchImpl:async()=>({ok:true,json:async()=>({automaticRefresh:true})}),probe:()=>assert.fail('No service control needed'),spawnProcess:()=>assert.fail('No duplicate helper')});assert.equal(result.state,'host-watching');
 });
+
+test('manual host mode never falls through to a legacy automatic restart',async()=>{
+ const result=await scheduleReload({fetchImpl:async()=>({ok:true,json:async()=>({automaticRefresh:false,mode:'manual'})}),probe:()=>assert.fail('Do not change manual update preference'),spawnProcess:()=>assert.fail('No restart helper for a manual host')});assert.equal(result.state,'manual-update-ready');
+});
 test('denied or inactive service control leaves the completed update pending without claiming activation',async()=>{
   for(const probe of [async()=>{throw Error('Denied');},async()=>({stdout:'inactive\n'})]){
     const result=await scheduleReload({fetchImpl:async()=>{throw Error('No loopback');},probe,spawnProcess:()=>assert.fail('No unauthorized service attempt')});assert.equal(result.state,'pending-host');

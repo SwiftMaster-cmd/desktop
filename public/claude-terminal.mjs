@@ -568,6 +568,8 @@ export function mountTogetherHandoffs({ root, request = async (path, body) => {
 }, onOpen = () => {}, pollMs = 4000, pausedPollMs = 15000, schedule = setTimeout, cancel = clearTimeout,
 newRequestId = () => crypto.randomUUID() } = {}) {
   let roomId = null, generation = 0, serial = 0, timer = null, visible = false, jobs = [], error = "", sending = false, requestId = null, busyAction = null, expanded = false;
+  const loopPending = job => job.status === "completed" && job.loop?.steps?.some(step => ["release", "feedback"].includes(step.id) && !["passed", "recorded"].includes(step.status));
+  const closed = job => CLOSED.has(job.status) && !loopPending(job);
   const actionRequests = new Map();
   root.className = "ct-dev-handoffs"; root.setAttribute("aria-label", "Development handoffs"); root.setAttribute("aria-live", "polite");
   const clear = () => { if (timer !== null) cancel(timer); timer = null; };
@@ -575,7 +577,7 @@ newRequestId = () => crypto.randomUUID() } = {}) {
     root.replaceChildren(); root.hidden = !jobs.length && !sending && !error;
     if (root.hidden) return;
     const header = el("div", "ct-dev-handoff-head");
-    const live = jobs.filter(j => !CLOSED.has(j.status));
+    const live = jobs.filter(j => !closed(j));
     const label = sending ? "Sending to dev…" : busyAction?.startsWith('check:') ? 'Checking blockers…' : live.length ? handoffHeadline(live) : jobs.length ? "Queue clear" : "Development";
     const toggle = el("button", "ct-dev-handoff-toggle", label); toggle.type = "button"; toggle.setAttribute("aria-expanded", String(expanded));
     toggle.onclick = () => { expanded = !expanded; paint(); };
@@ -590,13 +592,14 @@ newRequestId = () => crypto.randomUUID() } = {}) {
     }
     const list = el("div", "ct-dev-handoff-list");
     const done = el("details", "ct-dev-done");
-    const closedN = jobs.filter(j => CLOSED.has(j.status)).length;
+    const closedN = jobs.filter(j => closed(j)).length;
     if (closedN) done.append(el("summary", "ct-dev-done-sum", `${closedN} finished`));
-    for (const job of [...jobs.filter(j => !CLOSED.has(j.status)), ...jobs.filter(j => CLOSED.has(j.status))]) {
-      const into = CLOSED.has(job.status) ? done : list;
+    for (const job of [...jobs.filter(j => !closed(j)), ...jobs.filter(j => closed(j))]) {
+      const into = closed(job) ? done : list;
       const card = el("details", "ct-dev-handoff"), summary = el("summary", "ct-dev-handoff-summary");
       const status = String(job.status ?? "queued"), agent = VOICES[job.agent] ?? "Agent";
-      const label = status === "awaiting-verification" ? "Awaiting verification" : `${agent} ${status}`;
+      const releaseStep=job.loop?.steps?.find(step=>step.id==='release');
+      const label = status === 'completed' && releaseStep && releaseStep.status !== 'passed' ? `${agent} verified · release ${releaseStep.status==='blocked'?'blocked':'pending'}` : status === "awaiting-verification" ? "Awaiting verification" : `${agent} ${status}`;
       card.dataset.status = status;
       summary.append(el("span", "ct-dev-handoff-state", label), el("span", "ct-dev-handoff-title", tidyTitle(job.title)));
       const blockers = Array.isArray(job.blockers) ? job.blockers : [];
@@ -615,6 +618,15 @@ newRequestId = () => crypto.randomUUID() } = {}) {
         card.append(blocked);
       } else if (job.reason) card.append(el("p", "ct-dev-handoff-reason", job.reason));
       card.append(el('p', 'ct-dev-handoff-meta', job.executionStarted ? 'Execution started' : job.runId ? 'Run created · execution not confirmed' : 'Execution not started'));
+      if(job.loop?.steps?.length){
+        const loop=el('details','ct-dev-loop'),recorded=job.loop.steps.filter(step=>['passed','recorded'].includes(step.status)).length;
+        loop.append(el('summary','',`Development loop · ${recorded}/${job.loop.steps.length} steps evidenced`));
+        const steps=el('ol');for(const step of job.loop.steps)steps.append(el('li','',`${step.title} · ${step.status}`));loop.append(steps);
+        loop.append(el('p','ct-dev-handoff-meta',`Integration ${job.loop.releasePermissions?.integrate?'authorized after verification':'requires owner action'} · push ${job.loop.releasePermissions?.push?'authorized':'not requested'}`));
+        if(job.loop.feedbackError)loop.append(el('p','ct-dev-handoff-error',job.loop.feedbackError));
+        if(job.feedback?.deliveredAt)loop.append(el('p','ct-dev-handoff-meta','Latest result saved back to Together.'));
+        card.append(loop);
+      }
       const timing = [];
       if (job.checkedAt) timing.push('Checked ' + new Date(job.checkedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'}));
       if (job.retry?.automatic) timing.push(`Checks automatically every ${Math.round(job.retry.intervalMs / 1000)}s`);
@@ -665,7 +677,7 @@ newRequestId = () => crypto.randomUUID() } = {}) {
   const queue = (retry = false) => {
     clear(); if (!visible || !roomId) return;
     const pending = jobs.some(job => ["queued", "running"].includes(job.status));
-    const waiting = jobs.some(job => ["paused", "awaiting-verification", "blocked"].includes(job.status));
+    const waiting = jobs.some(job => ["paused", "awaiting-verification", "blocked"].includes(job.status) || loopPending(job));
     const delay = retry || pending ? pollMs : waiting ? pausedPollMs : 0;
     if (delay > 0) timer = schedule(() => { timer = null; refresh(); }, delay);
   };

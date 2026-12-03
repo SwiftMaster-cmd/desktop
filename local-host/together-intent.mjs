@@ -12,6 +12,7 @@ export function parseHandoffIntent(prompt) {
   // Do not flatten paragraphs into an imperative; they may contain qualifications.
   const text = prompt.trim();
   if (!text || /[\r\n]/.test(text)) return null;
+  if(/^send, integrate and push[.!]?$/i.test(text))return {agent:null,release:{integrate:true,push:true}};
   const match = DIRECT.exec(text) ?? HAND_OFF.exec(text);
   return match ? { agent: match[2]?.toLowerCase() ?? null } : null;
 }

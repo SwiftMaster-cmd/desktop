@@ -7,10 +7,11 @@ import { codexAccessError } from "./codex-tools.mjs";
 import { promoteRoom } from "./together-promote.mjs";
 import { createTogetherHandoffs } from "./together-handoff.mjs";
 import { parseHandoffIntent } from "./together-intent.mjs";
+import {createDevelopmentFeedback} from './development-loop.mjs';
 
 const ID = /^[0-9a-f-]{36}$/i;
 const NAMES = { codex: "Codex", claude: "Claude", development: "Development" };
-const CHOICES = "\n\n```choices\n- Another round\n- Send to Development\n```";
+const CHOICES = "\n\n```choices\n- Another round\n- Send to Development\n- Send, integrate and push\n```";
 const live = (round) => round && ["queued", "running"].includes(round.status);
 
 // "@codex …" / "@claude …" asks just one of them; "Another round" lets both continue without a new message.
@@ -22,7 +23,7 @@ export function parseTarget(prompt) {
 }
 
 export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPath = null, handoffOptions = {} } = {}) {
-  let engine = null, handoffs = null;
+  let engine = null, handoffs = null, feedback = null;
   const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store" }); res.end(JSON.stringify(v)); };
   const body = async (req) => {
     const chunks=[];let bytes=0;
@@ -112,7 +113,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     if (input.requestId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{7,99}$/.test(input.requestId)) return json(res, 400, { error: 'Supply a valid handoff request ID.' });
     if (!handoffs) return json(res, 503, { error: "The development queue isn't available on this laptop." });
     const requestId = input.requestId ?? randomUUID(), started = Date.now();
-    const result = await handoffs.enqueue({ room: await room.get(input.sessionId), requestId, requestedAgent: intent.agent });
+    const result = await handoffs.enqueue({ room: await room.get(input.sessionId), requestId, requestedAgent: intent.agent, ...(intent.release?{release:intent.release}:{}) });
     const jobs = result.handoffs ?? [];
     const accepted = (result.objectiveIds ?? []).map(id => jobs.findLast(job => job.objectiveId === id)).filter(Boolean);
     if (!accepted.length) throw Object.assign(new Error('No Development tasks were queued. Review the open plan tasks.'), { status: 409 });
@@ -155,9 +156,9 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
       } else if (p === "/local/together/handoff" && req.method === "POST") {
         // This explicit owner action authorizes bounded work on the captured plan; ordinary discussion does not.
         const input = await body(req);
-        if (Object.keys(input).some(k=>!["sessionId","requestId","requestedAgent"].includes(k)) || !ID.test(input.sessionId??"") || (input.requestedAgent != null && !['codex','claude'].includes(input.requestedAgent))) return json(res,400,{error:"Choose a valid Together plan and worker."}),true;
+        if (Object.keys(input).some(k=>!["sessionId","requestId","requestedAgent","release"].includes(k)) || !ID.test(input.sessionId??"") || (input.requestedAgent != null && !['codex','claude'].includes(input.requestedAgent))) return json(res,400,{error:"Choose a valid Together plan and worker."}),true;
         if (!handoffs) return json(res,503,{error:"The development queue isn't available on this laptop."}),true;
-        json(res,200,await handoffs.enqueue({room:await room.get(input.sessionId),requestId:input.requestId,requestedAgent:input.requestedAgent??null}));
+        json(res,200,await handoffs.enqueue({room:await room.get(input.sessionId),requestId:input.requestId,requestedAgent:input.requestedAgent??null,...(input.release!==undefined?{release:input.release}:{})}));
       } else if (p === "/local/together/handoffs" && req.method === "GET") {
         const id = url.searchParams.get("id")??"";
         if (!ID.test(id)) return json(res,400,{error:"Bad conversation id."}),true;
@@ -193,9 +194,11 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
   handler.room = room;
   handler.isAgentBusy = agent => handoffs?.isAgentBusy(agent) ?? true;
   handler.setEngine = (e) => {
-    handoffs?.close(); engine = e;
+    feedback?.close();handoffs?.close(); engine = e;
     handoffs = createTogetherHandoffs({engine,repoPath,activity:()=>[...room.active?.values()??[]].flatMap(r=>r.live?.speaker?[r.live.speaker]:[]),...handoffOptions});
+    feedback=createDevelopmentFeedback({engine,room});
   };
-  handler.close = () => { handoffs?.close(); room.close(); };
+  handler.flushFeedback = () => feedback?.flush()??Promise.resolve();
+  handler.close = () => { feedback?.close(); handoffs?.close(); room.close(); };
   return handler;
 }

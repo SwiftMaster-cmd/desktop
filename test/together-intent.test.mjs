@@ -41,3 +41,9 @@ test('questions, negation, examples and conditions do not authorize execution', 
     '@codex review the plan', 'Another round',
   ]) assert.equal(parseHandoffIntent(prompt), null, String(prompt));
 });
+
+test('only the explicit full-loop action authorizes integration and push',()=>{
+ assert.deepEqual(parseHandoffIntent('Send, integrate and push'),{agent:null,release:{integrate:true,push:true}});
+ for(const text of ['Can you send, integrate and push?','Do not send, integrate and push','Send, integrate and push if ready','"Send, integrate and push"'])assert.equal(parseHandoffIntent(text),null);
+ assert.deepEqual(parseHandoffIntent('Send to Development'),{agent:null});
+});

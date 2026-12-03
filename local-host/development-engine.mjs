@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { mkdirSync, chmodSync, readFileSync } from 'node:fs';
 import { stat, realpath, mkdir } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { emptyOrchestration, mutateOrchestration, isApprovalCurrent } from '../src/development-orchestration.mjs';
 import { recommendStrategy, reassessStrategy } from '../src/development-strategy.mjs';
@@ -27,12 +27,13 @@ const assertParallelAllocation = (state, config, exceptRunId = null) => {
 const iso = () => new Date().toISOString();
 const within = (root, path) => { const rel = relative(root, path); return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep); };
 const git = async (cwd, ...args) => (await exec('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30000, maxBuffer: 2_000_000 })).stdout.trim();
+const remoteIdentity=async cwd=>{try{return createHash('sha256').update(await git(cwd,'remote','get-url','--push','--all','origin')).digest('hex');}catch{return null;}};
 const identity = pid => { try { const text=readFileSync('/proc/'+pid+'/stat','utf8');return text.slice(text.lastIndexOf(')')+2).split(' ')[19]; } catch {return null;} };
 const alive = (pid,expected) => { if (!pid) return false; try { process.kill(pid, 0); const actual=identity(pid);return !expected||!actual||actual===expected; } catch (e) { return e.code !== 'ESRCH'; } };
 
 export class DevelopmentEngine extends EventEmitter {
   constructor(env, { providers = new DevelopmentStageProviders(env), coordination, verificationRunner = runVerificationCommand } = {}) {
-    super(); this.env = env; this.providers = providers; this.verificationRunner = verificationRunner; this.active = new Map(); this.closed = false; this.chain = Promise.resolve();
+    super(); this.env = env; this.providers = providers; this.verificationRunner = verificationRunner; this.active = new Map(); this.closed = false; this.chain = Promise.resolve(); this.releaseTimers=new Map(); this.releaseWork=new Set();
     mkdirSync(env.DATA_DIR, { recursive: true, mode: 0o700 });
     const file = join(env.DATA_DIR, 'development-orchestration.sqlite');
     this.db = new DatabaseSync(file); chmodSync(file, 0o600);
@@ -68,17 +69,22 @@ export class DevelopmentEngine extends EventEmitter {
   }
   snapshot() {
     const state = this.read();
-    return { state, runtime: { available: !this.closed, activeRunIds: [...this.active.keys()], executionLocation: 'owner-laptop', autoDeployment: false }, recommendations: Object.fromEntries(state.objectives.map(objective => [objective.id, recommendStrategy(objective, { preferences: state.preferences, allowances: liveAllowances(), history: state.runs.flatMap(r => r.stages??[]) })])) };
+    const releases=state.runs.filter(r=>r.integrating&&alive(r.releaseOwnerPid,r.releaseOwnerIdentity)).map(r=>r.id);
+    const gitOperations=state.runs.filter(r=>r.gitOperation?.status==='running'&&(!r.gitOperation.ownerPid||alive(r.gitOperation.ownerPid,r.gitOperation.ownerIdentity))).map(r=>r.id);
+    return { state, runtime: { available: !this.closed, activeRunIds: [...new Set([...this.active.keys(),...releases,...gitOperations])], activeReleaseRunIds:releases, activeGitRunIds:gitOperations, executionLocation: 'owner-laptop', autoDeployment: false }, recommendations: Object.fromEntries(state.objectives.map(objective => [objective.id, recommendStrategy(objective, { preferences: state.preferences, allowances: liveAllowances(), history: state.runs.flatMap(r => r.stages??[]) })])) };
   }
   async recover() {
-    return this.transaction(state => {
+    await this.transaction(state => {
       for (const run of state.runs.filter(live)) {
         if (alive(run.ownerPid,run.ownerIdentity)) continue;
         // A detached participant may still be alive. Preserve its ownership and require cancellation/recovery.
         run.status = 'interrupted'; run.reason = alive(run.childPid,run.childIdentity) ? 'Service restarted while its participant may still be running. Cancel it before recovery.' : 'Service restarted. No stage was automatically retried.';
         run.version++; this.event(state, 'run-interrupted', { runId: run.id, objectiveId: run.objectiveId, reason: run.reason });
       }
+      for(const run of state.runs.filter(r=>r.status==='completed'&&r.integrating&&!alive(r.releaseOwnerPid,r.releaseOwnerIdentity))){run.integrating=false;if(run.gitOperation?.status==='running')run.gitOperation.status='interrupted';this.event(state,'integration-interrupted',{runId:run.id,objectiveId:run.objectiveId});}
+      for(const run of state.runs.filter(r=>r.gitOperation?.status==='running'&&r.gitOperation.ownerPid&&!alive(r.gitOperation.ownerPid,r.gitOperation.ownerIdentity))){run.gitOperation.status='interrupted';this.event(state,'git-operation-interrupted',{runId:run.id,objectiveId:run.objectiveId});}
     });
+    for(const run of this.read().runs.filter(r=>r.status==='completed'))this.scheduleIntegration(run.id);
   }
   async start({ objectiveId, expectedVersion, requestId }) {
     let launch = false;
@@ -122,7 +128,8 @@ export class DevelopmentEngine extends EventEmitter {
     await mkdir(join(this.env.DATA_DIR, 'orchestration-worktrees'), {recursive:true,mode:0o700});
     await git(source, 'worktree', 'add', '-b', branch, workspace, base);
     const sourceBranch=await git(source,'branch','--show-current');
-    return this.updateRun(run.id, r => Object.assign(r, {sourceRepo:source,sourceBranch,baseCommit:base,workspace,branch,status:'running',reason:'Working in an isolated branch.'}), 'workspace-created');
+    const sourceRemoteFingerprint=await remoteIdentity(source);
+    return this.updateRun(run.id, r => Object.assign(r, {sourceRepo:source,sourceBranch,sourceRemoteFingerprint,baseCommit:base,workspace,branch,status:'running',reason:'Working in an isolated branch.'}), 'workspace-created');
   }
   async checkpoint(run, label) {
     const branch = await git(run.workspace, 'branch', '--show-current'); if (branch !== run.branch) fail(409, 'The isolated branch changed; checkpointing stopped.');
@@ -180,7 +187,7 @@ export class DevelopmentEngine extends EventEmitter {
       try { task = this.coordination.start({id:stage.id,provider:stage.agent,title:objective.title + ' · ' + stage.type,cwd:run.workspace,mode:stage.type==='E'?'edit':'read-only'}); }
       catch (e) { await this.updateRun(id,r=>{r.status='blocked';r.reason=e.message;}); return; }
       await this.updateRun(id,r=>{r.status='running';r.stages.push(stage);r.consumption.providerCalls[stage.agent]++;r.cycles[run.cycle-1]??={index:run.cycle,status:'running',stageIds:[]};r.cycles[run.cycle-1].stageIds.push(stage.id);r.reason=`${stage.type} stage assigned to ${stage.agent}.`;},'stage-started');
-      const context = {schema:1,objective,stage,previousDiscoveries:run.stages.slice(-12).map(s=>({id:s.id,agent:s.agent,type:s.type,result:s.result,verification:s.verification,checkpoint:s.checkpoint})),remainingRequirements:run.acceptance.checks.filter(c=>c.status!=='passed'),constraints:{config:cfg,sourceIsReadOnly:true,noDeployment:true},ownership:this.coordination.context(task.id)};
+      const context = {schema:1,runId:run.id,cycle:run.cycle,branch:run.branch,commit:run.checkpoints.at(-1)?.commit??run.baseCommit,receipt:{id:stage.id},objective,stage,previousDiscoveries:run.stages.slice(-12).map(s=>({id:s.id,agent:s.agent,type:s.type,result:s.result,verification:s.verification,checkpoint:s.checkpoint})),remainingRequirements:run.acceptance.checks.filter(c=>c.status!=='passed'),constraints:{config:cfg,sourceIsReadOnly:true,noDeployment:true},ownership:this.coordination.context(task.id)};
       let output, verification = null, checkpoint = null, error = null;
       const started = performance.now();
       try {
@@ -195,14 +202,14 @@ export class DevelopmentEngine extends EventEmitter {
         const receipt = r.stages.find(x=>x.id===stage.id);
         Object.assign(receipt,{status:signal.aborted?'interrupted':error?'failed':'completed',finishedAt:iso(),result:output?.result??null,artifact:output?.artifact??null,measured,elapsedMs,checkpoint,verification,error:error?.message??null});
         r.childPid=null;r.consumption.elapsedMs+=elapsedMs;
+        // Resource admission performed no model turn; keep it out of stage/usage counters.
+        if(error?.name==='ResourceWait'){r.stages=r.stages.filter(x=>x.id!==stage.id);const c=r.cycles[r.cycle-1];if(c)c.stageIds=c.stageIds.filter(x=>x!==stage.id);r.consumption.providerCalls[stage.agent]=Math.max(0,r.consumption.providerCalls[stage.agent]-1);r.status=signal.aborted&&r.status==='cancelled'?'cancelled':'paused';r.reason=signal.aborted?(r.status==='cancelled'?'Cancelled by owner.':'Paused by owner.'):error.message;r.resourceWait=signal.aborted?null:{kind:error.kind??'development',agent:stage.agent,readyAt:error.readyAt??null,since:r.resourceWait?.since??iso()};return;}
         const m=measured??{};
         if(m.inputTokens==null||m.outputTokens==null)r.consumption.unknownTokenStages++;else{r.consumption.knownInputTokens+=m.inputTokens;r.consumption.knownOutputTokens+=m.outputTokens;}
         if(m.costCents==null)r.consumption.unknownCostStages++;else r.consumption.knownReportedCostCents+=m.costCents;
         if(checkpoint)r.checkpoints.push({stageId:stage.id,commit:checkpoint,at:iso()});if(verification)r.acceptance=verification;
         const target=s.objectives.find(o=>o.id===r.objectiveId);
         if(signal.aborted){if(r.status!=='cancelled')r.status='paused';r.reason=r.status==='cancelled'?'Cancelled by owner.':'Paused by owner; the interrupted stage is not automatically retried.';return;}
-        // Out of allowance: not a failed stage. Undo the slot and queue the run; the resource queue resumes it.
-        if(error?.name==='ResourceWait'){r.stages=r.stages.filter(x=>x.id!==stage.id);const c=r.cycles[r.cycle-1];if(c)c.stageIds=c.stageIds.filter(x=>x!==stage.id);r.consumption.providerCalls[stage.agent]=Math.max(0,r.consumption.providerCalls[stage.agent]-1);r.status='paused';r.reason=error.message;r.resourceWait={kind:error.kind??'development',agent:stage.agent,readyAt:error.readyAt??null,since:r.resourceWait?.since??iso()};return;}
         if(error){r.status='paused';r.reason=error.message;return;}
         const nextStageIndex=(r.stageIndex+1)%cfg.sequence.length;
         const assessment=reassessStrategy(target,{stage:receipt,run:{...r,nextStageIndex},acceptance:r.acceptance,allowances:liveAllowances(),history:s.runs.flatMap(run=>run.stages),preferences:s.preferences});r.recommendation=assessment;r.reason=assessment.reason;
@@ -219,27 +226,48 @@ export class DevelopmentEngine extends EventEmitter {
       },'stage-finished');
     }
   }
-  // Closed loop: a verified run is reconciled into the source checkout, then the source branch is pushed.
-  // Failures are recorded on the run (never thrown) and leave source untouched; AUTO_INTEGRATE=0 turns this off.
+  releasePolicy(run,state=this.read()){
+    const handoff=state.handoffs?.find(h=>h.runId===run.id||run.requestId==='together-run-'+h.id);
+    return {integrate:this.env.AUTO_INTEGRATE!=='0'&&(handoff?handoff.authorization?.release?.integrate===true:this.env.AUTO_INTEGRATE==='1'),
+      push:this.env.AUTO_PUSH!=='0'&&(handoff?handoff.authorization?.release?.push===true:this.env.AUTO_PUSH==='1')};
+  }
+  // Automatic source integration/push require captured owner permission; runtime deployment is separate.
   scheduleIntegration(id,attempt=0){
-    if(this.closed||this.env.AUTO_INTEGRATE==='0'||attempt>6)return;
-    const t=setTimeout(async()=>{
-      if(this.closed)return;
-      const run=this.read().runs.find(r=>r.id===id);
-      if(!run||run.reconciliation||run.integrating||run.status!=='completed')return;
-      if(this.active.has(id)){this.scheduleIntegration(id,attempt+1);return;}
-      try{
-        await this.updateRun(id,r=>{r.integrating=true;},'integration-started');
-        await this.gitControl({runId:id,action:'reconcile',expectedVersion:this.read().version,requestId:'auto'+id.replace(/-/g,'')});
-        const done=this.read().runs.find(r=>r.id===id);
-        if(done?.reconciliation?.status!=='integrated')return;
-        let push;
-        if(this.env.AUTO_PUSH==='0')push={status:'skipped',reason:'AUTO_PUSH=0'};
-        else{try{await git(done.sourceRepo,'push','origin',done.sourceBranch||'HEAD');push={status:'pushed',branch:done.sourceBranch??null};}catch(e){push={status:'failed',reason:String(e.stderr||e.message).slice(0,300)};}}
-        await this.updateRun(id,r=>{r.integrating=false;r.push={...push,at:iso()};r.reason=(r.reason||'')+(push.status==='pushed'?' Pushed to origin.':push.status==='failed'?' Push failed: '+push.reason:'');},'integration-finished');
-      }catch(e){try{await this.updateRun(id,r=>{r.integrating=false;r.integrationError=String(e.message).slice(0,300);},'integration-failed');}catch{}}
-    },attempt?1500:500);
-    t.unref?.();
+    if(this.closed||attempt>6||this.releaseTimers.has(id))return;
+    const state=this.read(),run=state.runs.find(r=>r.id===id);if(!run||!this.releasePolicy(run,state).integrate)return;
+    const timer=setTimeout(()=>{this.releaseTimers.delete(id);const work=this.integrateRun(id,attempt).finally(()=>this.releaseWork.delete(work));this.releaseWork.add(work);},attempt?30000:500);
+    timer.unref?.();this.releaseTimers.set(id,timer);
+  }
+  async integrateRun(id,attempt=0){
+    if(this.closed)return;
+    const state=this.read(),run=state.runs.find(r=>r.id===id);if(!run||run.status!=='completed'||!this.releasePolicy(run,state).integrate)return;
+    if(this.active.has(id)){this.scheduleIntegration(id,attempt);return;}
+    const policy=this.releasePolicy(run,state);
+    if(run.push?.status==='pushed'||run.reconciliation?.status==='integrated'&&!policy.push)return;
+    let claimed=false;
+    try{
+      await this.transaction(s=>{const r=s.runs.find(r=>r.id===id);if(r.integrating&&alive(r.releaseOwnerPid,r.releaseOwnerIdentity))fail(409,'Another integration is active.');
+        if(r.status!=='completed'||!r.acceptance?.verified||r.acceptance.status!=='passed')fail(409,'Acceptance is not verified.');
+        r.integrating=true;r.releaseOwnerPid=process.pid;r.releaseOwnerIdentity=identity(process.pid);r.integrationError=null;this.event(s,'integration-started',{runId:id,objectiveId:r.objectiveId});claimed=true;});
+      if(run.reconciliation?.status!=='integrated')await this.gitControl({runId:id,action:'reconcile',expectedVersion:this.read().version,requestId:'auto-reconcile-'+randomUUID()});
+      const done=this.read().runs.find(r=>r.id===id);if(done?.reconciliation?.status!=='integrated')fail(409,'Reconciliation did not confirm integration.');
+      let push=this.env.AUTO_PUSH==='0'?{status:'disabled',reason:'AUTO_PUSH=0'}:{status:'not-requested'};
+      if(policy.push){
+        try{
+          const commit=done.reconciliation.commit;
+          const latest=this.read(),objective=latest.objectives.find(o=>o.id===done.objectiveId);
+          if(!isApprovalCurrent(objective)||objective.planVersion!==done.approvalPlanVersion||!this.releasePolicy(done,latest).push)fail(403,'Release approval changed; push was stopped.');
+          if(!done.sourceRemoteFingerprint||await remoteIdentity(done.sourceRepo)!==done.sourceRemoteFingerprint)fail(409,'The push destination changed or was not captured; review it before publishing.');
+          if(!done.sourceBranch||await git(done.sourceRepo,'branch','--show-current')!==done.sourceBranch||await git(done.sourceRepo,'rev-parse','HEAD')!==commit||await git(done.sourceRepo,'status','--porcelain=v1','--untracked-files=all'))fail(409,'The source changed after integration; push requires a new check.');
+          await git(done.sourceRepo,'push','origin',commit+':refs/heads/'+done.sourceBranch);
+          push={status:'pushed',branch:done.sourceBranch,commit};
+        }catch(e){push={status:'failed',reason:String(e.stderr||e.message).slice(0,500)};}
+      }
+      await this.updateRun(id,r=>{r.integrating=false;r.push={...push,at:iso()};r.reason=push.status==='pushed'?'Verified changes integrated and pushed to origin. Runtime deployment is not asserted.':push.status==='failed'?'Changes integrated; push failed: '+push.reason:'Verified changes integrated; push was not requested.';},'integration-finished');
+      if(push.status==='failed')this.scheduleIntegration(id,attempt+1);
+    }catch(e){
+      if(claimed){try{await this.updateRun(id,r=>{r.integrating=false;r.integrationError=String(e.message).slice(0,500);},'integration-failed');this.scheduleIntegration(id,attempt+1);}catch{}}
+    }
   }
   async control({runId,action,expectedVersion,requestId,criterionId,evidence}) {
     if (!['pause','resume','cancel','rollback','reconcile','attestAcceptance'].includes(action)) fail(400,'Unknown run control.');
@@ -281,7 +309,7 @@ export class DevelopmentEngine extends EventEmitter {
     if(typeof evidence!=='string'||!evidence.trim()||evidence.length>4000)fail(400,'Supply concrete owner verification evidence.');
     if(!/^[\w-]{8,100}$/.test(requestId??''))fail(400,'Supply a stable verification request ID.');
     const key='attest_'+requestId,fingerprint=JSON.stringify([runId,criterionId,evidence]);
-    return this.transaction(state=>{
+    const result=await this.transaction(state=>{
       const prior=Object.hasOwn(state.operations,key)?state.operations[key]:null;if(prior){if(prior.fingerprint!==fingerprint)fail(409,'This verification request belongs to different evidence.');return structuredClone(prior.result);}
       if(state.version!==expectedVersion)fail(409,'Development changed. Refresh before attesting.');
       const run=state.runs.find(r=>r.id===runId),objective=state.objectives.find(o=>o.id===run?.objectiveId);
@@ -298,6 +326,7 @@ export class DevelopmentEngine extends EventEmitter {
       }
       run.version++;this.event(state,'acceptance-attested',{runId,objectiveId:objective.id,criterionId,requestId,source:'owner'});state.operations[key]={fingerprint,result:structuredClone(run)};return structuredClone(run);
     });
+    if(result.status==='completed')this.scheduleIntegration(result.id);return result;
   }
   async gitControl({runId,action,expectedVersion,requestId}) {
     if(!/^[\w-]{8,100}$/.test(requestId??''))fail(400,'Supply a stable Git-control request ID.');
@@ -307,7 +336,7 @@ export class DevelopmentEngine extends EventEmitter {
       if(state.version!==expectedVersion)fail(409,'Development changed. Refresh before changing Git state.');
       const r=state.runs.find(r=>r.id===runId);
       if(!r?.workspace||live(r)||this.active.has(runId)||alive(r.childPid,r.childIdentity)||r.gitOperation?.status==='running')fail(409,'Stop the run before reconciliation or rollback.');
-      r.gitOperation={requestId,action,status:'running',startedAt:iso()};state.operations[key]={fingerprint,result:{...structuredClone(r),reason:'Git operation checkpointed; inspect current state if its result is interrupted.'}};this.event(state,'git-operation-started',{runId,action,requestId});return structuredClone(r);
+      r.gitOperation={requestId,action,status:'running',startedAt:iso(),ownerPid:process.pid,ownerIdentity:identity(process.pid)};state.operations[key]={fingerprint,result:{...structuredClone(r),reason:'Git operation checkpointed; inspect current state if its result is interrupted.'}};this.event(state,'git-operation-started',{runId,action,requestId});return structuredClone(r);
     });
     if(replay)return run;
     const objective=this.read().objectives.find(o=>o.id===run.objectiveId);
@@ -342,5 +371,5 @@ export class DevelopmentEngine extends EventEmitter {
     }catch(e){const failed=await this.updateRun(runId,r=>{r.reconciliation={status:'blocked',candidate,candidateBranch,reason:e.message};r.reason=action==='rollback'?'Rollback requires attention; source was preserved.':'Reconciliation requires attention; source was preserved.';},action+'-blocked');await complete(failed);throw e;}
   }
   history(id){const state=this.read(),run=state.runs.find(r=>r.id===id);if(!run)fail(404,'Run not found.');return{run,events:state.events.filter(e=>e.runId===id)};}
-  async close(){this.closed=true;for(const controller of this.active.values())controller.abort();await this.chain;}
+  async close(){this.closed=true;for(const timer of this.releaseTimers.values())clearTimeout(timer);this.releaseTimers.clear();for(const controller of this.active.values())controller.abort();await Promise.allSettled([...this.releaseWork]);await this.chain;}
 }

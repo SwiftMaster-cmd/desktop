@@ -7,6 +7,7 @@ import { promoteRoom } from './together-promote.mjs';
 import { resources } from './resources.mjs';
 import { mutateOrchestration, isApprovalCurrent } from '../src/development-orchestration.mjs';
 import { recommendStrategy } from '../src/development-strategy.mjs';
+import { developmentLoop } from './development-loop.mjs';
 
 const exec = promisify(execFile);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -50,7 +51,7 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
     const retry={automatic,intervalMs:retryInterval,...(automatic&&!run?{nextCheckAt:nextAutomaticCheckAt}:{})};
     let blockers=run?[]:item.blockers??[];
     const spent=/allocation is exhausted/i.test(reason||''),unmet=(run?.acceptance?.checks||[]).filter(c=>c.status!=='passed').length,stages=run?.stages?.length||0;
-    const facts=run?`${stages} stage${stages===1?'':'s'} ran · ${unmet} check${unmet===1?'':'s'} unmet · not merged or pushed`:'';
+    const facts=run?`${stages} stage${stages===1?'':'s'} ran · ${unmet} check${unmet===1?'':'s'} unmet · ${run.push?.status==='pushed'?'pushed to origin':run.reconciliation?.status==='integrated'?'integrated into source':'not merged or pushed'}`:'';
     if(status==='paused')blockers=[{code:spent?'budget':'paused',label:spent?'Stage budget used up':/No valid structured stage result/i.test(reason||'')?'Stage returned no usable result':'Paused',detail:[reason||'Paused; automatic retries are off.',facts].filter(Boolean).join(' — '),action:spent?'Resume adds one more pass of the same stages.':'Resume when you want execution to continue.'}];
     else if(status==='blocked'){
       const objective=state.objectives.find(o=>o.id===item.objectiveId);
@@ -60,7 +61,7 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
     else if(status==='awaiting-verification')blockers=[{code:spent?'budget':'verification',label:spent?'Budget used up, checks unmet':'Awaiting verification',detail:[reason||'Acceptance evidence is still required.',facts].filter(Boolean).join(' — ')}];
     else if(run?.resourceWait)blockers=[{code:'run-resources',label:`${name(run.resourceWait.agent)} resources`,detail:reason||'Waiting for provider allowance.'}];
     else if(['completed','cancelled','failed'].includes(status))blockers=[];
-    return { id:item.id, roomId:item.roomId, objectiveId:item.objectiveId, title:item.title, status, agent:item.agent, requestedAgent:item.requestedAgent??null, reason, blockers, checkedAt, retry, readyAt, canCheckNow:!closed&&!run&&item.status==='queued', executionStarted:!!run?.stages?.length, assignmentReason:item.assignmentReason??null, resourceDecision:item.resourceDecision??null, runId:run?.id??null, createdAt:item.createdAt, updatedAt:run?.updatedAt??item.updatedAt, stage:run?.stages?.at(-1)?{type:run.stages.at(-1).type,agent:run.stages.at(-1).agent}:null };
+    return { id:item.id, roomId:item.roomId, objectiveId:item.objectiveId, title:item.title, status, agent:item.agent, requestedAgent:item.requestedAgent??null, reason, blockers, checkedAt, retry, readyAt, canCheckNow:!closed&&!run&&item.status==='queued', executionStarted:!!run?.stages?.length, assignmentReason:item.assignmentReason??null, resourceDecision:item.resourceDecision??null, runId:run?.id??null, loop:developmentLoop(state,item), feedback:run?.feedback??null, createdAt:item.createdAt, updatedAt:run?.updatedAt??item.updatedAt, stage:run?.stages?.at(-1)?{type:run.stages.at(-1).type,agent:run.stages.at(-1).agent}:null };
   }
   const list = roomId => { const state = engine.snapshot().state; return entries(state).filter(h => h.roomId === roomId).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).map(h => presented(state, h)); };
   async function isAgentBusy(agent) {
@@ -163,14 +164,16 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
       }
     }
   }
-  async function enqueue({room,requestId,requestedAgent=null}) {
+  async function enqueue({room,requestId,requestedAgent=null,release={integrate:false,push:false}}) {
     return serial(async()=>{
       if(closed)fail(503,'The development queue is shutting down.');
       if(!REQUEST.test(requestId??''))fail(400,'Supply a stable handoff request ID.');
       if(requestedAgent!==null&&!['codex','claude'].includes(requestedAgent))fail(400,'Choose Codex, Claude, or automatic assignment.');
+      if(!release||typeof release!=='object'||Array.isArray(release)||Object.keys(release).some(k=>!['integrate','push'].includes(k))||typeof release.integrate!=='boolean'||typeof release.push!=='boolean'||release.push&&!release.integrate)fail(400,'Choose valid integration and push permissions.');
+      release={integrate:release.integrate,push:release.push};
       const key='together_handoff_'+requestId;
       const receipt=engine.snapshot().state.operations[key];
-      if(receipt){if(receipt.roomId!==room.id||(receipt.requestedAgent??null)!==requestedAgent)fail(409,'This handoff request belongs to another room or worker selection.');return {...receipt.result,handoffs:list(room.id)};}
+      if(receipt){if(receipt.roomId!==room.id||(receipt.requestedAgent??null)!==requestedAgent)fail(409,'This handoff request belongs to another room or worker selection.');if(JSON.stringify(receipt.release??{integrate:false,push:false})!==JSON.stringify(release))fail(409,'This handoff request belongs to different release permissions.');return {...receipt.result,handoffs:list(room.id)};}
       if(room.rounds?.some(r=>live(r)))fail(409,'Wait for research and planning to finish before sending this plan.');
       // A new message cannot reassign work that an earlier authorization already captured.
       // Check before promotion so a conflicting request creates no partial objectives or receipt.
@@ -183,6 +186,7 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
           const previous=state.handoffs.filter(h=>h.objectiveId===id);
           const existing=previous.find(h=>h.status!=='cancelled');
           if(existing){
+            if((existing.authorization?.release?.integrate??false)!==release.integrate||(existing.authorization?.release?.push??false)!==release.push)fail(409,'This task has different release permissions. Cancel the unstarted handoff before submitting new permissions.');
             if(requestedAgent&&(existing.requestedAgent??null)!==requestedAgent)fail(409,'This task already has a handoff under another worker selection. Revise the plan before requesting another worker.');
             continue;
           }
@@ -192,9 +196,10 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
             if(requestedAgent&&previous.some(h=>(h.requestedAgent??null)!==requestedAgent))fail(409,'This task already started under another worker selection. Revise the plan before requesting another worker.');
             continue;
           }
-          const at=now();state.handoffs.push({id:randomUUID(),roomId:room.id,objectiveId:id,title:o.title,status:'queued',agent:requestedAgent,requestedAgent,reason:'Sent to development; checking resources.',scope:scope(o),planVersion:o.planVersion,authorization:{source:'owner-together-handoff',at,requestId,providers:requestedAgent?[requestedAgent]:['codex','claude'],maxStages:12,maxCycles:2,maxDurationMs:3600000,noDeployment:true,noAutomaticReconciliation:true},createdAt:at,updatedAt:at});
+          const at=now();state.handoffs.push({id:randomUUID(),roomId:room.id,objectiveId:id,title:o.title,status:'queued',agent:requestedAgent,requestedAgent,reason:'Sent to development; checking resources.',scope:scope(o),planVersion:o.planVersion,authorization:{source:'owner-together-handoff',at,requestId,providers:requestedAgent?[requestedAgent]:['codex','claude'],maxStages:12,maxCycles:2,maxDurationMs:3600000,noDeployment:true,noAutomaticReconciliation:!release.integrate,release:{...release}},createdAt:at,updatedAt:at});
+          state.handoffs.at(-1).planningEvidence={roomVersion:room.version??null,roundId:room.rounds?.at(-1)?.id??null,discussionRecorded:!!room.messages?.some(m=>['codex','claude'].includes(m.author)),planPath:room.planDir+'/PLAN.md'};
         }
-        state.operations[key]={roomId:room.id,requestedAgent,result:promoted};
+        state.operations[key]={roomId:room.id,requestedAgent,release:{...release},result:promoted};
         engine.event(state,'together-handoff',{roomId:room.id,objectiveIds:promoted.objectiveIds,requestId,requestedAgent,authorizationSource:'owner'});
       });
       await dispatch();

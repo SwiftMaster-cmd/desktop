@@ -8,6 +8,11 @@ import { performance } from 'node:perf_hooks';
 import { validateStageResult } from '../src/development-orchestration.mjs';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+const nullableNumber={type:['number','null'],minimum:0};
+export const STAGE_RESULT_SCHEMA={type:'object',additionalProperties:false,
+  properties:{workPerformed:{type:'string'},...Object.fromEntries(['discoveries','decisions','changes','tests','unresolvedIssues'].map(key=>[key,{type:'array',items:{type:'string'},maxItems:100}])),
+    resources:{type:'object',additionalProperties:false,properties:{measured:{type:'null'},estimated:{anyOf:[{type:'null'},{type:'object',additionalProperties:false,properties:{estimatedTokens:nullableNumber,estimatedDurationMs:nullableNumber,estimatedCostCents:nullableNumber,basis:{type:'string'}},required:['estimatedTokens','estimatedDurationMs','estimatedCostCents','basis']}]}},required:['measured','estimated']},recommendedNextAction:{type:'string'}},
+  required:['workPerformed','discoveries','decisions','changes','tests','unresolvedIssues','resources','recommendedNextAction']};
 // Models sometimes wrap the JSON in prose or a fence; accept the outermost object, still validated afterwards.
 function parseLoose(t){try{return JSON.parse(t);}catch(e){const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)try{return JSON.parse(t.slice(a,b+1));}catch{}throw e;}}
 export function stagePrompt(context, resultPath) {
@@ -29,6 +34,8 @@ export class DevelopmentStageProviders {
   async run({ context, workspace, artifactsDir, signal, timeoutMs, onProcess, onActivity, processEnv = {} }) {
     await mkdir(artifactsDir, { recursive: true, mode: 0o700 });
     const resultPath = join(artifactsDir, context.stage.id + '.json');
+    const schemaPath=join(artifactsDir,context.stage.id+'-schema.json');
+    await writeFile(schemaPath,JSON.stringify(STAGE_RESULT_SCHEMA),{mode:0o600});
     const prompt = stagePrompt(context, resultPath);
     const agent = context.stage.agent, execution = context.stage.type === 'E';
     const binary = agent === 'codex' ? this.env.CODEX_BIN ?? join(homedir(), '.local/bin/codex') : this.env.CLAUDE_BIN ?? join(homedir(), '.local/bin/claude');
@@ -46,8 +53,8 @@ export class DevelopmentStageProviders {
       nativeEnv.CODEX_HOME = profile;
     }
     const args = agent === 'codex'
-      ? ['exec', '--ephemeral', '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${JSON.stringify(execution ? 'workspace-write' : 'read-only')}`, '-c', 'approval_policy="never"', '-c', `developer_instructions=${JSON.stringify(rules)}`, '-']
-      : ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--no-chrome', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', execution ? 'Read,Grep,Glob,Edit,Write,Bash' : 'Read,Grep,Glob,WebSearch,WebFetch', '--permission-mode', execution ? 'acceptEdits' : 'plan', ...(execution ? ['--allowedTools', 'Bash(node --test:*)', 'Bash(npm test:*)', 'Bash(npm run build:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)'] : []), '--permission-prompts', 'none', '--append-system-prompt', rules];
+      ? ['exec', '--ephemeral', '--json', '--output-schema',schemaPath, '--skip-git-repo-check', '-c', `sandbox_mode=${JSON.stringify(execution ? 'workspace-write' : 'read-only')}`, '-c', 'approval_policy="never"', '-c', `developer_instructions=${JSON.stringify(rules)}`, '-']
+      : ['-p', '--output-format', 'stream-json', '--json-schema',JSON.stringify(STAGE_RESULT_SCHEMA), '--verbose', '--no-session-persistence', '--no-chrome', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--tools', execution ? 'Read,Grep,Glob,Edit,Write,Bash' : 'Read,Grep,Glob,WebSearch,WebFetch', '--permission-mode', execution ? 'acceptEdits' : 'plan', ...(execution ? ['--allowedTools', 'Bash(node --test:*)', 'Bash(npm test:*)', 'Bash(npm run build:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)'] : []), '--permission-prompts', 'none', '--append-system-prompt', rules];
     if (signal.aborted) throw Object.assign(new Error('Stage cancelled before starting.'), { name: 'AbortError' });
     // Step 6: background stages ask the allocator first and hold a lease while running, so they never eat
     // the interactive reserve, exceed policy, or silently move to a paid API. (RESOURCE_GATE=off disables.)
@@ -67,6 +74,7 @@ export class DevelopmentStageProviders {
     const stageModel = agent === 'claude' ? stagePlan?.model : null;
     if (agent === 'codex' && stagePlan?.effort) args.splice(args.indexOf('-'), 0, '-c', `model_reasoning_effort="${stagePlan.effort}"`);
     const started = performance.now();
+    if(signal.aborted){lease?.release();throw Object.assign(new Error('Stage cancelled before starting.'),{name:'AbortError'});}
     return new Promise((resolve, reject) => {
       const child = this.spawnProcess(binary, stageModel ? ['--model', stageModel, ...args] : args, { cwd: workspace, env: nativeEnv, stdio: ['pipe','pipe','pipe'], detached: true });
       onProcess?.(child.pid);
@@ -91,7 +99,7 @@ export class DevelopmentStageProviders {
           if (ev.type === 'item.started') onActivity?.(ev.item?.type ?? 'working');
         } else {
           if (ev.type === 'result') {
-            nativeComplete = !ev.is_error; finalText = ev.result ?? '';
+            nativeComplete = !ev.is_error; finalText = ev.structured_output && typeof ev.structured_output==='object' ? JSON.stringify(ev.structured_output) : ev.result ?? '';
             if (ev.is_error) failure = 'Claude did not complete this stage.';
             rawResult = ev; measured.inputTokens = finite(ev.usage?.input_tokens); measured.cachedInputTokens = finite(ev.usage?.cache_read_input_tokens); measured.cacheWriteTokens = finite(ev.usage?.cache_creation_input_tokens); measured.outputTokens = finite(ev.usage?.output_tokens); measured.reasoningTokens = finite(ev.usage?.output_tokens_details?.thinking_tokens); measured.model = Object.keys(ev.modelUsage ?? {})[0] ?? null;
             const usd = finite(ev.total_cost_usd); measured.costCents = usd === null ? null : usd * 100;
@@ -110,11 +118,12 @@ export class DevelopmentStageProviders {
       child.stderr.on('data', () => {});
       const finish = async (code, error) => {
         if (settled) return; settled = true; resources()?.liveEnd(liveId); clearTimeout(timeout); clearTimeout(grace); signal.removeEventListener('abort', aborted); lease?.release();
+        // A final NDJSON record need not end in a newline; parse it before recording usage.
+        if (buffer.trim()) try { event(JSON.parse(buffer)); } catch {}
         measured.elapsedMs = Math.round(performance.now() - started);
         // Ledger row for this stage (failed stages too), linked to objective/cycle/stage/receipt where known.
         const link = { runId: context.receipt?.id ?? context.receiptId ?? `${context.runId ?? 'run'}:${context.cycle ?? 0}:${context.stage?.id ?? context.stage?.type ?? 'stage'}:${Date.now()}`, surface: 'development', objective: context.objective?.id ?? context.objectiveId ?? null, cycle: context.cycle ?? null, stage: context.stage?.type ?? null, branch: context.branch ?? null, commit: context.commit ?? null, receipt: context.receipt?.id ?? null, elapsedMs: measured.elapsedMs, outcome: failure || error || code !== 0 || !nativeComplete ? 'failed' : 'completed' };
         if (agent === 'codex') resources()?.codexUsage(rawUsage, link); else if (rawResult) resources()?.claudeUsage(rawResult, link); else resources()?.record({ id: link.runId, kind: 'usage', provider: 'claude', agent: 'claude', ...link, evidenceKind: 'unavailable', tokens: null, source: 'no result event' });
-        if (buffer.trim()) try { event(JSON.parse(buffer)); } catch {}
         if (failure || error || code !== 0 || !nativeComplete) return reject(Object.assign(new Error(failure ?? 'The native provider did not confirm a complete stage.'), { name: signal.aborted ? 'AbortError' : 'Error', measured }));
         try {
           let result;
