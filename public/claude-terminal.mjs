@@ -1294,6 +1294,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   const form = el("form", "ct-compose");
   const input = el("textarea", "ct-input"); input.rows = 1; input.placeholder = `Message ${who()}…`; input.setAttribute("aria-label", `Message ${who()}`);
   const send = el("button", "ct-send"); send.type = "submit"; send.setAttribute("aria-label", "Send"); send.innerHTML = SEND_ICON;
+  send.addEventListener("pointerdown", () => holdFocus()); send.addEventListener("mousedown", (e) => e.preventDefault());
   const iconBtn = (cls, label, glyph) => { const b = el("button", `ct-icon ${cls}`, glyph); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; return b; };
   // ≡ opens the app's own navigation (other pages and tools); + attaches photos and files.
   const navBtn = iconBtn("ct-nav", "Menu: pages and tools", "≡");
@@ -1682,7 +1683,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     if (!input.value) form.classList.remove("ct-tools-open");
     ph.hidden = !!input.value;
   }
-  let quickSig = "";
+  let quickSig = "", focusHeldUntil = 0;
+  const holdFocus = () => { focusHeldUntil = Date.now() + 700; };   // a tap on send/quick replies must not count as leaving the box
   function quickOptions() { const t = turns.at(-1); return t && !t.answer.hidden ? [...t.answerText.querySelectorAll(".ct-choice")].map((b) => b.dataset.send) : []; }
   function paintQuick() {
     const opts = running || poll ? [] : quickOptions();
@@ -1691,7 +1693,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       quickSig = sig; quick.replaceChildren();
       for (const o of opts) {
         const b = el("button", "ct-quick-opt", o); b.type = "button";
-        b.onpointerdown = (e) => e.preventDefault(); // keep the keyboard up
+        b.onpointerdown = (e) => { holdFocus(); e.preventDefault(); }; // keep the keyboard up
+        b.onmousedown = (e) => e.preventDefault();   // iOS moves focus on the synthesized mousedown, not pointerdown
         if (chat === "together" && o === "Send to Development") {
           b.title = "Authorize a bounded development run. Agent selected by available resources; publishing and integration remain separate.";
           b.onclick = () => sendToDevelopment(b);
@@ -1711,7 +1714,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   }
   quick.addEventListener("scroll", () => requestAnimationFrame(markCenter), { passive: true });
   input.addEventListener("focus", () => { form.classList.add("ct-focus"); paintQuick(); });
-  input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
+  input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input && Date.now() > focusHeldUntil) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
   input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); };
   input.value = chatPref("draft") || "";
   input.addEventListener("blur", () => { if (!input.value) form.classList.remove("ct-tools-open"); });
@@ -2589,6 +2592,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
 
   form.onsubmit = async (e) => {
     e.preventDefault();
+    const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
     const turnGeneration = generation;
     if (poll) { post(`${api()}/stop`, { sessionId }); return; }
     if (running) { if (running.runId) post(`${api()}/stop`, { runId: running.runId }); controller?.abort(); return; }
@@ -2613,6 +2617,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const t = makeTurn(prompt);
     showTurn(turns.length - 1, turns.length > 1 ? 1 : 0);
     input.value = ""; input.oninput(); openPanel(false); form.classList.remove("ct-tools-open");
+    if (keepKeyboard) input.focus({ preventScroll: true });   // sending keeps the keyboard up
     attachPond(t, 0); paintWork(t, true);
     const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
     const receipt = (txt, cls) => { if (!t.receipt) return; t.receipt.hidden = false; t.receipt.textContent = txt; t.receipt.className = "ct-receipt " + (cls || ""); };
