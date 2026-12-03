@@ -4699,3 +4699,13 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-compose.ct-has-text .ct-send,.ct-send{background:var(--bub-me);color:var(--bub-me-ink);box-shadow:none}
 .ct-compose:not(.ct-has-text):not(.ct-working) .ct-send{background:transparent;color:var(--muted);transform:none}
 @media (max-width:650px){.ct-user{max-width:86%}.ct-assistant{max-width:96%;padding:.65rem .9rem}}
+
+/* Dock under the composer: each assistant is its own round bubble; menu = swipe from left edge on touch */
+.ct-dock{order:2;padding:.35rem 0 calc(.2rem + env(safe-area-inset-bottom))}
+.ct-island{background:none;padding:0;gap:.5rem;justify-content:center}
+.ct-bead,.ct-island-menu{height:44px;min-width:44px;justify-content:center;border-radius:999px;background:color-mix(in srgb,var(--text) 8%,var(--surface));box-shadow:none}
+.ct-bead{padding:0 12px}
+.ct-bead.on{background:color-mix(in srgb,var(--text) 16%,var(--surface));box-shadow:none}
+.ct-island-menu{margin-left:0;width:44px}
+.ct-island-pager{margin-left:0}
+@media (pointer:coarse){.ct-island-menu{display:none}}

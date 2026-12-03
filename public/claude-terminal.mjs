@@ -1139,7 +1139,13 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   island.append(pg, menu);
   dock.append(island);
   const surfaces = el('div', 'ct-chat-surfaces');
-  root.replaceChildren(dock, surfaces);
+  root.replaceChildren(surfaces, dock);
+  // Swipe in from the left edge opens conversations, new chat and settings.
+  { let x0 = null, y0 = 0, done = false;
+    const edge = Math.max(24, Math.round(innerWidth * 0.06));
+    document.addEventListener('touchstart', (e) => { const t = e.touches[0]; x0 = !root.hidden && root.style.display !== 'none' && t.clientX <= edge ? t.clientX : null; y0 = t.clientY; done = false; }, { passive: true });
+    document.addEventListener('touchmove', (e) => { if (x0 === null || done) return; const t = e.touches[0], dx = t.clientX - x0, dy = Math.abs(t.clientY - y0); if (dx > 56 && dx > dy * 1.6) { done = true; router.current?.ui.openPanel?.(serverTasks); } }, { passive: true });
+    document.addEventListener('touchend', () => { x0 = null; }, { passive: true }); }
   let visible = false, generation = 0, tasksLoading = false, serverTasks = [], dockTab = pref('tab') || 'claude';
   // Opened from a notification (?chat=codex&session=…): land on that chat.
   const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
