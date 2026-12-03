@@ -4741,3 +4741,9 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .notify-test{justify-self:start;margin-top:.3rem;padding:.4rem .9rem;border-radius:999px;border:1px solid color-mix(in srgb,var(--muted) 35%,transparent);background:none;color:inherit;font:inherit;font-size:.8rem;cursor:pointer}
 .notify-test:disabled{opacity:.5}
 .ct-mini-toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);transform:translateX(-50%);z-index:99;max-width:86vw;padding:.55rem .95rem;border-radius:999px;background:var(--text);color:var(--canvas,#111);font-size:.85rem;box-shadow:0 8px 24px #0006;animation:ct-sent-in .25s ease-out}
+
+.ct-solo{gap:.7rem}
+.ct-solo-ico{width:64px;height:64px}
+.ct-solo-ico svg{width:30px;height:30px}
+.ct-solo-name{margin:0;font-size:1.25rem;font-weight:700;color:var(--text)}
+.ct-solo .ct-tw-line{color:var(--muted);font-size:.9rem}

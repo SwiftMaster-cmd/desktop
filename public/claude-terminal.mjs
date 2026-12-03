@@ -2462,7 +2462,20 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     w.append(trio, el("p", "ct-tw-line", "Bring an idea. Codex and Claude research it, push back on each other, and build a plan you can hand off."), facts, starts);
     return w;
   }
-  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : el("p", "ct-empty")); };
+  // Start screen for a single agent: its mark, one line, and a few ways to begin.
+  function soloWelcome() {
+    const id = chat === "codex" ? "codex" : "claude", w = el("div", `ct-tw ct-solo ct-v-${id}`), ico = el("span", "ct-tw-ico ct-solo-ico");
+    ico.innerHTML = dockIcon(id);
+    const starts = el("div", "ct-choices ct-tw-starts");
+    for (const [label, text] of [["What's next?", "Look at my Desktop notes and repo. What should I work on next?"], ["Review my changes", "Review my latest uncommitted changes for bugs."], ["Explain something", "Explain: "]]) {
+      const b = el("button", "ct-choice", label); b.type = "button";
+      b.onclick = (e) => { e.stopPropagation(); input.value = text; input.oninput(); input.focus(); if (!text.endsWith(": ")) form.requestSubmit(); };
+      starts.append(b);
+    }
+    w.append(ico, el("h2", "ct-solo-name", who()), el("p", "ct-tw-line", "Ask anything about your Desktop, code or notes."), starts);
+    return w;
+  }
+  const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : soloWelcome()); };
 
   function setBusy(on) {
     form.classList.toggle("ct-working", on); setTimeout(() => paintQuick(), 0);
