@@ -169,7 +169,7 @@ export class DevelopmentEngine extends EventEmitter {
     catch (e) { await this.updateRun(id, r => {r.status='blocked';r.reason=e.message;}); return; }
     while (!this.closed && !signal.aborted) {
       const state = this.read(); run = state.runs.find(r => r.id === id); objective = state.objectives.find(o => o.id === run.objectiveId);
-      if (!live(run)) return;
+      if (!live(run)) { if (run.status==='completed'&&run.acceptance?.status==='passed') this.scheduleIntegration(id); return; }
       if (!isApprovalCurrent(objective) || run.approvalPlanVersion !== objective.planVersion) { await this.updateRun(id,r=>{r.status='paused';r.reason='Objective approval changed. Reapprove its current scope.';}); return; }
       const cfg = run.configSnapshot;
       if (run.stages.length >= cfg.maxStages || run.cycle > cfg.maxCycles || run.consumption.elapsedMs >= cfg.maxDurationMs) { await this.updateRun(id,r=>{r.status='exhausted';r.reason='The approved cycle, stage or time allocation is exhausted.';}); return; }
@@ -218,6 +218,28 @@ export class DevelopmentEngine extends EventEmitter {
         if(r.stageIndex>=cfg.sequence.length){r.cycles[r.cycle-1].status='completed';r.cycle++;r.stageIndex=0;if(r.acceptance.status==='manual-required'){r.status='paused';r.reason='Manual acceptance evidence is still required.';}}
       },'stage-finished');
     }
+  }
+  // Closed loop: a verified run is reconciled into the source checkout, then the source branch is pushed.
+  // Failures are recorded on the run (never thrown) and leave source untouched; AUTO_INTEGRATE=0 turns this off.
+  scheduleIntegration(id,attempt=0){
+    if(this.closed||this.env.AUTO_INTEGRATE==='0'||attempt>6)return;
+    const t=setTimeout(async()=>{
+      if(this.closed)return;
+      const run=this.read().runs.find(r=>r.id===id);
+      if(!run||run.reconciliation||run.integrating||run.status!=='completed')return;
+      if(this.active.has(id)){this.scheduleIntegration(id,attempt+1);return;}
+      try{
+        await this.updateRun(id,r=>{r.integrating=true;},'integration-started');
+        await this.gitControl({runId:id,action:'reconcile',expectedVersion:this.read().version,requestId:'auto'+id.replace(/-/g,'')});
+        const done=this.read().runs.find(r=>r.id===id);
+        if(done?.reconciliation?.status!=='integrated')return;
+        let push;
+        if(this.env.AUTO_PUSH==='0')push={status:'skipped',reason:'AUTO_PUSH=0'};
+        else{try{await git(done.sourceRepo,'push','origin',done.sourceBranch||'HEAD');push={status:'pushed',branch:done.sourceBranch??null};}catch(e){push={status:'failed',reason:String(e.stderr||e.message).slice(0,300)};}}
+        await this.updateRun(id,r=>{r.integrating=false;r.push={...push,at:iso()};r.reason=(r.reason||'')+(push.status==='pushed'?' Pushed to origin.':push.status==='failed'?' Push failed: '+push.reason:'');},'integration-finished');
+      }catch(e){try{await this.updateRun(id,r=>{r.integrating=false;r.integrationError=String(e.message).slice(0,300);},'integration-failed');}catch{}}
+    },attempt?1500:500);
+    t.unref?.();
   }
   async control({runId,action,expectedVersion,requestId,criterionId,evidence}) {
     if (!['pause','resume','cancel','rollback','reconcile','attestAcceptance'].includes(action)) fail(400,'Unknown run control.');
