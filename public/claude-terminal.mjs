@@ -2328,6 +2328,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   // ----- your message, tucked away: pull down past the top (or scroll up past it) to bring it back -----
   const unfold = (t) => { if (!t?.el.classList.contains("ct-folded")) return; t.el.classList.remove("ct-folded"); t.el.style.transform = ""; try { navigator.vibrate?.(6); } catch {} refit(450); };
   let pull = null;
+  // Copy stays out of sight until you tap the reply.
+  log.addEventListener("click", (e) => { if (e.target.closest("a,button,summary,input,textarea,select,[role=button]")) return; const t = e.target.closest(".ct-turn"), bub = e.target.closest(".ct-assistant"); log.querySelectorAll(".ct-turn.ct-show-copy").forEach((n) => { if (n !== t || !bub) n.classList.remove("ct-show-copy"); }); if (t && bub) t.classList.toggle("ct-show-copy"); });
   log.addEventListener("touchstart", (e) => { const t = turns[view]; pull = t?.el.classList.contains("ct-folded") && log.scrollTop <= 0 && e.touches.length === 1 ? { y: e.touches[0].clientY, x: e.touches[0].clientX, t, d: 0 } : null; }, { passive: true });
   log.addEventListener("touchmove", (e) => {
     if (!pull) return; const p = e.touches[0], dy = p.clientY - pull.y, dx = Math.abs(p.clientX - pull.x);
