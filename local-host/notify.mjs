@@ -143,6 +143,12 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     });
   }
 
+  // A reply as a notification line: no code fences or markdown, just its opening sentence(s).
+  const preview = (t, n = 140) => {
+    const plain = String(t ?? "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/[*_`#>]+|\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+    const first = plain.match(/^.{20,}?[.!?](\s|$)/)?.[0].trim() ?? plain;
+    return clip(first.length > n ? first.slice(0, n).replace(/\s+\S*$/, "") + "…" : first, n + 1);
+  };
   const NAME = { claude: "Claude", codex: "Codex", together: "Together" };
   const chatUrl = (chat, sessionId) => `/?view=claude&chat=${encodeURIComponent(chat)}${sessionId ? "&session=" + encodeURIComponent(sessionId) : ""}`;
   // Send a one-off alert once (dedupe key remembered), honouring the owner's preferences.
@@ -175,7 +181,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       if (task.status === "running" && age >= startDelayMs && age < 6 * 3600e3)
         await notifyEvent(`${task.id}:start`, "workStart", { title: `${who} is working`, body: title, tag, url, quiet: true });
       else if (task.status === "completed" && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
-        await notifyEvent(`${task.id}:end`, "workDone", { title: `${who} finished`, body: [title, task.summary && clip(task.summary, 120)].filter(Boolean).join(" · "), tag, url });
+        await notifyEvent(`${task.id}:end`, "workDone", { title: `${who} replied`, body: preview(task.summary) || title, tag, url });
       else if (["failed", "interrupted", "cancelled"].includes(task.status) && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
         await notifyEvent(`${task.id}:end`, "workFailed", { title: `${who} ${task.status === "cancelled" ? "stopped" : task.status === "interrupted" ? "was interrupted" : "hit a problem"}`, body: title, tag, url });
     }

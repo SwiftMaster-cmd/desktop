@@ -187,7 +187,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     proc.stdin.end(prompt);
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" });
     res.write(JSON.stringify({ type: "local_run", runId, taskId: launch.task.id, cwd, sourceCwd: launch.workspace.sourceCwd, isolated: launch.workspace.isolated, mode, provider: 'claude' }) + "\n");
-    let buf = "", sessionId = input.sessionId ?? null, stderr = "", resultError = false;
+    let buf = "", sessionId = input.sessionId ?? null, stderr = "", resultError = false, replyText = "";
     // The run keeps going if the page is closed or refreshed; the reloaded page picks it
     // back up from the transcript. Only the Stop button ends it early.
     const out = (s) => { if (!res.destroyed && !res.writableEnded) res.write(s); };
@@ -207,7 +207,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         try {
           const ev = JSON.parse(line);
           if (ev.session_id && !runBySession.has(ev.session_id)) { sessionId = ev.session_id; runBySession.set(sessionId, runId); launches.coordination.update(launch.task.id, { sessionId }); remember(); resources()?.rememberSession(sessionId, saver?.model); }
-          if (ev.type === 'result' && ev.is_error) resultError = true;
+          if (ev.type === 'result' && ev.is_error) resultError = true; if (ev.type === 'result' && typeof ev.result === 'string') replyText = ev.result;
           // Resource ledger: live allowance windows + this run's measured usage.
           if (ev.type === 'rate_limit_event') resources()?.claudeRateLimit(ev);
           if (ev.type === 'stream_event' && ev.event?.type === 'message_start') { const mu = ev.event.message?.usage ?? {}, c = (mu.input_tokens ?? 0) + (mu.cache_read_input_tokens ?? 0) + (mu.cache_creation_input_tokens ?? 0); resources()?.liveTick(runId, { calls: 1, context: c, read: c }); }
@@ -226,7 +226,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     proc.on("close", async (code, signal) => {
       runs.delete(runId); resources()?.liveEnd(runId);
       if (sessionId && runBySession.get(sessionId) === runId) runBySession.delete(sessionId);
-      launches.coordination.finish(launch.task.id, signal ? 'cancelled' : code || resultError ? 'failed' : 'completed');
+      launches.coordination.finish(launch.task.id, signal ? 'cancelled' : code || resultError ? 'failed' : 'completed', replyText);
       if (code && stderr) out(JSON.stringify({ type: "local_error", error: stderr.trim().split("\n").slice(-3).join("\n") }) + "\n");
       if (!res.writableEnded) res.end();
       if (sessionId) await remember();

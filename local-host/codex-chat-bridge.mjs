@@ -143,7 +143,7 @@ export function createCodexChatBridge(env, { replyFormat = "", agentLaunches, sp
       runs.delete(runId); if (sessionId) { if (bySession.get(sessionId) === runId) bySession.delete(sessionId); await upsert({ id: sessionId, updatedAt: new Date().toISOString() }); }
       if (!failed && code && signal !== "SIGINT") failed = stderr.trim().split("\n").filter((l) => !/Reading additional input/.test(l)).slice(-3).join("\n") || "Codex stopped unexpectedly.";
       if (failed) send({ type: "local_error", error: failed });
-      launches.coordination.finish(launch.task.id, signal ? 'cancelled' : failed || code ? 'failed' : 'completed');
+      launches.coordination.finish(launch.task.id, signal ? 'cancelled' : failed || code ? 'failed' : 'completed', failed ? '' : lastText);
       send({ type: "result", result: lastText, duration_ms: Date.now() - started, is_error: !!failed, usage: usage ? { input_tokens: usage.input_tokens, cache_read_input_tokens: usage.cached_input_tokens, output_tokens: usage.output_tokens } : undefined, local_plan: saver?.effort ? `effort ${saver.effort}` : null });
       res.end();
     });

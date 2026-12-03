@@ -4728,3 +4728,16 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-pond.ct-pond-off{height:0!important;min-height:0!important;margin:0!important;opacity:0;pointer-events:none;border:0}
 .ct-assistant.ct-sent{animation:ct-sent-in .25s ease-out}
 @keyframes ct-sent-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* Notification settings: switch rows, calm and tappable */
+.notify-control{display:grid;gap:.1rem;padding:.2rem 0;border:0}
+.notify-row{display:flex;align-items:center;justify-content:space-between;gap:.8rem;min-height:48px;padding:.3rem .1rem;cursor:pointer}
+.notify-row[hidden]{display:none}
+.notify-label{display:grid;gap:.05rem;font-size:.95rem;font-weight:560}
+.notify-label small{font-size:.74rem;font-weight:400;color:var(--muted)}
+.notify-prefs{display:grid;grid-template-columns:1fr;gap:0;padding-left:.2rem;border-left:2px solid color-mix(in srgb,var(--muted) 22%,transparent);margin-left:.15rem}
+.notify-prefs .notify-row{min-height:44px}.notify-prefs .notify-label{font-size:.88rem}
+.notify-note{margin:.1rem 0 .3rem;font-size:.8rem;color:var(--warn,#c98a2b)}
+.notify-test{justify-self:start;margin-top:.3rem;padding:.4rem .9rem;border-radius:999px;border:1px solid color-mix(in srgb,var(--muted) 35%,transparent);background:none;color:inherit;font:inherit;font-size:.8rem;cursor:pointer}
+.notify-test:disabled{opacity:.5}
+.ct-mini-toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);transform:translateX(-50%);z-index:99;max-width:86vw;padding:.55rem .95rem;border-radius:999px;background:var(--text);color:var(--canvas,#111);font-size:.85rem;box-shadow:0 8px 24px #0006;animation:ct-sent-in .25s ease-out}

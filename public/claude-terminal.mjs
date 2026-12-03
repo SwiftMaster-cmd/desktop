@@ -1367,6 +1367,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   handToggle.append(el("span", "", "Fingertip tour"), handBox);
   handBox.onchange = () => { pref("hand", handBox.checked ? "on" : "off"); if (handBox.checked) { const t = turns[view]; if (t) { t.agenda = null; t.agendaAt = 0; present(t); } } else presenter++; paintSettings(); };
   settings.append(modeLabel, cwdLabel, handToggle, modeHelp);
+  import("./notifications.mjs").then((m) => { const n = m.notificationControl({ toast: (t) => { const d = el("div", "ct-mini-toast", t); document.body.append(d); setTimeout(() => d.remove(), 2600); } }); n.classList.add("ct-notify"); settings.append(n); }).catch(() => {});
   if (chat === "together") { modeLabel.hidden = cwdLabel.hidden = modeHelp.hidden = true; } // planning only: no folder, no permissions
   const convoSearch = el("input", "ct-convo-search"); convoSearch.type = "search"; convoSearch.placeholder = "Search conversations"; convoSearch.setAttribute("aria-label", "Search conversations"); convoSearch.autocapitalize = "off";
   convoSearch.oninput = () => filterConvos();

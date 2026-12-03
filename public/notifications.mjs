@@ -58,33 +58,42 @@ export async function syncReminderSchedule(reminders = []) {
   if (r?.ok) lastSync = sig;
 }
 
-// The small control that lives in Reminders → Options.
+// Notification settings: one master switch, then what to be told about. Lives in Reminders → Options and in the chat's settings.
 export function notificationControl({ toast } = {}) {
   const box = document.createElement("div"); box.className = "notify-control";
-  const text = document.createElement("p"); text.className = "people-help";
-  const row = document.createElement("div"); row.className = "notify-actions";
-  const btn = (label, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = `button ${cls}`; b.textContent = label; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { toast?.(e.message); } finally { b.disabled = false; paint(); } }; return b; };
-  const on = btn("Turn on notifications", "primary", async () => { await enableNotifications(); toast?.("Notifications are on for this device."); });
-  const test = btn("Send a test", "secondary", async () => { const r = await sendTestNotification(); toast?.(`Sent to ${r.sent} of ${r.total} device${r.total === 1 ? "" : "s"}.`); });
-  const off = btn("Turn off here", "subtle", async () => { await disableNotifications(); toast?.("Notifications are off for this device."); });
-  row.append(on, test, off);
-  // What to be told about (shared by all your devices).
+  const sw = (label, sub) => {
+    const row = document.createElement("label"); row.className = "notify-row";
+    const t = document.createElement("span"); t.className = "notify-label"; t.textContent = label;
+    if (sub) { const s = document.createElement("small"); s.textContent = sub; t.append(s); }
+    const c = document.createElement("input"); c.type = "checkbox"; c.className = "ct-switch"; c.setAttribute("role", "switch"); c.setAttribute("aria-label", label);
+    row.append(t, c); return { row, c, t };
+  };
+  const master = sw("Notifications", "Alerts on this device, even when the app is closed");
+  const note = document.createElement("p"); note.className = "notify-note"; note.hidden = true;
   const prefs = document.createElement("div"); prefs.className = "notify-prefs"; prefs.hidden = true;
-  const PREF_LABELS = [["reminders", "Reminders due"], ["workStart", "Claude/Codex started"], ["workDone", "Work finished"], ["workFailed", "Problems or stops"], ["together", "Together: your turn"]];
+  const PREF_LABELS = [["workDone", "Replies", "When Claude or Codex answers"], ["workFailed", "Problems", "Stops and errors"], ["workStart", "Started", "Long runs only"], ["together", "Together", "When it's your turn"], ["reminders", "Reminders", "When one is due"]];
   const toggles = new Map();
-  for (const [k, label] of PREF_LABELS) {
-    const l = document.createElement("label"), c = document.createElement("input"); c.type = "checkbox"; c.className = "notify-pref";
-    c.onchange = async () => { c.disabled = true; try { const r = await post("/local/notify/prefs", { [k]: c.checked }); if (!r.ok) throw new Error("Couldn't save that."); } catch (e) { c.checked = !c.checked; toast?.(e.message); } finally { c.disabled = false; } };
-    l.append(c, document.createTextNode(" " + label)); prefs.append(l); toggles.set(k, c);
+  for (const [k, label, sub] of PREF_LABELS) {
+    const r = sw(label, sub); toggles.set(k, r.c); prefs.append(r.row);
+    r.c.onchange = async () => { r.c.disabled = true; try { const x = await post("/local/notify/prefs", { [k]: r.c.checked }); if (!x.ok) throw new Error("Couldn't save that."); } catch (e) { r.c.checked = !r.c.checked; toast?.(e.message); } finally { r.c.disabled = false; } };
   }
-  box.append(text, row, prefs);
+  const test = document.createElement("button"); test.type = "button"; test.className = "notify-test"; test.textContent = "Send a test"; test.hidden = true;
+  test.onclick = async () => { test.disabled = true; try { const r = await sendTestNotification(); toast?.(r.sent ? "Sent. It should land on this device." : "The push service refused it."); } catch (e) { toast?.(e.message); } finally { test.disabled = false; } };
+  master.c.onchange = async () => {
+    master.c.disabled = true;
+    try { if (master.c.checked) await enableNotifications(); else await disableNotifications(); } catch (e) { toast?.(e.message); } finally { master.c.disabled = false; paint(); }
+  };
+  box.append(master.row, note, prefs, test);
   async function paint() {
     const s = await notificationState();
-    box.dataset.state = s.state; text.textContent = s.text;
-    on.hidden = !["off", "unreachable"].includes(s.state); test.hidden = off.hidden = s.state !== "on";
-    prefs.hidden = s.state !== "on";
+    box.dataset.state = s.state;
+    const on = s.state === "on", can = ["off", "unreachable", "on"].includes(s.state);
+    master.c.checked = on; master.row.hidden = !can; master.c.disabled = false;
+    note.hidden = on || can && s.state === "off"; note.textContent = on || s.state === "off" ? "" : s.text;
+    prefs.hidden = test.hidden = !on;
     if (s.status?.prefs) for (const [k, c] of toggles) c.checked = !!s.status.prefs[k];
   }
   paint();
+  box.refresh = paint;
   return box;
 }
