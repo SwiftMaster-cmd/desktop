@@ -4666,3 +4666,19 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-dev-swipe-back{left:0;color:#7aa2ff}.ct-dev-swipe-del{right:0;color:#e5534b}
 .ct-dev-swipe[data-dir=back] .ct-dev-swipe-back,.ct-dev-swipe[data-dir=del] .ct-dev-swipe-del{opacity:1}
 .ct-dev-done-sum{font-size:.72rem;color:var(--muted);padding:.3rem .1rem;cursor:pointer;list-style:none}.ct-dev-done[open]>.ct-dev-done-sum{margin-bottom:.2rem}
+
+/* Chat drawer: neutral surfaces (no accent fills), calmer rows, compact folds */
+.ct-panel{--tint:color-mix(in srgb,var(--text) 6%,transparent);--ct-accent-soft:var(--tint);--ct-accent-ink:var(--text);--ct-soft:var(--tint);--ct-softer:color-mix(in srgb,var(--text) 4%,transparent)}
+.ct-panel .ct-convo[aria-current=true]{background:var(--tint);box-shadow:none}
+.ct-panel .ct-convo{min-height:44px}
+.ct-panel .ct-convo-meta{font-size:.72rem}
+.ct-panel .ct-convo-edit{opacity:0;width:30px;height:30px}
+.ct-panel .ct-convo-row:hover .ct-convo-edit,.ct-panel .ct-convo-row:focus-within .ct-convo-edit,.ct-panel .ct-convo-row:has([aria-current=true]) .ct-convo-edit{opacity:.7}
+.ct-panel .ct-convo-edit:focus-visible,.ct-panel .ct-convo-edit:hover{opacity:1}
+@media (pointer:coarse){.ct-panel .ct-convo-edit{opacity:0}.ct-panel .ct-convo-row:has([aria-current=true]) .ct-convo-edit{opacity:.7}}
+.ct-panel .ct-activity{background:none;border-top:1px solid var(--border);border-radius:0;padding:0}
+.ct-panel .ct-activity>summary{min-height:38px;font-weight:550;font-size:.84rem;color:var(--muted)}
+.ct-panel .ct-activity[open]>summary{color:var(--text)}
+.ct-panel .ct-activity-peek{font-size:.74rem}
+.ct-panel .ct-res-bar i{background:var(--text);opacity:.5}
+@media (max-width:650px){.ct-panel{max-height:calc(100dvh - 96px);overscroll-behavior:contain}}
