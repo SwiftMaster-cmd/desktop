@@ -96,7 +96,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   async function deliver(devices, payload, job) {
     const v = await vapid(), results = {};
     for (const d of devices) {
-      try { results[d.id] = await sendPush(d, payload, { vapid: v, subject: subject ?? env.PUSH_SUBJECT ?? "mailto:owner@localhost", fetchImpl }); }
+      try { results[d.id] = await sendPush(d, payload, { vapid: v, subject: subject ?? env.PUSH_SUBJECT ?? "https://example.com", fetchImpl }); }
       catch (e) { results[d.id] = { ok: false, status: 0, error: clip(e.message, 120) }; }
     }
     return results;
