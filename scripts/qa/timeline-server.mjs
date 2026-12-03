@@ -8,6 +8,15 @@ import {handleContext} from '../../worker/living-context.mjs';
 const project=resolve(process.argv[2]??'.'),port=Number(process.argv[3]??9041),fixture=await heartbeatFixture();globalThis.fetch=fixture.fetch;
 const root=fixture.db.get('user-context/'+fixture.uid).value;root.records={};root.revisions={};root.operations={};
 for(let i=0;i<82;i++){const id='synthetic_'+String(i).padStart(3,'0');root.records[id]={id,title:'Synthetic capture '+i,summary:'An explicitly supplied synthetic conversation summary.',category:'preferences',importance:'medium',knowledgeType:'user-statement',reviewStatus:'not-required',status:'active',timeframe:'present',recordType:'conversation',version:1,updatedAt:'2026-11-28T12:00:00Z',source:{type:'conversation',reference:i<40?'conversation:one':i===80?'conversation:one-extra':'conversation:other',observedAt:i===81?null:i<37?'2026-11-27T12:00:00Z':'2026-11-28T12:00:00Z'}};}
+if(process.argv.includes('--receipts')){
+ for(const id of Object.keys(root.records))if(!['synthetic_001','synthetic_002','synthetic_003','synthetic_004'].includes(id))delete root.records[id];
+ const original=structuredClone(root.records.synthetic_001);original.version=1;original.source.reference='<script>literal original source</script>';root.revisions.synthetic_001={1:original,2:{...structuredClone(original),version:2}};
+ root.records.synthetic_001.version=3;root.records.synthetic_001.userLocked=true;root.records.synthetic_001.source={...original.source,reference:'conversation:corrected'};
+ root.records.synthetic_002.status='archived';root.records.synthetic_003.version=2;
+ root.revisions.synthetic_missing={1:{...structuredClone(original),id:'synthetic_missing'}};
+ root.operations['synthetic-capture-request-001']={fingerprint:'synthetic-fingerprint-must-not-render',recordIds:['synthetic_001','synthetic_001','synthetic_002','synthetic_003','synthetic_missing','synthetic_deleted'],versions:[1,2,1,1,1,0]};
+ root.operations['synthetic-receipt-broken-001']={recordIds:['synthetic_001'],versions:[]};
+}
 const initialSource=JSON.stringify(root),token='h.'+Buffer.from(JSON.stringify({aud:'desktop-6562f',iss:'https://securetoken.google.com/desktop-6562f'})).toString('base64url')+'.s',queries=[];let failNext=false,holdNext=false;const held=[];
 const bootstrap=`import {mountContext} from './public/living-context.mjs';const ui=mountContext({timeline:true,api:async(path,options)=>{if(options)throw Error('This fixture permits reads only.');const r=await fetch(path),data=await r.json();if(!r.ok)throw Error(data.error);return data;},toast:message=>document.querySelector('#qa-status').textContent=message,navigate(){}});ui.setView('timeline');for(const action of ['fail','hold','release'])document.querySelector('#qa-'+action).onclick=async()=>{await fetch('/qa/'+action,{method:'POST'});document.querySelector('#qa-status').textContent='Synthetic '+action+' control applied.';};`;
 const bundle=(await build({stdin:{contents:bootstrap,resolveDir:project},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'})).outputFiles[0].text;
