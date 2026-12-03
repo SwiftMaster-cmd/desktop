@@ -1866,7 +1866,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     t.pond = livePond.pond; t.el.insertBefore(t.pond.el, t.answer); t.pond.hopTo(steps);
     // Working shows as a typing bubble; tap the dots to open the pond (hidden by default).
     if (!livePond.dots) {
-      const d = el("button", "ct-typing"); d.type = "button"; d.setAttribute("aria-label", "Show progress"); d.append(el("i"), el("i"), el("i"));
+      const d = el("button", "ct-dots"); d.type = "button"; d.setAttribute("aria-label", "Show progress"); d.append(el("i"), el("i"), el("i"));
       d.addEventListener("click", () => { const off = t.pond.el.classList.toggle("ct-pond-off"); d.classList.toggle("on", !off); });
       livePond.dots = d; t.pond.el.classList.add("ct-pond-off");
     }
