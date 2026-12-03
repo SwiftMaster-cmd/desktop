@@ -1842,6 +1842,12 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     if (!text.trim()) return;
     const n = el("div", "ct-note"); n.innerHTML = blocks(text); t.workBody.append(n);
   }
+  // Narration while working is sent as its own message; the typing dots stay below it.
+  function sendNow(t, text) {
+    if (!text.trim()) return;
+    const m = el("div", "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x);
+    t.el.insertBefore(m, livePond?.dots?.isConnected ? livePond.dots : t.answer);
+  }
   function setAnswer(t, text) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
@@ -2672,7 +2678,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
           } else if (ev.type === "assistant") {
             for (const block of ev.message?.content ?? []) if (block.type === "tool_use") {
               // Text before a tool call is narration: it moves into the collapsed "work" row.
-              markSeen(); flush(); addNote(t, current); current = ""; shown = 0; cleared = 0; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
+              markSeen(); flush(); sendNow(t, current); current = ""; shown = 0; cleared = 0; t.answer.classList.remove("ct-streaming"); setAnswer(t, "");
               addTool(t, block.name, block.input, true); t.status = STEP_STATUS[block.name] ?? `Running ${block.name}…`; paintWork(t, true);
               t.pond?.hopTo(t.steps, block.name);
               toolIds.set(block.id, { name: block.name, input: block.input });
