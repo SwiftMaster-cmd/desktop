@@ -52,7 +52,9 @@ export async function coordinateExecutive({transact,tools,tickId,configVersion,.
    for(const job of Object.values(root.jobs).filter(j=>j.executiveManaged&&j.id!==reviewId&&j.state==='deferred')){job.state='complete';job.version++;job.resolution=reviewId?'superseded':'no-longer-detected';job.notice='Coordination entry replaced by current dependency evidence; this does not assert that old content was rewritten.';}
    if(reviewId){const outputs=unique(stale.map(r=>'insight:'+r.id)),refs=unique(stale.flatMap(r=>(r.affectedRecords??[]).map(v=>v.reference)));
     const job=queueWork(root,{id:reviewId,type:'dashboard',priority:'high',references:refs,reason:'Dependent insights remain stale or unverified; generation alone did not reconcile them.'},input.now);
-    if(job.state!=='claimed'){
+    // Uncertain submissions must remain visible to the existing known-publication recovery path.
+    // Dependency deferral cannot settle their execution outcome or authorize another model call.
+    if(!['claimed','uncertain'].includes(job.state)){
      const reason=stale.some(r=>r.protected)?'Some outputs contain owner corrections or disputed feedback. Preserve them for review.':input.mode.unverifiedInsights?.length?'Some dependencies are unverified; no automatic freshness claim is permitted.':'Targeted insight reassessment is required; deterministic reconciliation identifies dependencies but does not rewrite interpretations.';
      if(job.state!=='deferred'||JSON.stringify(job.unresolvedReferences)!==JSON.stringify(outputs)||job.notice!==reason){job.state='deferred';job.version++;job.notice=reason;job.unresolvedReferences=outputs;job.references=refs;job.executiveManaged=true;job.resolution='unresolved';}
     }
