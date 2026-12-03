@@ -1,3 +1,4 @@
+import {safeSourceVersion} from './source-version.mjs';
 import {normalizeArchive} from './firebase-json.mjs';
 import {AppError} from './item.mjs';
 export const sections=[['current_state','Your Life Right Now'],['opportunities',"What’s Possible"],['energy_allocation','Where Your Energy Goes'],['dead_ends','Diminishing Returns'],['connections','Things Coming Together'],['personal_evolution',"How You’re Changing"],['discovery','Discovery Radar'],['available_now','What You Could Do Right Now']].map(([id,title])=>({id,title}));
@@ -44,8 +45,14 @@ export function feedbackIntelligence(root,{id,expectedVersion,feedback,correctio
 }
 export function intelligenceDashboard(root,{contextSequence=0,sourceVersions={},now=new Date().toISOString(),mode=root.mode??'auto'}={}){
  select(mode,modes);const effectiveMode=mode==='auto'?(root.detected_mode??'reflect'):mode;
- const expired=r=>r.expires_at&&r.expires_at<=now;const stale=r=>r.review_after&&r.review_after<=now||(r.source_record_ids??[]).some(id=>sourceVersions[id]!==r.source_versions?.[id]);
- let rows=Object.values(root.insights??{}).filter(Boolean);const outdatedRows=rows.filter(r=>['active','exploring'].includes(r.status)&&(expired(r)||stale(r)));const outdated=outdatedRows.length;const outdatedInsights=outdatedRows.map(r=>({id:r.id,reference:'insight:'+r.id,expired:!!expired(r),reviewDue:!!r.review_after&&r.review_after<=now,affectedRecords:(r.source_record_ids??[]).filter(ref=>sourceVersions[ref]!==r.source_versions?.[ref]).map(reference=>({reference,expectedVersion:r.source_versions?.[reference]??null,currentVersion:sourceVersions[reference]??null,status:sourceVersions[reference]===undefined?'missing-or-unavailable':'changed'}))}));
+ const expired=r=>r.expires_at&&r.expires_at<=now;
+ const affectedRecords=r=>(r.source_record_ids??[]).flatMap(reference=>{
+  const recorded=r.source_versions?.[reference],current=sourceVersions[reference];
+  const status=current===undefined?'missing-or-unavailable':safeSourceVersion(recorded)===null||safeSourceVersion(current)===null?'unknown':current!==recorded?'changed':null;
+  return status?[{reference,expectedVersion:safeSourceVersion(recorded),currentVersion:safeSourceVersion(current),status}]:[];
+ });
+ const stale=r=>r.review_after&&r.review_after<=now||affectedRecords(r).length>0;
+ let rows=Object.values(root.insights??{}).filter(Boolean);const outdatedRows=rows.filter(r=>['active','exploring'].includes(r.status)&&(expired(r)||stale(r)));const outdated=outdatedRows.length;const outdatedInsights=outdatedRows.map(r=>({id:r.id,reference:'insight:'+r.id,expired:!!expired(r),reviewDue:!!r.review_after&&r.review_after<=now,affectedRecords:affectedRecords(r)}));
  rows=rows.filter(r=>['active','exploring'].includes(r.status)&&!expired(r)&&!stale(r)&&r.review_status!=='disputed'&&(!r.snooze_until||r.snooze_until<=now));
  if(['vent','rest'].includes(effectiveMode))rows=rows.filter(r=>r.category==='current_state'||r.interaction_mode===effectiveMode);if(effectiveMode==='entertain')rows=rows.filter(r=>['current_state','discovery','available_now'].includes(r.category)&&(!r.interaction_mode||r.interaction_mode==='entertain'));
  const rank={high:3,medium:2,low:1};rows.sort((a,b)=>rank[b.priority]-rank[a.priority]||b.updated_at.localeCompare(a.updated_at));

@@ -1,6 +1,7 @@
 import {fingerprint,queueWork,chicagoDay,appendEvent,fail} from './intelligence-heartbeat.mjs';
 import {cognitiveOperation,attachAlgorithmReceipt} from './cognitive-operations.mjs';
-export const safeSourceVersion=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value:typeof value==='string'&&value.length<=64&&(/^\d{1,12}$/.test(value)||Number.isFinite(Date.parse(value)))?value:null;
+import {safeSourceVersion} from './source-version.mjs';
+export {safeSourceVersion} from './source-version.mjs';
 const canonicalRef=ref=>ref.replace(/^insight:/,'intelligence:').replace(/^harvest:/,'contacts:');
 const unique=values=>[...new Set(values)].sort();
 const rank={high:0,normal:1,low:2};

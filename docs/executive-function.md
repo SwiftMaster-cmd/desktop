@@ -39,4 +39,6 @@ Phase 2 is partial: [Typed Discover](typed-discover.md) validates actual automat
 
 Phase 3 remains planned: evidence-based relevance disposition against current circumstances, mode, established priorities and user feedback, deciding present/retain/defer/review without new obligations. The current mode and privacy gates are preserved; no complete adaptive-relevance evaluator is claimed.
 
+The existing insight presentation path also applies a deterministic [source-version validity gate](insight-version-validity.md): matching unknown or malformed versions never establish freshness. Affected insight identities remain unresolved in the existing read contract and history, without source writes or automatic resynthesis.
+
 Synthetic tests cover the stale-job failure, unchanged and mode-cycle deduplication, original receipts/registry contracts, topic Recall, pause/modes/permissions, unavailable and malformed evidence, budget constraints, account isolation, concurrency and bounded candidate ordering. Live verification uses a deterministic-only tick, then checks actual receipt identities and unchanged source versions/budget. Mobile QA uses the synthetic existing Cognitive Operations page.
