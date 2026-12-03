@@ -35,7 +35,7 @@ No insights, user corrections, locks or source histories are modified by the tec
 
 ## Remaining phases
 
-Phase 2 is partial: [Typed Discover](typed-discover.md) validates actual automatic Radar publications through their existing AI call, publisher and original work receipt. No extra request or provider is introduced. Connect, Compress and Reflect adapters and targeted stale-insight reassessment remain planned, with deterministic alternatives where sufficient, exact contracts and existing budget/sharing gates. A general dashboard generation is never relabeled as all four operations.
+Phase 2 is partial: [Typed Discover](typed-discover.md) validates actual automatic Radar publications through their existing AI call, publisher and original work receipt. [Deterministic Connect](deterministic-connect.md) observes verifiable explicit saved links from the existing permitted scan with exact endpoint versions and original native receipts. No extra request or provider is introduced. General Connect model reasoning, Compress and Reflect adapters and targeted stale-insight reassessment remain planned. A general dashboard generation is never relabeled as all four operations.
 
 Phase 3 remains planned: evidence-based relevance disposition against current circumstances, mode, established priorities and user feedback, deciding present/retain/defer/review without new obligations. The current mode and privacy gates are preserved; no complete adaptive-relevance evaluator is claimed.
 

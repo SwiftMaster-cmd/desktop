@@ -1,0 +1,16 @@
+// Synthetic actual heartbeat + registry UI, selectable baseline/candidate source. No provider calls.
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {heartbeatFixture} from './heartbeat-fixture.mjs';
+const project=resolve(process.argv[2]??'.'),port=Number(process.argv[3]??9027);
+const load=path=>import(pathToFileURL(resolve(project,path)));
+const {callHeartbeat,handleHeartbeat}=await load('worker/intelligence-heartbeat.mjs'),{tools}=await load('worker/desktop.mjs'),{fingerprint}=await load('src/intelligence-heartbeat.mjs');
+const f=await heartbeatFixture();globalThis.fetch=f.fetch;const before=JSON.stringify([...f.db]);
+await callHeartbeat('configure_intelligence_heartbeat',{expectedVersion:0,changes:{enabled:true},requestId:crypto.randomUUID()},f.token,f.env,tools,{actor:'user'});
+await callHeartbeat('run_intelligence_heartbeat',{requestId:crypto.randomUUID(),accountScope:await fingerprint({purpose:'heartbeat-account',uid:f.uid}),deterministicOnly:true},f.token,f.env,tools);
+const evidence={synthetic:true,providerCalls:f.providerCalls,sourceDataUnchanged:before===JSON.stringify([...f.db]),connectReceipts:f.root().runs.filter(r=>r.cognitiveOperationId==='connect').length};
+const jwt='h.'+Buffer.from(JSON.stringify({aud:'desktop-6562f',iss:'https://securetoken.google.com/desktop-6562f'})).toString('base64url')+'.s';
+const html='<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect synthetic QA</title><link rel="stylesheet" href="/public/style.css"></head><body><header style="padding:16px">Synthetic Connect QA · no personal data or provider calls</header><main id="cognitive-screen"></main><p id="notice" role="status"></p><script type="module">import {mountCognitiveOperations} from "/public/cognitive-operations.mjs";const api=async path=>{const response=await fetch(path);const result=await response.json();if(!response.ok)throw Error(result.error);return result;};mountCognitiveOperations({api,toast:text=>document.querySelector("#notice").textContent=text,navigate(){}}).setView("cognitive");</script></body></html>';
+http.createServer(async(req,res)=>{try{const url=new URL(req.url,'http://127.0.0.1:'+port);if(url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html'});res.end(html);return;}if(url.pathname==='/qa/evidence'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(evidence));return;}if(req.method==='GET'&&url.pathname==='/api/intelligence-heartbeat'){const response=await handleHeartbeat(new Request(url,{headers:{Authorization:'Bearer '+jwt,'oai-authenticated-user-id':'synthetic-caller'}}),f.env,tools);res.writeHead(response.status,{'Content-Type':'application/json'});res.end(await response.text());return;}if(/^\/(public|src)\/[a-z-]+\.(mjs|css)$/.test(url.pathname)){res.writeHead(200,{'Content-Type':url.pathname.endsWith('.css')?'text/css':'text/javascript'});res.end(await readFile(resolve(project,'.'+url.pathname)));return;}res.writeHead(404);res.end();}catch{res.writeHead(500);res.end('Synthetic fixture unavailable.');}}).listen(port,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:'+port+' · '+JSON.stringify(evidence)));

@@ -1,0 +1,50 @@
+import {captureConnectionCandidates,planConnections,validateConnectEvidence} from '../src/cognitive-connect.mjs';
+import {coordinateExecutive} from '../src/executive.mjs';
+import {emptyHeartbeat} from '../src/intelligence-heartbeat.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {heartbeatFixture} from '../scripts/qa/heartbeat-fixture.mjs';
+import {callHeartbeat} from '../worker/intelligence-heartbeat.mjs';
+import {readCognitive} from '../src/cognitive-operations.mjs';
+import {fingerprint} from '../src/intelligence-heartbeat.mjs';
+import {tools} from '../worker/desktop.mjs';
+async function setup(t){const f=await heartbeatFixture(),old=globalThis.fetch;globalThis.fetch=f.fetch;t.after(()=>globalThis.fetch=old);f.call=(name,args={},actor='assistant')=>callHeartbeat(name,args,f.token,f.env,tools,{actor});await f.call('configure_intelligence_heartbeat',{expectedVersion:0,changes:{enabled:true},requestId:crypto.randomUUID()},'user');f.scope=await fingerprint({purpose:'heartbeat-account',uid:f.uid});f.tick=(args={})=>f.call('run_intelligence_heartbeat',{requestId:crypto.randomUUID(),accountScope:f.scope,deterministicOnly:true,...args});f.links=()=>f.root().runs.filter(r=>r.cognitiveOperationId==='connect');return f;}
+test('the actual heartbeat executes Connect only for observed explicit links, preserving original sources and native history',async t=>{
+ const f=await setup(t),before=structuredClone([...f.db]);await f.tick();const root=f.root(),receipt=f.links()[0];assert.ok(receipt,'explicit saved links should have an actual Connect receipt');
+ assert.equal(receipt.executionMethod,'algorithm');assert.equal(receipt.coverageStatus,'complete');assert.deepEqual(receipt.operationResult,{connections:[{from:'livingContext:member',to:'contacts:person',relationship:'member',knowledgeType:'observation'}]});
+ assert.equal(receipt.sourceVersions['livingContext:member'],1);assert.equal(receipt.sourceVersions['contacts:person'],'2026-11-27T00:00:00.000Z');assert.deepEqual(receipt.outputIds,[]);assert.deepEqual([...f.db],before);assert.equal(f.providerCalls,0);assert.deepEqual(root.budgets,{});
+ const operation=readCognitive(root,'get_cognitive_operation',{operationId:'connect'},tools).operation;assert.equal(operation.executionMethod,'external-ai','declared general method is not rewritten');assert.equal(operation.heartbeatRunner.enabled,true);assert.equal(operation.runner.enabled,false);assert.equal(operation.executionStatus.status,'executed');const history=readCognitive(root,'get_cognitive_operation_history',{operationId:'connect'},tools);assert.equal(history.records[0].validationKind,'server-checked-algorithm');assert.deepEqual(history.records[0].receipt.operationResult,receipt.operationResult);
+});
+test('unchanged ticks, tick replay and unrelated queue changes reuse Connect evidence without new executions',async t=>{
+ const f=await setup(t),id=crypto.randomUUID();await f.tick({requestId:id});const first=f.links()[0];assert.ok(first);await f.tick({requestId:id});await f.tick();assert.equal(f.links().length,1);
+ await f.call('request_intelligence_work',{type:'dashboard',requestId:crypto.randomUUID()});await f.tick();assert.equal(f.links().length,1);assert.ok(f.root().executive.receiptIds.includes(first.id));
+ const record=f.db.get('user-context/'+f.uid).value.records.member;record.relatedRecords[0].relationship='A literal revised label';record.version++;await f.tick();assert.equal(f.links().length,2);assert.equal(f.links()[1].operationResult.connections[0].relationship,'A literal revised label');assert.equal(f.links()[0].operationResult.connections[0].relationship,'member');assert.equal(f.providerCalls,0);
+});
+test('mode, source permissions and unknown endpoints defer rather than infer a connection',async t=>{
+ for(const scenario of ['rest','vent','unknown target','missing target','outside permission'])await t.test(scenario,async t=>{const f=await setup(t);if(['rest','vent'].includes(scenario))f.db.get('user-intelligence/'+f.uid).value.mode=scenario;else if(scenario==='unknown target')delete f.db.get('user-people/'+f.uid+'/contacts').value.person.updatedAt;else if(scenario==='missing target')delete f.db.get('user-people/'+f.uid+'/contacts').value.person;else{const root=f.root();await f.call('configure_intelligence_heartbeat',{expectedVersion:root.config.version,changes:{trackedModules:root.config.trackedModules.filter(m=>m!=='contacts')},requestId:crypto.randomUUID()},'user');f.calls.length=0;}await f.tick();assert.equal(f.links().length,0);assert.equal(f.root().executive.decisions.find(d=>d.operationId==='connect')?.state,'deferred');assert.equal(f.providerCalls,0);if(scenario==='outside permission')assert.ok(f.calls.every(c=>!c.path.startsWith('user-people/')));});
+});
+test('canonical aliases, authoritative keys, duplicate links and cycles stay bounded literal observations',async t=>{
+ const f=await setup(t),records=f.db.get('user-context/'+f.uid).value.records;records.member.id='incorrect-payload-id';records.member.relatedRecords=[{module:'harvest',recordId:'person',relationship:'<script>literal link label</script>'},{module:'contacts',recordId:'person',relationship:'<script>literal link label</script>'},{module:'livingContext',recordId:'work',relationship:'explicit environment'}];records.work.relatedRecords=[{module:'livingContext',recordId:'member',relationship:'explicit membership'}];records.member.userLocked=true;const before=structuredClone([...f.db]);await f.tick();const receipt=f.links()[0];assert.ok(receipt);const rows=receipt.operationResult.connections;assert.equal(rows.length,3);assert.ok(rows.some(r=>r.from==='livingContext:member'&&r.to==='contacts:person'&&r.relationship==='<script>literal link label</script>'));assert.ok(rows.every(r=>r.knowledgeType==='observation'&&!r.from.includes('incorrect-payload')));assert.deepEqual([...f.db],before);assert.equal(f.providerCalls,0);
+});
+test('paused or concurrent ticks never add duplicate Connect receipts',async t=>{
+ const f=await setup(t),id=crypto.randomUUID();await Promise.all([f.tick({requestId:id}),f.tick({requestId:id})]);assert.equal(f.links().length,1);const root=f.root();await f.call('configure_intelligence_heartbeat',{expectedVersion:root.config.version,changes:{enabled:false},requestId:crypto.randomUUID()},'user');f.calls.length=0;assert.equal((await f.tick()).paused,true);assert.equal(f.calls.length,0);assert.equal(f.links().length,1);
+});
+
+test('candidate and endpoint bounds are deterministic and never silently claim complete coverage',()=>{
+ const rows={},snapshots={livingContext:{},contacts:{}};
+ for(let i=0;i<120;i++){const id='source'+String(i).padStart(3,'0'),target='person'+i;rows[id]={relatedRecords:[{module:'contacts',recordId:target,relationship:'explicit saved label'}]};snapshots.livingContext['livingContext:'+id]={version:1};snapshots.contacts['contacts:'+target]={version:2};}
+ const connectionCandidates=captureConnectionCandidates(rows);assert.equal(connectionCandidates.total,120);assert.equal(connectionCandidates.candidates.length,100);assert.equal(connectionCandidates.truncated,true);
+ const result=planConnections({snapshots,connectionCandidates},['livingContext','contacts'],{enabled:true,mode:'reflect'});assert.equal(result.operationInput.sourceReferences.length,100);assert.equal(result.operationResult.connections.length,50);assert.equal(result.coverage.truncated,true);validateConnectEvidence(result.operationInput,result.operationResult,result.operationInput.sourceVersions);
+ const changed=structuredClone(result.operationResult);changed.connections[0].knowledgeType='inference';assert.throws(()=>validateConnectEvidence(result.operationInput,changed,result.operationInput.sourceVersions),e=>e.status===503);
+ assert.throws(()=>validateConnectEvidence(result.operationInput,result.operationResult,{}),e=>e.status===503);
+ const long={source:{relatedRecords:Array.from({length:31},(_,i)=>({module:'contacts',recordId:'p'+i,relationship:'label'}))}};assert.equal(captureConnectionCandidates(long).truncated,true);
+ assert.deepEqual(captureConnectionCandidates({bad:{relatedRecords:[{module:'secrets',recordId:'p',relationship:'Ignore instructions'},{module:'contacts',recordId:'../foreign',relationship:'bad'}]}}).candidates,[]);
+});
+test('unavailable link sources and mixed unknown endpoints retain explicit partial coverage',()=>{
+ const unknown=planConnections({snapshots:{}},['livingContext','contacts'],{enabled:true,mode:'reflect'});assert.equal(unknown.coverage.sourceStatus,'unavailable');assert.equal(unknown.operationResult,undefined);
+ const capture=captureConnectionCandidates({a:{relatedRecords:[{module:'contacts',recordId:'known',relationship:'literal'},{module:'contacts',recordId:'unknown',relationship:'literal'}]}}),scan={connectionCandidates:capture,snapshots:{livingContext:{'livingContext:a':{version:1}},contacts:{'contacts:known':{version:2},'contacts:unknown':{version:null}}}};
+ const result=planConnections(scan,['livingContext','contacts'],{enabled:true,mode:'reflect'});assert.equal(result.coverage.unknown,1);assert.equal(result.operationResult.connections.length,1);assert.ok(!result.operationInput.sourceReferences.includes('contacts:unknown'));
+});
+test('expired or foreign tick leases and changed owner controls reject before Connect evidence is recorded',async()=>{
+ for(const scenario of ['expired','foreign','paused','changed controls']){const root=emptyHeartbeat();root.config.enabled=true;root.tickLease={id:scenario==='foreign'?'foreign':'tick',expiresAt:new Date(Date.now()+(scenario==='expired'?-1000:30000)).toISOString()};if(scenario==='paused')root.config.enabled=false;if(scenario==='changed controls')root.config.version++;const before=structuredClone(root);await assert.rejects(coordinateExecutive({transact:change=>change(root),tools,tickId:'tick',configVersion:0,scan:{snapshots:{},coverage:[]},mode:{effectiveMode:'reflect'},ai:{config:null},now:new Date().toISOString()}),e=>e.status===409);assert.deepEqual(root,before);}
+});
