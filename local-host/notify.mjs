@@ -49,6 +49,10 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       return { id: d.id };
     });
   }
+  // Devices whose page is open and visible say so every few seconds; chat alerts skip them (you're already looking).
+  const seen = new Map(), ACTIVE_MS = 30000;
+  const presence = ({ endpoint, visible }) => { if (typeof endpoint === "string" && endpoint) { if (visible === false) seen.delete(endpoint); else seen.set(endpoint, now()); } return { ok: true }; };
+  const isActive = (d) => now() - (seen.get(d.endpoint) ?? 0) < ACTIVE_MS;
   const unsubscribe = ({ endpoint }) => tx((s) => { const before = s.devices.length; s.devices = s.devices.filter((d) => d.endpoint !== endpoint); return { removed: before - s.devices.length }; });
 
   // The browser's view of open reminders replaces the schedule. Jobs are keyed by reminder + due time,
@@ -161,7 +165,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       return true;
     });
     if (!go) return false;
-    const devices = (await load()).devices.filter((d) => !d.disabled);
+    const devices = (await load()).devices.filter((d) => !d.disabled && !isActive(d));
     const results = await deliver(devices, payload);
     await tx((s) => { for (const [id, r] of Object.entries(results)) { const d = s.devices.find((x) => x.id === id); log(s, { job: key, device: d?.label ?? id, status: r.status, ok: r.ok }); if (r.gone) s.devices = s.devices.filter((x) => x.id !== id); else if (r.ok && d) d.lastOkAt = new Date(now()).toISOString(); } });
     return true;
@@ -229,6 +233,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       else if (p === "/local/notify/unsubscribe" && req.method === "POST") json(res, 200, await unsubscribe(await body(req)));
       else if (p === "/local/notify/sync" && req.method === "POST") json(res, 200, await sync(await body(req)));
       else if (p === "/local/notify/test" && req.method === "POST") json(res, 200, await test());
+      else if (p === "/local/notify/presence" && req.method === "POST") json(res, 200, presence(await body(req)));
       else if (p === "/local/notify/prefs" && req.method === "POST") json(res, 200, { prefs: await setPrefs(await body(req)) });
       else json(res, 404, { error: "Not found." });
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }
@@ -237,6 +242,6 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const pass = () => tick().then(() => withLock(watchTasks)).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
+  Object.assign(handler, { presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
   return handler;
 }

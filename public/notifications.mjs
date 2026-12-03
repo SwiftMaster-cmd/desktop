@@ -97,3 +97,20 @@ export function notificationControl({ toast } = {}) {
   box.refresh = paint;
   return box;
 }
+
+// While this page is open and visible, tell the laptop so chat alerts don't ping a device you're already using.
+let presenceTimer = null, presenceEndpoint = null;
+async function beat(visible = document.visibilityState === "visible") {
+  try {
+    presenceEndpoint ??= (await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager.getSubscription())?.endpoint ?? null;
+    if (presenceEndpoint) await post("/local/notify/presence", { endpoint: presenceEndpoint, visible });
+  } catch {}
+}
+export function startPresence() {
+  if (presenceTimer || !("serviceWorker" in navigator)) return;
+  presenceTimer = setInterval(() => { if (document.visibilityState === "visible") beat(true); }, 10000);
+  document.addEventListener("visibilitychange", () => beat());
+  addEventListener("pagehide", () => beat(false));
+  beat();
+}
+startPresence();
