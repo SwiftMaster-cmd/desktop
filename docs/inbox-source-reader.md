@@ -1,0 +1,9 @@
+# Original sources from Shared Inbox
+
+Read original record opens a read-only current-source dialog from a valid Shared Inbox summary. Canonical module/ID/reference checks select only existing GET paths: Context get_context_record, Foundations /id and Intelligence get_insight_history with limit 1. The last returns its current insight; revision content is not displayed. Returned action definitions and URLs are never invoked.
+
+The reader compares safely validated listed and current versions, labels changed or unknown versions, and keeps the Inbox snapshot unchanged. A matching version does not prove the saved claims true. It renders known content, source, status, uncertainty, lock, provenance, related references and source-version fields literally. Unrecognized properties, raw import sourcePayload and extra nested fields are omitted. Source links and suggested actions remain passive text. Corrections and review decisions remain in original modules.
+
+Missing, malformed or identity-mismatched responses show an unavailable/unverified result, never a resolved or confirmed review. Close, new selection, filter/refresh, page leave and account lock clear pending source ownership; old results/errors/finalizers cannot repopulate or unlock a newer dialog. Reload is always explicit. No source/list mutation, AI/provider call, permission change, new endpoint/store or automatic fetch is introduced.
+
+Tests use the actual reader/controller and existing authenticated source handlers against synthetic records. The optional source-change/removal controls in scripts/qa/shared-inbox-server.mjs modify only its disposable in-memory fixture to verify listed/current version differences and missing records. They are not production actions. Full source history, editing and persistent review workflow remain planned.
