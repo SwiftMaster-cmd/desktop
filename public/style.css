@@ -4758,3 +4758,9 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-log.ct-settle{animation:ct-settle .32s ease both}
 @keyframes ct-settle{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.splash-mark,.ct-log.ct-settle{animation:none}.splash-text{animation:none;opacity:.8}}
+
+/* Bottom tabs sit at the very bottom: use only a sliver of the home-indicator inset instead of all of it. */
+@media(max-width:650px) {
+  .mobile-nav {padding-top:6px;padding-bottom:calc(2px + env(safe-area-inset-bottom) * .3);min-height:calc(62px + env(safe-area-inset-bottom) * .3);align-items:end;}
+  #main-content {padding-bottom:calc(76px + env(safe-area-inset-bottom) * .3);}
+}
