@@ -4682,3 +4682,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-panel .ct-activity-peek{font-size:.74rem}
 .ct-panel .ct-res-bar i{background:var(--text);opacity:.5}
 @media (max-width:650px){.ct-panel{max-height:calc(100dvh - 96px);overscroll-behavior:contain}}
+.ct-dev-more>summary{font-size:.72rem;color:var(--muted);cursor:pointer;list-style:none;padding:.2rem 0}
+.ct-dev-more>summary::-webkit-details-marker{display:none}
+.ct-dev-more[open]>summary{margin-bottom:.2rem}
+.ct-tw-facts{display:none}

@@ -596,7 +596,7 @@ newRequestId = () => crypto.randomUUID() } = {}) {
     if (closedN) done.append(el("summary", "ct-dev-done-sum", `${closedN} finished`));
     for (const job of [...jobs.filter(j => !closed(j)), ...jobs.filter(j => closed(j))]) {
       const into = closed(job) ? done : list;
-      const card = el("details", "ct-dev-handoff"), summary = el("summary", "ct-dev-handoff-summary");
+      let card = el("details", "ct-dev-handoff"), summary = el("summary", "ct-dev-handoff-summary");
       const status = String(job.status ?? "queued"), agent = VOICES[job.agent] ?? "Agent";
       const releaseStep=job.loop?.steps?.find(step=>step.id==='release');
       const label = status === 'completed' && releaseStep && releaseStep.status !== 'passed' ? `${agent} verified · release ${releaseStep.status==='blocked'?'blocked':'pending'}` : status === "awaiting-verification" ? "Awaiting verification" : `${agent} ${status}`;
@@ -617,6 +617,7 @@ newRequestId = () => crypto.randomUUID() } = {}) {
         }
         card.append(blocked);
       } else if (job.reason) card.append(el("p", "ct-dev-handoff-reason", job.reason));
+      const more = el('details', 'ct-dev-more'); more.append(el('summary', '', 'Details')); const card0 = card; card = { append: (...n) => more.append(...n) };
       card.append(el('p', 'ct-dev-handoff-meta', job.executionStarted ? 'Execution started' : job.runId ? 'Run created · execution not confirmed' : 'Execution not started'));
       if(job.loop?.steps?.length){
         const loop=el('details','ct-dev-loop'),recorded=job.loop.steps.filter(step=>['passed','recorded'].includes(step.status)).length;
@@ -633,6 +634,7 @@ newRequestId = () => crypto.randomUUID() } = {}) {
       else if (['paused','blocked','awaiting-verification'].includes(status)) timing.push('Needs action before execution can continue');
       if (timing.length) card.append(el('p', 'ct-dev-handoff-meta', timing.join(' · ')));
       if (job.readyAt && job.retry?.automatic) card.append(el('p', 'ct-dev-handoff-meta', 'Resource estimate: ' + new Date(job.readyAt).toLocaleString() + ' · other blockers must also clear'));
+      card = card0; if (more.children.length > 1) card.append(more);
       const actions = status === "paused" ? [["resume", "Resume"], ["cancel", "Cancel"]]
         : ["queued", "running"].includes(status) ? [["pause", "Pause"], ["cancel", "Cancel"]]
         : ["blocked", "failed"].includes(status) && !job.runId ? [["cancel", "Dismiss"]] : [];
