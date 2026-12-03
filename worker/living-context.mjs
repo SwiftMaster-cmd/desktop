@@ -1,3 +1,4 @@
+import {readSharedInbox} from './shared-inbox.mjs';
 import {timelineFilters} from '../src/capture-retrieval.mjs';
 import {environmentTools,mapEnvironmentCapture,environmentWall} from '../src/environments.mjs';
 import {normalizeArchive} from '../src/firebase-json.mjs';
@@ -83,7 +84,7 @@ export async function handleContext(request,env){const json=(v,status=200)=>Resp
  const url=new URL(request.url);if(!['GET','POST'].includes(request.method))error(405,'Method not allowed.');if(request.method==='POST'&&request.headers.get('origin')!==url.origin)error(403,'Cross-site request rejected.');
  const {uid,idToken}=await verifiedFirebaseUser(request);const token={user_id:uid,id_token:idToken};
  if(request.method==='GET'){
- const action=url.searchParams.get('action')??'get_living_context';if(!contextTools.find(t=>t.name===action)?.annotations.readOnlyHint&&action!=='get_context_export')error(400,'Use a supported read action.');let args={};try{args=JSON.parse(url.searchParams.get('args')??'{}');}catch{error(400,'Invalid query parameters.');}return json(await callContext(action,args,token,env,{actor:'user'}));
+ const action=url.searchParams.get('action')??'get_living_context';if(!contextTools.find(t=>t.name===action)?.annotations.readOnlyHint&&action!=='get_context_export'&&action!=='get_shared_inbox')error(400,'Use a supported read action.');let args={};try{args=JSON.parse(url.searchParams.get('args')??'{}');}catch{error(400,'Invalid query parameters.');}return json(action==='get_shared_inbox'?await readSharedInbox(args,token,env):await callContext(action,args,token,env,{actor:'user'}));
  }
  const raw=await request.text();if(new TextEncoder().encode(raw).length>150000)error(413,'Context request is too large.');let body;try{body=JSON.parse(raw);}catch{error(400,'Send valid JSON.');}if(!body||typeof body!=='object'||!body.args||typeof body.args!=='object')error(400,'Provide action and arguments.');if(!contextTools.find(t=>t.name===body.action)&&body.action!=='delete_context_record')error(400,'Unknown context action.');return json(await callContext(body.action,body.args,token,env,{actor:'user'}));
  }catch(e){return json({error:e instanceof AppError?e.message:'Living Context could not complete the request. Retry after checking your connection.'},e.status??500);}}
