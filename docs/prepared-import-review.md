@@ -1,0 +1,9 @@
+# Prepared-record field review
+
+Timeline and Living Context retain the existing `import_context_records` action. Their website import panel now requires **Preview records** before the separate **Import records** action. Preview parses the supplied array or `records` wrapper, limits it to 1–20 records and 100,000 UTF-8 bytes, and reuses `normalizeContext` with user field permissions. It makes no network request and writes no records.
+
+The preview shows normalized supplied fields, including provenance, knowledge/review labels and all supplied fields as literal JSON text. It does not invent defaults, confirm an inference, resolve links, inspect current account state or guarantee server acceptance. The original rows go to the unchanged server action, where current validation, authorization, links, atomicity and idempotency remain authoritative. This is local prepared-input review, not a server dry-run or general conversation-capture preview API; capability metadata keeps that distinction explicit.
+
+Editing JSON or selecting a file invalidates review. Only the exact reviewed draft can be submitted. Import remains explicit, never automatic. An unchanged failed submission retains its request ID for an explicit retry; an unconfirmed response does not prove failure. Confirmed responses expose the original request ID for existing Timeline receipt lookup. Account lock clears draft, preview and retry state; old file/import completions cannot affect a newer account's pending draft.
+
+Tests and the optional `scripts/qa/timeline-server.mjs --import-qa` use disposable synthetic records. The fixture can lose a response after commit to prove that a same-key retry returns the original receipt without duplicate records. Production personal records and paid providers are not used for verification.

@@ -1,0 +1,28 @@
+import {normalizeContext,validId} from '../src/living-context.mjs';
+const el=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
+export function inspectPreparedImport(value){
+ if(new TextEncoder().encode(value).length>100000)throw Error('Use up to 100 KB of UTF-8 JSON per import.');
+ const parsed=JSON.parse(value),rows=Array.isArray(parsed)?parsed:parsed?.records;
+ if(!Array.isArray(rows)||rows.length<1||rows.length>20)throw Error('Provide 1–20 prepared records.');
+ const normalized=rows.map((row,index)=>{const clean=normalizeContext(row,{user:true});if(!clean.category||!clean.title||!clean.source)throw Error('Record '+(index+1)+' needs category, title and source.');return clean;});
+ return {text:value,rows,normalized};
+}
+function previewRecords(records){const view=el('section',undefined,'prepared-import-preview');view.setAttribute('aria-label','Prepared record preview');view.append(el('h3',records.length+' prepared records to review'),el('p','These are normalized supplied fields, not saved records. Server defaults, links, permissions and current rules are checked when you import. No records have been written by this preview.'));
+ for(const row of records){const card=el('article',undefined,'context-card');card.append(el('h4',row.title),el('p','Category: '+row.category+' · Knowledge: '+(row.knowledgeType??'Not specified')+' · Review: '+(row.reviewStatus??'Server decides on import')),el('p','Source: '+row.source.type+' · '+(row.source.reference??'No reference supplied')));const details=el('details');details.append(el('summary','All supplied fields'),el('pre',JSON.stringify(row,null,2)));card.append(details);view.append(card);}return view;}
+export function mountPreparedImport({submit,onImported=()=>{}}){
+ const element=el('details',undefined,'integration-card prepared-import'),input=el('textarea'),upload=el('input'),status=el('p'),preview=el('div');element.append(el('summary','Import prepared records'),el('p','Paste a JSON array or records wrapper with 1–20 records. Each needs category, title and source. Preview and review this exact draft before explicitly importing. This appends records; it is not an archive restore.'));
+ input.setAttribute('aria-label','Prepared records JSON');input.rows=5;upload.type='file';upload.accept='application/json,.json';upload.setAttribute('aria-label','Choose records JSON file');status.setAttribute('role','status');
+ const review=el('button','Preview records','button secondary'),save=el('button','Import records','button primary');review.type=save.type='button';element.append(input,upload,review,preview,save,status);
+ let reviewed=null,busy=false,reading=false,epoch=0,fileSequence=0,requestId=crypto.randomUUID(),lastPayload='';
+ const sync=()=>{input.disabled=upload.disabled=busy;review.disabled=busy||reading;save.disabled=busy||reading||!reviewed||reviewed.text!==input.value;};
+ const invalidate=message=>{reviewed=null;preview.replaceChildren();status.textContent=message;sync();};
+ input.oninput=()=>{fileSequence++;reading=false;invalidate('Draft changed. Preview it again before importing.');};
+ upload.onchange=async()=>{const file=upload.files?.[0];if(!file)return;const generation=epoch,sequence=++fileSequence;reading=true;invalidate('Reading the selected draft…');try{if(file.size>100000)throw Error('Choose a JSON file under 100 KB.');const value=await file.text();if(generation!==epoch||sequence!==fileSequence)return;input.value=value;reading=false;invalidate('Draft loaded. Preview it before importing.');}catch(error){if(generation===epoch&&sequence===fileSequence){reading=false;invalidate(error.message);}}};
+ review.onclick=()=>{if(busy||reading)return;try{const next=inspectPreparedImport(input.value),view=previewRecords(next.normalized);reviewed=next;preview.replaceChildren(view);status.textContent='Preview ready. Review the supplied fields, then choose Import records.';sync();}catch(error){invalidate(error.message);}};
+ save.onclick=async()=>{if(busy||reading||!reviewed||reviewed.text!==input.value)return;const generation=epoch,draft=reviewed;if(lastPayload&&lastPayload!==draft.text)requestId=crypto.randomUUID();lastPayload=draft.text;const id=requestId;busy=true;status.textContent='Importing the reviewed draft… Request ID: '+id;sync();try{
+  const result=await submit({records:structuredClone(draft.rows),requestId:id});if(generation!==epoch)return;
+  const replay=result?.alreadyApplied===true,rows=replay?result.recordIds:result?.records;if(!Array.isArray(rows)||rows.length!==draft.rows.length||(replay?rows.some(id=>!validId(id))||!Array.isArray(result.versions)||result.versions.length!==rows.length||result.versions.some(v=>!Number.isSafeInteger(v)||v<1):rows.some(r=>!r||!validId(r.id)||!Number.isSafeInteger(r.version)||r.version<1)))throw Error('The import response was unreadable. Check this original request before submitting a different draft.');
+  input.value='';upload.value='';reviewed=null;preview.replaceChildren();status.textContent='Import confirmed'+(result.alreadyApplied?' from the existing receipt':'')+'. Request ID: '+id;onImported();
+ }catch(error){if(generation===epoch)status.textContent=error.message+' Request ID: '+id+'. The request may already have applied; retrying the unchanged draft uses this same key.';}finally{if(generation===epoch){busy=false;sync();}}};
+ sync();return {element,lock(){epoch++;fileSequence++;busy=reading=false;reviewed=null;lastPayload='';requestId=crypto.randomUUID();input.value='';upload.value='';preview.replaceChildren();status.textContent='';sync();}};
+}
