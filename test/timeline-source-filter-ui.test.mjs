@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mountContext} from '../public/living-context.mjs';
+import {timelineFormFilters} from '../public/timeline-filters.mjs';
+import {contextQuery} from '../src/living-context.mjs';
+class Element{
+ constructor(tag){this.tagName=tag;this.children=[];this.attributes={};this.value='';this.text='';this.hidden=false;this.disabled=false;this.open=false;}
+ append(...nodes){for(const n of nodes){if(n.parentElement)n.parentElement.children=n.parentElement.children.filter(c=>c!==n);n.parentElement=this;this.children.push(n);}}
+ after(node){const parent=this.parentElement;if(parent){node.parentElement=parent;parent.children.splice(parent.children.indexOf(this)+1,0,node);}}
+ replaceChildren(...nodes){for(const n of this.children)n.parentElement=null;this.children=[];this.text='';this.append(...nodes);}
+ setAttribute(k,v){this.attributes[k]=String(v);}addEventListener(){}close(){this.open=false;}showModal(){this.open=true;}
+ set textContent(v){this.replaceChildren();this.text=String(v??'');}get textContent(){return this.text+this.children.map(n=>n.textContent).join(' ');}
+ querySelector(s){return walk(this).find(n=>s.startsWith('#')?n.id===s.slice(1):s.startsWith('.')?n.className===s.slice(1):n.tagName===s);}
+}
+const walk=n=>[n,...n.children.flatMap(walk)],flush=()=>new Promise(r=>setImmediate(r)),deferred=()=>{let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j;});return {promise,resolve,reject};};
+const local='2026-11-27T12:00',observed=new Date(local).toISOString();
+function fixture(t,onRead){const old=globalThis.document,root=new Element('section'),body=new Element('body'),calls=[];body.append(root);globalThis.document={body,createElement:tag=>new Element(tag),querySelector:()=>root};t.after(()=>globalThis.document=old);const data={records:{}};
+ for(let i=0;i<80;i++)data.records['record'+i]={id:'record'+i,title:'Synthetic record '+i,summary:'Explicit synthetic source material',category:'preferences',importance:'medium',knowledgeType:'user-statement',reviewStatus:'not-required',status:'active',version:1,updatedAt:'2026-11-28T12:00:00Z',source:{type:'conversation',reference:i<40?'conversation:one':'conversation:other',observedAt:i<37?observed:'2026-11-28T12:00:00Z'}};
+ const ui=mountContext({timeline:true,api:async(path,options)=>{assert.equal(options,undefined,'filtering must use reads only');const u=new URL(path,'https://synthetic.test'),action=u.searchParams.get('action'),args=JSON.parse(u.searchParams.get('args'));calls.push({action,args});return onRead?onRead(action,args,calls.length):contextQuery(data,args,action==='get_life_timeline'?'timeline':action==='get_context_review_queue'?'review':'changes');},toast(){},navigate(){}});
+ const field=name=>walk(root).find(n=>n.attributes['aria-label']===name),click=name=>{const b=walk(root).find(n=>n.tagName==='button'&&n.textContent===name);assert.ok(b,'missing '+name);return b.onclick();};
+ return {root,ui,calls,field,click,async show(){ui.setView('timeline');await flush();},apply(values={}){for(const [key,name]of [['sourceReference','Exact source reference'],['observedFrom','Observed from (local time)'],['observedUntil','Observed through (local time)']])field(name).value=values[key]??'';return root.querySelector('#timeline-source-filters').querySelector('form').onsubmit({preventDefault(){}});}};
+}
+test('local form input becomes explicit inclusive ISO filters; invalid inputs fail before retrieval',()=>{
+ assert.deepEqual(timelineFormFilters({sourceReference:' conversation:one ',observedFrom:local,observedUntil:local}),{sourceReference:'conversation:one',observedFrom:observed,observedUntil:observed});
+ for(const values of [{observedFrom:'bad'},{observedFrom:'2026-02-30T12:00'},{observedFrom:'2026-11-28T12:00',observedUntil:local},{sourceReference:'x'.repeat(1001)}])assert.throws(()=>timelineFormFilters({sourceReference:'',observedFrom:'',observedUntil:'',...values}));
+});
+test('actual Timeline combines filters before pagination, retains exact scope for more, and clears it',async t=>{
+ const f=fixture(t);await f.show();f.apply({sourceReference:'conversation:one',observedFrom:local,observedUntil:local});await flush();assert.equal(f.calls.at(-1).action,'get_life_timeline');assert.equal(f.calls.at(-1).args.observedFrom,observed);assert.match(f.root.textContent,/30 records shown/);f.click('Load more');await flush();assert.match(f.root.textContent,/37 records shown/);assert.deepEqual(f.calls.at(-1).args,{...f.calls.at(-2).args,cursor:'30'});assert.ok(!f.root.textContent.includes('Synthetic record 37 '));f.click('Clear source filters');await flush();assert.equal(f.calls.at(-1).args.sourceReference,undefined);assert.equal(f.calls.at(-1).args.cursor,undefined);assert.equal(f.field('Exact source reference').value,'');
+});
+test('invalid drafts make no request and preserve applied scope; non-Timeline feeds never receive source filters',async t=>{
+ const f=fixture(t);await f.show();f.apply({sourceReference:'conversation:one'});await flush();const count=f.calls.length;f.apply({sourceReference:'conversation:other',observedFrom:'bad'});await flush();assert.equal(f.calls.length,count);assert.match(f.root.textContent,/valid local observation/);f.click('Refresh');await flush();assert.equal(f.calls.at(-1).args.sourceReference,'conversation:one');const view=f.field('Context view');view.value='review';view.onchange();await flush();assert.equal(f.calls.at(-1).action,'get_context_review_queue');assert.equal(f.calls.at(-1).args.sourceReference,undefined);assert.equal(f.root.querySelector('#timeline-source-filters').hidden,true);view.value='current';view.onchange();await flush();assert.equal(f.calls.at(-1).args.sourceReference,'conversation:one');
+});
+test('new query supersedes held old success/error and the old finalizer cannot release current pagination',async t=>{
+ for(const fail of [false,true])await t.test(String(fail),async t=>{const a=deferred(),b=deferred(),f=fixture(t,(_action,args)=>args.sourceReference?b.promise:a.promise);await f.show();f.apply({sourceReference:'conversation:one'});assert.equal(f.calls.length,2);fail?a.reject(Error('Old source failure')):a.resolve({records:[{id:'old',title:'Old private result',category:'preferences'}],hasMore:true,nextCursor:'30'});await flush();assert.ok(!f.root.textContent.includes('Old private result'));assert.ok(!f.root.textContent.includes('Old source failure'));const count=f.calls.length;f.click('Load more');assert.equal(f.calls.length,count);b.resolve({records:[],hasMore:false,nextCursor:null});await flush();assert.ok(!f.root.textContent.includes('Loading context'));});
+});
+test('failed current read retains prior cards and account lock clears filters and ignores late results',async t=>{
+ const held=deferred();let reads=0;const f=fixture(t,()=>++reads===1?{records:[{id:'saved',title:'Previous source',category:'preferences'}],hasMore:false}:reads===2?Promise.reject(Error('Synthetic source unavailable')):held.promise);await f.show();f.apply({sourceReference:'conversation:one'});await flush();assert.match(f.root.textContent,/Previous source/);assert.match(f.root.textContent,/Synthetic source unavailable/);f.click('Refresh');f.ui.lock();assert.equal(f.field('Exact source reference').value,'');f.ui.setView('timeline');held.resolve({records:[],hasMore:false});await flush();assert.equal(f.calls.at(-1).args.sourceReference,undefined);assert.ok(!f.root.textContent.includes('Previous source'));assert.ok(!f.root.textContent.includes('Synthetic source unavailable'));
+});
+test('source scope combines with timeframe/category/search and resets the cursor on each new query',async t=>{
+ const f=fixture(t);await f.show();f.apply({sourceReference:'conversation:one'});await flush();f.click('Load more');await flush();
+ for(const [label,value,key,expected]of [['Timeframe','present','timeframe','present'],['Context category','preferences','categories',['preferences']],['Search context','Synthetic','query','Synthetic']]){const control=f.field(label);control.value=value;control.onchange();await flush();assert.deepEqual(f.calls.at(-1).args[key],expected);assert.equal(f.calls.at(-1).args.cursor,undefined);assert.equal(f.calls.at(-1).args.sourceReference,'conversation:one');}
+});
+test('an old account response cannot populate the new account or release its current read',async t=>{
+ const a=deferred(),b=deferred();let reads=0;const f=fixture(t,()=>++reads===1?a.promise:b.promise);await f.show();f.ui.lock();f.ui.setView('timeline');a.resolve({records:[{id:'old',title:'Prior account private record',category:'preferences'}],hasMore:true,nextCursor:'30'});await flush();assert.ok(!f.root.textContent.includes('Prior account'));const count=f.calls.length;f.click('Load more');assert.equal(f.calls.length,count);b.resolve({records:[{id:'new',title:'Current account record',category:'preferences'}],hasMore:false});await flush();assert.match(f.root.textContent,/Current account record/);assert.ok(!f.root.textContent.includes('Prior account'));
+});

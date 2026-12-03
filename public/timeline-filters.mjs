@@ -1,0 +1,22 @@
+import {timelineFilters} from '../src/capture-retrieval.mjs';
+const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
+export function timelineFormFilters(values){
+ const args={},reference=values.sourceReference.trim();if(reference.length>1000)throw Error('Keep the source reference to 1,000 characters or fewer.');if(reference)args.sourceReference=reference;
+ for(const key of ['observedFrom','observedUntil'])if(values[key]){
+  const value=values[key],date=new Date(value),pad=n=>String(n).padStart(2,'0');
+  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)||!Number.isFinite(date.getTime())||`${String(date.getFullYear()).padStart(4,'0')}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`!==value)throw Error('Choose a valid local observation date and time.');
+  args[key]=date.toISOString();
+ }
+ if(args.observedFrom&&args.observedUntil&&args.observedFrom>args.observedUntil)throw Error('The observation end must be on or after the start.');
+ return Object.fromEntries(Object.entries(timelineFilters(args)).filter(([,value])=>value!==undefined));
+}
+export function mountTimelineFilters(onChange){
+ const panel=el('details'),form=el('form'),fields={},status=el('p');panel.id='timeline-source-filters';panel.className='timeline-source-filters';status.setAttribute('role','status');
+ panel.append(el('summary','Source & observation filters'),el('p','Find records from an exact original source reference. Observation time means when the source was recorded, not when an event occurred or a future target is due. Dates below use your browser’s local time; both endpoints are inclusive.'));
+ for(const [key,name,type]of [['sourceReference','Exact source reference','text'],['observedFrom','Observed from (local time)','datetime-local'],['observedUntil','Observed through (local time)','datetime-local']]){const label=el('label',name),input=el('input');input.type=type;input.setAttribute('aria-label',name);if(type==='text')input.maxLength=1000;label.append(input);fields[key]=input;form.append(label);}
+ const apply=el('button','Apply source filters'),clear=el('button','Clear source filters');apply.type='submit';clear.type='button';form.append(apply,clear);panel.append(form,status);let applied={};
+ const reset=()=>{for(const input of Object.values(fields))input.value='';applied={};status.textContent='No source or observation filter applied.';};reset();
+ form.onsubmit=event=>{event.preventDefault();try{const next=timelineFormFilters(Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value])));applied=next;status.textContent=Object.keys(next).length?'Applied: '+Object.entries(next).map(([key,value])=>({sourceReference:'source',observedFrom:'observed from',observedUntil:'observed through'}[key])+' '+value).join(' · '):'No source or observation filter applied.';onChange();}catch(error){status.textContent=error.message+' Applied filters are unchanged.';}};
+ clear.onclick=()=>{reset();onChange();};
+ return {element:panel,values:()=>({...applied}),reset,setAvailable(value){panel.hidden=!value;}};
+}
