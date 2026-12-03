@@ -750,6 +750,6 @@ export function kitMain() {
   setTimeout(fitView, 0); addEventListener("load", fitView);
   // Grow the chat bubble to fit the view.
   let last = 0; const report = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); if (Math.abs(h - last) > 2) { last = h; parent.postMessage({ ctView: ID, h }, "*"); } };
-  new ResizeObserver(report).observe(document.body); addEventListener("load", report); setTimeout(report, 50); setTimeout(report, 600);
+  const watch = () => { new ResizeObserver(report).observe(document.body); report(); }; document.body ? watch() : addEventListener("DOMContentLoaded", watch); addEventListener("load", report); setTimeout(report, 50); setTimeout(report, 600);
   addEventListener("error", (e) => { const d = document.createElement("div"); d.className = "k-card"; d.style.color = "#ff6b5f"; d.textContent = "View error: " + e.message; document.body.append(d); });
 }
