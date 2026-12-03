@@ -41,4 +41,6 @@ Phase 3 remains planned: evidence-based relevance disposition against current ci
 
 The existing insight presentation path also applies a deterministic [source-version validity gate](insight-version-validity.md): matching unknown or malformed versions never establish freshness. Affected insight identities remain unresolved in the existing read contract and history, without source writes or automatic resynthesis.
 
+The existing saved-key synthesis path also enforces [current-mode coherence](synthesis-mode-coherence.md) at provider, relevance-review and publication boundaries. Results reasoned for an earlier effective mode cannot be published for a changed mode; original submitted attempts and already-published receipts keep their existing uncertainty, budget and recovery contracts.
+
 Synthetic tests cover the stale-job failure, unchanged and mode-cycle deduplication, original receipts/registry contracts, topic Recall, pause/modes/permissions, unavailable and malformed evidence, budget constraints, account isolation, concurrency and bounded candidate ordering. Live verification uses a deterministic-only tick, then checks actual receipt identities and unchanged source versions/budget. Mobile QA uses the synthetic existing Cognitive Operations page.
