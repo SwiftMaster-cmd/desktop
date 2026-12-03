@@ -1645,7 +1645,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   pager.append(prevBtn, pageLabel, nextBtn);
   const jump = el("button", "ct-jump", "↓"); jump.type = "button"; jump.hidden = true; jump.setAttribute("aria-label", "Jump to the end of this reply");
   jump.onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
-  head.append(pager);
+  panelHead.after(pager);
   // Connection bar: says what's wrong, retries on its own, and has a Retry now button.
   const conn = el("div", "ct-conn"); conn.hidden = true; conn.setAttribute("role", "status");
   const connText = el("span", "ct-conn-text"), connRetry = el("button", "ct-conn-retry", "Retry now"); connRetry.type = "button";

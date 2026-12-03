@@ -4709,3 +4709,8 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-island-menu{margin-left:0;width:44px}
 .ct-island-pager{margin-left:0}
 @media (pointer:coarse){.ct-island-menu{display:none}}
+
+/* Typing hides the bubbles; the exchange pager lives in the side menu */
+.ct-island-pager{display:none!important}
+#claude-screen:has(.ct-compose:focus-within) .ct-dock{display:none}
+.ct-panel>.ct-pager{align-self:flex-start;margin:.1rem .1rem 0}
