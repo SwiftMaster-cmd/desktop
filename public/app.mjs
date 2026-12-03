@@ -240,6 +240,12 @@ async function busy(button, fn) {
     button.disabled = false;
   }
 }
+// The boot splash fades away instead of snapping off.
+function endSplash() {
+  const el = $("#loading"); if (!el || el.hidden) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { el.hidden = true; return; }
+  el.classList.add("is-done"); setTimeout(() => { el.hidden = true; }, 420);
+}
 function showAuth(configured) {
   photosUI?.lock();
   cognitiveUI?.lock();
@@ -269,7 +275,7 @@ function showAuth(configured) {
   state.configured = configured;
   $$("dialog[open]").forEach((dialog) => dialog.close());
   $("#desktop").hidden = true;
-  $("#loading").hidden = true;
+  endSplash();
   $("#auth-screen").hidden = false;
   $("#auth-title").textContent = configured
     ? "Open your desktop"
@@ -320,8 +326,8 @@ async function openDesktop() {
     );
   }
   $("#auth-screen").hidden = true;
-  $("#loading").hidden = true;
   $("#desktop").hidden = false;
+  endSplash();
   mobileShell?.setAuthenticated(true);
   heartbeatUI?.start();
   $("#password").value = "";
@@ -849,9 +855,9 @@ async function boot() {
     const msg = document.createElement("p");
     msg.textContent = `${isConnectionProblem(error) ? reasonFor(error) : "Couldn’t open your desktop: " + error.message} · retrying in ${bootDelay}s`;
     const again = document.createElement("button"); again.className = "button secondary"; again.type = "button"; again.textContent = "Retry now";
-    again.onclick = () => { clearTimeout(bootTimer); loading.textContent = "Opening your desktop…"; boot(); };
+    again.onclick = () => { clearTimeout(bootTimer); loading.innerHTML = '<span class="splash-mark" aria-hidden="true">▦</span><span class="splash-text">Opening your desktop…</span>'; boot(); };
     loading.append(msg, again);
-    clearTimeout(bootTimer); bootTimer = setTimeout(() => { loading.textContent = "Opening your desktop…"; boot(); }, bootDelay * 1000);
+    clearTimeout(bootTimer); bootTimer = setTimeout(() => { loading.innerHTML = '<span class="splash-mark" aria-hidden="true">▦</span><span class="splash-text">Opening your desktop…</span>'; boot(); }, bootDelay * 1000);
   }
 }
 let bootDelay = 0, bootTimer = null;

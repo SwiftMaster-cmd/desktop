@@ -4747,3 +4747,14 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-solo-ico svg{width:30px;height:30px}
 .ct-solo-name{margin:0;font-size:1.25rem;font-weight:700;color:var(--text)}
 .ct-solo .ct-tw-line{color:var(--muted);font-size:.9rem}
+
+/* Boot splash: a quiet pulsing mark that fades out; the chat eases in. */
+.initial-loading{align-content:center;justify-items:center;gap:.9rem;grid-auto-flow:row;transition:opacity .4s ease}
+.initial-loading.is-done{opacity:0;pointer-events:none}
+.splash-mark{font-size:2.2rem;color:var(--muted);animation:splash-breathe 1.8s ease-in-out infinite}
+.splash-text{font-size:.9rem;opacity:0;animation:splash-in .5s .6s ease forwards}
+@keyframes splash-breathe{0%,100%{opacity:.35;transform:scale(.94)}50%{opacity:.85;transform:scale(1)}}
+@keyframes splash-in{to{opacity:.8}}
+.ct-log.ct-settle{animation:ct-settle .32s ease both}
+@keyframes ct-settle{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.splash-mark,.ct-log.ct-settle{animation:none}.splash-text{animation:none;opacity:.8}}

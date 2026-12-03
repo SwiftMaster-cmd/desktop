@@ -2490,6 +2490,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     handoffUI?.setRoom(id);
     if (active) handoffUI?.refresh();
     if (!id) { lastSig = ""; return empty(); }
+    if (!turns.length && !log.children.length) log.replaceChildren(el("p", "ct-hint ct-hint-dots"));   // calm dots, never a blank pane
     try {
       const r = await fetch(`${api()}/history?id=${encodeURIComponent(id)}`, { cache: "no-store" });
       if (!r.ok) throw Object.assign(new Error("history " + r.status), { status: r.status });
@@ -2503,6 +2504,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       const wasLatest = view < 0 || view >= turns.length - 1, keep = view, follow = nearBottom();
       lastSig = sig;
       log.classList.add("ct-instant");
+      if (firstLoad) { log.classList.remove("ct-settle"); void log.offsetWidth; log.classList.add("ct-settle"); }   // ease the loaded chat in
       log.replaceChildren(); turns = [];
       let t = null;
       const finish = () => { if (t) { setAnswer(t, t.notes); t.notes = ""; paintWork(t, false); } };
