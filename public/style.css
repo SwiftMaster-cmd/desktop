@@ -4716,8 +4716,6 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-panel>.ct-pager{align-self:flex-start;margin:.1rem .1rem 0}
 
 /* Sit the exchange at the bottom; Worked chip hides once folded (pull down to bring it back); copy shows on tap */
-.ct-log>:first-child{margin-top:0}
-.ct-log>.ct-turn:not([hidden]){margin-top:auto!important;flex:none!important;min-height:0!important}
-.ct-log{padding-bottom:.25rem!important}
+.ct-log>:first-child{margin-top:auto}
 .ct-turn.ct-folded>.ct-turn-bar{display:none}
 .ct-turn:not(.ct-show-copy) .ct-turn-bar .ct-actions{display:none}
