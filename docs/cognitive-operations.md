@@ -108,3 +108,5 @@ The synthetic browser fixture uses the real UI and authenticated handler with mo
 The installed heartbeat coordinates deterministic technical algorithms and explicit-topic Recall. The Discover adapter uses the existing automatic Radar AI call and publisher. Connect/Compress/Reflect adapters, targeted stale insight reassessment and adaptive presentation remain planned; no new provider, routing system or scheduler was added. Consolidation is always deferred for owner confirmation.
 
 Execution history now shows original results and distinguishes native retrieval/algorithm/publication checks, provider-reported assertions and unknown provenance. Execution status and source coverage remain separate; see [Cognitive execution history](cognitive-history.md) for read-only evidence, display limits and retry/account lifecycle behavior.
+
+Recall and metadata mutation cleanup are also scoped to the submitting UI epoch, so a reply from before account lock cannot unlock a newer pending request. See [Cognitive mutation cleanup](cognitive-mutation-lifecycle.md) for the tested scope and synthetic browser fixture.
