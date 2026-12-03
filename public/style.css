@@ -4718,3 +4718,11 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 /* Sit the exchange at the bottom; Worked chip hides once folded (pull down to bring it back); copy shows on tap */
 .ct-turn.ct-folded>.ct-turn-bar{display:none}
 .ct-turn:not(.ct-show-copy) .ct-turn-bar .ct-actions{display:none}
+
+/* Working = typing bubble; tap the dots to open the pond */
+.ct-typing{align-self:flex-start;display:inline-flex;gap:5px;align-items:center;height:40px;padding:0 1rem;border:0;border-radius:22px;background:color-mix(in srgb,var(--text) 10%,var(--surface));cursor:pointer}
+.ct-typing i{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:ct-dot 1.2s infinite ease-in-out}
+.ct-typing i:nth-child(2){animation-delay:.15s}.ct-typing i:nth-child(3){animation-delay:.3s}
+@keyframes ct-dot{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
+.ct-typing.on{background:color-mix(in srgb,var(--text) 16%,var(--surface))}
+.ct-pond.ct-pond-off{height:0!important;min-height:0!important;margin:0!important;opacity:0;pointer-events:none;border:0}

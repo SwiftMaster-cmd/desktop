@@ -1858,8 +1858,15 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   function attachPond(t, steps) {
     if (!livePond || livePond.session !== sessionId) livePond = { session: sessionId, pond: chat === "together" ? createStage() : createPond(steps) };
     t.pond = livePond.pond; t.el.insertBefore(t.pond.el, t.answer); t.pond.hopTo(steps);
+    // Working shows as a typing bubble; tap the dots to open the pond (hidden by default).
+    if (!livePond.dots) {
+      const d = el("button", "ct-typing"); d.type = "button"; d.setAttribute("aria-label", "Show progress"); d.append(el("i"), el("i"), el("i"));
+      d.addEventListener("click", () => { const off = t.pond.el.classList.toggle("ct-pond-off"); d.classList.toggle("on", !off); });
+      livePond.dots = d; t.pond.el.classList.add("ct-pond-off");
+    }
+    t.el.insertBefore(livePond.dots, t.pond.el);
   }
-  function endPond(t) { if (t.pond) { t.pond.finish(); t.pond = null; } livePond = null; }
+  function endPond(t) { livePond?.dots?.remove(); t.pond?.el.classList.remove("ct-pond-off"); if (t.pond) { t.pond.finish(); t.pond = null; } livePond = null; }
   function addError(t, text) { const b = el("div", "ct-msg ct-error"); b.append(el("div", "ct-text", text)); t.el.append(b); }
   const lastTurn = () => turns.at(-1) ?? (showTurn(0), makeTurn(null));
 
