@@ -10,6 +10,7 @@ const UH = "https://partner.ultrahuman.com/api/v1/partner/daily_metrics";
 const USDA = "https://api.nal.usda.gov/fdc/v1/foods/search";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EXTRA = ["sodium", "fiber", "sugar", "satfat", "potassium"]; // mg, g, g, g, mg
+const GOALS = { kcal: 2200, protein: 120, carbs: 250, fat: 70, sodium: 2300, satfat: 24, sugar: 50, fiber: 28, potassium: 3400, sleepMin: 450, steps: 10000, daySpend: 18, weekSpend: 125 }; // placeholders until the user sets their own
 const num = (v) => (Number.isFinite(Number(v)) && v !== "" && v !== null ? Number(v) : null);
 const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -61,6 +62,46 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
   const totals = (es) => es.reduce((t, e) => { const o = { protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }; for (const k of EXTRA) o[k] = t[k] + (e[k] ?? 0); return o; }, { protein: 0, kcal: 0, carbs: 0, fat: 0, ...Object.fromEntries(EXTRA.map((k) => [k, 0])) });
   const extras = (b) => Object.fromEntries(EXTRA.map((k) => [k, Math.max(0, num(b[k]) ?? 0)]));
   const r1 = (x) => Math.round(x * 10) / 10;
+
+  // Per-day notes (mood, stress, spend, bets) so a weekly review can see more than food and ring.
+  const daysFile = join(dir, "days.json"); let dchain = Promise.resolve();
+  const loadDays = async () => { try { const v = JSON.parse(await readFile(daysFile, "utf8")); return v && typeof v.days === "object" ? v : { days: {} }; } catch { return { days: {} }; } };
+  const dtx = (fn) => { const w = dchain.then(async () => { const s = await loadDays(); const out = await fn(s); await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${daysFile}.${randomUUID().slice(0, 6)}.tmp`; await writeFile(tmp, JSON.stringify(s), { mode: 0o600 }); await rename(tmp, daysFile); return out; }); dchain = w.catch(() => {}); return w; };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const shift = (date, n) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + n); return ymd(d); };
+  const avg = (xs) => { const v = xs.filter((x) => typeof x === "number"); return v.length ? r1(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+
+  async function weekReview(end) {
+    const food = await loadFood(), notes = (await loadDays()).days, days = [];
+    for (let i = 6; i >= 0; i--) {
+      const date = shift(end, -i), t = totals(food.entries.filter((e) => e.date === date)), n = notes[date] ?? {};
+      const [rg, sl] = await Promise.all([ring(date), sleepFor(date)]);
+      days.push({ date, logged: food.entries.some((e) => e.date === date), kcal: Math.round(t.kcal), protein: r1(t.protein), carbs: r1(t.carbs), fat: r1(t.fat), sodium: Math.round(t.sodium), fiber: r1(t.fiber), sugar: r1(t.sugar), satfat: r1(t.satfat), potassium: Math.round(t.potassium),
+        steps: rg.error ? null : rg.steps, restingHr: rg.error ? null : rg.restingHr, hrv: rg.error ? null : rg.hrv, recovery: rg.error ? null : rg.recovery, sleepMin: sl?.asleepMin ?? null, sleepScore: sl?.score ?? null,
+        mood: n.mood ?? null, stress: n.stress ?? null, spend: n.spend ?? null, bet: n.bet ?? null, note: n.note ?? "" });
+    }
+    const foodDays = days.filter((d) => d.logged), a = (k, src = days) => avg(src.map((d) => d[k]));
+    const mean = { kcal: a("kcal", foodDays), protein: a("protein", foodDays), carbs: a("carbs", foodDays), fat: a("fat", foodDays), sodium: a("sodium", foodDays), fiber: a("fiber", foodDays), sugar: a("sugar", foodDays), satfat: a("satfat", foodDays), potassium: a("potassium", foodDays),
+      steps: a("steps"), restingHr: a("restingHr"), hrv: a("hrv"), recovery: a("recovery"), sleepMin: a("sleepMin"), mood: a("mood"), stress: a("stress") };
+    const spendDays = days.filter((d) => d.spend != null), spendTotal = r1(spendDays.reduce((s, d) => s + d.spend, 0)), bets = r1(days.reduce((s, d) => s + (d.bet ?? 0), 0));
+    const plan = [];
+    if (foodDays.length < 4) plan.push(`Only ${foodDays.length} of 7 days have food logged; log every meal so next week's plan is based on real numbers.`);
+    else {
+      if (mean.sodium > GOALS.sodium) plan.push(`Cut sodium: you averaged ${Math.round(mean.sodium)} mg against ${GOALS.sodium}. Swap one salty meal a day (bacon bits, olives, chips) for plain protein.`);
+      if (mean.protein < GOALS.protein * 0.9) plan.push(`Raise protein: ${mean.protein} g average against ${GOALS.protein}. Add eggs, tuna or chicken at breakfast.`);
+      if (mean.fiber < GOALS.fiber * 0.7) plan.push(`Add fiber: ${mean.fiber} g against ${GOALS.fiber}. Beans, oats or a fruit with each meal.`);
+      if (mean.fat > GOALS.fat * 1.2) plan.push(`Trim fat: ${mean.fat} g against ${GOALS.fat}. Mostly from fried and processed snacks.`);
+      if (mean.kcal > GOALS.kcal * 1.1) plan.push(`Calories ran high: ${Math.round(mean.kcal)} against ${GOALS.kcal}.`);
+      if (mean.kcal < GOALS.kcal * 0.6) plan.push(`Eating too little: ${Math.round(mean.kcal)} kcal average. Skipped meals hurt sleep and mood.`);
+    }
+    if (mean.sleepMin != null && mean.sleepMin < GOALS.sleepMin - 30) plan.push(`Sleep: ${r1(mean.sleepMin / 60)} h average against ${GOALS.sleepMin / 60}. Fix a bedtime first.`);
+    if (mean.steps != null && mean.steps < GOALS.steps * 0.7) plan.push(`Move more: ${Math.round(mean.steps)} steps average.`);
+    if (spendDays.length && spendTotal > GOALS.weekSpend) plan.push(`Spend was $${spendTotal} against the $${GOALS.weekSpend} weekly limit. Trim the biggest category first.`);
+    if (bets > 0) plan.push(`Betting was $${bets}; the cap is $0 until Dec 17.`);
+    if (mean.mood != null && mean.mood <= 2.5) plan.push(`Mood averaged ${mean.mood}/5. Protect meals and sleep and talk to someone.`);
+    if (!plan.length) plan.push("No big misses this week. Keep the same routine.");
+    return { end, goals: GOALS, days, mean, spend: { logged: spendDays.length, total: spendTotal, bets }, plan };
+  }
 
   const dayCache = new Map();
   async function rawDay(date) {
@@ -120,6 +161,14 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const t = totals(mine);
         return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
       }
+      if (p === "/local/health/api/week" && req.method === "GET") return json(res, 200, await weekReview(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));
+      if (p === "/local/health/api/day" && req.method === "POST") { // mood/stress 1-5, spend and bet in dollars, short note
+        const b = await readBody(req), date = DAY.test(b.date ?? "") ? b.date : today(), r = {};
+        for (const k of ["mood", "stress"]) if (num(b[k]) !== null) r[k] = Math.min(5, Math.max(1, Math.round(num(b[k]))));
+        for (const k of ["spend", "bet"]) if (num(b[k]) !== null) r[k] = Math.min(100000, Math.max(0, Math.round(num(b[k]) * 100) / 100));
+        if (b.note !== undefined) r.note = clip(b.note, 300);
+        await dtx((s) => { s.days[date] = { ...(s.days[date] ?? {}), ...r }; }); return json(res, 200, { date, day: (await loadDays()).days[date] });
+      }
       if (p === "/local/health/api/foods" && req.method === "GET") { const q = clip(u.searchParams.get("q"), 80); if (q.length < 2) return json(res, 200, { foods: [] }); return json(res, 200, { foods: await lookup(q) }); }
       if (p === "/local/health/api/food" && req.method === "POST") {
         const b = await readBody(req), name = clip(b.name, 80);
@@ -167,6 +216,8 @@ svg.hyp{width:100%;height:auto;display:block;margin-top:12px}.pick{display:flex;
 <div class="card"><input id="q" type="search" placeholder="Search a food (chicken breast, oats…)" autocomplete="off"><div id="res"></div>
 <div class="pick" style="margin-top:12px"><input id="mn" placeholder="Or quick add: name"><input id="mp" type="number" inputmode="decimal" placeholder="protein g"><button id="ma">Add</button></div><p class="msg" id="msg"></p></div>
 <div class="card" id="log"></div>
+<div class="card"><b>How are you today?</b><div class="pick" id="mood" style="margin-top:8px"></div><p class="msg" id="mmsg"></p></div>
+<div class="card" id="wk" hidden></div>
 <script>
 const $=(i)=>document.getElementById(i),api=(p,o)=>fetch('/local/health/api/'+p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Failed');return j});
 const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -195,5 +246,11 @@ $('ma').onclick=async()=>{try{await add({name:$('mn').value,protein:$('mp').valu
 let tm,foods=[];$('q').oninput=()=>{clearTimeout(tm);const q=$('q').value.trim();if(q.length<2){$('res').innerHTML='';return}tm=setTimeout(async()=>{try{foods=(await api('foods?q='+encodeURIComponent(q))).foods;$('msg').textContent='';
 $('res').innerHTML=foods.map((f,i)=>'<div class="item"><div class="t"><b>'+esc(f.name)+'</b><span>'+esc(f.brand)+' · '+f.per100.protein+' g protein / 100 g</span></div><input type="number" inputmode="decimal" value="100" aria-label="grams" style="width:74px" id="g'+i+'"><button class="q" data-i="'+i+'">Add</button></div>').join('')||'<p class="msg">No matches.</p>'}catch(e){$('msg').textContent=e.message}},350)};
 $('res').onclick=async(e)=>{const i=e.target.dataset?.i;if(i==null)return;const f=foods[i],g=Number($('g'+i).value)||100,k=g/100;try{await add({name:f.name,grams:g,protein:+(f.per100.protein*k).toFixed(1),kcal:Math.round(f.per100.kcal*k),carbs:+(f.per100.carbs*k).toFixed(1),fat:+(f.per100.fat*k).toFixed(1)});$('q').value='';$('res').innerHTML=''}catch(x){$('msg').textContent=x.message}};
-load();setInterval(()=>{if(!document.hidden)load()},120000);
+$('mood').innerHTML=[1,2,3,4,5].map(n=>'<button class="q" data-m="'+n+'" style="flex:1">'+n+'</button>').join('');
+$('mood').onclick=async(e)=>{const m=e.target.dataset?.m;if(!m)return;try{await api('day',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mood:m})});$('mmsg').textContent='Saved '+m+'/5 (1 low, 5 great)';week()}catch(x){$('mmsg').textContent=x.message}};
+async function week(){try{const w=await api('week'),m=w.mean,el=$('wk');el.hidden=false;const mx=Math.max(1,...w.days.map(d=>d.kcal));
+el.innerHTML='<b>This week</b><div class="bars" style="margin:10px 0 22px">'+w.days.map((d,i)=>'<div class="'+(i==6?'today':'')+'" style="height:'+Math.max(5,d.kcal/mx*100)+'%" title="'+d.kcal+' kcal"><i>'+'SMTWTFS'[new Date(d.date+'T12:00').getDay()]+'</i></div>').join('')+'</div>'
++'<div class="row"><div class="stat"><b>'+fmt(m.kcal&&Math.round(m.kcal))+'</b><span>kcal avg</span></div><div class="stat"><b>'+fmt(m.protein,' g')+'</b><span>protein avg</span></div><div class="stat"><b>'+fmt(m.sleepMin&&hm(Math.round(m.sleepMin)))+'</b><span>sleep avg</span></div><div class="stat"><b>'+fmt(m.mood,'/5')+'</b><span>mood avg</span></div></div>'
++'<div style="margin-top:12px"><b>Next week</b>'+w.plan.map(p=>'<p class="msg" style="color:var(--text)">'+esc(p)+'</p>').join('')+'</div>'}catch(e){}}
+load();week();setInterval(()=>{if(!document.hidden)load()},120000);
 </script></body></html>`;
