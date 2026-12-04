@@ -1113,7 +1113,8 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   // (label, step meter, time); other beads are symbols with a light when they work.
   const dock = el('div', 'ct-dock'), island = el('div', 'ct-island');
   island.setAttribute('role', 'tablist'); island.setAttribute('aria-label', 'Assistants');
-  const beads = new Map();
+  const beads = new Map(), seg = el('div', 'ct-seg'), pill = el('span', 'ct-pill'), status = el('div', 'ct-dock-status');
+  pill.setAttribute('aria-hidden', 'true'); status.setAttribute('aria-live', 'polite'); seg.append(pill);
   for (const [id, label] of DOCK) {
     const b = el('button', `ct-bead ct-v-${id}`); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.id = id; b.setAttribute('aria-label', label);
     const ico = el('span', 'ct-bead-ico'); ico.innerHTML = dockIcon(id);
@@ -1121,7 +1122,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     for (let k = 0; k < 5; k++) meter.append(el('i'));
     ctx.append(what, meter, time);
     b.append(ico, el('span', 'ct-bead-light'), ctx);
-    b.onclick = () => go(id); beads.set(id, { b, what, meter, time }); island.append(b);
+    b.onclick = () => go(id); beads.set(id, { b, what, meter, time }); seg.append(b);
   }
   // Pager: full arrows if you page back often (or you're not on the latest exchange), otherwise a quiet count.
   const pg = el('div', 'ct-island-pager'), pgPrev = el('button', 'ct-pg-btn', '‹'), pgLabel = el('button', 'ct-pg-label'), pgNext = el('button', 'ct-pg-btn', '›');
@@ -1136,24 +1137,32 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   menu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>';
   menu.append(badge); badge.hidden = true;
   menu.onclick = (e) => { e.stopPropagation(); router.current?.ui.openPanel?.(serverTasks); };
-  island.append(pg, menu);
-  // Drag across the assistants to switch (like an iOS tab bar): the bead under your finger lights up, release to go.
-  { let sx = 0, drag = false, over = null, pid = null;
-    const beadAt = (x, y) => { const t = document.elementFromPoint(x, y)?.closest?.('.ct-bead'); return t && island.contains(t) ? t : null; };
-    const mark = (t) => { if (over === t) return; over?.classList.remove('ct-drag-over'); over = t; over?.classList.add('ct-drag-over'); };
-    island.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' || !e.target.closest?.('.ct-bead')) return; sx = e.clientX; drag = false; pid = e.pointerId; });
-    island.addEventListener('pointermove', (e) => { if (e.pointerId !== pid) return; if (!drag && Math.abs(e.clientX - sx) > 10) { drag = true; try { island.setPointerCapture(pid); } catch {} } if (drag) mark(beadAt(e.clientX, e.clientY)); });
-    const end = (e, cancel) => { if (e.pointerId !== pid) return; pid = null; const t = over; mark(null); if (drag) { if (!cancel && t?.dataset.id) { e.preventDefault(); go(t.dataset.id); } const eat = (c) => c.stopPropagation(); island.addEventListener('click', eat, true); setTimeout(() => { island.removeEventListener('click', eat, true); drag = false; }, 350); } };
-    island.addEventListener('pointerup', (e) => end(e, false)); island.addEventListener('pointercancel', (e) => end(e, true)); }
-  // A glass pill glides to the active bead (and follows your finger while dragging) instead of the bead just recolouring.
-  { const pill = el('span', 'ct-pill'); pill.setAttribute('aria-hidden', 'true'); island.prepend(pill);
-    let raf = 0;
-    const place = () => { raf = 0; const t = island.querySelector('.ct-bead.ct-drag-over') || island.querySelector('.ct-bead.on'); if (!t || !t.offsetWidth) { pill.style.opacity = '0'; return; } pill.style.cssText = `opacity:1;width:${t.offsetWidth}px;height:${t.offsetHeight}px;transform:translate(${t.offsetLeft}px,${t.offsetTop}px)`; island.classList.add('has-pill'); };
-    const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
-    new MutationObserver(queue).observe(island, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    if (window.ResizeObserver) { const ro = new ResizeObserver(queue); ro.observe(island); island.querySelectorAll('.ct-bead').forEach((b) => ro.observe(b)); }
-    island.addEventListener('transitionend', queue); queue(); }
-  dock.append(island);
+  island.append(seg, pg, menu);
+  // One glass capsule, fixed-width cells, one pill. Position is a single number (--p = fractional cell index), so
+  // there is nothing to measure: tap/paint set it to an integer and the CSS spring glides; dragging sets it
+  // continuously from your finger with the transition off, and release snaps to the nearest cell.
+  const ids = DOCK.map((d) => d[0]);
+  let drag = null;
+  const setP = (p) => seg.style.setProperty('--p', String(p));
+  const near = (i) => beads.forEach(({ b }, id) => b.classList.toggle('is-near', i != null && ids.indexOf(id) === i));
+  const fracAt = (x) => { const r = seg.getBoundingClientRect(), cell = (r.width - 8) / ids.length; return Math.max(0, Math.min(ids.length - 1, (x - r.left - 4) / cell - .5)); };
+  seg.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' || !e.target.closest?.('.ct-bead')) return; drag = { id: e.pointerId, x: e.clientX, on: false }; });
+  seg.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.on) { if (Math.abs(e.clientX - drag.x) < 8) return; drag.on = true; seg.classList.add('is-dragging'); try { seg.setPointerCapture(e.pointerId); } catch {} if (navigator.vibrate) navigator.vibrate(4); }
+    const p = fracAt(e.clientX); setP(p); const i = Math.round(p); if (drag.i !== i) { drag.i = i; near(i); }
+  });
+  const finish = (e, cancel) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null;
+    if (!d.on) return;
+    seg.classList.remove('is-dragging'); near(null);
+    const eat = (c) => { c.stopPropagation(); c.preventDefault(); }; seg.addEventListener('click', eat, true); setTimeout(() => seg.removeEventListener('click', eat, true), 320);
+    const target = cancel ? null : ids[Math.round(fracAt(e.clientX))];
+    if (target) go(target); paint();
+  };
+  seg.addEventListener('pointerup', (e) => finish(e, false)); seg.addEventListener('pointercancel', (e) => finish(e, true));
+  dock.append(status, island);
   const surfaces = el('div', 'ct-chat-surfaces');
   root.replaceChildren(surfaces, dock);
   // Swipe in from the left edge opens conversations, new chat and settings.
@@ -1193,7 +1202,8 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   function paint() {
     const cur = router.current?.ui.currentTab?.() ?? dockTab;
     const active = cur === 'terminal' ? 'terminal' : router.current?.provider ?? dockTab;
-    let busy = 0;
+    let busy = 0, line = '';
+    if (!drag?.on) setP(Math.max(0, ids.indexOf(active)));
     for (const [id] of DOCK) {
       const { b, what, meter, time } = beads.get(id), st = id === 'terminal' ? { working: false } : statusOf(id), on = id === active;
       b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
@@ -1206,10 +1216,12 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
         what.textContent = short(st.label) || (st.remote ? 'on another device' : 'thinking');
         const n = Math.min(5, st.steps ?? 0); [...meter.children].forEach((x, k) => x.classList.toggle('on', k < n)); meter.hidden = !st.steps;
         time.textContent = st.since ? clock(performance.now() - st.since) : '';
+        if (on) line = [what.textContent, time.textContent].filter(Boolean).join(' · ');
       }
       b.title = `${DOCK.find((d) => d[0] === id)[1]}${st.working ? ' · ' + (st.label || 'working') : st.error ? ' · last reply had a problem' : ''}`;
     }
     island.classList.toggle('is-busy', busy > 0);
+    if (status.textContent !== line) status.textContent = line; status.classList.toggle('is-on', !!line);
     // Adaptive pager.
     const info = cur === 'terminal' ? null : router.current?.ui.pagerInfo?.();
     const show = info && info.n > 1, behind = show && info.at < info.n - 1, often = pagerUse.get() >= 2;
