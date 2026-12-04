@@ -30,6 +30,20 @@ export function summarizeRing(day) {
   };
 }
 
+export function summarizeSleep(day) {
+  const o = (day ?? []).find((m) => m.type === "sleep")?.object;
+  if (!o || o.index_valid === false || !o.bedtime_start) return null;
+  const q = (t) => num((o.quick_metrics ?? []).find((x) => x.type === t)?.value);
+  const g = (k) => (o[k]?.data ?? []).map((p) => [p.timestamp, p.value]);
+  const st = Object.fromEntries((o.sleep_stages ?? []).map((x) => [x.type, Math.round((x.stage_time ?? 0) / 60)]));
+  return {
+    start: o.bedtime_start, end: o.bedtime_end, score: num(o.sleep_score?.score), asleepMin: q("total_sleep") == null ? null : Math.round(q("total_sleep") / 60),
+    inBedMin: q("time_in_bed") == null ? null : Math.round(q("time_in_bed") / 60), efficiency: q("sleep_efficiency"), hr: q("avg_heart_rate"), hrv: q("avg_hrv"), toss: num(o.tosses_and_turns?.count),
+    stages: { deep: st.deep_sleep ?? 0, light: st.light_sleep ?? 0, rem: st.rem_sleep ?? 0, awake: st.awake ?? 0 },
+    segments: (o.sleep_graph?.data ?? []).map((x) => [x.start, x.end, x.type]), hrSeries: g("hr_graph"), hrvSeries: g("hrv_graph"),
+  };
+}
+
 // USDA gives nutrients per 100 g; ids: 1003 protein, 1008 energy (kcal), 1004 fat, 1005 carbs.
 export function foodFromUsda(f) {
   const n = (id) => num((f.foodNutrients ?? []).find((x) => x.nutrientId === id)?.value) ?? 0;
@@ -46,6 +60,26 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
   const totals = (es) => es.reduce((t, e) => ({ protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }), { protein: 0, kcal: 0, carbs: 0, fat: 0 });
   const r1 = (x) => Math.round(x * 10) / 10;
 
+  const dayCache = new Map();
+  async function rawDay(date) {
+    const hit = dayCache.get(date); if (hit && now() - hit.at < 5 * 60e3) return hit.v;
+    const token = await readSecret(tokenFile);
+    if (!token) return { error: "No Ultrahuman token in the vault." };
+    try {
+      const r = await fetchImpl(`${UH}?date=${date}`, { headers: { authorization: token }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) return { error: r.status === 401 || r.status === 403 ? "Ultrahuman rejected the token (expired?)." : `Ultrahuman answered ${r.status}.` };
+      const j = await r.json(), v = { day: j.data?.metrics?.[date], syncedAt: j.data?.last_synced_at ?? null };
+      dayCache.set(date, { at: now(), v }); return v;
+    } catch { return { error: "Couldn't reach Ultrahuman." }; }
+  }
+  async function sleepFor(date) {
+    for (let i = 0; i < 2; i++) {
+      const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i);
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const { day } = await rawDay(k); const sl = summarizeSleep(day); if (sl) return sl;
+    }
+    return null;
+  }
   async function ring(date) {
     const hit = ringCache.get(date); if (hit && now() - hit.at < 5 * 60e3) return hit.v;
     const token = await readSecret(tokenFile);
@@ -82,7 +116,7 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const food = await loadFood(), mine = food.entries.filter((e) => e.date === date);
         const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
         const t = totals(mine);
-        return json(res, 200, { date, ring: await ring(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat) }, week } });
+        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat) }, week } });
       }
       if (p === "/local/health/api/foods" && req.method === "GET") { const q = clip(u.searchParams.get("q"), 80); if (q.length < 2) return json(res, 200, { foods: [] }); return json(res, 200, { foods: await lookup(q) }); }
       if (p === "/local/health/api/food" && req.method === "POST") {
@@ -114,11 +148,14 @@ input,button{font:inherit;color:inherit}input{width:100%;padding:11px 13px;borde
 button{border:0;border-radius:12px;padding:10px 14px;background:var(--acc);color:var(--bg);font-weight:600;cursor:pointer}button.q{background:color-mix(in srgb,var(--text) 10%,var(--card));color:var(--text)}
 .item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}.item .t{flex:1;min-width:0}.item .t b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item .t span{font-size:.78rem;color:var(--muted)}
 .x{background:none;color:var(--muted);padding:6px 10px}.msg{color:var(--muted);font-size:.85rem;margin:.5rem 0 0}
-.pick{display:flex;gap:8px;margin-top:8px}.pick input{width:84px;flex:none}
+.sl-h{display:flex;align-items:baseline;gap:10px}.sl-h .big{font-size:2rem}.sl-h span{color:var(--muted);font-size:.8rem}
+.lg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:var(--muted)}.lg b{color:var(--text);margin-left:3px}.lg i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+svg.hyp{width:100%;height:auto;display:block;margin-top:12px}.pick{display:flex;gap:8px;margin-top:8px}.pick input{width:84px;flex:none}
 </style></head><body>
 <h1>Health <small id="when"></small></h1>
 <div class="card"><div class="big"><span id="p">–</span><small>g protein</small></div><div class="row" style="margin-top:8px"><div class="stat"><b id="k">–</b><span>kcal</span></div><div class="stat"><b id="c">–</b><span>carbs g</span></div><div class="stat"><b id="f">–</b><span>fat g</span></div></div><div class="bars" id="week" style="margin-bottom:18px"></div></div>
 <div class="card"><div class="row" id="ring"></div><p class="msg" id="ringmsg"></p></div>
+<div class="card" id="sleep" hidden></div>
 <div class="card"><input id="q" type="search" placeholder="Search a food (chicken breast, oats…)" autocomplete="off"><div id="res"></div>
 <div class="pick" style="margin-top:12px"><input id="mn" placeholder="Or quick add: name"><input id="mp" type="number" inputmode="decimal" placeholder="protein g"><button id="ma">Add</button></div><p class="msg" id="msg"></p></div>
 <div class="card" id="log"></div>
@@ -126,7 +163,18 @@ button{border:0;border-radius:12px;padding:10px 14px;background:var(--acc);color
 const $=(i)=>document.getElementById(i),api=(p,o)=>fetch('/local/health/api/'+p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Failed');return j});
 const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=(v,u='')=>v==null?'–':v+u;
-async function load(){try{const s=await api('summary');$('when').textContent=new Date(s.date+'T12:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
+
+const SC={awake:['#f2994a',0],rem:['#a78bfa',1],light:['#60a5fa',2],deep:['#4f46e5',3]},SN={awake:'Awake',rem:'REM',light:'Light',deep:'Deep'};
+const hm=(m)=>Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m',tt=(t)=>new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+function sleepCard(s){const el=$('sleep');if(!s){el.hidden=true;return}el.hidden=false;const W=600,H=120,L=s.start,R=s.end,X=(t)=>(t-L)/(R-L)*W,Y=(k)=>8+SC[k][1]*30;
+let bars='',links='',prev=null;for(const [a,b,ty] of s.segments){const k=SC[ty]?ty:'light',x=X(a),w=Math.max(2,X(b)-x);bars+='<rect x="'+x+'" y="'+(Y(k)-7)+'" width="'+w+'" height="14" rx="4" fill="'+SC[k][0]+'"/>';if(prev!=null&&prev.y!=Y(k))links+='<line x1="'+x+'" x2="'+x+'" y1="'+prev.y+'" y2="'+Y(k)+'" stroke="'+SC[k][0]+'" stroke-opacity=".45" stroke-width="2"/>';prev={y:Y(k)}}
+const hs=s.hrSeries,lo=Math.min(...hs.map(p=>p[1])),hi=Math.max(...hs.map(p=>p[1])),hy=(v)=>H-4-(v-lo)/Math.max(1,hi-lo)*20,line=hs.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+hy(p[1]).toFixed(1)).join('');
+const lab=['Awake','REM','Light','Deep'].map((n,i)=>'<text x="0" y="'+(8+i*30+3)+'" font-size="9" fill="currentColor" opacity=".5">'+n+'</text>').join('');
+const st=s.stages;el.innerHTML='<div class="sl-h"><div class="big">'+(s.score??'–')+'<small>sleep score</small></div><span>'+tt(L)+' – '+tt(R)+'</span></div>'
++'<svg class="hyp" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Sleep stages through the night"><g transform="translate(26 0)"><svg viewBox="0 0 '+W+' '+H+'" width="'+(W-26)+'" preserveAspectRatio="none">'+links+bars+'<path d="'+line+'" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/></svg></g>'+lab+'</svg>'
++'<div class="lg">'+['deep','rem','light','awake'].map(k=>'<span><i style="background:'+SC[k][0]+'"></i>'+SN[k]+'<b>'+hm(st[k])+'</b></span>').join('')+'</div>'
++'<div class="row" style="margin-top:12px"><div class="stat"><b>'+hm(s.asleepMin||0)+'</b><span>asleep</span></div><div class="stat"><b>'+fmt(s.efficiency,'%')+'</b><span>efficiency</span></div><div class="stat"><b>'+fmt(s.hrv,' ms')+'</b><span>avg HRV</span></div><div class="stat"><b>'+fmt(s.hr,' bpm')+'</b><span>avg HR</span></div></div>'}
+async function load(){try{const s=await api('summary');sleepCard(s.sleep);$('when').textContent=new Date(s.date+'T12:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
 const t=s.food.totals;$('p').textContent=t.protein;$('k').textContent=t.kcal;$('c').textContent=t.carbs;$('f').textContent=t.fat;
 const mx=Math.max(1,...s.food.week.map(d=>d.protein));$('week').innerHTML=s.food.week.map((d,i)=>'<div class="'+(i==6?'today':'')+'" style="height:'+Math.max(5,d.protein/mx*100)+'%" title="'+d.protein+'g"><i>'+'SMTWTFS'[new Date(d.date+'T12:00').getDay()]+'</i></div>').join('');
 const r=s.ring;if(r.error){$('ring').innerHTML='';$('ringmsg').textContent=r.error}else{$('ringmsg').textContent=r.syncedAt?'Ring synced '+new Date(r.syncedAt*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
