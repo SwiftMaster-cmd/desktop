@@ -25,6 +25,7 @@ export function stagePrompt(context, resultPath) {
     'Git lifecycle belongs to the harness: after an E stage returns, it captures implementation changes in a Git checkpoint and runs acceptance before launching R. Do not run git add, commit, merge or push yourself. An E-stage statement that its changes are uncommitted describes the moment before harness checkpointing, not the current review state.',
     'For review, context.commit and previousDiscoveries[].checkpoint/verification are the current harness receipts. Distinguish these from earlier model prose. Report actual unresolved implementation or acceptance defects; a future authorized integration/push is a later harness step, not an unfinished coding requirement. Do not invent Git evidence you cannot inspect.',
     'Acceptance is determined by the engine executing the owner-approved checks, never by your claim that tests passed. Report unknown telemetry as null.',
+    'unresolvedIssues must be an empty array when nothing remains unresolved. Never insert placeholders such as None, None blocking, or informational notes there; put limitations and nonblocking observations in discoveries. Keep genuine unresolved defects in unresolvedIssues.',
     `Return one JSON object as your final response, or write it to ${resultPath}. Required shape:`,
     JSON.stringify({workPerformed:'description',discoveries:[],decisions:[],changes:[],tests:[],unresolvedIssues:[],resources:{measured:null,estimated:null},recommendedNextAction:'continue, plan, decompose, change-agent, or stop'}),
     JSON.stringify(context),
