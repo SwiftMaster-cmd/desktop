@@ -539,7 +539,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
           });
           try {
             const st = await hub("/api/status", "GET", {});
-            const csrf = JSON.parse(st.body).csrf, data = JSON.stringify({ action: "authorize", source: "onepay" });
+            const csrf = JSON.parse(st.body).csrf, data = JSON.stringify({ action: "authorize", providerId: "onepay" });
             const r = await hub("/api/control", "POST", { origin: "http://127.0.0.1:41820", "x-hub-csrf": csrf, "content-type": "application/json", "content-length": Buffer.byteLength(data) }, data);
             return json(res, r.code === 200 ? 200 : 502, r.code === 200 ? { ok: true, notice: "Sign-in opened in the browser on your laptop." } : { error: (JSON.parse(r.body).error ?? "The hub refused.").slice(0, 200) }), true;
           } catch { return json(res, 502, { error: "The data hub isn't answering on the laptop." }), true; }
