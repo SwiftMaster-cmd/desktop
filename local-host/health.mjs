@@ -1,0 +1,142 @@
+// Health: Ultrahuman ring data (personal token, read-only) + a small food log with USDA lookups.
+// Owner-only (same boundary as /local/codex). The token stays in ~/Vault and is never sent to the browser.
+import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { codexAccessError } from "./codex-tools.mjs";
+
+const UH = "https://partner.ultrahuman.com/api/v1/partner/daily_metrics";
+const USDA = "https://api.nal.usda.gov/fdc/v1/foods/search";
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const num = (v) => (Number.isFinite(Number(v)) && v !== "" && v !== null ? Number(v) : null);
+const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const readSecret = async (path) => { try { return (await readFile(path, "utf8")).trim() || null; } catch { return null; } };
+
+// Boil a day of Ultrahuman metrics down to what the page shows.
+export function summarizeRing(day) {
+  const by = Object.fromEntries((day ?? []).map((m) => [m.type, m.object ?? {}]));
+  const vals = (k) => (by[k]?.values ?? []).map((v) => v.value).filter((x) => typeof x === "number");
+  const hr = vals("hr");
+  const pick = (k) => num(by[k]?.value);
+  return {
+    steps: num(by.steps?.total),
+    hrLast: num(by.hr?.last_reading), hrAvg: hr.length ? Math.round(hr.reduce((a, b) => a + b, 0) / hr.length) : null, hrMin: hr.length ? Math.min(...hr) : null,
+    hrv: num(by.hrv?.avg), tempC: num(by.temp?.last_reading),
+    restingHr: pick("sleep_rhr") ?? (vals("night_rhr").length ? Math.min(...vals("night_rhr")) : null),
+    recovery: pick("recovery_index"), movement: pick("movement_index"), activeMinutes: pick("active_minutes"), vo2: pick("vo2_max"),
+    sleepScored: by.sleep?.index_valid === true,
+  };
+}
+
+// USDA gives nutrients per 100 g; ids: 1003 protein, 1008 energy (kcal), 1004 fat, 1005 carbs.
+export function foodFromUsda(f) {
+  const n = (id) => num((f.foodNutrients ?? []).find((x) => x.nutrientId === id)?.value) ?? 0;
+  return { id: f.fdcId, name: clip(f.description, 80), brand: clip(f.brandName ?? f.dataType, 40), per100: { protein: n(1003), kcal: n(1008), fat: n(1004), carbs: n(1005) } };
+}
+
+export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), tokenFile, usdaFile } = {}) {
+  const dir = join(env.DATA_DIR, "health"), file = join(dir, "food.json");
+  tokenFile ??= env.ULTRAHUMAN_TOKEN_FILE || join(homedir(), "Vault", "ultrahuman-token.txt");
+  usdaFile ??= env.USDA_KEY_FILE || join(homedir(), "Vault", "usda-key.txt");
+  let chain = Promise.resolve(); const ringCache = new Map();
+  const loadFood = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return Array.isArray(v.entries) ? v : { entries: [] }; } catch { return { entries: [] }; } };
+  const tx = (fn) => { const w = chain.then(async () => { const s = await loadFood(); const out = await fn(s); await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${randomUUID().slice(0, 6)}.tmp`; await writeFile(tmp, JSON.stringify(s), { mode: 0o600 }); await rename(tmp, file); return out; }); chain = w.catch(() => {}); return w; };
+  const totals = (es) => es.reduce((t, e) => ({ protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }), { protein: 0, kcal: 0, carbs: 0, fat: 0 });
+  const r1 = (x) => Math.round(x * 10) / 10;
+
+  async function ring(date) {
+    const hit = ringCache.get(date); if (hit && now() - hit.at < 5 * 60e3) return hit.v;
+    const token = await readSecret(tokenFile);
+    if (!token) return { error: "No Ultrahuman token in the vault." };
+    try {
+      const r = await fetchImpl(`${UH}?date=${date}`, { headers: { authorization: token }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) return { error: r.status === 401 || r.status === 403 ? "Ultrahuman rejected the token (expired?)." : `Ultrahuman answered ${r.status}.` };
+      const j = await r.json();
+      const v = { ...summarizeRing(j.data?.metrics?.[date]), syncedAt: j.data?.last_synced_at ?? null };
+      ringCache.set(date, { at: now(), v }); return v;
+    } catch (e) { return { error: "Couldn't reach Ultrahuman." }; }
+  }
+
+  async function lookup(q) {
+    const key = (await readSecret(usdaFile)) || "DEMO_KEY";
+    const u = new URL(USDA); u.searchParams.set("query", q); u.searchParams.set("pageSize", "8"); u.searchParams.set("api_key", key);
+    for (const t of ["Foundation", "SR Legacy", "Branded"]) u.searchParams.append("dataType", t);
+    const r = await fetchImpl(u, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(r.status === 429 ? "USDA rate limit; add a free key to the vault." : `USDA answered ${r.status}.`);
+    return ((await r.json()).foods ?? []).map(foodFromUsda);
+  }
+
+  const json = (res, code, body) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "private, no-store" }); res.end(JSON.stringify(body)); return true; };
+  const readBody = async (req) => { const c = []; let n = 0; for await (const x of req) { n += x.length; if (n > 20000) throw new Error("big"); c.push(x); } return JSON.parse(Buffer.concat(c).toString() || "{}"); };
+
+  async function handle(req, res) {
+    const u = new URL(req.url, "http://x"), p = u.pathname;
+    if (p !== "/local/health" && !p.startsWith("/local/health/")) return false;
+    const denied = codexAccessError(req, env.TAILSCALE_OWNER ?? ""); if (denied) return json(res, 403, { error: denied });
+    if (p === "/local/health" && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(PAGE); return true; }
+    try {
+      if (p === "/local/health/api/summary" && req.method === "GET") {
+        const date = DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today();
+        const food = await loadFood(), mine = food.entries.filter((e) => e.date === date);
+        const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
+        const t = totals(mine);
+        return json(res, 200, { date, ring: await ring(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat) }, week } });
+      }
+      if (p === "/local/health/api/foods" && req.method === "GET") { const q = clip(u.searchParams.get("q"), 80); if (q.length < 2) return json(res, 200, { foods: [] }); return json(res, 200, { foods: await lookup(q) }); }
+      if (p === "/local/health/api/food" && req.method === "POST") {
+        const b = await readBody(req), name = clip(b.name, 80);
+        const e = { id: randomUUID(), date: DAY.test(b.date ?? "") ? b.date : today(), at: new Date(now()).toISOString(), name, grams: num(b.grams), protein: Math.max(0, num(b.protein) ?? 0), kcal: Math.max(0, num(b.kcal) ?? 0), carbs: Math.max(0, num(b.carbs) ?? 0), fat: Math.max(0, num(b.fat) ?? 0) };
+        if (!name) return json(res, 400, { error: "Give it a name." });
+        if (e.protein > 500 || e.kcal > 10000 || e.carbs > 1000 || e.fat > 1000) return json(res, 400, { error: "That looks too big." });
+        await tx((s) => { s.entries.push(e); s.entries = s.entries.slice(-5000); }); return json(res, 200, { entry: e });
+      }
+      if (p === "/local/health/api/food" && req.method === "DELETE") { const id = u.searchParams.get("id"); await tx((s) => { s.entries = s.entries.filter((e) => e.id !== id); }); return json(res, 200, { ok: true }); }
+    } catch (e) { return json(res, 502, { error: clip(e.message, 160) || "Something went wrong." }); }
+    return json(res, 404, { error: "Not found." });
+  }
+  return Object.assign(handle, { summarizeRing, foodFromUsda });
+}
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="color-scheme" content="dark light"><title>Health</title>
+<style>
+:root{--bg:#111;--card:#1b1b1d;--text:#f2f2f3;--muted:#9a9aa0;--line:#ffffff17;--acc:#e8e8ea}
+@media(prefers-color-scheme:light){:root{--bg:#f4f4f6;--card:#fff;--text:#18181a;--muted:#6c6c72;--line:#0000001a;--acc:#18181a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:max(14px,env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));max-width:620px;margin-inline:auto}
+h1{font-size:1.35rem;margin:.2rem 0 .9rem;display:flex;justify-content:space-between;align-items:baseline}h1 small{font-size:.78rem;color:var(--muted);font-weight:400}
+.card{background:var(--card);border-radius:18px;padding:14px 16px;margin-bottom:12px;box-shadow:inset 0 0 0 1px var(--line)}
+.big{font-size:2.4rem;font-weight:700;letter-spacing:-.02em}.big small{font-size:1rem;color:var(--muted);font-weight:500;margin-left:4px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.stat{flex:1 1 90px}.stat b{display:block;font-size:1.25rem}.stat span{font-size:.75rem;color:var(--muted)}
+.bars{display:flex;gap:6px;align-items:flex-end;height:64px;margin-top:10px}.bars div{flex:1;border-radius:6px;background:color-mix(in srgb,var(--acc) 30%,transparent);min-height:3px;position:relative}.bars div.today{background:var(--acc)}
+.bars i{position:absolute;bottom:-17px;left:0;right:0;text-align:center;font-size:.65rem;color:var(--muted);font-style:normal}
+input,button{font:inherit;color:inherit}input{width:100%;padding:11px 13px;border-radius:12px;border:0;background:color-mix(in srgb,var(--text) 8%,var(--card));outline:none}
+button{border:0;border-radius:12px;padding:10px 14px;background:var(--acc);color:var(--bg);font-weight:600;cursor:pointer}button.q{background:color-mix(in srgb,var(--text) 10%,var(--card));color:var(--text)}
+.item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}.item .t{flex:1;min-width:0}.item .t b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item .t span{font-size:.78rem;color:var(--muted)}
+.x{background:none;color:var(--muted);padding:6px 10px}.msg{color:var(--muted);font-size:.85rem;margin:.5rem 0 0}
+.pick{display:flex;gap:8px;margin-top:8px}.pick input{width:84px;flex:none}
+</style></head><body>
+<h1>Health <small id="when"></small></h1>
+<div class="card"><div class="big"><span id="p">–</span><small>g protein</small></div><div class="row" style="margin-top:8px"><div class="stat"><b id="k">–</b><span>kcal</span></div><div class="stat"><b id="c">–</b><span>carbs g</span></div><div class="stat"><b id="f">–</b><span>fat g</span></div></div><div class="bars" id="week" style="margin-bottom:18px"></div></div>
+<div class="card"><div class="row" id="ring"></div><p class="msg" id="ringmsg"></p></div>
+<div class="card"><input id="q" type="search" placeholder="Search a food (chicken breast, oats…)" autocomplete="off"><div id="res"></div>
+<div class="pick" style="margin-top:12px"><input id="mn" placeholder="Or quick add: name"><input id="mp" type="number" inputmode="decimal" placeholder="protein g"><button id="ma">Add</button></div><p class="msg" id="msg"></p></div>
+<div class="card" id="log"></div>
+<script>
+const $=(i)=>document.getElementById(i),api=(p,o)=>fetch('/local/health/api/'+p,o).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Failed');return j});
+const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=(v,u='')=>v==null?'–':v+u;
+async function load(){try{const s=await api('summary');$('when').textContent=new Date(s.date+'T12:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
+const t=s.food.totals;$('p').textContent=t.protein;$('k').textContent=t.kcal;$('c').textContent=t.carbs;$('f').textContent=t.fat;
+const mx=Math.max(1,...s.food.week.map(d=>d.protein));$('week').innerHTML=s.food.week.map((d,i)=>'<div class="'+(i==6?'today':'')+'" style="height:'+Math.max(5,d.protein/mx*100)+'%" title="'+d.protein+'g"><i>'+'SMTWTFS'[new Date(d.date+'T12:00').getDay()]+'</i></div>').join('');
+const r=s.ring;if(r.error){$('ring').innerHTML='';$('ringmsg').textContent=r.error}else{$('ringmsg').textContent=r.syncedAt?'Ring synced '+new Date(r.syncedAt*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
+$('ring').innerHTML=[['Steps',r.steps==null?null:Math.round(r.steps).toLocaleString()],['Heart rate',fmt(r.hrLast,' bpm')],['HRV',fmt(r.hrv,' ms')],['Resting',fmt(r.restingHr,' bpm')],['Skin temp',fmt(r.tempC,'°C')],['VO₂ max',fmt(r.vo2)]].map(([a,b])=>'<div class="stat"><b>'+(b??'–')+'</b><span>'+a+'</span></div>').join('')}
+$('log').innerHTML=s.food.entries.length?s.food.entries.slice().reverse().map(e=>'<div class="item"><div class="t"><b>'+esc(e.name)+'</b><span>'+(e.grams?e.grams+' g · ':'')+e.protein+' g protein · '+Math.round(e.kcal)+' kcal</span></div><button class="x" data-id="'+e.id+'" aria-label="Remove">✕</button></div>').join(''):'<p class="msg" style="margin:0">Nothing logged today.</p>'}catch(e){$('ringmsg').textContent=e.message}}
+$('log').onclick=async(e)=>{const id=e.target.dataset?.id;if(id){await api('food?id='+id,{method:'DELETE'});load()}};
+async function add(b){await api('food',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});load()}
+$('ma').onclick=async()=>{try{await add({name:$('mn').value,protein:$('mp').value});$('mn').value=$('mp').value='';$('msg').textContent=''}catch(e){$('msg').textContent=e.message}};
+let tm,foods=[];$('q').oninput=()=>{clearTimeout(tm);const q=$('q').value.trim();if(q.length<2){$('res').innerHTML='';return}tm=setTimeout(async()=>{try{foods=(await api('foods?q='+encodeURIComponent(q))).foods;$('msg').textContent='';
+$('res').innerHTML=foods.map((f,i)=>'<div class="item"><div class="t"><b>'+esc(f.name)+'</b><span>'+esc(f.brand)+' · '+f.per100.protein+' g protein / 100 g</span></div><input type="number" inputmode="decimal" value="100" aria-label="grams" style="width:74px" id="g'+i+'"><button class="q" data-i="'+i+'">Add</button></div>').join('')||'<p class="msg">No matches.</p>'}catch(e){$('msg').textContent=e.message}},350)};
+$('res').onclick=async(e)=>{const i=e.target.dataset?.i;if(i==null)return;const f=foods[i],g=Number($('g'+i).value)||100,k=g/100;try{await add({name:f.name,grams:g,protein:+(f.per100.protein*k).toFixed(1),kcal:Math.round(f.per100.kcal*k),carbs:+(f.per100.carbs*k).toFixed(1),fat:+(f.per100.fat*k).toFixed(1)});$('q').value='';$('res').innerHTML=''}catch(x){$('msg').textContent=x.message}};
+load();setInterval(()=>{if(!document.hidden)load()},120000);
+</script></body></html>`;
