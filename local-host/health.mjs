@@ -9,6 +9,7 @@ import { codexAccessError } from "./codex-tools.mjs";
 const UH = "https://partner.ultrahuman.com/api/v1/partner/daily_metrics";
 const USDA = "https://api.nal.usda.gov/fdc/v1/foods/search";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const EXTRA = ["sodium", "fiber", "sugar", "satfat", "potassium"]; // mg, g, g, g, mg
 const num = (v) => (Number.isFinite(Number(v)) && v !== "" && v !== null ? Number(v) : null);
 const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -57,7 +58,8 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
   let chain = Promise.resolve(); const ringCache = new Map();
   const loadFood = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return Array.isArray(v.entries) ? v : { entries: [] }; } catch { return { entries: [] }; } };
   const tx = (fn) => { const w = chain.then(async () => { const s = await loadFood(); const out = await fn(s); await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${randomUUID().slice(0, 6)}.tmp`; await writeFile(tmp, JSON.stringify(s), { mode: 0o600 }); await rename(tmp, file); return out; }); chain = w.catch(() => {}); return w; };
-  const totals = (es) => es.reduce((t, e) => ({ protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }), { protein: 0, kcal: 0, carbs: 0, fat: 0 });
+  const totals = (es) => es.reduce((t, e) => { const o = { protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }; for (const k of EXTRA) o[k] = t[k] + (e[k] ?? 0); return o; }, { protein: 0, kcal: 0, carbs: 0, fat: 0, ...Object.fromEntries(EXTRA.map((k) => [k, 0])) });
+  const extras = (b) => Object.fromEntries(EXTRA.map((k) => [k, Math.max(0, num(b[k]) ?? 0)]));
   const r1 = (x) => Math.round(x * 10) / 10;
 
   const dayCache = new Map();
@@ -116,15 +118,20 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const food = await loadFood(), mine = food.entries.filter((e) => e.date === date);
         const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
         const t = totals(mine);
-        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat) }, week } });
+        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
       }
       if (p === "/local/health/api/foods" && req.method === "GET") { const q = clip(u.searchParams.get("q"), 80); if (q.length < 2) return json(res, 200, { foods: [] }); return json(res, 200, { foods: await lookup(q) }); }
       if (p === "/local/health/api/food" && req.method === "POST") {
         const b = await readBody(req), name = clip(b.name, 80);
-        const e = { id: randomUUID(), date: DAY.test(b.date ?? "") ? b.date : today(), at: new Date(now()).toISOString(), name, grams: num(b.grams), protein: Math.max(0, num(b.protein) ?? 0), kcal: Math.max(0, num(b.kcal) ?? 0), carbs: Math.max(0, num(b.carbs) ?? 0), fat: Math.max(0, num(b.fat) ?? 0) };
+        const e = { id: randomUUID(), date: DAY.test(b.date ?? "") ? b.date : today(), at: new Date(now()).toISOString(), name, grams: num(b.grams), protein: Math.max(0, num(b.protein) ?? 0), kcal: Math.max(0, num(b.kcal) ?? 0), carbs: Math.max(0, num(b.carbs) ?? 0), fat: Math.max(0, num(b.fat) ?? 0), ...extras(b) };
         if (!name) return json(res, 400, { error: "Give it a name." });
-        if (e.protein > 500 || e.kcal > 10000 || e.carbs > 1000 || e.fat > 1000) return json(res, 400, { error: "That looks too big." });
+        if (e.protein > 500 || e.kcal > 10000 || e.carbs > 1000 || e.fat > 1000 || e.sodium > 50000 || e.potassium > 20000 || e.fiber > 300 || e.sugar > 1000 || e.satfat > 1000) return json(res, 400, { error: "That looks too big." });
         await tx((s) => { s.entries.push(e); s.entries = s.entries.slice(-5000); }); return json(res, 200, { entry: e });
+      }
+      if (p === "/local/health/api/food" && req.method === "PATCH") { // fill in extra nutrients on an existing entry
+        const id = u.searchParams.get("id"), b = await readBody(req); let hit = null;
+        await tx((s) => { const e = s.entries.find((x) => x.id === id); if (!e) return; for (const k of EXTRA) if (num(b[k]) !== null) e[k] = Math.max(0, num(b[k])); hit = e; });
+        return hit ? json(res, 200, { entry: hit }) : json(res, 404, { error: "No such entry." });
       }
       if (p === "/local/health/api/food" && req.method === "DELETE") { const id = u.searchParams.get("id"); await tx((s) => { s.entries = s.entries.filter((e) => e.id !== id); }); return json(res, 200, { ok: true }); }
     } catch (e) { return json(res, 502, { error: clip(e.message, 160) || "Something went wrong." }); }
@@ -147,13 +154,14 @@ h1{font-size:1.35rem;margin:.2rem 0 .9rem;display:flex;justify-content:space-bet
 input,button{font:inherit;color:inherit}input{width:100%;padding:11px 13px;border-radius:12px;border:0;background:color-mix(in srgb,var(--text) 8%,var(--card));outline:none}
 button{border:0;border-radius:12px;padding:10px 14px;background:var(--acc);color:var(--bg);font-weight:600;cursor:pointer}button.q{background:color-mix(in srgb,var(--text) 10%,var(--card));color:var(--text)}
 .item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}.item .t{flex:1;min-width:0}.item .t b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item .t span{font-size:.78rem;color:var(--muted)}
+.gl{margin:7px 0}.gl div{display:flex;justify-content:space-between;font-size:.78rem;color:var(--muted)}.gl b{color:var(--text);font-weight:600}.gl i{display:block;height:6px;border-radius:4px;background:color-mix(in srgb,var(--text) 10%,transparent);margin-top:3px;overflow:hidden}.gl em{display:block;height:100%;border-radius:4px;background:var(--acc)}.gl.over em{background:#e5604d}
 .x{background:none;color:var(--muted);padding:6px 10px}.msg{color:var(--muted);font-size:.85rem;margin:.5rem 0 0}
 .sl-h{display:flex;align-items:baseline;gap:10px}.sl-h .big{font-size:2rem}.sl-h span{color:var(--muted);font-size:.8rem}
 .lg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:var(--muted)}.lg b{color:var(--text);margin-left:3px}.lg i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 svg.hyp{width:100%;height:auto;display:block;margin-top:12px}.pick{display:flex;gap:8px;margin-top:8px}.pick input{width:84px;flex:none}
 </style></head><body>
 <h1>Health <small id="when"></small></h1>
-<div class="card"><div class="big"><span id="p">–</span><small>g protein</small></div><div class="row" style="margin-top:8px"><div class="stat"><b id="k">–</b><span>kcal</span></div><div class="stat"><b id="c">–</b><span>carbs g</span></div><div class="stat"><b id="f">–</b><span>fat g</span></div></div><div class="bars" id="week" style="margin-bottom:18px"></div></div>
+<div class="card"><div class="big"><span id="p">–</span><small>g protein</small></div><div class="row" style="margin-top:8px"><div class="stat"><b id="k">–</b><span>kcal</span></div><div class="stat"><b id="c">–</b><span>carbs g</span></div><div class="stat"><b id="f">–</b><span>fat g</span></div></div><div id="ex" style="margin-top:14px"></div><div class="bars" id="week" style="margin:14px 0 18px"></div></div>
 <div class="card"><div class="row" id="ring"></div><p class="msg" id="ringmsg"></p></div>
 <div class="card" id="sleep" hidden></div>
 <div class="card"><input id="q" type="search" placeholder="Search a food (chicken breast, oats…)" autocomplete="off"><div id="res"></div>
@@ -176,6 +184,7 @@ const st=s.stages;el.innerHTML='<div class="sl-h"><div class="big">'+(s.score??'
 +'<div class="row" style="margin-top:12px"><div class="stat"><b>'+hm(s.asleepMin||0)+'</b><span>asleep</span></div><div class="stat"><b>'+fmt(s.efficiency,'%')+'</b><span>efficiency</span></div><div class="stat"><b>'+fmt(s.hrv,' ms')+'</b><span>avg HRV</span></div><div class="stat"><b>'+fmt(s.hr,' bpm')+'</b><span>avg HR</span></div></div>'}
 async function load(){try{const s=await api('summary');sleepCard(s.sleep);$('when').textContent=new Date(s.date+'T12:00').toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
 const t=s.food.totals;$('p').textContent=t.protein;$('k').textContent=t.kcal;$('c').textContent=t.carbs;$('f').textContent=t.fat;
+const G=[['sodium','Sodium','mg',2300,1],['satfat','Sat fat','g',24,1],['sugar','Sugar','g',50,1],['fiber','Fiber','g',28,0],['potassium','Potassium','mg',3400,0]];$('ex').innerHTML=G.map(([k,n,u,g,lim])=>{const v=t[k]||0,pc=Math.round(v/g*100);return '<div class="gl'+(lim&&pc>100?' over':'')+'"><div><span>'+n+'</span><b>'+v+' / '+g+' '+u+' · '+pc+'%</b></div><i><em style="width:'+Math.min(100,pc)+'%"></em></i></div>'}).join('');
 const mx=Math.max(1,...s.food.week.map(d=>d.protein));$('week').innerHTML=s.food.week.map((d,i)=>'<div class="'+(i==6?'today':'')+'" style="height:'+Math.max(5,d.protein/mx*100)+'%" title="'+d.protein+'g"><i>'+'SMTWTFS'[new Date(d.date+'T12:00').getDay()]+'</i></div>').join('');
 const r=s.ring;if(r.error){$('ring').innerHTML='';$('ringmsg').textContent=r.error}else{$('ringmsg').textContent=r.syncedAt?'Ring synced '+new Date(r.syncedAt*1000).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
 $('ring').innerHTML=[['Steps',r.steps==null?null:Math.round(r.steps).toLocaleString()],['Heart rate',fmt(r.hrLast,' bpm')],['HRV',fmt(r.hrv,' ms')],['Resting',fmt(r.restingHr,' bpm')],['Skin temp',fmt(r.tempC,'°C')],['VO₂ max',fmt(r.vo2)]].map(([a,b])=>'<div class="stat"><b>'+(b??'–')+'</b><span>'+a+'</span></div>').join('')}
