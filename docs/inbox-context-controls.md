@@ -1,0 +1,9 @@
+# Original Context controls from Shared Inbox
+
+Under Context records, a Living Context review card offers **Open Context controls**. This closes the Inbox's current-source or saved-revisions viewer and reads the original record again through the existing Context controller. The original record's current version, correction form, review, lock, lifecycle and history controls remain authoritative. Opening the controls performs no mutation, approval, restoration or task creation; each subsequent source action still needs the user's explicit choice and existing version checks.
+
+The handoff uses a validated internal Living Context identity, never a returned action or URL. Other review sources retain their read-only original/history readers; Foundations and Intelligence control handoffs are not installed. The standalone read-only panel has no handoff without the owning source controller. Capability discovery describes this Context-only path separately from the unimplemented full Inbox review lifecycle.
+
+Context source reads belong to the latest selected record and account/page. Closing or dismissing the source dialog, leaving Context, or locking the account invalidates pending reads and their errors. An old completion cannot reopen controls or replace a newer selection. A missing or mismatched original remains unavailable; it does not resolve the review.
+
+Tests mount the actual Context/Inbox controllers and use synthetic records to check fresh versions, existing correction forms, literal content, source mapping, private viewer cleanup, overlapping reads and closed/hidden/locked ownership. Browser QA uses `scripts/qa/shared-inbox-server.mjs PROJECT PORT`, the actual mounted UI and authenticated original HTTP readers with disposable in-memory records. No production personal records or provider calls are required.
