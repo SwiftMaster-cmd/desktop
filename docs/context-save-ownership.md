@@ -1,0 +1,9 @@
+# Context and Timeline save ownership
+
+The existing Add/Correct editor owns each explicit create/update request by its page/account epoch and current detail/editor selection. Closed, inactive, locked or replaced forms cannot submit. A delayed response cannot replace a newer record or editor, show its error there, or release another form's controls. One pending save is accepted per editor.
+
+If fields change during submission, including an edit followed by reverting, the earlier save can still commit its submitted payload. Newer text remains visible and explicitly unsent. The notice asks the user to copy those changes and reopen the current record before saving again; it does not merge them, advance their expected version or resend automatically. Drafts remain page memory only. The original backend version checks, provenance, confirmation defaults and record/revision/receipt stores remain authoritative. An unchanged failed request retains its key; a changed full payload, including correction reason, gets a new key.
+
+Normal current saves still open the saved current record and reload the list. If the save commits but that current read fails, the retained form explicitly identifies the committed save and asks for a fresh read; its old-version submit remains disabled. A stale follow-up read cannot reload a newly activated view. Existing native review, delete and history operations are outside this narrow save-response change. No backend/API/provider/store/permission/budget/policy behavior changes.
+
+`test/context-save-ownership.test.mjs` mounts both actual controllers with disposable authenticated handlers. `scripts/qa/context-save-server.mjs CHECKOUT PORT --timeline` supports an actual local save whose committed response is held until the explicit fixture button releases it. It uses synthetic records only, with no production reads, models or provider calls.
