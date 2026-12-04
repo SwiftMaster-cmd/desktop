@@ -1,0 +1,9 @@
+# Current Foundation inspection
+
+Opening a Foundation card or related Foundation reads the current record through the existing authenticated point endpoint before showing the original wording and native controls. A cached list card is a navigation reference, not the record used for editing. Missing, unavailable, mismatched or malformed originals show an explicit retry without cached edit/review controls. Text and imported source warnings remain literal; opening performs no write or review confirmation.
+
+The selected point-read record is separate from list snapshots. Refreshing the list cannot replace it or an unsaved editor. Original and revision reads are owned by the active account, page, selected record and request. Close, another selection, editor entry, page leave and account lock invalidate obsolete outcomes. Existing unsaved-draft discard choices remain explicit; a successful save and an already-confirmed Cancel do not ask twice. Existing server versions still reject concurrent edits that happen after the original was read.
+
+`test/foundation-original-read.test.mjs` exercises stale-list/current-source differences, literal fields, malformed/missing/unavailable identities, retries, concurrent selection and lifecycle races, list-refresh/editor isolation, explicit save versions, draft retention and actual authenticated read handlers without source writes/provider calls. The deterministic `scripts/qa/foundation-original-server.mjs CHECKOUT PORT` mounts the actual controller against a disposable synthetic archive; it never accesses personal production records or calls a model.
+
+This fixes existing Foundations inspection. A Shared Inbox Foundation control handoff, broader Inbox mutation workflow and the shared three-party planning conversation remain separate incomplete work. No backend contract, canonical store, provider, permission, budget or scheduler changes are made.
