@@ -4777,7 +4777,7 @@ body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 8px 24px #0003}
 .ct-pill{position:absolute;left:4px;top:4px;width:var(--cell);height:var(--h);border-radius:999px;pointer-events:none;
   background:color-mix(in srgb,var(--text) 16%,var(--surface));box-shadow:inset 0 1px 0 #ffffff1f,0 2px 8px #0003;
-  transform:translate3d(calc(var(--p,0) * var(--cell)),0,0);transition:transform .5s cubic-bezier(.22,1.12,.36,1);will-change:transform}
+  transform:translate3d(calc(var(--p,0) * var(--cell)),0,0);transition:transform .42s cubic-bezier(.25,1.06,.4,1);will-change:transform}
 .ct-seg.is-dragging .ct-pill{transition:none;transform:translate3d(calc(var(--p,0) * var(--cell)),0,0) scale(1.06)}
 .ct-seg .ct-bead{position:relative;z-index:1;width:var(--cell);min-width:0;height:var(--h);padding:0;background:none;box-shadow:none;border-radius:999px;justify-content:center;
   color:var(--muted);transition:color .25s,transform .25s cubic-bezier(.22,1.12,.36,1);-webkit-tap-highlight-color:transparent}
