@@ -4764,3 +4764,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
   .mobile-nav {padding-top:6px;padding-bottom:calc(2px + env(safe-area-inset-bottom) * .3);min-height:calc(62px + env(safe-area-inset-bottom) * .3);align-items:end;}
   #main-content {padding-bottom:calc(76px + env(safe-area-inset-bottom) * .3);}
 }
+
+/* Chat dock hugs the bottom: the inset was applied twice (page + dock); keep a sliver once. */
+body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
+.ct-dock {padding-bottom:calc(.1rem + env(safe-area-inset-bottom) * .3);}
