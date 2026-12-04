@@ -1271,7 +1271,7 @@ compositionUI=mountCompositions({api,navigate:changeView,toast,openSource:row=>{
 developmentUI=mountDevelopment({api,navigate:changeView,toast,openComposition:id=>{compositionUI.select(id);changeView('compositions');}});
 environmentsUI=mountEnvironments({api,toast,navigate:changeView,getNotes:()=>state.items,openContext:id=>{changeView("timeline");timelineUI?.openRecord(id);},openNote:id=>{const note=state.items.find(r=>r.id===id);if(note)readerUI.open(note);else toast("Note unavailable.");},openContact:id=>{changeView("contacts");peopleUI?.selectContact(id);}});
 timelineUI=mountContext({api,toast,navigate:changeView,timeline:true});
-contextUI = mountContext({api,toast,navigate:changeView});
+contextUI = mountContext({api,toast,navigate:changeView,openFoundationRecord:id=>{if(!foundationsUI)throw Error('Foundation controls are unavailable.');changeView('foundations');return foundationsUI.openRecord(id);}});
 integrationUI = mountIntegration({api,navigate:changeView});
 foundationsUI = mountFoundations({api,toast,navigate:changeView,getNotes:()=>state.items,
  openNote:id=>{const note=state.items.find(r=>r.id===id);if(note)readerUI.open(note);else toast("This note is unavailable.");},
