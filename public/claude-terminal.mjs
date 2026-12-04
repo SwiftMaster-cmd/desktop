@@ -1875,9 +1875,9 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const n = el("div", "ct-note"); n.innerHTML = blocks(text); t.workBody.append(n);
   }
   // Narration while working is sent as its own message; the typing dots stay below it.
-  function sendNow(t, text) {
+  function sendNow(t, text, quiet) {
     if (!text.trim()) return;
-    const m = el("div", "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x);
+    const m = el("div", quiet ? "ct-msg ct-assistant" : "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x);
     t.el.insertBefore(m, livePond?.dots?.isConnected ? livePond.dots : t.answer);
   }
   function setAnswer(t, text) {
@@ -2539,7 +2539,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       for (const m of messages) {
         if (m.role === "user") { finish(); t = makeTurn(m.text); continue; }
         if (!t) t = makeTurn(null);
-        if (m.role === "tool") { addNote(t, t.notes); t.notes = ""; addTool(t, m.name, m.input); }
+        if (m.role === "tool") { sendNow(t, t.notes, true); t.notes = ""; addTool(t, m.name, m.input); }
         else t.notes = t.notes ? `${t.notes}\n\n${m.text}` : m.text;
       }
       finish();
