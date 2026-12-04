@@ -1,0 +1,9 @@
+# Current Context sources from Events
+
+Heartbeat → Events offers **Open current Context · ID** for canonical `livingContext:ID` references when the owning app supplies Timeline controls. It navigates to Timeline and uses the existing current original read before native correction, review and history controls. Events remain historical observations. The original may have changed, been archived or become unavailable; opening does not restore it, verify its claims or acknowledge the event. Observed version metadata and the historical references remain unchanged.
+
+Only valid canonical Context IDs route. References are deduplicated per event; unsupported modules and returned URLs/actions are never executed. A standalone controller without a callback retains textual references. Page/account/Events render ownership makes detached actions inert after tab, filter, refresh, leave or lock; late Events responses cannot restore them. Destination original reads retain native identity/account/selection guards and honest unavailable errors. Filters/cursors and review checkpoints stay intact.
+
+Opening performs no source writes, review acknowledgement, queued work or model call. Existing opt-in registered click tracking is unchanged and can still record its ordinary control metadata. No backend contract, store, provider, permission, budget or schedule changes are introduced. Other module adapters, reliable intermediate mutation capture, transactional outboxes/provider push and broader Activity Stream work remain incomplete.
+
+`test/activity-context-source-controls.test.mjs` mounts actual Heartbeat and Timeline controllers against disposable authenticated handlers. The synthetic browser fixture `scripts/qa/activity-context-source-server.mjs CHECKOUT PORT` exercises the same route with current-versus-observed versions; it never reads production records or invokes models.
