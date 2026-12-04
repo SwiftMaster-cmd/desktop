@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
+import { dueCheckins } from "./checkins.mjs";
 
 // Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/, /^android\.googleapis\.com$/];
@@ -239,7 +240,12 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }
     return true;
   };
-  const pass = () => tick().then(() => withLock(watchTasks)).catch(() => {});
+  // Owner-configured daily check-ins (DATA_DIR/notify/checkins.json); each slot is sent once per day.
+  async function runCheckins() {
+    let cfg; try { cfg = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8")); } catch { return; }
+    for (const c of dueCheckins(cfg, new Date(now()))) await notifyEvent(c.key, "reminders", c.payload);
+  }
+  const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
   Object.assign(handler, { presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
