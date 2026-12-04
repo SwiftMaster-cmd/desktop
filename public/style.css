@@ -4768,3 +4768,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 /* Chat dock hugs the bottom: the inset was applied twice (page + dock); keep a sliver once. */
 body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
 .ct-dock {padding-bottom:calc(.1rem + env(safe-area-inset-bottom) * .7);}
+
+/* Drag across the dock to switch assistants */
+.ct-island {touch-action:pan-y;}
+.ct-bead.ct-drag-over {background:color-mix(in srgb,var(--text) 22%,var(--surface));transform:scale(1.08);transition:transform .15s,background-color .15s;}

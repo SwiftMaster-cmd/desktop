@@ -1137,6 +1137,14 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   menu.append(badge); badge.hidden = true;
   menu.onclick = (e) => { e.stopPropagation(); router.current?.ui.openPanel?.(serverTasks); };
   island.append(pg, menu);
+  // Drag across the assistants to switch (like an iOS tab bar): the bead under your finger lights up, release to go.
+  { let sx = 0, drag = false, over = null, pid = null;
+    const beadAt = (x, y) => { const t = document.elementFromPoint(x, y)?.closest?.('.ct-bead'); return t && island.contains(t) ? t : null; };
+    const mark = (t) => { if (over === t) return; over?.classList.remove('ct-drag-over'); over = t; over?.classList.add('ct-drag-over'); };
+    island.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' || !e.target.closest?.('.ct-bead')) return; sx = e.clientX; drag = false; pid = e.pointerId; });
+    island.addEventListener('pointermove', (e) => { if (e.pointerId !== pid) return; if (!drag && Math.abs(e.clientX - sx) > 10) { drag = true; try { island.setPointerCapture(pid); } catch {} } if (drag) mark(beadAt(e.clientX, e.clientY)); });
+    const end = (e, cancel) => { if (e.pointerId !== pid) return; pid = null; const t = over; mark(null); if (drag) { if (!cancel && t?.dataset.id) { e.preventDefault(); go(t.dataset.id); } const eat = (c) => c.stopPropagation(); island.addEventListener('click', eat, true); setTimeout(() => { island.removeEventListener('click', eat, true); drag = false; }, 350); } };
+    island.addEventListener('pointerup', (e) => end(e, false)); island.addEventListener('pointercancel', (e) => end(e, true)); }
   dock.append(island);
   const surfaces = el('div', 'ct-chat-surfaces');
   root.replaceChildren(surfaces, dock);
