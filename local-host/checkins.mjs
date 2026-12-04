@@ -18,7 +18,7 @@ export function dueCheckins(cfg, at = new Date()) {
     const slot = new Date(at.getFullYear(), at.getMonth(), at.getDate(), +m[1], +m[2]).getTime(), age = at.getTime() - slot;
     if (age < 0 || age > WINDOW_MS) continue;
     const body = (SLOT_TEXT[t] ?? (() => "Check-in. How are you doing?"))(ctx);
-    out.push({ key: `checkin:${today}:${t}`, payload: { title: "Check-in", body, tag: `checkin-${t}`, url: "/?view=claude" } });
+    out.push({ key: `checkin:${today}:${t}`, slot: t, payload: { title: "Check-in", body, tag: `checkin-${t}`, url: "/?view=claude" } });
   }
   return out;
 }

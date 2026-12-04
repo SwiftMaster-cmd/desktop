@@ -243,7 +243,20 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   // Owner-configured daily check-ins (DATA_DIR/notify/checkins.json); each slot is sent once per day.
   async function runCheckins() {
     let cfg; try { cfg = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8")); } catch { return; }
-    for (const c of dueCheckins(cfg, new Date(now()))) await notifyEvent(c.key, "reminders", c.payload);
+    for (const c of dueCheckins(cfg, new Date(now()))) {
+      const session = /^[0-9a-f-]{36}$/i.test(cfg.session ?? "") ? cfg.session : null;
+      if (!session) { await notifyEvent(c.key, "reminders", c.payload); continue; }
+      // Post the check-in into the coach chat as a real turn; the normal "Claude replied" alert then opens that thread.
+      const claimed = await tx((st) => { st.sent ??= {}; if (st.sent[c.key]) return false; st.sent[c.key] = new Date(now()).toISOString(); return true; });
+      if (!claimed) continue;
+      const ok = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/claude`, {
+        method: "POST", headers: { "content-type": "application/json", origin: `http://localhost:${env.PORT ?? 3000}`, "sec-fetch-site": "same-origin" },
+        body: JSON.stringify({ sessionId: session, mode: "auto", prompt: `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.body}` }),
+        signal: AbortSignal.timeout(20e3),
+      }).then(async (r) => { if (r.ok) r.body?.cancel?.().catch(() => {}); return r.ok; }).catch(() => false);
+      // Chat busy or down: fall back to a plain alert that opens the same thread.
+      if (!ok) await notifyEvent(`${c.key}:fallback`, "reminders", { ...c.payload, url: chatUrl("claude", session) });
+    }
   }
   const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
