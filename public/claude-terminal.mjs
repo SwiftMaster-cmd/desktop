@@ -1145,6 +1145,14 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     island.addEventListener('pointermove', (e) => { if (e.pointerId !== pid) return; if (!drag && Math.abs(e.clientX - sx) > 10) { drag = true; try { island.setPointerCapture(pid); } catch {} } if (drag) mark(beadAt(e.clientX, e.clientY)); });
     const end = (e, cancel) => { if (e.pointerId !== pid) return; pid = null; const t = over; mark(null); if (drag) { if (!cancel && t?.dataset.id) { e.preventDefault(); go(t.dataset.id); } const eat = (c) => c.stopPropagation(); island.addEventListener('click', eat, true); setTimeout(() => { island.removeEventListener('click', eat, true); drag = false; }, 350); } };
     island.addEventListener('pointerup', (e) => end(e, false)); island.addEventListener('pointercancel', (e) => end(e, true)); }
+  // A glass pill glides to the active bead (and follows your finger while dragging) instead of the bead just recolouring.
+  { const pill = el('span', 'ct-pill'); pill.setAttribute('aria-hidden', 'true'); island.prepend(pill);
+    let raf = 0;
+    const place = () => { raf = 0; const t = island.querySelector('.ct-bead.ct-drag-over') || island.querySelector('.ct-bead.on'); if (!t || !t.offsetWidth) { pill.style.opacity = '0'; return; } pill.style.cssText = `opacity:1;width:${t.offsetWidth}px;height:${t.offsetHeight}px;transform:translate(${t.offsetLeft}px,${t.offsetTop}px)`; island.classList.add('has-pill'); };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
+    new MutationObserver(queue).observe(island, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    if (window.ResizeObserver) { const ro = new ResizeObserver(queue); ro.observe(island); island.querySelectorAll('.ct-bead').forEach((b) => ro.observe(b)); }
+    island.addEventListener('transitionend', queue); queue(); }
   dock.append(island);
   const surfaces = el('div', 'ct-chat-surfaces');
   root.replaceChildren(surfaces, dock);
