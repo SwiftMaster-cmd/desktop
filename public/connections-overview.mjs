@@ -45,7 +45,7 @@ const DEFS = [
   { id: "firebase", name: "Firebase sync", icon: "cloud", group: "core", target: "#laptop-data-hub", blurb: "Private account storage for every device", manage: ["Firebase", "https://console.firebase.google.com/project/desktop-6562f"] },
   { id: "hub", name: "Laptop data hub", icon: "hub", group: "core", target: "#laptop-data-hub", blurb: "Source host running on this laptop", fix: ["Restart", "restart:bossmans-data-hub"], manage: ["Control panel", "http://127.0.0.1:41820"] },
   { id: "system", name: "Laptop system", icon: "monitor", group: "core", target: "#connections-system", blurb: "CPU, memory, storage and battery reports", fix: ["Restart reporter", "restart:bossmans-desktop-reporter"] },
-  { id: "onepay", name: "OnePay", icon: "wallet", group: "sources", target: "#laptop-data-hub", blurb: "Accounts and spending summaries", fix: ["Reconnect", "http://127.0.0.1:41820"], manage: ["OnePay", "https://www.onepay.com"] },
+  { id: "onepay", name: "OnePay", icon: "wallet", group: "sources", target: "#laptop-data-hub", blurb: "Accounts and spending summaries", fix: ["Reconnect", "onepay-login"], manage: ["OnePay", "https://www.onepay.com"] },
   { id: "immich", name: "Immich Photos", icon: "image", group: "sources", target: "#laptop-data-hub", blurb: "Photo library on this laptop", fix: ["Add key", "http://127.0.0.1:41820"], manage: ["API keys", "https://pop-os.tail9425a0.ts.net:8443/user-settings?isOpen=api-keys"] },
   { id: "icloud", name: "iCloud Calendar & Contacts", icon: "calendar", group: "sources", target: "#connections-icloud", blurb: "Direct Apple access from this site", fix: ["Set up", "#connections-icloud"], manage: ["Apple ID", "https://account.apple.com/account/manage"] },
   { id: "chatgpt", name: "ChatGPT", icon: "spark", group: "sources", target: null, setting: "ChatGPT", blurb: "Notes, contacts and Harvest in ChatGPT", fix: ["Link", "setting:ChatGPT"], manage: ["ChatGPT", "https://chatgpt.com/#settings/Connectors"] },
@@ -153,8 +153,19 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
     const [label, how] = def.fix;
     if (how.startsWith("setting:")) return openSetting(how.slice(8));
     if (how.startsWith("#")) { const target = document.querySelector(how); target?.scrollIntoView({ behavior: "smooth", block: "start" }); target?.classList.add("conn-flash"); setTimeout(() => target?.classList.remove("conn-flash"), 1200); return; }
+    if (how === "onepay-login") return onepayLogin(btn);
     if (how.startsWith("restart:")) return laptopAction({ name: def.name }, how, btn);
     open(how, "_blank", "noopener");
+  }
+  async function onepayLogin(btn) {
+    btn.disabled = true; const label = btn.textContent; btn.textContent = "…";
+    try {
+      const r = await fetch("/local/connections/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "onepay-login" }) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error ?? "Failed.");
+      btn.textContent = "Check your laptop"; setTimeout(() => { btn.textContent = label; btn.disabled = false; }, 8000); return;
+    } catch (e) { alert(e.message); }
+    btn.disabled = false; btn.textContent = label;
   }
   async function laptopAction(svc, action, btn) {
     if (action.startsWith("terminal:")) { navigate?.("claude"); setTimeout(() => dispatchEvent(new CustomEvent("desktop:terminal", { detail: { command: action.slice(9) } })), 120); return; }

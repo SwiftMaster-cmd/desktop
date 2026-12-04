@@ -1,3 +1,4 @@
+import { request as httpRequest } from "node:http";
 // /local/* routes for the "Claude & Terminal" tool. These give shell access to this
 // laptop, so they only answer the owner: either directly on loopback, or through
 // `tailscale serve` with the owner's Tailscale login. Cloudflare tunnel traffic is refused.
@@ -530,6 +531,19 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         json(res, 200, { services: await laptopServices(), checkedAt: new Date().toISOString() });
       } else if (p === "/local/connections/action" && req.method === "POST") {
         const { action } = await body(req);
+        if (action === "onepay-login") {
+          // Starts the hub's private OnePay sign-in; the browser opens on this laptop.
+          const hub = (path, method, headers, data) => new Promise((ok, no) => {
+            const q = httpRequest({ host: "127.0.0.1", port: 41820, path, method, headers: { host: "127.0.0.1:41820", ...headers }, timeout: 8000 }, (r) => { let t = ""; r.on("data", (c) => (t += c)); r.on("end", () => ok({ code: r.statusCode, body: t })); });
+            q.on("error", no); q.on("timeout", () => q.destroy(new Error("Hub timed out."))); q.end(data);
+          });
+          try {
+            const st = await hub("/api/status", "GET", {});
+            const csrf = JSON.parse(st.body).csrf, data = JSON.stringify({ action: "authorize", source: "onepay" });
+            const r = await hub("/api/control", "POST", { origin: "http://127.0.0.1:41820", "x-hub-csrf": csrf, "content-type": "application/json", "content-length": Buffer.byteLength(data) }, data);
+            return json(res, r.code === 200 ? 200 : 502, r.code === 200 ? { ok: true, notice: "Sign-in opened in the browser on your laptop." } : { error: (JSON.parse(r.body).error ?? "The hub refused.").slice(0, 200) }), true;
+          } catch { return json(res, 502, { error: "The data hub isn't answering on the laptop." }), true; }
+        }
         const unit = String(action ?? "").startsWith("restart:") ? action.slice(8) : null;
         if (!unit || !SERVICES[unit]) return json(res, 400, { error: "Unknown action." }), true;
         const r = await run("systemctl", ["--user", "restart", unit], 15000);
