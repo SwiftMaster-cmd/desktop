@@ -17,6 +17,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const readSecret = async (path) => { try { return (await readFile(path, "utf8")).trim() || null; } catch { return null; } };
 
 // Boil a day of Ultrahuman metrics down to what the page shows.
+import { healthViz } from "./viz-adapters.mjs";
 export function summarizeRing(day) {
   const by = Object.fromEntries((day ?? []).map((m) => [m.type, m.object ?? {}]));
   const vals = (k) => (by[k]?.values ?? []).map((v) => v.value).filter((x) => typeof x === "number");
@@ -160,6 +161,10 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
         const t = totals(mine);
         return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
+      }
+      if (p === "/local/health/api/viz" && req.method === "GET") { // the same data as a structured viz spec for the chat renderer
+        const date = DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today();
+        return json(res, 200, healthViz(await weekReview(date), { ring: await ring(date), sleep: await sleepFor(date) }));
       }
       if (p === "/local/health/api/week" && req.method === "GET") return json(res, 200, await weekReview(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));
       if (p === "/local/health/api/day" && req.method === "POST") { // mood/stress 1-5, spend and bet in dollars, short note

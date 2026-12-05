@@ -1,4 +1,5 @@
 import { kitMain } from "./ct-kit.mjs";
+import { vizCore, vizMain } from "./ct-viz.mjs";
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -398,7 +399,13 @@ function runHtml(kind) {
 // View: a sandboxed live page that opens on its own, with the kit (ct-kit.mjs) preloaded. The source waits in a
 // <template> (untouched by scramble/prose) and is mounted once the reply is complete.
 function viewHtml(body) { return `<div class="ct-w ct-view"><template class="ct-view-src">${esc(body.join("\n"))}</template><div class="ct-view-skel"><i></i><i></i><i></i></div></div>`; }
-const WIDGETS = { view: viewHtml, chart: chartHtml, graph: chartHtml, calc: calcHtml, calculator: calcHtml, diagram: diagramHtml, flow: diagramHtml, run: runHtml("js"), "run-js": runHtml("js"), "run-html": runHtml("html"), checks: checksHtml, people: peopleHtml, chips: chipsHtml, stats: statsHtml, status: statusHtml, tabs: tabsHtml, compare: compareHtml, progress: progressHtml };
+// viz: a structured visualization spec (JSON) the engine lays out itself — see ct-viz.mjs. Invalid JSON stays a code block.
+function vizBlock(body) {
+  let spec; try { spec = JSON.parse(body.join("\n")); } catch { return codeHtml("json", body); }
+  const json = JSON.stringify(spec).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, "");
+  return viewHtml([`<script>kit.viz(${json})<\/script>`]);
+}
+const WIDGETS = { viz: vizBlock, view: viewHtml, chart: chartHtml, graph: chartHtml, calc: calcHtml, calculator: calcHtml, diagram: diagramHtml, flow: diagramHtml, run: runHtml("js"), "run-js": runHtml("js"), "run-html": runHtml("html"), checks: checksHtml, people: peopleHtml, chips: chipsHtml, stats: statsHtml, status: statusHtml, tabs: tabsHtml, compare: compareHtml, progress: progressHtml };
 
 function choicesHtml(body) {
   const opts = body.map((l) => l.replace(/^\s*([-*+]|\d+[.)])\s+/, "").trim()).filter(Boolean);
@@ -2294,7 +2301,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
       f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
       f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
-      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})()<\/script></head><body>${src}</body></html>`;
+      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${src}</body></html>`;
       viewFrames.set(id, f);
       f.addEventListener("load", () => v.classList.add("ct-view-ready"), { once: true });
       v.append(f); frameIO.observe(f);

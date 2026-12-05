@@ -5,10 +5,10 @@ export function kitMain() {
   const ID = window.__VIEW_ID;
   const css = `
   *{box-sizing:border-box}html,body{margin:0;overflow:hidden;background:transparent;color:var(--text);font:14px/1.45 system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
-  body{padding:2px 1px 6px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-  .k-title{margin:0;font-size:17px;font-weight:750;letter-spacing:-.01em;background:linear-gradient(90deg,var(--text),var(--aur1),var(--aur2),var(--aur3),var(--text));background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:k-aur 10s ease-in-out infinite alternate}
+  body{padding:0 0 4px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+  .k-title{margin:0;font-size:1.2rem;font-weight:650;letter-spacing:-.015em;line-height:1.2;color:var(--text);overflow-wrap:anywhere}
   .k-sub{margin:-6px 0 0;color:var(--muted);font-size:12.5px}
-  .k-card{position:relative;background:var(--tile);border-radius:16px;padding:10px 12px;box-shadow:0 1px 2px #0000001a;animation:k-in .55s cubic-bezier(.22,1,.36,1) both}
+  .k-card{position:relative;background:var(--tile);border-radius:14px;padding:10px 12px;animation:k-in .55s cubic-bezier(.22,1,.36,1) both}
   .k-card h3{margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
   .k-glow{border:1px solid transparent;background:linear-gradient(var(--tile),var(--tile)) padding-box,conic-gradient(from var(--r,0deg),var(--aur1),var(--aur2),var(--aur3),var(--aur4),var(--aur1)) border-box;animation:k-in .55s both,k-spin 7s linear infinite}
   .k-stats{display:grid;grid-template-columns:repeat(var(--c,2),minmax(0,1fr));gap:6px}@media(min-width:640px){.k-stats{grid-template-columns:repeat(var(--cw,var(--c,2)),minmax(0,1fr))}}.k-stats[data-n='3'] .k-stat b{font-size:clamp(15px,4.8vw,20px)}.k-stat b,.k-stat span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k-stat span{display:block}
@@ -172,7 +172,7 @@ export function kitMain() {
   const kit = {
     esc, num, fnum,
     /** big gradient heading (+ optional muted subline) */
-    title(t, sub) { const h = add(`<h1 class="k-title">${esc(t)}</h1>`); kit.decode(h); if (sub) add(`<p class="k-sub">${esc(sub)}</p>`); },
+    title(t, sub) { add(`<h1 class="k-title">${esc(t)}</h1>`); if (sub) add(`<p class="k-sub">${esc(sub)}</p>`); },
     /** stat tiles: [["85","commits"],["-$148","checking","bad"]] */
     stats(items) { const n = items.length, c = n <= 3 ? n : n === 4 ? 2 : 3, cw = Math.min(n, 4) === 4 && n % 4 ? 3 : Math.min(n, 4); return add(`<div class="k-stats" data-n="${n}" style="--c:${c};--cw:${n <= 4 ? n : cw}">${items.map(([v, l, tone], i) => `<div class="k-stat" data-tone="${tone || ""}" style="animation-delay:${i * 60}ms"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>`); },
     /** a card; body may be html string or a function that builds inside it. opts.glow adds the living rim */
@@ -733,7 +733,7 @@ export function kitMain() {
   // Fit one screen: if a non-board view runs taller than the room it has, later pieces fold into "More" (in order).
   let fitted = false;
   const fitView = () => {
-    const max = window.__VIEW_MAX; if (fitted || !max || document.querySelector(".k-board, .k-fold")) return;
+    const max = window.__VIEW_MAX; if (fitted || !max || document.querySelector(".k-board, .k-fold, .k-viz")) return;
     const H = () => Math.ceil(document.body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom || 0)); if (H() <= max + 4) return;
     const info = document.querySelector(".k-info-row");
     const pieces = [...document.body.children].filter((n) => n !== info && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName) && !["fixed", "absolute"].includes(getComputedStyle(n).position) && !n.matches(".k-title"));
