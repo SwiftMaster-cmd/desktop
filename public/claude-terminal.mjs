@@ -1243,6 +1243,14 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   }
   setInterval(() => { if (visible) loadTasks(); }, 5000);
   setInterval(() => { if (visible) paint(); }, 1000);
+  // Notification tapped while the app is open: jump to that chat and reload its history.
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type !== 'open-url') return;
+    const u = new URL(e.data.url), chat = u.searchParams.get('chat'), session = u.searchParams.get('session');
+    if (!['claude', 'codex', 'together'].includes(chat)) return;
+    if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
+    location.href = u.href;
+  });
   const initialProvider = ['codex', 'together'].includes(dockTab) ? dockTab : 'claude';
   router.select(initialProvider, { tab: dockTab });
   paint();

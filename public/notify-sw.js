@@ -17,7 +17,7 @@ self.addEventListener("notificationclick", (event) => {
   const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
   event.waitUntil((async () => {
     for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
-      if (new URL(c.url).origin === self.location.origin && "navigate" in c) { await c.focus(); return c.navigate(url); }
+      if (new URL(c.url).origin === self.location.origin && "navigate" in c) { await c.focus(); c.postMessage({ type: "open-url", url }); return; }
     }
     return self.clients.openWindow(url);
   })());
