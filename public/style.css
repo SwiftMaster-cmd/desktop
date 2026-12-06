@@ -4795,24 +4795,226 @@ body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
 @media (prefers-reduced-motion:reduce){.ct-pill,.ct-seg .ct-bead,.ct-seg .ct-bead-ico,.ct-dock-status{transition:none}}
 
 
-/* ===== Chat depth + light =====
-   One neutral light source above-left. Surfaces stack: page < message < widget < sheet.
-   Top edge catches light, bottom edge casts a contact shadow. No colored glows on fields (kept: working orbit, aurora text). */
-.claude-screen{
-  --lit:#ffffff;--ct-d1:#0000000a;--ct-d2:#00000014;--ct-d3:#0000001f;
-  --ct-depth-1:0 1px 1px var(--ct-d1),0 3px 8px -3px var(--ct-d2);
-  --ct-depth-2:0 1px 2px var(--ct-d1),0 8px 18px -8px var(--ct-d2),0 22px 40px -24px var(--ct-d3);
-  --ct-depth-3:0 2px 4px var(--ct-d1),0 16px 32px -12px var(--ct-d2),0 40px 70px -30px var(--ct-d3);
+/* ===== Light model =====
+   One light for the whole app, set by light.mjs as --lx/--ly (-1..1, where the light sits; default above-left) and mirrored into every view.
+   Depth is only light: a lit edge facing the light, a contact shadow and a soft cast shadow falling away from it, and a pool of light across the page.
+   Raised = cards/controls, small = chips/dots, overlay = menus/sheets, recess = inputs/code (lit on the far edge, shaded on the near one). */
+:root{
+  --lx:-.55;--ly:-.8;
+  --hi:#ffffffcc;--hi-soft:#ffffff66;--lo:#1a20401f;--sh1:#1a204029;--sh2:#1a20401f;--sh3:#1a204029;--pool:#ffffff;--pool-a:.5;
+  --lit-1:inset calc(var(--lx)*-1px) calc(var(--ly)*-1px) 0 0 var(--hi),inset calc(var(--lx)*1px) calc(var(--ly)*1px) 0 0 var(--lo);
+  --cast-1:calc(var(--lx)*-1px) calc(var(--ly)*-1px) 2px var(--sh1),calc(var(--lx)*-5px) calc(var(--ly)*-5px) 10px -4px var(--sh2);
+  --cast-2:calc(var(--lx)*-1px) calc(var(--ly)*-1px) 2px var(--sh1),calc(var(--lx)*-8px) calc(var(--ly)*-8px) 16px -6px var(--sh2),calc(var(--lx)*-18px) calc(var(--ly)*-18px) 30px -14px var(--sh3);
+  --cast-3:calc(var(--lx)*-2px) calc(var(--ly)*-2px) 4px var(--sh1),calc(var(--lx)*-14px) calc(var(--ly)*-14px) 28px -8px var(--sh2),calc(var(--lx)*-32px) calc(var(--ly)*-32px) 60px -20px var(--sh3);
+  --elev-1:var(--lit-1),var(--cast-1);--elev-2:var(--lit-1),var(--cast-2);--elev-3:var(--lit-1),var(--cast-3);
+  --recess:inset calc(var(--lx)*1.5px) calc(var(--ly)*1.5px) 3px var(--lo),inset calc(var(--lx)*-1px) calc(var(--ly)*-1px) 0 0 var(--hi-soft);
 }
-:root[data-theme=dark] .claude-screen{--ct-d1:#00000040;--ct-d2:#00000066;--ct-d3:#0000008c;}
-.claude-screen .ct-user{background:linear-gradient(165deg,color-mix(in srgb,var(--action) 80%,#fff) 0%,var(--action) 55%,color-mix(in srgb,var(--action) 88%,#000) 100%);box-shadow:inset 0 1px 0 #ffffff55,inset 0 -1px 0 #00000018,var(--ct-depth-2);}
-.claude-screen .ct-compose{background:linear-gradient(180deg,color-mix(in srgb,var(--lit) 5%,var(--surface)),var(--surface));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 22%,transparent),var(--ct-depth-2);}
-.claude-screen .ct-compose:focus-within{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent),var(--ct-depth-3);transform:translateY(-1px);}
-.claude-screen .ct-table,.claude-screen .ct-tier,.claude-screen .ct-work>summary,.claude-screen .ct-list>li,.claude-screen .ct-callout{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 14%,transparent),var(--ct-depth-1);}
-.claude-screen .ct-choice{background:linear-gradient(180deg,color-mix(in srgb,var(--lit) 6%,var(--surface)),var(--surface));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 18%,transparent),var(--ct-depth-1);transition:transform .25s var(--ct-spring),box-shadow .25s;}
-.claude-screen .ct-choice:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 22%,transparent),var(--ct-depth-2);}
-.claude-screen .ct-choice:active{transform:scale(.96);box-shadow:var(--ct-depth-1);}
-.claude-screen .ct-panel,.claude-screen .ct-dock-sheet{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 16%,transparent),var(--ct-depth-3);}
-.claude-screen .ct-seg{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 16%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent),var(--ct-depth-2);}
-.claude-screen .ct-pill{box-shadow:inset 0 1px 0 #ffffff33,0 2px 4px #0003,0 6px 12px -4px #0004;}
-@media (prefers-reduced-motion:reduce){.claude-screen .ct-choice,.claude-screen .ct-compose{transition:none}}
+:root[data-theme=dark]{--hi:#ffffff26;--hi-soft:#ffffff12;--lo:#00000066;--sh1:#00000080;--sh2:#00000066;--sh3:#0000008c;--pool-a:.07}
+:is(
+.analytics-card,
+.analytics-metrics .stat-row,
+.analytics-tabs,
+.appearance-sample,
+.backup-card,
+.bottom-bar-customizer,
+.calendar-day,
+.calendar-picker>summary,
+.cdx-approval,
+.cdx-conversations,
+.cdx-stage,
+.claude-screen .ct-callout,
+.claude-screen .ct-choice,
+.claude-screen .ct-compose,
+.claude-screen .ct-pill,
+.claude-screen .ct-seg,
+.claude-screen .ct-user,
+.cognitive-card,
+.composition-disclosure,
+.composition-flow-purpose,
+.composition-member,
+.composition-options>summary,
+.composition-output,
+.composition-purpose,
+.conn-act,
+.conn-summary,
+.conn-tile,
+.contact-review,
+.contact-row,
+.context-card,
+.ct-activity,
+.ct-assistant,
+.ct-attach,
+.ct-attach-x,
+.ct-chip,
+.ct-chipw,
+.ct-choice,
+.ct-ck,
+.ct-cmd,
+.ct-compose,
+.ct-conn,
+.ct-cwd,
+.ct-dev-handoffs,
+.ct-dock-now,
+.ct-dock-seg,
+.ct-dock-task,
+.ct-drop,
+.ct-eaten-tag,
+.ct-error,
+.ct-far-pad,
+.ct-fly-tag,
+.ct-jump,
+.ct-list>li,
+.ct-mode-tag,
+.ct-new,
+.ct-notice,
+.ct-pager,
+.ct-person,
+.ct-pill,
+.ct-pond-badge,
+.ct-pond-score,
+.ct-quick-opt,
+.ct-ribbit,
+.ct-run-view,
+.ct-saver-mode,
+.ct-seg,
+.ct-spark,
+.ct-stage,
+.ct-stage-pill,
+.ct-step-tag,
+.ct-tab-ind,
+.ct-table,
+.ct-tabs,
+.ct-tabsw .ct-tabpanel,
+.ct-term,
+.ct-text ol.ct-steps,
+.ct-text ul.ct-list,
+.ct-textview,
+.ct-textview-btn,
+.ct-tier,
+.ct-tier-count,
+.ct-tight .ct-text ul.ct-list,
+.ct-tools>summary,
+.ct-tw-fact,
+.ct-upd,
+.ct-user-file,
+.ct-voice,
+.ct-w,
+.ct-wl-answer,
+.ct-wl-askform button,
+.ct-wl-focus,
+.ct-wl-live,
+.ct-wl-stat,
+.ct-work>summary,
+.ct-yum,
+.dev-card,
+.dev-hero,
+.dev-metric,
+.dev-new-body,
+.dev-page-tabs,
+.dev-panel,
+.dev-pill,
+.dev-pipe,
+.empty-state,
+.environment-overview,
+.environment-person,
+.foundation-card,
+.foundation-provenance,
+.foundation-review,
+.foundation-source-warning,
+.heartbeat-metrics>div,
+.home-action,
+.home-card,
+.home-stat,
+.home-tool-result,
+.icloud-write-notice,
+.integration-card,
+.intelligence-card,
+.item-card,
+.notes-browser,
+.organizer-record,
+.people-save,
+.quality-card,
+.reader-state,
+.settings-card,
+.settings-card .connection-status,
+.source-chip,
+.storage-status > span,
+.tool-options-body,
+.tool-options>summary,
+.tool-tile,
+.tools-edit-toggle,
+.workspace-card
+){box-shadow:var(--elev-2);}
+:is(
+.avatar,
+.ct-bead,
+.ct-cmp-knob,
+.ct-cmp-switch,
+.ct-conn-dot,
+.ct-star,
+.ct-switch,
+.ct-tw-ico,
+.ct-upd-dot,
+.empty-icon,
+.home-action-icon,
+.home-row-icon,
+.home-tool-icon,
+.net-bar-dot,
+.planner-switch,
+.settings-disclosure>summary>.settings-row-icon,
+.tool-tile-icon
+){box-shadow:var(--elev-1);}
+:is(
+.ct-add-menu,
+.ct-dock-menu,
+.ct-dock-more,
+.ct-dock-sheet,
+.ct-island,
+.ct-island-menu,
+.ct-panel,
+.reader-menu,
+.toast,
+dialog
+){box-shadow:var(--elev-3);}
+:is(
+#compositions-screen input,
+#compositions-screen select,
+#compositions-screen textarea,
+.cdx-compose textarea,
+.composition-dialog select,
+.composition-dialog textarea,
+.contact-search,
+.context-toolbar input,
+.context-toolbar select,
+.ct-calc-in,
+.ct-code,
+.ct-convo-search,
+.ct-dots,
+.ct-prog-bar,
+.ct-select,
+.ct-step pre,
+.ct-text pre,
+.dev-panel input,
+.dev-panel select,
+.environment-controls select,
+.foundation-reading textarea,
+.home-search-box,
+.home-search-launch,
+.integration-card textarea,
+.intelligence-controls select,
+.intelligence-panel textarea,
+.net-bar,
+.photo-edit input,
+.photo-edit select,
+.photo-edit textarea,
+.photo-search input,
+.photo-search select
+):not(:focus):not(:focus-within){box-shadow:var(--recess);}
+.claude-screen .ct-user{box-shadow:var(--elev-2),inset 0 0 0 1px #ffffff1f;}
+.claude-screen .ct-compose:focus-within{box-shadow:var(--elev-3);}
+:is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile,.ct-tier,.ct-w){transition:transform .3s var(--ct-spring,cubic-bezier(.34,1.56,.64,1)),box-shadow .3s;}
+:is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile):hover{transform:translateY(-1px);box-shadow:var(--elev-3);}
+:is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile):active{transform:scale(.97);box-shadow:var(--elev-1);}
+/* the pool of light: a soft highlight where the source is, falling off across the whole page */
+body::after{content:"";position:fixed;inset:0;z-index:2147483000;pointer-events:none;mix-blend-mode:soft-light;opacity:var(--pool-a);background:radial-gradient(circle at calc(50% + var(--lx)*60%) calc(50% + var(--ly)*60%),var(--pool),transparent 65%);}
+@media (prefers-reduced-motion:reduce){:is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile,.ct-tier,.ct-w){transition:none}}

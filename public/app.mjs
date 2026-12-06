@@ -1,3 +1,4 @@
+import './light.mjs';
 import {mountPhotos} from './photos.mjs';
 let photosUI;
 import {mountCognitiveOperations} from './cognitive-operations.mjs';
