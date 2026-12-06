@@ -134,7 +134,7 @@ export function kitMain() {
   .k-sheet-x{width:30px;height:30px;border:0;border-radius:50%;background:var(--soft);color:var(--muted);font:700 15px system-ui;cursor:pointer}
   .k-sheet-body{flex:1;overflow:auto;padding:4px 10px 12px;display:grid;gap:10px;align-content:start;overscroll-behavior:contain}
 
-  .k-info-row{display:flex;justify-content:flex-end;margin-top:-4px}
+  .k-info-row{display:flex;justify-content:flex-end;margin-top:0;padding-top:2px}
   .k-info{width:28px;height:28px;border-radius:50%;border:1px solid transparent;cursor:pointer;color:var(--muted);font:italic 700 13px Georgia,serif;background:linear-gradient(var(--tile),var(--tile)) padding-box,conic-gradient(from var(--r,0deg),var(--aur1),var(--aur2),var(--aur3),var(--aur4),var(--aur1)) border-box;animation:k-spin 8s linear infinite;transition:transform .25s cubic-bezier(.34,1.56,.64,1)}
   .k-info:active{transform:scale(.9)}
   /* one light for everything: the chat sends --lx/--ly; lit edge faces it, shadows fall away from it */

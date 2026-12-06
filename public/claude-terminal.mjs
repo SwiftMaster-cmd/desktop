@@ -2358,7 +2358,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       return;
     }
     if (!e.data.h) return;
-    f.style.height = `${Math.min(12000, Math.max(40, e.data.h))}px`; f.closest(".ct-view")?.classList.add("ct-view-ready"); refit(120);
+    f.style.height = `${Math.min(12000, Math.max(40, e.data.h))}px`; f.closest(".ct-view")?.classList.add("ct-view-ready"); f.closest(".ct-view")?.classList.toggle("ct-view-slim", e.data.h <= 52); refit(120);
   });
 
   // ----- data widgets: live calculator, chart/diagram tooltips, sandboxed code runs -----
