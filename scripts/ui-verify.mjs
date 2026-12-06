@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Stage gate for chat UI changes: renders fixed scenarios (phone + wide) in headless Firefox with the REAL style.css and ct-kit,
+// runs geometry/contrast assertions inside each page, saves screenshots, and exits non-zero on any failure.
+//   node scripts/ui-verify.mjs [scenario-name ...]      → screenshots in /tmp/ui-verify/
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pub = path.join(root, "public");
+const out = "/tmp/ui-verify"; fs.mkdirSync(out, { recursive: true });
+const { kitMain } = await import(path.join(pub, "ct-kit.mjs"));
+const CL = "</" + "script>";
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+// A real kit view in a frame; the page grows the frame from the view's own height reports, exactly like the app does.
+const kitDoc = (code) => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>:root{color-scheme:dark;--canvas:#000;--tile:#121212;--soft:#1a1a1a;--text:#f2f2f2;--muted:#999;--line:#262626;--aur1:#8a7cf0;--lx:0;--ly:0}</style><script>window.__VIEW_ID="v1";window.__VIEW_MAX=600;(${kitMain.toString()})();${CL}</head><body><script>${code}${CL}</body></html>`;
+const view = (code, slim) => `<div class="ct-w ct-view ct-view-ready${slim ? " ct-view-slim" : ""}"><iframe class="ct-view-frame" style="height:44px;color-scheme:dark" data-kit="1" srcdoc="${esc(kitDoc(code))}"></iframe></div>`;
+const checks = `<div class="ct-w ct-checks"><span class="ct-ck" data-s="ok" style="--i:0"><span class="ct-st-ico"></span>Pushed<b>committed</b></span><span class="ct-ck" data-s="wait" style="--i:1"><span class="ct-st-ico"></span>Live<b>after reply</b></span></div>`;
+const bub = (inner, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text">${inner}</div></div></div>`;
+const bubV = (text, v, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text"><p>${text}</p></div>${v}</div></div>`;
+const user = (t) => `<div class="ct-turn"><div class="ct-user">${t}</div></div>`;
+const KNOW = `kit.know({"Should know":["**Not checked:** a long line of text that should wrap inside the panel without clipping at the edge.","**Second:** more."],"Can know":["**File:** x"]});`;
+
+const SCEN = {
+  "reply-short": user("Short question") + bub("<p>Short answer.</p>"),
+  "reply-long": bub("<p>" + "A longer reply that has to wrap across several lines inside the bubble. ".repeat(6) + "</p>"),
+  "reply-checks": bubV("Opening sentence.", checks),
+  "reply-slim-view": bubV("Opening sentence.", view(KNOW, true)),
+  "reply-wide-view": bubV("Opening sentence.", view(`kit.title("Board","sub");kit.stats([["85","commits"],["3","bad","bad"]]);kit.chart("bar","Hours",[["Mon","8h"],["Tue","6h"],["Wed","9h"]]);` + KNOW)),
+  "know-open": bubV("Opening sentence.", view(KNOW + `document.querySelector(".k-info").click();`, true)),
+  "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
+};
+const WIDTHS = [[390, 760], [900, 700]];
+
+// Assertions run inside the page. Each returns a list of problem strings.
+const probe = `(${function () {
+  const bad = [], vw = document.documentElement.clientWidth;
+  const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+  const lum = (c) => { const [r, g, b] = rgb(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  for (const el of document.querySelectorAll(".ct-assistant,.ct-user")) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
+    if (r.right > vw + 1 || r.left < -1) bad.push(`${name} outside viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
+    if (el.scrollWidth > el.clientWidth + 1) bad.push(`${name} content overflows horizontally (${el.scrollWidth}>${el.clientWidth})`);
+    const a = rgb(cs.backgroundColor)[3]; if (a === 0 || cs.backgroundColor === "rgba(0, 0, 0, 0)") bad.push(`${name} has no background`);
+    else { const c = ratio(cs.color, cs.backgroundColor); const min = name === "ct-user" ? 2.5 : 4.5; if (c < min) bad.push(`${name} text contrast ${c.toFixed(1)} < ${min}`); }
+    if (cs.borderRadius === "0px") bad.push(`${name} is not rounded`);
+    if (r.width < 24 || r.height < 24) bad.push(`${name} collapsed (${Math.round(r.width)}x${Math.round(r.height)})`);
+    for (const p of el.querySelectorAll("p,.ct-ck,pre")) { const q = p.getBoundingClientRect(); if (q.right > r.right + 1) bad.push(`${p.tagName.toLowerCase()} sticks out of the bubble`); }
+  }
+  const me = document.querySelector(".ct-user"); if (me && getComputedStyle(me).backgroundColor !== "rgb(74, 168, 245)") bad.push("user bubble is not the send-button blue: " + getComputedStyle(me).backgroundColor);
+  for (const f of document.querySelectorAll("iframe[data-kit]")) {
+    const d = f.contentDocument, h = d?.body ? Math.ceil(d.body.getBoundingClientRect().height) : 0, fh = f.getBoundingClientRect().height;
+    if (!d || !d.querySelector(".k-info-row, .k-card, .k-stats, .k-title")) bad.push("view rendered nothing");
+    if (h > fh + 2) bad.push(`view content clipped by its frame (${h} > ${Math.round(fh)})`);
+    if (fh > h + 90) bad.push(`dead gap under view (${Math.round(fh)} frame for ${h} content)`);
+    const info = d?.querySelector(".k-info"); if (info) { const ir = info.getBoundingClientRect(); if (ir.top < 0 || ir.bottom > fh + 1) bad.push("(i) button is clipped by the frame"); }
+    for (const e of d?.querySelectorAll(".k-know-inline,.k-card") || []) { const q = e.getBoundingClientRect(); if (q.right > f.getBoundingClientRect().width + 1) bad.push("view content wider than frame"); }
+    if (document.body.dataset.scenario === "know-open" && !d.querySelector(".k-know-inline.open")) bad.push("(i) did not open its panel");
+  }
+  return bad;
+}.toString()})()`;
+
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold" width="1" height="1" alt="">
+<script>
+addEventListener("message",e=>{const d=e.data;if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},1100);
+${CL}</body></html>`;
+
+const reports = new Map(); const waiters = new Map();
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, "http://x");
+  if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, 1800);
+  if (u.pathname === "/report") { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { reports.set(new URLSearchParams(u.searchParams.get("n")).get("k"), JSON.parse(b)); res.end("ok"); }); return; }
+  if (u.pathname === "/page") { const n = u.searchParams.get("s"); res.writeHead(200, { "content-type": "text/html" }); return void res.end(page(n, SCEN[n])); }
+  const f = path.join(pub, path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ""));
+  fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); return void res.end(); } res.writeHead(200, { "content-type": f.endsWith(".css") ? "text/css" : f.endsWith(".mjs") ? "text/javascript" : "application/octet-stream" }); res.end(d); });
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const port = server.address().port;
+
+const only = process.argv.slice(2), names = Object.keys(SCEN).filter((n) => !only.length || only.includes(n));
+let failed = 0;
+for (const n of names) for (const [w, h] of WIDTHS) {
+  const key = `${n}@${w}`, png = path.join(out, `${n}-${w}.png`);
+  const url = `http://127.0.0.1:${port}/page?s=${n}&k=${encodeURIComponent(key)}`;
+  // the report beacon carries ?k via location.search, so route it under the same key
+  await new Promise((resolve) => { const p = spawn("firefox", ["--headless", "--screenshot", png, `--window-size=${w},${h}`, url], { stdio: "ignore" }); const t = setTimeout(() => p.kill(), 25000); p.on("exit", () => { clearTimeout(t); resolve(); }); });
+  const bad = reports.get(key) ?? ["no report (page did not finish)"];
+  if (bad.length) failed++;
+  console.log(`${bad.length ? "FAIL" : "ok  "} ${key}${bad.length ? "\n       - " + bad.join("\n       - ") : ""}`);
+}
+server.close();
+console.log(failed ? `\n${failed} scenario(s) failed. Screenshots: ${out}` : `\nAll ${names.length * WIDTHS.length} renders passed. Screenshots: ${out}`);
+process.exit(failed ? 1 : 0);
