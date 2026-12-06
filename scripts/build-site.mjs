@@ -7,7 +7,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, ".openai"), { recursive: true });
-for (const name of ["index.html", "style.css", "favicon.svg", "app.webmanifest", "app-icon-192.png", "app-icon-512.png", "notify-sw.js"])
+for (const name of ["index.html", "style.css", "favicon.svg", "app.webmanifest", "app-icon-192.png", "app-icon-512.png", "app-icon-v2-180.png", "app-icon-v2-192.png", "app-icon-v2-512.png", "notify-sw.js"])
   await cp(resolve(root, "public", name), resolve(dist, name));
 await cp(
   resolve(root, ".openai/hosting.json"),
@@ -34,7 +34,7 @@ for(const name of ['index.html','style.css','app.mjs'])shellVersion.update(await
 const {writeFile}=await import('node:fs/promises');
 await writeFile(resolve(dist,'presence/sw.mjs'),(await readFile(resolve(dist,'presence/sw.mjs'),'utf8')).replace('__PRESENCE_ASSET_VERSION__',shellVersion.digest('hex').slice(0,20)));
 const assets = {};
-for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],["notify-sw.js", "text/javascript; charset=utf-8"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json'],['games/cold-case.html','text/html; charset=utf-8']])
+for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],["app-icon-v2-180.png", "image/png"],["app-icon-v2-192.png", "image/png"],["app-icon-v2-512.png", "image/png"],["notify-sw.js", "text/javascript; charset=utf-8"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json'],['games/cold-case.html','text/html; charset=utf-8']])
   assets[`/${path}`] = { body: await readFile(resolve(dist, path), type === "image/png" ? "base64" : "utf8"), type, binary: type === "image/png" };
 await mkdir(resolve(dist, "server"), { recursive: true });
 await build({

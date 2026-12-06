@@ -1,6 +1,6 @@
 // Only public, data-free shell assets. Never intercept APIs, Auth or provider URLs.
 const CACHE='presence-__PRESENCE_ASSET_VERSION__';
-const SHELL=['/presence/','/presence/app.mjs','/presence/style.css','/presence/app.webmanifest','/app-icon-192.png','/app-icon-512.png'];
+const SHELL=['/presence/','/presence/app.mjs','/presence/style.css','/presence/app.webmanifest','/app-icon-v2-192.png','/app-icon-v2-512.png'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(CACHE);
  for(const path of SHELL){const response=await fetch(new Request(path,{cache:'reload',credentials:'same-origin'}));if(!response.ok||response.redirected)throw Error('Presence shell is not available.');await cache.put(path,response);}
