@@ -5038,3 +5038,6 @@ body::after{mix-blend-mode:screen;}
 .ct-bead,.ct-island-menu{background:none!important;box-shadow:none!important;}
 .ct-compose{background:var(--surface)!important;border-color:#262626!important;}
 .ct-panel,.ct-dock-sheet{background:#0a0a0a!important;}
+/* background is flat black: no light pool, no gradients behind content */
+body::after,body::before,html::before,html::after{display:none!important;background:none!important;}
+html,body,.desktop-main,.auth-form-wrap,.claude-screen,#claude-screen,.ct-chat-surface,.ct-log,.ct-stage{background:#000!important;background-image:none!important;}
