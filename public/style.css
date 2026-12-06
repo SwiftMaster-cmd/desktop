@@ -5010,7 +5010,7 @@ dialog
 .photo-search input,
 .photo-search select
 ):not(:focus):not(:focus-within){box-shadow:var(--recess);}
-.claude-screen .ct-user{box-shadow:var(--elev-2),inset 0 0 0 1px #ffffff1f;}
+.claude-screen .ct-user{box-shadow:var(--elev-2);}
 .claude-screen .ct-compose:focus-within{box-shadow:var(--elev-3);}
 :is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile,.ct-tier,.ct-w){transition:transform .3s var(--ct-spring,cubic-bezier(.34,1.56,.64,1)),box-shadow .3s;}
 :is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile):hover{transform:translateY(-1px);box-shadow:var(--elev-3);}
@@ -5060,7 +5060,6 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-error,:root[data-theme=dark] .ct-error{background:#1a1a1a!important;color:#ffb4a8!important;border:1px solid #3a2420!important;box-shadow:var(--elev-1);}
 .ct-term,:root[data-theme=dark] .ct-term{background:#0a0a0a!important;box-shadow:var(--recess);}
 .ct-code,:root[data-theme=dark] .ct-code{background:#0a0a0a!important;box-shadow:var(--recess)!important;}
-.ct-user{background:#1f1f1f!important;color:var(--text)!important;box-shadow:var(--elev-2)!important;}
 
 /* working lives at the bottom: hide the pill above the reply; the bottom line is a tappable switch that opens a bubbly overlay */
 .ct-work.ct-live{display:none!important;}
@@ -5080,3 +5079,7 @@ dialog::backdrop{background:#000000a6!important;}
 /* the live line is a button: cancel the global 44px touch height so idle takes no room */
 .ct-dock-status{min-height:0!important;box-sizing:border-box;}
 .ct-dock-status:not(.is-on){height:0!important;padding:0!important;margin:0!important;pointer-events:none;overflow:hidden;}
+
+/* user bubble keeps the blue that matches the send button; lit by the shared light, no gradient, no outline */
+.ct-user,.ct-turn>.ct-user,.claude-screen .ct-user{background:var(--bub-me)!important;color:var(--bub-me-ink)!important;border:0!important;box-shadow:var(--elev-2)!important;}
+.ct-user .ct-user-file{background:#ffffff30!important;box-shadow:none!important;}
