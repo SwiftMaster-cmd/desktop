@@ -134,7 +134,7 @@ export function kitMain() {
   .k-sheet-x{width:30px;height:30px;border:0;border-radius:50%;background:var(--soft);color:var(--muted);font:700 15px system-ui;cursor:pointer}
   .k-sheet-body{flex:1;overflow:auto;padding:4px 10px 12px;display:grid;gap:10px;align-content:start;overscroll-behavior:contain}
 
-  .k-info-row{display:flex;justify-content:flex-end;margin-top:0;padding-top:2px}
+  .k-info-row{display:flex;justify-content:flex-end;margin-top:0;padding-top:2px}.k-know-inline{display:grid;gap:10px;padding:2px 0 6px;overflow:hidden;opacity:0;transform:translateY(-6px);transition:opacity .25s,transform .35s cubic-bezier(.34,1.3,.64,1)}.k-know-inline.open{opacity:1;transform:none}.k-info.on{background:var(--soft)}
   .k-info{width:28px;height:28px;border-radius:50%;border:1px solid transparent;cursor:pointer;color:var(--muted);font:italic 700 13px Georgia,serif;background:linear-gradient(var(--tile),var(--tile)) padding-box,conic-gradient(from var(--r,0deg),var(--aur1),var(--aur2),var(--aur3),var(--aur4),var(--aur1)) border-box;animation:k-spin 8s linear infinite;transition:transform .25s cubic-bezier(.34,1.56,.64,1)}
   .k-info:active{transform:scale(.9)}
   /* one light for everything: the chat sends --lx/--ly; lit edge faces it, shadows fall away from it */
@@ -691,7 +691,7 @@ export function kitMain() {
         ? `<div class="k-item" style="transition-delay:${i * 45}ms"><pre class="k-code">${esc(x.code)}<button class="k-copy">Copy</button></pre></div>`
         : `<div class="k-item" style="transition-delay:${i * 45}ms"><span>${fmtI(x)}</span></div>`;
       const row = add(`<div class="k-info-row"><button class="k-info" aria-label="More about this">i</button></div>`), btn = row.firstElementChild;
-      btn.addEventListener("click", () => openSheet("About this", (body) => {
+      const build = (body) => {
         body.insertAdjacentHTML("beforeend", `<div class="k-depth" style="margin:0"><span class="k-knob"></span>${names.map((n, i) => `<button class="${i ? "" : "on"}" data-d="${i}">${esc(n.replace(/ know$/i, ""))}<em>${layers[n].length}</em></button>`).join("")}</div><div class="k-layers open"><div></div></div>`);
         const bar = body.querySelector(".k-depth"), knob = bar.querySelector(".k-knob"), inner = body.querySelector(".k-layers > div");
         const place = () => { const b = bar.querySelector("button.on"); knob.style.width = b.offsetWidth + "px"; knob.style.transform = `translateX(${b.offsetLeft - 4}px)`; };
@@ -699,7 +699,14 @@ export function kitMain() {
         bar.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(+b.dataset.d); });
         inner.addEventListener("click", (e) => { const c = e.target.closest(".k-copy"); if (!c) return; parent.postMessage({ ctView: ID, copy: c.parentNode.firstChild.textContent }, "*"); c.textContent = "Copied"; c.classList.add("done"); setTimeout(() => { c.textContent = "Copy"; c.classList.remove("done"); }, 1400); });
         show(0); requestAnimationFrame(place);
-      }, btn));
+      };
+      // The detail opens in place (the view grows to fit), never as a fixed overlay: a sheet can't escape the frame it lives in.
+      let panel = null;
+      btn.addEventListener("click", () => {
+        if (panel) { const p = panel; panel = null; btn.classList.remove("on"); p.classList.remove("open"); setTimeout(() => p.remove(), 320); return; }
+        panel = document.createElement("div"); panel.className = "k-know-inline"; row.after(panel); build(panel); btn.classList.add("on");
+        requestAnimationFrame(() => panel.classList.add("open"));
+      });
       return row;
     },
     /** escape hatch: append raw html (already trusted, written by the assistant) */
