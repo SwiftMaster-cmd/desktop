@@ -5111,3 +5111,7 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-assistant.ct-sheet-on{background:none!important;box-shadow:none!important;padding:0!important;width:100%!important;max-width:100%!important;}
 .ct-assistant.ct-sheet-on>:not(.ct-view),.ct-assistant.ct-sheet-on>.ct-text,.ct-assistant.ct-sheet-on .ct-view~*{display:none!important;}
 .ct-assistant.ct-sheet-on .ct-view{margin:0!important;}
+
+/* the message box is a pill for one line and a rounded box once it wraps */
+.ct-compose{transition:border-radius .25s,border-color .25s,box-shadow .3s!important;}
+.claude-screen .ct-compose.ct-multi,.ct-compose.ct-multi{border-radius:26px!important;}

@@ -108,7 +108,10 @@ async function beat(visible = document.visibilityState === "visible") {
 }
 export function startPresence() {
   if (presenceTimer || !("serviceWorker" in navigator)) return;
-  presenceTimer = setInterval(() => { if (document.visibilityState === "visible") beat(true); }, 10000);
+  presenceTimer = setInterval(() => { if (document.visibilityState === "visible") beat(true); }, 5000);
+  // Any touch, key or scroll proves you're here right now: say so at once (at most every 1.5s), so a reply never pings the phone you're holding.
+  let lastTap = 0; const tap = () => { const t = Date.now(); if (t - lastTap > 1500 && document.visibilityState === "visible") { lastTap = t; beat(true); } };
+  for (const ev of ["pointerdown", "keydown", "touchstart", "scroll", "focus"]) addEventListener(ev, tap, { passive: true, capture: true });
   document.addEventListener("visibilitychange", () => beat());
   addEventListener("pagehide", () => beat(false));
   beat();

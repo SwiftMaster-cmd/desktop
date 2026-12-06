@@ -51,7 +51,7 @@ if (cmd === "begin") {
   git(root, "merge", "--ff-only", `ui/${name}`);
   r = sh(root, "npm", ["run", "build", "--silent"], { stdio: "inherit" }); if (r.status !== 0) stop("build failed after merge (main is at the candidate; fix forward in a new begin)");
   r = sh(root, "git", ["push", "-q"], { stdio: "inherit" }); if (r.status !== 0) stop("push failed; merged locally, retry `git push`");
-  spawn("bash", ["-c", `for i in $(seq 120); do curl -s -XPOST localhost:3000/local/update-apply -H "content-type: application/json" -d '{"force":false}' | grep -q '"ok":true' && break; sleep 5; done`], { detached: true, stdio: "ignore" }).unref();
+  spawn("bash", ["-c", `for i in $(seq 450); do curl -s -XPOST localhost:3000/local/update-apply -H "content-type: application/json" -d '{"force":false}' | grep -q '"ok":true' && break; sleep 2; done`], { detached: true, stdio: "ignore" }).unref();
   git(root, "worktree", "remove", "--force", wt);
   console.log(`\nshipped ${cand.slice(0, 7)}. It applies once no turn is running. Stage 8 next: node scripts/ui-flow.mjs confirm`);
 } else if (cmd === "confirm") {

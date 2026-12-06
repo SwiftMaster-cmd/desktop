@@ -32,6 +32,8 @@ const SCEN = {
   "reply-wide-view": bubV("Opening sentence.", view(`kit.title("Board","sub");kit.stats([["85","commits"],["3","bad","bad"]]);kit.chart("bar","Hours",[["Mon","8h"],["Tue","6h"],["Wed","9h"]]);` + KNOW)),
   "know-open": bubV("Opening sentence.", view(KNOW + `document.querySelector(".k-info").click();`, true)),
   "pair-long": user("A long message from the user that has to wrap over several lines inside the blue bubble. ".repeat(3)) + bub("<p>" + "And a long reply that also wraps. ".repeat(8) + "</p>"),
+  "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
+  "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
 };
 const WIDTHS = [[390, 760], [900, 700]];
@@ -52,6 +54,7 @@ const probe = `(${function () {
     if (r.width < 24 || r.height < 24) bad.push(`${name} collapsed (${Math.round(r.width)}x${Math.round(r.height)})`);
     for (const p of el.querySelectorAll("p,.ct-ck,pre")) { const q = p.getBoundingClientRect(); if (q.right > r.right + 1) bad.push(`${p.tagName.toLowerCase()} sticks out of the bubble`); }
   }
+  for (const c of document.querySelectorAll(".ct-compose")) { const r = c.getBoundingClientRect(), rad = parseFloat(getComputedStyle(c).borderTopLeftRadius); if (r.height > 64 && rad >= r.height / 2 - 1) bad.push(`message box is an oval (${Math.round(rad)}px radius on ${Math.round(r.height)}px height)`); if (r.height <= 64 && rad < r.height / 2 - 2) bad.push("one-line message box is not a pill"); }
   const me = document.querySelector(".ct-user"); if (me && getComputedStyle(me).backgroundColor !== "rgb(74, 168, 245)") bad.push("user bubble is not the send-button blue: " + getComputedStyle(me).backgroundColor);
   for (const f of document.querySelectorAll("iframe[data-kit]")) {
     const d = f.contentDocument, h = d?.body ? Math.ceil(d.body.getBoundingClientRect().height) : 0, fh = f.getBoundingClientRect().height;

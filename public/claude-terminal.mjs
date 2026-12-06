@@ -1664,9 +1664,11 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   const panelHead = el("div", "ct-panel-head"); panelHead.append(newChat, convoSearch);
   // Server update: shown only while a completed build is waiting. Restart is always the owner's tap.
   const upBox = el("div", "ct-upd"); upBox.hidden = true;
-  let upBusy = false, upMsg = "", upErr = "";
+  let upBusy = false, upMsg = "", upErr = "", bootSeen = null;
   async function paintUpdate() {
     let s; try { const r = await fetch("/local/update-status", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { if (!upBusy) upBox.hidden = true; return; }
+    if (bootSeen == null) bootSeen = s.bootBuildId;
+    else if (s.bootBuildId && s.bootBuildId !== bootSeen && !upBusy && !input.value.trim() && !form.classList.contains("ct-working")) { location.reload(); return; } // the server restarted onto a newer build: pick it up without a tap
     if (!s.pendingBuildId) { upBox.hidden = true; return; }
     upBox.hidden = false; upBox.replaceChildren();
     const safe = s.safe, head = el("div", "ct-upd-head");
@@ -1695,7 +1697,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     };
     upBox.append(btn);
   }
-  paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 8000);
+  paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 4000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !upBusy) paintUpdate(); });
   panel.append(el("span", "ct-panel-grip"), panelHead, upBox, convoList, activity, resBox, settingsBox);
   if (chat === "together") settingsBox.querySelector(".ct-settings-name").textContent = "Display";
 
@@ -1735,6 +1738,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const from = input.offsetHeight; input.style.height = "auto";
     const to = Math.min(200, Math.max(40, input.scrollHeight));
     input.style.height = from + "px"; void input.offsetHeight; input.style.height = to + "px";
+    form.classList.toggle("ct-multi", to > 46); // more than one line: a rounded box, never an oval
   }
   function paintCompose() {
     const has = !!input.value.trim() || attachments.length > 0;
