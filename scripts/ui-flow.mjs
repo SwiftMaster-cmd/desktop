@@ -31,6 +31,7 @@ if (cmd === "begin") {
   stage(5, "isolated worktree");
   fs.mkdirSync(wtBase, { recursive: true }); const wt = path.join(wtBase, name);
   git(root, "worktree", "add", "-q", "-b", `ui/${name}`, wt, base);
+  const ex = path.resolve(root, git(root, "rev-parse", "--git-path", "info/exclude")); if (!fs.existsSync(ex) || !fs.readFileSync(ex, "utf8").includes("\nnode_modules\n")) fs.appendFileSync(ex, "\nnode_modules\n"); // the dependency symlink must not make the candidate look dirty
   if (!fs.existsSync(path.join(wt, "node_modules"))) fs.symlinkSync(path.join(root, "node_modules"), path.join(wt, "node_modules"));
   console.log(`  edit here, never in main: ${wt}\n  then: node scripts/ui-flow.mjs ship ${name} "message"`);
 } else if (cmd === "ship") {
