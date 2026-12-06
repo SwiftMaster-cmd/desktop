@@ -5045,3 +5045,7 @@ html,body,.desktop-main,.auth-form-wrap,.claude-screen,#claude-screen,.ct-chat-s
 .ct-stage,.cdx-stage,.cdx-conversations,.ct-log,.ct-chat-surface,.claude-screen,#claude-screen,.ct-turn,.ct-tabs,.ct-pager,.ct-island,.ct-w:has(>.ct-w),.ct-far-pad,.ct-activity,.ct-pond,.ct-sky,.ct-water{box-shadow:none!important;}
 .ct-log,.ct-log.ct-scrolled{-webkit-mask-image:none!important;mask-image:none!important;}
 .ct-chat-surface>*:first-child::before,.ct-log::before,.claude-screen::before,.claude-screen::after{display:none!important;}
+/* the chat panel is the page: same black, no edge where the status bar ends */
+.ct-panel,#main-content,main,body>*{background:#000!important;box-shadow:none!important;border-color:transparent!important;}
+.ct-panel{border:0!important;}
+.ct-dock-sheet{background:#0a0a0a!important;box-shadow:var(--elev-3)!important;}

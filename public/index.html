@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#f3f5f8" />
+    <meta name="theme-color" content="#000000" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Desktop" />
@@ -24,7 +24,7 @@
         const root=document.documentElement;
         Object.assign(root.dataset,{theme,accent:pick('accent',['forest','ocean','plum'],'forest'),textSize:pick('textSize',['standard','larger','largest'],'standard'),density:pick('density',['comfortable','compact'],'comfortable'),motion:stored.reduceMotion===true?'reduced':'system'});
         root.style.colorScheme=theme;
-        document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#101419':'#f3f5f8';
+        document.querySelector('meta[name="theme-color"]').content=theme==='dark'?'#000000':'#000000';
       } catch {} })();
     </script>
     <link rel="stylesheet" href="/style.css" />
