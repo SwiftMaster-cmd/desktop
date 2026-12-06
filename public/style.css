@@ -5030,3 +5030,11 @@ html,body,.desktop-main,.auth-form-wrap,.claude-screen,.ct-chat-surface,.ct-log{
 :root{--pool:#fff;--pool-a:.08}
 body::after{mix-blend-mode:screen;}
 :root[data-theme=light]{--text:#e8eee9;--muted:#a6b3aa;--surface:#0f0f0f;--tint:#1a1a1a;--border:#262626;--chrome:#000000ed;color-scheme:dark;}
+/* continuity on black: one neutral ladder (black page, then each raised layer a step lighter), no blue-grey, no boxes around boxes */
+:root,:root[data-theme=dark],:root[data-theme=light]{--surface:#121212;--tint:#1a1a1a;--ct-soft:#1a1a1a;--ct-softer:#0e0e0e;--ct-tile:#121212;--border:#262626;--bg:#000;--chrome:#000000ed;}
+.ct-assistant,.claude-screen .ct-assistant{background:none!important;box-shadow:none!important;padding:0 .15rem!important;border-radius:0!important;max-width:100%!important;}
+.ct-seg,.ct-island,.ct-dock{background:none!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;border:0!important;}
+.ct-pill{background:#ffffff14!important;box-shadow:var(--elev-2)!important;}
+.ct-bead,.ct-island-menu{background:none!important;box-shadow:none!important;}
+.ct-compose{background:var(--surface)!important;border-color:#262626!important;}
+.ct-panel,.ct-dock-sheet{background:#0a0a0a!important;}
