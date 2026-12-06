@@ -12,7 +12,11 @@
     "dev": "node server.mjs",
     "test": "node --test",
     "build": "node scripts/build-site.mjs",
-    "validate:site": "node scripts/validate-site.mjs"
+    "validate:site": "node scripts/validate-site.mjs",
+    "ui:verify": "node scripts/ui-verify.mjs",
+    "ui:begin": "node scripts/ui-flow.mjs begin",
+    "ui:ship": "node scripts/ui-flow.mjs ship",
+    "ui:confirm": "node scripts/ui-flow.mjs confirm"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"
