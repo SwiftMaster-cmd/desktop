@@ -5046,6 +5046,18 @@ html,body,.desktop-main,.auth-form-wrap,.claude-screen,#claude-screen,.ct-chat-s
 .ct-log,.ct-log.ct-scrolled{-webkit-mask-image:none!important;mask-image:none!important;}
 .ct-chat-surface>*:first-child::before,.ct-log::before,.claude-screen::before,.claude-screen::after{display:none!important;}
 /* the chat panel is the page: same black, no edge where the status bar ends */
-.ct-panel,#main-content,main,body>*{background:#000!important;box-shadow:none!important;border-color:transparent!important;}
+.ct-panel,#main-content,main,#desktop{background:#000!important;box-shadow:none!important;border-color:transparent!important;}
 .ct-panel{border:0!important;}
 .ct-dock-sheet{background:#0a0a0a!important;box-shadow:var(--elev-3)!important;}
+
+/* cleanup: dialogs, toast, nav, notices, code, user bubble all on the one neutral ladder, lit by the same light */
+dialog,.note-reader,.editor-dialog{background:#0a0a0a!important;color:var(--text)!important;border:1px solid #262626!important;box-shadow:var(--elev-3)!important;}
+dialog::backdrop{background:#000000a6!important;}
+.menu-backdrop,.ct-backdrop,:root[data-theme=dark] .ct-backdrop{background:#00000080!important;}
+.toast{background:#1a1a1a!important;color:var(--text)!important;box-shadow:var(--elev-3)!important;}
+.mobile-nav{background:#000000ed!important;border-top-color:#262626!important;}
+.ct-notice,:root[data-theme=dark] .ct-notice{background:#1a1a1a!important;color:#e8d3a6!important;box-shadow:var(--elev-1);}
+.ct-error,:root[data-theme=dark] .ct-error{background:#1a1a1a!important;color:#ffb4a8!important;border:1px solid #3a2420!important;box-shadow:var(--elev-1);}
+.ct-term,:root[data-theme=dark] .ct-term{background:#0a0a0a!important;box-shadow:var(--recess);}
+.ct-code,:root[data-theme=dark] .ct-code{background:#0a0a0a!important;box-shadow:var(--recess)!important;}
+.ct-user{background:#1f1f1f!important;color:var(--text)!important;box-shadow:var(--elev-2)!important;}
