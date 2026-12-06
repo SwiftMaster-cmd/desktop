@@ -5077,3 +5077,6 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-live-sheet.is-out .ct-ls-head,.ct-live-sheet.is-out .ct-ls-body{transform:scale(.9) translateY(14px);transition:transform .25s;}
 @keyframes ct-ls-bubble{from{opacity:0;transform:translateY(24px) scale(.82);}to{opacity:1;transform:none;}}
 @media (prefers-reduced-motion:reduce){.ct-ls-head,.ct-ls-body{animation:none;}}
+/* the live line is a button: cancel the global 44px touch height so idle takes no room */
+.ct-dock-status{min-height:0!important;box-sizing:border-box;}
+.ct-dock-status:not(.is-on){height:0!important;padding:0!important;margin:0!important;pointer-events:none;overflow:hidden;}
