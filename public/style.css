@@ -5093,3 +5093,14 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-assistant .ct-ck .ct-st-ico{width:14px!important;height:14px!important;font-size:.5rem!important;}
 .ct-assistant .ct-w{margin:.3rem 0 0!important;}
 .ct-assistant>*:last-child{margin-bottom:0!important;}
+
+/* a view's sheet escapes the bubble: the frame covers the screen while it is open */
+.ct-view-frame.ct-sheet-open{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;z-index:2000;transition:none!important;opacity:1!important;}
+
+/* bubbles size to their content; wide content (views, tables, code, charts) gets the full row */
+.ct-assistant,.claude-screen .ct-assistant{width:fit-content!important;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;}
+.ct-assistant:has(.ct-view,table,pre,.ct-code,.ct-term,.ct-w:not(.ct-checks):not(.ct-chips):not(.ct-people)),.claude-screen .ct-assistant:has(.ct-view,table,pre,.ct-code,.ct-term){width:100%!important;max-width:100%!important;}
+.ct-assistant pre,.ct-assistant table{max-width:100%;overflow-x:auto;}
+.ct-assistant .ct-view{margin:.25rem 0 0!important;}
+.ct-assistant>.ct-text>*:first-child{margin-top:0!important;}
+.ct-assistant>.ct-text>*:last-child{margin-bottom:0!important;}

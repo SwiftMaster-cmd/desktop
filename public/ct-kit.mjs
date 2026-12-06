@@ -175,7 +175,8 @@ export function kitMain() {
     document.body.append(back, sh);
     const body = sh.lastElementChild, prev = mount; mount = body; try { build(body); } finally { mount = prev; }
     requestAnimationFrame(() => { back.classList.add("on"); sh.classList.add("on"); });
-    const close = () => { back.classList.remove("on"); sh.classList.remove("on"); setTimeout(() => { back.remove(); sh.remove(); }, 450); };
+    try { parent.postMessage({ ctView: ID, sheet: 1 }, "*"); } catch {}
+    const close = () => { back.classList.remove("on"); sh.classList.remove("on"); setTimeout(() => { back.remove(); sh.remove(); if (!document.querySelector(".k-sheet")) try { parent.postMessage({ ctView: ID, sheet: 0 }, "*"); } catch {} }, 450); };
     back.onclick = close; sh.querySelector(".k-sheet-x").onclick = close; return close;
   }
 
