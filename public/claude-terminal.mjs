@@ -1120,8 +1120,25 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   // (label, step meter, time); other beads are symbols with a light when they work.
   const dock = el('div', 'ct-dock'), island = el('div', 'ct-island');
   island.setAttribute('role', 'tablist'); island.setAttribute('aria-label', 'Assistants');
-  const beads = new Map(), seg = el('div', 'ct-seg'), pill = el('span', 'ct-pill'), status = el('div', 'ct-dock-status');
+  const beads = new Map(), seg = el('div', 'ct-seg'), pill = el('span', 'ct-pill'), status = el('button', 'ct-dock-status'); status.type = 'button';
   pill.setAttribute('aria-hidden', 'true'); status.setAttribute('aria-live', 'polite'); seg.append(pill);
+  // Tap the live line to switch a bubbly overlay of what the assistant is doing (replaces the pill above the reply).
+  let liveSheet = null, liveTimer = 0;
+  const closeLive = () => { clearInterval(liveTimer); const sh = liveSheet; liveSheet = null; if (!sh) return; sh.classList.add('is-out'); setTimeout(() => sh.remove(), 260); };
+  const paintLive = () => {
+    if (!liveSheet) return;
+    const w = [...document.querySelectorAll('.ct-turn .ct-work.ct-live')].pop();
+    const head = liveSheet.querySelector('.ct-ls-head'), body = liveSheet.querySelector('.ct-ls-body');
+    head.textContent = status.textContent || 'Working';
+    body.replaceChildren(...(w ? [...w.querySelectorAll('.ct-work-body > *')].map((n) => n.cloneNode(true)) : []));
+    if (!body.children.length) body.append(el('p', 'ct-ls-empty', 'Thinking…'));
+  };
+  status.onclick = () => {
+    if (liveSheet) return closeLive();
+    liveSheet = el('div', 'ct-live-sheet'); liveSheet.append(el('div', 'ct-ls-head'), el('div', 'ct-ls-body'));
+    liveSheet.addEventListener('click', (e) => { if (e.target === liveSheet) closeLive(); });
+    document.body.append(liveSheet); paintLive(); liveTimer = setInterval(() => { if (!status.classList.contains('is-on')) return closeLive(); paintLive(); }, 800);
+  };
   for (const [id, label] of DOCK) {
     const b = el('button', `ct-bead ct-v-${id}`); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.id = id; b.setAttribute('aria-label', label);
     const ico = el('span', 'ct-bead-ico'); ico.innerHTML = dockIcon(id);

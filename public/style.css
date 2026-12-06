@@ -5061,3 +5061,19 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-term,:root[data-theme=dark] .ct-term{background:#0a0a0a!important;box-shadow:var(--recess);}
 .ct-code,:root[data-theme=dark] .ct-code{background:#0a0a0a!important;box-shadow:var(--recess)!important;}
 .ct-user{background:#1f1f1f!important;color:var(--text)!important;box-shadow:var(--elev-2)!important;}
+
+/* working lives at the bottom: hide the pill above the reply; the bottom line is a tappable switch that opens a bubbly overlay */
+.ct-work.ct-live{display:none!important;}
+.ct-dock-status{background:none;border:0;padding:0;font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;pointer-events:auto;}
+.ct-dock-status.is-on{padding:.2rem .7rem;height:1.5rem;line-height:1.1;border-radius:999px;transition:background-color .2s,transform .35s var(--ct-spring);}
+.ct-dock-status.is-on:active{transform:scale(.92);background:#ffffff14;}
+.ct-live-sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:0 12px calc(130px + env(safe-area-inset-bottom));background:#00000066;animation:ct-fade .2s both;}
+.ct-live-sheet.is-out{opacity:0;transition:opacity .25s;}
+.ct-live-sheet::before{content:"";position:absolute;inset:0;pointer-events:none;}
+.ct-ls-head,.ct-ls-body{width:min(100%,560px);background:#121212;box-shadow:var(--elev-3);}
+.ct-live-sheet{flex-direction:column;align-items:center;justify-content:flex-end;gap:0;}
+.ct-ls-head{padding:.7rem 1.1rem;border-radius:22px 22px 0 0;font-weight:600;font-size:.9rem;color:var(--text);transform-origin:50% 100%;animation:ct-ls-bubble .55s var(--ct-spring) both;}
+.ct-ls-body{max-height:50vh;overflow:auto;padding:.4rem 1.1rem 1rem;border-radius:0 0 22px 22px;display:flex;flex-direction:column;gap:.4rem;font-size:.85rem;color:var(--muted);animation:ct-ls-bubble .55s .04s var(--ct-spring) both;transform-origin:50% 100%;}
+.ct-live-sheet.is-out .ct-ls-head,.ct-live-sheet.is-out .ct-ls-body{transform:scale(.9) translateY(14px);transition:transform .25s;}
+@keyframes ct-ls-bubble{from{opacity:0;transform:translateY(24px) scale(.82);}to{opacity:1;transform:none;}}
+@media (prefers-reduced-motion:reduce){.ct-ls-head,.ct-ls-body{animation:none;}}
