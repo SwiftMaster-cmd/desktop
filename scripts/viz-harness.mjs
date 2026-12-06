@@ -2,8 +2,9 @@
 import { kitMain } from "../public/ct-kit.mjs";
 import { vizCore, vizMain } from "../public/ct-viz.mjs";
 import { healthViz } from "../local-host/viz-adapters.mjs";
-import * as F from "./viz-fixtures.mjs";
-import { writeFileSync } from "node:fs";
+import * as F from "../test/viz-fixtures.mjs";
+import { writeFileSync, mkdirSync } from "node:fs";
+mkdirSync("/tmp/vizh", { recursive: true });
 import { execFileSync } from "node:child_process";
 const health = healthViz({ goals: { sleepMin: 450, steps: 10000 }, days: [
   { date: "2026-12-02", steps: 18435, restingHr: 59, hrv: 52, recovery: 46, sleepMin: 302, sleepScore: 60 },

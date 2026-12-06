@@ -5018,3 +5018,15 @@ dialog
 /* the pool of light: a soft highlight where the source is, falling off across the whole page */
 body::after{content:"";position:fixed;inset:0;z-index:2147483000;pointer-events:none;mix-blend-mode:soft-light;opacity:var(--pool-a);background:radial-gradient(circle at calc(50% + var(--lx)*60%) calc(50% + var(--ly)*60%),var(--pool),transparent 65%);}
 @media (prefers-reduced-motion:reduce){:is(.ct-choice,.tool-tile,.item-card,.home-action,.conn-tile,.ct-tier,.ct-w){transition:none}}
+
+/* more surfaces on the same light */
+:is(.composition-hero,.ct-conn-retry,.ct-convo-rename,.ct-dev-handoff-control,.ct-key,.ct-mini-toast,.ct-petal,.ct-pond,.ct-run-go,.ct-sun,.ct-tip,.ct-turn>.ct-user,.ct-update,.ct-user,.import-preview,.net-bar-retry,.revision-panel,.search-box,.search-box kbd,.type-picker){box-shadow:var(--elev-2);}
+/* the dock sits on the page itself: no container blocks, only the lit active symbol */
+.ct-dock-seg,.ct-dock-now,.ct-dock-now.is-idle,.ct-dock-more,.ct-dock-btn,.ct-dock-pager .ct-pager{background:none!important;box-shadow:none!important;}
+.ct-dock-btn.on{box-shadow:var(--elev-1)!important;background:#ffffff0d!important;}
+/* the site is solid black */
+:root,:root[data-theme=dark],:root[data-theme=light]{--canvas:#000;}
+html,body,.desktop-main,.auth-form-wrap,.claude-screen,.ct-chat-surface,.ct-log{background:#000!important;}
+:root{--pool:#fff;--pool-a:.08}
+body::after{mix-blend-mode:screen;}
+:root[data-theme=light]{--text:#e8eee9;--muted:#a6b3aa;--surface:#0f0f0f;--tint:#1a1a1a;--border:#262626;--chrome:#000000ed;color-scheme:dark;}
