@@ -5086,3 +5086,10 @@ dialog::backdrop{background:#000000a6!important;}
 /* replies are message bubbles again: soft grey, big radius, lit by the shared light */
 .ct-assistant,.claude-screen .ct-assistant{background:#242424!important;color:var(--text)!important;border-radius:26px!important;padding:.8rem 1.1rem!important;max-width:84%!important;box-shadow:var(--elev-1)!important;border:0!important;}
 @media (max-width:650px){.ct-assistant,.claude-screen .ct-assistant{max-width:88%!important;}}
+
+/* tighter checks inside bubbles */
+.ct-assistant .ct-checks{gap:.25rem .3rem!important;margin:.3rem 0 0!important;}
+.ct-assistant .ct-ck{min-height:22px!important;font-size:.72rem!important;padding:0 .5rem 0 .2rem!important;box-shadow:none!important;background:#ffffff14!important;}
+.ct-assistant .ct-ck .ct-st-ico{width:14px!important;height:14px!important;font-size:.5rem!important;}
+.ct-assistant .ct-w{margin:.3rem 0 0!important;}
+.ct-assistant>*:last-child{margin-bottom:0!important;}
