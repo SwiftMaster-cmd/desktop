@@ -2328,6 +2328,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const f = e.data && viewFrames.get(e.data.ctView); if (!f || e.source !== f.contentWindow) return;
     if (!f.isConnected) { viewFrames.delete(e.data.ctView); return; }
     if (e.data.sheet != null) { // a sheet inside the view needs room: grow the frame while it is open, then settle back
+      f.closest(".ct-assistant")?.classList.toggle("ct-sheet-on", !!e.data.sheet);
       if (e.data.sheet) { f._h0 = f.style.height; f.style.height = Math.round(Math.min(innerHeight * 0.8, 640)) + "px"; setTimeout(() => f.scrollIntoView({ block: "center", behavior: "smooth" }), 60); }
       else if (f._h0 != null) { f.style.height = f._h0; f._h0 = null; }
       return;

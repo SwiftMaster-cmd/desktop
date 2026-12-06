@@ -5106,3 +5106,8 @@ dialog::backdrop{background:#000000a6!important;}
 .ct-assistant:has(.ct-view:not(.ct-view-slim),table,pre,.ct-code,.ct-term,.ct-w:not(.ct-checks):not(.ct-chips):not(.ct-people):not(.ct-view)),.claude-screen .ct-assistant:has(.ct-view:not(.ct-view-slim),table,pre,.ct-code,.ct-term){width:100%!important;max-width:100%!important;}
 .ct-view-slim{margin:0!important;}
 .ct-view-slim .ct-view-frame{margin:0;}
+
+/* while a view's info sheet is open the bubble steps aside: only the sheet shows, full width */
+.ct-assistant.ct-sheet-on{background:none!important;box-shadow:none!important;padding:0!important;width:100%!important;max-width:100%!important;}
+.ct-assistant.ct-sheet-on>:not(.ct-view),.ct-assistant.ct-sheet-on>.ct-text,.ct-assistant.ct-sheet-on .ct-view~*{display:none!important;}
+.ct-assistant.ct-sheet-on .ct-view{margin:0!important;}
