@@ -120,7 +120,7 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
     for (let i = 0; i < 2; i++) {
       const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i);
       const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const { day } = await rawDay(k); const sl = summarizeSleep(day); if (sl) return sl;
+      const { day } = await rawDay(k); const sl = summarizeSleep(day); if (sl) return { ...sl, day: k, stale: k !== date };
     }
     return null;
   }

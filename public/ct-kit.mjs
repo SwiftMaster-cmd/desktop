@@ -137,8 +137,19 @@ export function kitMain() {
   .k-info-row{display:flex;justify-content:flex-end;margin-top:-4px}
   .k-info{width:28px;height:28px;border-radius:50%;border:1px solid transparent;cursor:pointer;color:var(--muted);font:italic 700 13px Georgia,serif;background:linear-gradient(var(--tile),var(--tile)) padding-box,conic-gradient(from var(--r,0deg),var(--aur1),var(--aur2),var(--aur3),var(--aur4),var(--aur1)) border-box;animation:k-spin 8s linear infinite;transition:transform .25s cubic-bezier(.34,1.56,.64,1)}
   .k-info:active{transform:scale(.9)}
+  /* depth + light: one neutral light from above-left; edge highlight on top, soft contact shadow below, a sheen that follows the pointer */
+  :root{--lit:#ffffff22;--shade:#0000001f;--lx:30%;--ly:0%}
+  .k-card,.k-stat,.k-tile,.k-fold{background:linear-gradient(180deg,color-mix(in srgb,#fff 5%,var(--tile)),var(--tile) 55%);box-shadow:inset 0 1px 0 var(--lit),inset 0 0 0 1px #ffffff0a,0 1px 1px var(--shade),0 6px 14px -6px var(--shade),0 18px 30px -18px var(--shade);transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s}
+  .k-card::after,.k-stat::after,.k-tile::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(180px circle at var(--lx) var(--ly),#ffffff14,transparent 70%);opacity:.9}
+  .k-stat{position:relative}
+  .k-tile:hover,.k-stat:hover{transform:translateY(-2px);box-shadow:inset 0 1px 0 var(--lit),inset 0 0 0 1px #ffffff0f,0 2px 2px var(--shade),0 12px 22px -8px var(--shade),0 26px 40px -22px var(--shade)}
+  .k-tile:active,.k-stat:active{transform:translateY(0) scale(.985)}
+  .k-row,.k-seg button{box-shadow:inset 0 1px 0 #ffffff12,0 1px 2px var(--shade)}
+  .k-card .k-card,.k-fold .k-card,.k-sheet-body .k-card{box-shadow:inset 0 1px 0 var(--lit),0 1px 2px var(--shade)}
+  .k-info{box-shadow:inset 0 1px 0 var(--lit),0 2px 6px -2px var(--shade)}
   @media (prefers-reduced-motion:reduce){*{animation:none!important}}`;
   const st = document.createElement("style"); st.textContent = css; document.head.append(st);
+  document.addEventListener("pointermove", (e) => { const t = e.target.closest && e.target.closest(".k-card,.k-stat,.k-tile"); if (!t) return; const r = t.getBoundingClientRect(); t.style.setProperty("--lx", (e.clientX - r.left) + "px"); t.style.setProperty("--ly", (e.clientY - r.top) + "px"); }, { passive: true });
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const num = (s) => typeof s === "number" ? s : parseFloat(String(s).replace(/[^\d.-]/g, ""));

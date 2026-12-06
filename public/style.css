@@ -4793,3 +4793,26 @@ body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
   height:0;opacity:0;transform:translateY(4px);transition:height .3s,opacity .3s,transform .3s}
 .ct-dock-status.is-on{height:.95rem;opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.ct-pill,.ct-seg .ct-bead,.ct-seg .ct-bead-ico,.ct-dock-status{transition:none}}
+
+
+/* ===== Chat depth + light =====
+   One neutral light source above-left. Surfaces stack: page < message < widget < sheet.
+   Top edge catches light, bottom edge casts a contact shadow. No colored glows on fields (kept: working orbit, aurora text). */
+.claude-screen{
+  --lit:#ffffff;--ct-d1:#0000000a;--ct-d2:#00000014;--ct-d3:#0000001f;
+  --ct-depth-1:0 1px 1px var(--ct-d1),0 3px 8px -3px var(--ct-d2);
+  --ct-depth-2:0 1px 2px var(--ct-d1),0 8px 18px -8px var(--ct-d2),0 22px 40px -24px var(--ct-d3);
+  --ct-depth-3:0 2px 4px var(--ct-d1),0 16px 32px -12px var(--ct-d2),0 40px 70px -30px var(--ct-d3);
+}
+:root[data-theme=dark] .claude-screen{--ct-d1:#00000040;--ct-d2:#00000066;--ct-d3:#0000008c;}
+.claude-screen .ct-user{background:linear-gradient(165deg,color-mix(in srgb,var(--action) 80%,#fff) 0%,var(--action) 55%,color-mix(in srgb,var(--action) 88%,#000) 100%);box-shadow:inset 0 1px 0 #ffffff55,inset 0 -1px 0 #00000018,var(--ct-depth-2);}
+.claude-screen .ct-compose{background:linear-gradient(180deg,color-mix(in srgb,var(--lit) 5%,var(--surface)),var(--surface));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 22%,transparent),var(--ct-depth-2);}
+.claude-screen .ct-compose:focus-within{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 30%,transparent),var(--ct-depth-3);transform:translateY(-1px);}
+.claude-screen .ct-table,.claude-screen .ct-tier,.claude-screen .ct-work>summary,.claude-screen .ct-list>li,.claude-screen .ct-callout{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 14%,transparent),var(--ct-depth-1);}
+.claude-screen .ct-choice{background:linear-gradient(180deg,color-mix(in srgb,var(--lit) 6%,var(--surface)),var(--surface));box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 18%,transparent),var(--ct-depth-1);transition:transform .25s var(--ct-spring),box-shadow .25s;}
+.claude-screen .ct-choice:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 22%,transparent),var(--ct-depth-2);}
+.claude-screen .ct-choice:active{transform:scale(.96);box-shadow:var(--ct-depth-1);}
+.claude-screen .ct-panel,.claude-screen .ct-dock-sheet{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 16%,transparent),var(--ct-depth-3);}
+.claude-screen .ct-seg{box-shadow:inset 0 1px 0 color-mix(in srgb,var(--lit) 16%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent),var(--ct-depth-2);}
+.claude-screen .ct-pill{box-shadow:inset 0 1px 0 #ffffff33,0 2px 4px #0003,0 6px 12px -4px #0004;}
+@media (prefers-reduced-motion:reduce){.claude-screen .ct-choice,.claude-screen .ct-compose{transition:none}}
