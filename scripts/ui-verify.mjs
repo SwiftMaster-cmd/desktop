@@ -31,6 +31,7 @@ const SCEN = {
   "reply-slim-view": bubV("Opening sentence.", view(KNOW, true)),
   "reply-wide-view": bubV("Opening sentence.", view(`kit.title("Board","sub");kit.stats([["85","commits"],["3","bad","bad"]]);kit.chart("bar","Hours",[["Mon","8h"],["Tue","6h"],["Wed","9h"]]);` + KNOW)),
   "know-open": bubV("Opening sentence.", view(KNOW + `document.querySelector(".k-info").click();`, true)),
+  "pair-long": user("A long message from the user that has to wrap over several lines inside the blue bubble. ".repeat(3)) + bub("<p>" + "And a long reply that also wraps. ".repeat(8) + "</p>"),
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
 };
 const WIDTHS = [[390, 760], [900, 700]];
