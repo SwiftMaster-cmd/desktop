@@ -2327,8 +2327,10 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   window.addEventListener("message", (e) => {
     const f = e.data && viewFrames.get(e.data.ctView); if (!f || e.source !== f.contentWindow) return;
     if (!f.isConnected) { viewFrames.delete(e.data.ctView); return; }
-    if (e.data.sheet != null) { // a sheet inside the view needs the whole screen, not the bubble's height
-      const box = f.parentNode; if (e.data.sheet) { box.style.height = box.offsetHeight + "px"; f.classList.add("ct-sheet-open"); } else { f.classList.remove("ct-sheet-open"); box.style.height = ""; } return;
+    if (e.data.sheet != null) { // a sheet inside the view needs room: grow the frame while it is open, then settle back
+      if (e.data.sheet) { f._h0 = f.style.height; f.style.height = Math.round(Math.min(innerHeight * 0.8, 640)) + "px"; setTimeout(() => f.scrollIntoView({ block: "center", behavior: "smooth" }), 60); }
+      else if (f._h0 != null) { f.style.height = f._h0; f._h0 = null; }
+      return;
     }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
