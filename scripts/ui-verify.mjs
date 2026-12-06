@@ -20,7 +20,7 @@ const kitDoc = (code) => `<!doctype html><html><head><meta name="viewport" conte
 const view = (code, slim) => `<div class="ct-w ct-view ct-view-ready${slim ? " ct-view-slim" : ""}"><iframe class="ct-view-frame" style="height:44px;color-scheme:dark" data-kit="1" srcdoc="${esc(kitDoc(code))}"></iframe></div>`;
 const checks = `<div class="ct-w ct-checks"><span class="ct-ck" data-s="ok" style="--i:0"><span class="ct-st-ico"></span>Pushed<b>committed</b></span><span class="ct-ck" data-s="wait" style="--i:1"><span class="ct-st-ico"></span>Live<b>after reply</b></span></div>`;
 const bub = (inner, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text">${inner}</div></div></div>`;
-const bubV = (text, v, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text"><p>${text}</p></div>${v}</div></div>`;
+const bubV = (text, v, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text"><p>${text}</p>${v}</div></div></div>`; // views sit inside .ct-text, as in the app
 const user = (t) => `<div class="ct-turn"><div class="ct-user">${t}</div></div>`;
 const KNOW = `kit.know({"Should know":["**Not checked:** a long line of text that should wrap inside the panel without clipping at the edge.","**Second:** more."],"Can know":["**File:** x"]});`;
 
@@ -35,6 +35,7 @@ const SCEN = {
   "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "launcher-icon": `<nav class="mobile-nav" style="position:static;display:flex;justify-content:center;padding:14px"><button class="nav-item" style="color:#e8e8ee;background:#1a1a1a;border-radius:18px;padding:12px"><svg class="icon" viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round" data-orb="1"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg></button></nav>`,
+  "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),400);`)) + `<p class="after">Text after the view</p>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
 };
 const WIDTHS = [[390, 760], [900, 700]];
@@ -45,7 +46,14 @@ const probe = `(${function () {
   const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
   const lum = (c) => { const [r, g, b] = rgb(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-  for (const el of document.querySelectorAll(".ct-assistant,.ct-user")) {
+  for (const f of document.querySelectorAll(".ct-sheet-frame")) {
+    const r = f.getBoundingClientRect(), d = f.contentDocument, body = d?.querySelector(".k-sheet .k-sheet-body");
+    if (r.height < 200 || r.width < 200 || getComputedStyle(f).display === "none") bad.push(`open sheet's frame is hidden (${Math.round(r.width)}x${Math.round(r.height)}) - black nothingness`);
+    if (!body || !body.children.length) bad.push("open sheet has no content");
+    for (let a = f.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).display === "none") { bad.push("an ancestor of the open frame is hidden: " + a.className); break; }
+  }
+  if (document.body.dataset.scenario === "board-open" && !document.querySelector(".ct-sheet-frame")) bad.push("tapping a tile did not open a sheet");
+  for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
     if (r.right > vw + 1 || r.left < -1) bad.push(`${name} outside viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
     if (el.scrollWidth > el.clientWidth + 1) bad.push(`${name} content overflows horizontally (${el.scrollWidth}>${el.clientWidth})`);
@@ -57,7 +65,7 @@ const probe = `(${function () {
   }
   for (const c of document.querySelectorAll(".ct-compose")) { const r = c.getBoundingClientRect(), rad = parseFloat(getComputedStyle(c).borderTopLeftRadius); if (r.height > 64 && rad >= r.height / 2 - 1) bad.push(`message box is an oval (${Math.round(rad)}px radius on ${Math.round(r.height)}px height)`); if (r.height <= 64 && rad < r.height / 2 - 2) bad.push("one-line message box is not a pill"); }
   const me = document.querySelector(".ct-user"); if (me && getComputedStyle(me).backgroundColor !== "rgb(74, 168, 245)") bad.push("user bubble is not the send-button blue: " + getComputedStyle(me).backgroundColor);
-  for (const f of document.querySelectorAll("iframe[data-kit]")) {
+  for (const f of document.querySelectorAll("iframe[data-kit]:not(.ct-sheet-frame)")) {
     const d = f.contentDocument, h = d?.body ? Math.ceil(d.body.getBoundingClientRect().height) : 0, fh = f.getBoundingClientRect().height;
     if (!d || !d.querySelector(".k-info-row, .k-card, .k-stats, .k-title")) bad.push("view rendered nothing");
     if (h > fh + 2) bad.push(`view content clipped by its frame (${h} > ${Math.round(fh)})`);
@@ -71,7 +79,7 @@ const probe = `(${function () {
 
 const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold" width="1" height="1" alt="">
 <script>
-addEventListener("message",e=>{const d=e.data;if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
+addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
 setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},1100);
 ${CL}</body></html>`;
 

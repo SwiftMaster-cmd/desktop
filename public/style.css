@@ -5109,8 +5109,9 @@ dialog::backdrop{background:#000000a6!important;}
 
 /* while a view's info sheet is open the bubble steps aside: only the sheet shows, full width */
 .ct-assistant.ct-sheet-on{background:none!important;box-shadow:none!important;padding:0!important;width:100%!important;max-width:100%!important;}
-.ct-assistant.ct-sheet-on>:not(.ct-view),.ct-assistant.ct-sheet-on>.ct-text,.ct-assistant.ct-sheet-on .ct-view~*{display:none!important;}
-.ct-assistant.ct-sheet-on .ct-view{margin:0!important;}
+/* views live inside .ct-text, so hide everything that is not the open frame or one of its ancestors (never the frame itself) */
+.ct-assistant.ct-sheet-on :not(:has(.ct-sheet-frame)):not(.ct-sheet-frame){display:none!important;}
+.ct-assistant.ct-sheet-on .ct-text,.ct-assistant.ct-sheet-on .ct-view{margin:0!important;padding:0!important;}
 
 /* the message box is a pill for one line and a rounded box once it wraps */
 .ct-compose{transition:border-radius .25s,border-color .25s,box-shadow .3s!important;}
