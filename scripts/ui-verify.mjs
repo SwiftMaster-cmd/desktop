@@ -34,6 +34,7 @@ const SCEN = {
   "pair-long": user("A long message from the user that has to wrap over several lines inside the blue bubble. ".repeat(3)) + bub("<p>" + "And a long reply that also wraps. ".repeat(8) + "</p>"),
   "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
+  "launcher-icon": `<nav class="mobile-nav" style="position:static;display:flex;justify-content:center;padding:14px"><button class="nav-item" style="color:#e8e8ee;background:#1a1a1a;border-radius:18px;padding:12px"><svg class="icon" viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round" data-orb="1"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg></button></nav>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
 };
 const WIDTHS = [[390, 760], [900, 700]];

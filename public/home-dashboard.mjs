@@ -62,7 +62,7 @@ export function mountHome({ api, firebaseMode, icon, navigate, getItems, getTool
       ["note", "New note", () => openEditor(null, "note")],
       ["link", "New shortcut", () => openEditor(null, "link")],
       ...(firebaseMode ? [["check", "Reminders", () => navigate("reminders")], ["people", "Contacts", () => navigate("contacts")]] : []),
-      ["grid", "All tools", () => navigate("tools")],
+      ["orb", "All tools", () => navigate("tools")],
     ];
     for (const [ic, label, fn] of actions) {
       const b = el("button", "home-action");
