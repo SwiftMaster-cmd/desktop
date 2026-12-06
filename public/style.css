@@ -5083,3 +5083,6 @@ dialog::backdrop{background:#000000a6!important;}
 /* user bubble keeps the blue that matches the send button; lit by the shared light, no gradient, no outline */
 .ct-user,.ct-turn>.ct-user,.claude-screen .ct-user{background:var(--bub-me)!important;color:var(--bub-me-ink)!important;border:0!important;box-shadow:var(--elev-2)!important;}
 .ct-user .ct-user-file{background:#ffffff30!important;box-shadow:none!important;}
+/* replies are message bubbles again: soft grey, big radius, lit by the shared light */
+.ct-assistant,.claude-screen .ct-assistant{background:#242424!important;color:var(--text)!important;border-radius:26px!important;padding:.8rem 1.1rem!important;max-width:84%!important;box-shadow:var(--elev-1)!important;border:0!important;}
+@media (max-width:650px){.ct-assistant,.claude-screen .ct-assistant{max-width:88%!important;}}
