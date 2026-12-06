@@ -37,7 +37,7 @@ if (cmd === "begin") {
 } else if (cmd === "ship") {
   const msg = rest.join(" ").trim(), wt = path.join(wtBase, name ?? ""); if (!msg || !fs.existsSync(wt)) stop("usage: ship <name> \"message\" (after begin)");
   stage(5, "commit the candidate in its worktree");
-  git(wt, "add", "-A", "--", ".", ":!node_modules");
+  git(wt, "add", "-A");
   if (git(wt, "status", "--porcelain")) git(wt, "commit", "-q", "-m", `${msg}\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`);
   const base = git(wt, "merge-base", "HEAD", git(root, "rev-parse", "HEAD")), cand = git(wt, "rev-parse", "HEAD");
   if (git(root, "rev-parse", "HEAD") !== base) stop("main moved since begin; rebase the candidate onto main, then ship again");
