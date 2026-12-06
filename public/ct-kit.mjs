@@ -126,6 +126,14 @@ export function kitMain() {
   .k-tile[data-tone=warn]::after{color:#f0a030}
   .k-tile .k-mini{display:block;height:22px;margin-top:4px}.k-tile .k-mini svg{display:block;height:100%;width:100%;overflow:visible}
   .k-tile.more{align-items:center;justify-content:center;background:var(--soft)}.k-tile.more b{font-size:16px;color:var(--muted)}
+  .k-board>.k-tile{height:var(--th,74px);transition:transform .25s cubic-bezier(.34,1.56,.64,1),opacity .35s,box-shadow .35s}
+  .k-board.has-open>.k-tile:not(.on){opacity:.5}
+  .k-board>.k-tile.on{opacity:1;background:color-mix(in srgb,var(--aur1) 13%,var(--tile));box-shadow:var(--lit-1),0 0 0 1.5px color-mix(in srgb,var(--aur1) 70%,transparent),0 8px 22px -10px var(--aur-glow,#0008)}
+  .k-tile-open{grid-column:1/-1;position:relative;height:0;overflow:hidden;border-radius:15px;background:var(--tile);transition:height .42s cubic-bezier(.22,1,.36,1),margin .42s cubic-bezier(.22,1,.36,1);margin:-6px 0 0}
+  .k-tile-open.open{margin:0}
+  .k-tile-open>.k-tile-in{display:grid;gap:10px;align-content:start;padding:12px 10px 10px;opacity:0;transform:translateY(-8px);transition:opacity .3s .08s,transform .42s cubic-bezier(.22,1,.36,1)}
+  .k-tile-open.open>.k-tile-in{opacity:1;transform:none}
+  .k-tile-open::before{content:"";position:absolute;top:0;left:var(--cx,50%);width:22px;height:3px;margin-left:-11px;border-radius:0 0 3px 3px;background:var(--aur1);opacity:.9}
   .k-sheet-back{position:fixed;inset:0;z-index:30;background:color-mix(in srgb,var(--canvas) 55%,transparent);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .3s}
   .k-sheet-back.on{opacity:1}
   .k-sheet{position:fixed;inset:6px 4px;z-index:31;display:flex;flex-direction:column;border-radius:20px;background:var(--canvas);box-shadow:0 20px 50px -12px #000a,0 0 0 1px var(--line);transform-origin:var(--ox,50%) var(--oy,50%);transform:scale(.3);opacity:0;transition:transform .5s cubic-bezier(.34,1.25,.64,1),opacity .25s}
@@ -659,26 +667,47 @@ export function kitMain() {
       const tileHtml = (t, i) => `<div class="k-tile" data-i="${i}" data-tone="${t.tone || ""}" style="grid-column:span ${Math.min(cols, t.span || 1)};animation-delay:${i * 35}ms"><span>${esc(t.title)}</span><b>${esc(t.value ?? "")}</b>${mini(t)}</div>`;
       // Size to the room actually left once laid out: the view's height budget minus what sits above and below the board.
       const fit = () => {
-        const sheet = box.closest(".k-sheet-body"), top = box.getBoundingClientRect().top;
+        if (panel) return; // a tile is open: keep it, relayout once it closes
+        const sheet = box.closest(".k-sheet-body, .k-tile-open"), top = box.getBoundingClientRect().top;
         const below = sheet ? 8 : Math.max(0, document.documentElement.scrollHeight - box.getBoundingClientRect().bottom - 4);
-        const avail = Math.max(200, sheet ? sheet.getBoundingClientRect().bottom - top - 12 : (window.__VIEW_MAX || 640) - top - below);
+        const avail = opts.all ? 1e5 : Math.max(200, sheet ? sheet.getBoundingClientRect().bottom - top - 12 : (window.__VIEW_MAX || 640) - top - below);
         const maxRows = Math.max(1, Math.floor((avail + gap) / (minH + gap)));
         shown = tiles.slice(); if (Math.ceil(cells(shown) / cols) > maxRows) while (shown.length && Math.ceil((cells(shown) + 1) / cols) > maxRows) shown.pop();
         rest = tiles.slice(shown.length);
         const rows = Math.ceil((cells(shown) + (rest.length ? 1 : 0)) / cols), h = Math.max(minH, Math.min(opts.maxH || 132, Math.floor((avail - gap * (rows - 1)) / rows)));
-        box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.gridAutoRows = `${h}px`;
+        box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.setProperty("--th", `${opts.all ? minH : h}px`);
         box.innerHTML = shown.map(tileHtml).join("") + (rest.length ? `<div class="k-tile more" data-more="1"><b>+${rest.length}</b><span>more</span></div>` : "");
       };
-      box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.gridAutoRows = `${minH}px`;
+      let panel = null, openEl = null;
+      box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.setProperty("--th", `${minH}px`);
       box.innerHTML = tiles.map(tileHtml).join("");
-      requestAnimationFrame(() => requestAnimationFrame(fit)); addEventListener("load", fit); let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(fit, 120); });
-      const open = (t, from) => openSheet(t.title, () => (t.peek ? t.peek() : kit.note(`${t.title}: ${t.value ?? ""}`)), from);
-      const moreTile = { title: "More", peek: () => kit.board(rest, { cols: Math.min(cols, 3) }) };
+      requestAnimationFrame(() => requestAnimationFrame(fit)); addEventListener("load", fit); let rz, lw = innerWidth; addEventListener("resize", () => { if (innerWidth === lw) return; lw = innerWidth; clearTimeout(rz); rz = setTimeout(fit, 120); }); // height changes are the frame growing to fit us
+      // Tap a tile: it lights up and its detail unfolds right under its row, as tall as the detail and no taller; the rows below glide down.
+      const close = (el = openEl) => {
+        if (!panel || el !== openEl) return; const p = panel; panel = null; openEl = null;
+        el.classList.remove("on"); box.classList.remove("has-open");
+        p.style.height = p.offsetHeight + "px"; void p.offsetHeight; p.classList.remove("open"); p.style.height = "0px";
+        setTimeout(() => p.remove(), 440);
+      };
+      const open = (t, el) => {
+        if (openEl === el) return close(el);
+        if (panel) close();
+        let end = el; for (let n = el.nextElementSibling; n && n.classList.contains("k-tile") && n.offsetTop === el.offsetTop; n = n.nextElementSibling) end = n;
+        const p = document.createElement("div"); p.className = "k-tile-open"; p.innerHTML = `<div class="k-tile-in"></div>`;
+        p.style.setProperty("--cx", `${el.offsetLeft - box.offsetLeft + el.offsetWidth / 2}px`); end.after(p);
+        const inner = p.firstElementChild, prev = mount; mount = inner;
+        try { t.peek ? t.peek() : kit.note(`${t.title}: ${t.value ?? ""}`); } finally { mount = prev; }
+        panel = p; openEl = el; el.classList.add("on"); box.classList.add("has-open");
+        requestAnimationFrame(() => { p.classList.add("open"); p.style.height = inner.scrollHeight + "px"; });
+        p.addEventListener("transitionend", (e) => { if (e.target === p && e.propertyName === "height" && p.classList.contains("open")) p.style.height = "auto"; });
+        return () => close(el);
+      };
+      const moreTile = { title: "More", peek: () => kit.board(rest, { cols: Math.min(cols, 3), all: true }) };
       let holdT = 0, peekClose = null, held = false;
-      box.addEventListener("pointerdown", (e) => { const el = e.target.closest(".k-tile"); if (!el) return; held = false; clearTimeout(holdT);
+      box.addEventListener("pointerdown", (e) => { const el = e.target.closest(".k-tile"); if (!el || el.parentNode !== box || el === openEl) return; held = false; clearTimeout(holdT);
         holdT = setTimeout(() => { held = true; peekClose = open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); }, 320); });
       addEventListener("pointerup", () => { clearTimeout(holdT); if (held && peekClose) { peekClose(); peekClose = null; } });
-      box.addEventListener("click", (e) => { const el = e.target.closest(".k-tile"); if (!el || held) { held = false; return; } open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); });
+      box.addEventListener("click", (e) => { const el = e.target.closest(".k-tile"); if (el && el.parentNode !== box) return; if (!el || held) { held = false; return; } open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); });
       return box;
     },
     /** the info guide — "Should know / Can know" behind a small (i) at the very end of the view. It never adds height:
@@ -728,7 +757,7 @@ export function kitMain() {
     await wait(3200); if (!window.__VIEW_HAND || touched || matchMedia("(prefers-reduced-motion: reduce)").matches) return; // off unless turned on in chat Settings
     const plan = [];
     const rank = (t) => ({ bad: 0, warn: 1 })[t.dataset.tone] ?? 2;
-    [...document.querySelectorAll(".k-board > .k-tile:not(.more)")].sort((a, b) => rank(a) - rank(b)).forEach((t) => plan.push({ el: t, backSel: () => document.querySelector(".k-sheet.on .k-sheet-x"), readSel: () => document.querySelector(".k-sheet.on .k-sheet-body") }));
+    [...document.querySelectorAll(".k-board > .k-tile:not(.more)")].sort((a, b) => rank(a) - rank(b)).forEach((t) => plan.push({ el: t, back: t, readSel: () => document.querySelector(".k-tile-open") }));
     document.querySelectorAll(".k-row .k-detail").forEach((d) => { const r = d.closest(".k-row"); if (r.querySelector('.k-dot[data-tone="bad"],.k-dot[data-tone="warn"]')) plan.push({ el: r, back: r, read: d }); });
     document.querySelectorAll(".k-tabs:not(.k-cmp .k-tabs)").forEach((t) => { const bs = [...t.querySelectorAll("button")]; bs.slice(1).forEach((b, i, arr) => plan.push({ el: b, back: i === arr.length - 1 ? bs[0] : null, readSel: () => t.parentNode.lastElementChild })); });
     document.querySelectorAll(".k-cmp").forEach((c) => plan.push({ el: c.querySelector('[data-s="a"]'), back: c.querySelector('[data-s="b"]'), read: c }));

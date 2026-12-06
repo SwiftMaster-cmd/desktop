@@ -35,7 +35,7 @@ const SCEN = {
   "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "launcher-icon": `<nav class="mobile-nav" style="position:static;display:flex;justify-content:center;padding:14px"><button class="nav-item" style="color:#e8e8ee;background:#1a1a1a;border-radius:18px;padding:12px"><svg class="icon" viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round" data-orb="1"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg></button></nav>`,
-  "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),400);`)) + `<p class="after">Text after the view</p>`,
+  "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),300);`)) + `<p class="after">Text after the view</p>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
 };
 const WIDTHS = [[390, 760], [900, 700]];
@@ -52,7 +52,15 @@ const probe = `(${function () {
     if (!body || !body.children.length) bad.push("open sheet has no content");
     for (let a = f.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).display === "none") { bad.push("an ancestor of the open frame is hidden: " + a.className); break; }
   }
-  if (document.body.dataset.scenario === "board-open" && !document.querySelector(".ct-sheet-frame")) bad.push("tapping a tile did not open a sheet");
+  if (document.body.dataset.scenario === "board-open") { // a tapped tile unfolds its detail in place: lit tile, panel under its row, sized to its content
+    const d = document.querySelector("iframe[data-kit]")?.contentDocument, p = d?.querySelector(".k-tile-open.open"), on = d?.querySelector(".k-tile.on");
+    if (!p || !on) bad.push("tapping a tile did not open its detail in place");
+    else { const pr = p.getBoundingClientRect(), tr = on.getBoundingClientRect(), inner = p.firstElementChild.getBoundingClientRect();
+      if (pr.top < tr.bottom - 1 || pr.top > tr.bottom + 12) bad.push(`detail is not right under its tile (${Math.round(pr.top - tr.bottom)}px)`);
+      if (pr.height < inner.height - 2) bad.push(`detail is cut off (${Math.round(pr.height)} < ${Math.round(inner.height)})`);
+      if (pr.height > inner.height + 4) bad.push(`detail wastes space (${Math.round(pr.height)} for ${Math.round(inner.height)})`);
+      if (!p.querySelector(".k-note, .k-table, table")) bad.push("detail has no content"); }
+  }
   for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
     if (r.right > vw + 1 || r.left < -1) bad.push(`${name} outside viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
