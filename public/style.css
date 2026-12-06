@@ -5041,3 +5041,7 @@ body::after{mix-blend-mode:screen;}
 /* background is flat black: no light pool, no gradients behind content */
 body::after,body::before,html::before,html::after{display:none!important;background:none!important;}
 html,body,.desktop-main,.auth-form-wrap,.claude-screen,#claude-screen,.ct-chat-surface,.ct-log,.ct-stage{background:#000!important;background-image:none!important;}
+/* large containers get no lit edge: nothing glows at the top of the page */
+.ct-stage,.cdx-stage,.cdx-conversations,.ct-log,.ct-chat-surface,.claude-screen,#claude-screen,.ct-turn,.ct-tabs,.ct-pager,.ct-island,.ct-w:has(>.ct-w),.ct-far-pad,.ct-activity,.ct-pond,.ct-sky,.ct-water{box-shadow:none!important;}
+.ct-log,.ct-log.ct-scrolled{-webkit-mask-image:none!important;mask-image:none!important;}
+.ct-chat-surface>*:first-child::before,.ct-log::before,.claude-screen::before,.claude-screen::after{display:none!important;}
