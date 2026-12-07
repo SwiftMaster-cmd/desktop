@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createECDH, randomBytes } from 'node:crypto';
@@ -104,4 +104,23 @@ test('work alerts: existing tasks are history, short runs stay quiet, long runs 
   tasks.push({ id: 'next', provider: 'codex', title: 'Next', status: 'completed', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
   await n.watchTasks(); assert.equal(sent.length, 4, 'finished alerts turned off');
   assert.equal((await n.status()).prefs.workDone, false);
+});
+
+test('shift alerts: calendar shifts push once in their window, OT end goes to the coach chat, missing facts are listed, pref off silences', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'notify-shift-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const shift = { id: 'm', title: 'Walmart — OT shift (day off)', startAt: '2026-12-07T17:00:00.000Z', endAt: '2026-12-08T02:00:00.000Z', timeZone: 'America/Chicago' };
+  let clock = Date.parse(shift.startAt) - 3600e3 + 60e3; const sent = [];
+  const fetchImpl = async (url, init) => { sent.push(String(url)); return { ok: true, status: 201, body: null }; };
+  const n = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, fetchEvents: async () => [shift] });
+  await n.subscribe({ subscription: sub(1) });
+  await n.runShifts(); await n.runShifts();
+  assert.equal(sent.length, 1, '"shift in 1 hour" sent once');
+  assert.deepEqual((await n.shiftStatus()).missing, ['commuteMin', 'readyMin', 'sleepHours', 'windDownMin', 'otBreak']);
+  await writeFile(join(dir, 'notify', 'checkins.json'), JSON.stringify({ times: [], session: '2acf2298-05b4-4344-8d59-a8227cca404f' }));
+  clock = Date.parse(shift.endAt) + 60e3; await n.runShifts();
+  assert.ok(sent.at(-1).endsWith('/local/claude'), 'OT end posted into the coach chat');
+  await n.setPrefs({ shifts: false }); const before = sent.length;
+  clock = Date.parse('2026-12-08T16:01:00Z'); const tue = { ...shift, id: 't', startAt: '2026-12-08T17:00:00.000Z', endAt: '2026-12-09T02:00:00.000Z' };
+  const n2 = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, fetchEvents: async () => [tue] });
+  await n2.runShifts(); assert.equal(sent.length, before, 'shift alerts off');
 });

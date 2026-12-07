@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
+import { dueShiftAlerts, missingFacts } from "./shift-alerts.mjs";
 
 // Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/, /^android\.googleapis\.com$/];
@@ -25,14 +26,14 @@ export function validSubscription(sub) {
   } catch { return false; }
 }
 
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3 } = {}) {
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
   const vapid = () => (vapidP ??= loadVapid(join(dir, "vapid.json")));
   const blank = () => ({ schema: 1, devices: [], reminders: {}, jobs: {}, attempts: [] });
   // What to be told about. Work alerts cover Claude/Codex chats (from the shared task list) and Together rounds.
-  const PREFS = { reminders: true, workStart: true, workDone: true, workFailed: true, together: true };
+  const PREFS = { reminders: true, shifts: true, workStart: true, workDone: true, workFailed: true, together: true };
   const prefsOf = (s) => ({ ...PREFS, ...(s.prefs ?? {}) });
   const load = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return v?.schema === 1 ? v : blank(); } catch { return blank(); } };
   const save = async (state) => { await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${owner}.tmp`; await writeFile(tmp, JSON.stringify(state), { mode: 0o600 }); await rename(tmp, file); };
@@ -235,6 +236,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       else if (p === "/local/notify/sync" && req.method === "POST") json(res, 200, await sync(await body(req)));
       else if (p === "/local/notify/test" && req.method === "POST") json(res, 200, await test());
       else if (p === "/local/notify/presence" && req.method === "POST") json(res, 200, presence(await body(req)));
+      else if (p === "/local/notify/shifts" && req.method === "GET") json(res, 200, await shiftStatus());
       else if (p === "/local/notify/prefs" && req.method === "POST") json(res, 200, { prefs: await setPrefs(await body(req)) });
       else json(res, 404, { error: "Not found." });
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }
@@ -243,24 +245,51 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   // Owner-configured daily check-ins (DATA_DIR/notify/checkins.json); each slot is sent once per day.
   async function runCheckins() {
     let cfg; try { cfg = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8")); } catch { return; }
-    for (const c of dueCheckins(cfg, new Date(now()))) {
+    for (const c of dueCheckins(cfg, new Date(now()))) await coachTurn(c, "reminders", cfg);
+  }
+  // Post an alert into the coach chat as a real turn (the "Claude replied" alert then opens it); plain push otherwise.
+  async function coachTurn(c, pref, cfg) {
+    if (!cfg) { try { cfg = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8")); } catch { cfg = {}; } }
+    {
       const session = /^[0-9a-f-]{36}$/i.test(cfg.session ?? "") ? cfg.session : null;
-      if (!session) { await notifyEvent(c.key, "reminders", c.payload); continue; }
+      if (!session || !prefsOf(await load())[pref]) { await notifyEvent(c.key, pref, c.payload); return; }
       // Post the check-in into the coach chat as a real turn; the normal "Claude replied" alert then opens that thread.
       const claimed = await tx((st) => { st.sent ??= {}; if (st.sent[c.key]) return false; st.sent[c.key] = new Date(now()).toISOString(); return true; });
-      if (!claimed) continue;
+      if (!claimed) return;
       const ok = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/claude`, {
         method: "POST", headers: { "content-type": "application/json", origin: `http://localhost:${env.PORT ?? 3000}`, "sec-fetch-site": "same-origin" },
-        body: JSON.stringify({ sessionId: session, mode: "auto", prompt: `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.body}` }),
+        body: JSON.stringify({ sessionId: session, mode: "auto", prompt: `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.title}. ${c.payload.body}` }),
         signal: AbortSignal.timeout(20e3),
       }).then(async (r) => { if (r.ok) r.body?.cancel?.().catch(() => {}); return r.ok; }).catch(() => false);
       // Chat busy or down: fall back to a plain alert that opens the same thread.
-      if (!ok) await notifyEvent(`${c.key}:fallback`, "reminders", { ...c.payload, url: chatUrl("claude", session) });
+      if (!ok) await notifyEvent(`${c.key}:fallback`, pref, { ...c.payload, url: chatUrl("claude", session) });
     }
   }
-  const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).catch(() => {});
+  // Shift alerts: timed from calendar work shifts + owner-confirmed facts only (see shift-alerts.mjs).
+  let calCache = { at: 0, events: null };
+  const defaultEvents = async () => {
+    const r = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_calendar_events", arguments: {} } }), signal: AbortSignal.timeout(15e3) });
+    const j = await r.json(); return JSON.parse(j?.result?.content?.[0]?.text ?? "{}").events ?? null;
+  };
+  const getEvents = async () => {
+    if (calCache.events && now() - calCache.at < 5 * 60e3) return calCache.events;
+    try { const ev = await (fetchEvents ?? defaultEvents)(); if (Array.isArray(ev)) calCache = { at: now(), events: ev }; } catch {}
+    return calCache.events;                                     // last good copy if the calendar is briefly unreachable
+  };
+  const readFacts = async () => { try { return JSON.parse(await readFile(join(dir, "day-facts.json"), "utf8")) ?? {}; } catch { return {}; } };
+  async function runShifts() {
+    const events = await getEvents(); if (!events) return;
+    const facts = await readFacts();
+    for (const a of dueShiftAlerts(events, facts, now())) {
+      if (a.coach) await coachTurn({ key: a.key, slot: a.kind, payload: a.payload }, "shifts");
+      else await notifyEvent(a.key, "shifts", a.payload);
+    }
+  }
+  async function shiftStatus() { const events = await getEvents(), facts = await readFacts(); return { calendar: !!events, facts, missing: events ? missingFacts(events, facts) : [] }; }
+  const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).then(() => runShifts()).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
+  Object.assign(handler, { runShifts, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
   return handler;
 }
