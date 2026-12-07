@@ -51,6 +51,14 @@ setTimeout(async () => { await tr.flush(); window.__ux = sent; const ev = sent.m
   $("#ux-out").textContent = ev.map((e) => e.join("  ")).join("\\n"); }, 60);${CL}`,
   // kit view usage: a real view posts render + pieces, tile open/peek, tab, row, (i) and its layer, ask, and errors — ids and counts only.
   "kit-usage": `<script>addEventListener("message",(e)=>{if(e.data&&e.data.ux)(window.__kux||=[]).push(e.data.ux)});setTimeout(()=>{document.getElementById("kux").textContent=(window.__kux||[]).map((m)=>m.join("  ")).join("\\n")},950)${CL}` + bubV("Opening sentence.", view(`kit.title("Usage","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",peek:()=>kit.note("Cap 555")},{title:"Gas",value:"$119"},{title:"Food",value:"$74"}]);kit.tabs({"One":()=>kit.note("first"),"Two":()=>kit.note("second")});kit.rows([{title:"Row",meta:"m",detail:"secret detail 555"}]);kit.ask(["Fix it $40","Later"]);` + KNOW + `setTimeout(()=>{const q=(s)=>document.querySelector(s),all=(s)=>[...document.querySelectorAll(s)];q(".k-board > .k-tile").click();q(".k-board > .k-tile").click();const g=all(".k-board > .k-tile")[1];g.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));setTimeout(()=>{dispatchEvent(new PointerEvent("pointerup"));all(".k-tabs button")[1].click();all(".k-row").at(-1).click();q(".k-info").click();all(".k-depth button")[1].click();all(".k-ask button")[1].click();setTimeout(()=>{throw new TypeError("boom 42.50")})},380)},250);`)) + `<pre id="kux" style="color:#ccc;font-size:12px;white-space:pre-wrap"></pre>`,
+  // Status & Analytics → Usage: the digest board from tracker batches; one tile (Errors) unfolded in place, plus Kit opened.
+  "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
+<script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
+const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance"];
+const e = [[0, "c", 1], [1, "c", 1], [2, "c", 1], [3, "r", 1, 4], [4, "d", 3], [5, "c", 3], [6, "c", 4], [7, "c", 5], [8, "c", 15], [9, "c", 17], [10, "n", 0, 2, 64000], [11, "n", 2, 18, 920000], [12, "e", "err", "TypeError", "k2j", 6, 3], [13, "e", "rej", "AbortError", "p0q", 6, 1],
+  [20, "t", 1300, 9000, 7, 0, 0], [21, "t", 14500, 62000, 7, 1, 0], [22, "t", -1, 4000, 16, 0, 0], [30, "v", 8, 9, 1, 50, 0, 10, 11, 13, 14], [31, "v", 8, 12, 0], [40, "s", 18, 30000]];
+const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
+const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true;${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -84,6 +92,23 @@ const probe = `(${function () {
       for (const [c, what] of [["c", "taps"], ["r", "rage tap"], ["d", "dead tap"], ["n", "screen change"], ["e", "error"]]) if (!codes.includes(c)) bad.push("no " + what + " event");
       if (codes.filter((c) => c === "d").length !== 1) bad.push("dead taps: " + codes.filter((c) => c === "d").length + " (want only the Nothing button)");
       for (const leak of ["typed", "secret", "private", "555", "120", "42.5"]) if (strings.includes(leak)) bad.push("tracker leaked '" + leak + "'"); }
+  }
+  if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
+    const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];
+    if (!g || tiles.length !== 8) bad.push(`usage board has ${tiles.length} tiles (want 8)`);
+    else { const gr = g.getBoundingClientRect(), cols = getComputedStyle(g).gridTemplateColumns.split(" ").length, want = vw <= 650 ? 2 : 4;
+      if (cols !== want) bad.push(`usage board has ${cols} columns at ${vw}px (want ${want})`);
+      if (gr.right > vw + 1 || g.scrollWidth > g.clientWidth + 1) bad.push("usage board overflows sideways");
+      for (const t of tiles) { const r = t.getBoundingClientRect(), s = t.querySelector("summary").getBoundingClientRect();
+        if (r.right > gr.right + 1) bad.push(`tile ${t.dataset.ux} sticks out`);
+        if (s.height < 44) bad.push(`tile ${t.dataset.ux} tap target ${Math.round(s.height)}px`);
+        if (t.open) { if (Math.abs(r.width - gr.width) > 2) bad.push(`open tile ${t.dataset.ux} does not span the row`);
+          const det = t.querySelector(".uxd-detail"), dr = det.getBoundingClientRect();
+          if (!det.querySelector(".uxd-bar")) bad.push(`open tile ${t.dataset.ux} detail is empty`);
+          if (dr.top < s.bottom - 1 || dr.bottom > r.bottom + 1) bad.push(`detail of ${t.dataset.ux} is not inside its tile under the header`);
+          for (const b of det.querySelectorAll(".uxd-bar")) if (b.getBoundingClientRect().right > dr.right + 1) bad.push("a detail row sticks out"); } }
+      const err = document.querySelector('[data-ux="usage:errors"] strong'); if (!err || getComputedStyle(err).color === getComputedStyle(document.querySelector('[data-ux="usage:taps"] strong')).color) bad.push("new errors are not flagged");
+      for (const [k, v] of [["taps", "8"], ["errors", "4"], ["never", "2"], ["turns", "2/3"]]) { const s = document.querySelector(`[data-ux="usage:${k}"] strong`)?.textContent; if (s !== v) bad.push(`tile ${k} shows ${s} (want ${v})`); } }
   }
   if (document.body.dataset.scenario === "kit-usage") { // the view tells the chat what was used and tapped, never any text from it
     const got = window.__kux || [], has = (w, ...v) => got.some((m) => m[0] === w && v.every((x, k) => m[k + 1] === x));

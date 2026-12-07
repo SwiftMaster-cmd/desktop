@@ -39,6 +39,7 @@ import { mountOrganizer } from "./organizer.mjs";
 let organizerUI;
 import { mountPeople } from "./people.mjs";
 import { startUxTracker } from "./ux-tracker.mjs";
+import { digest as uxDigest, renderBoard as renderUxBoard, dayList as uxDays } from "./ux-digest.mjs";
 let peopleUI;
 const firebaseMode =
   typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
@@ -1380,7 +1381,7 @@ const capabilities = [
  ["Apple / iCloud website access", "Partial · authorization required", "Calendar & Contacts support automatic refresh and direct iCloud editing. Notes and Reminders still need an iPhone bridge."],
  ["Linux system telemetry", "Built · check live report health", "Authenticated background reporter, CPU, RAM, disk, uptime, battery and recent samples. Live status requires a fresh device report."],
  ["Background notifications", "Not implemented", "Reminders currently store tasks without background alerts."],
- ["Historical analytics", "Not implemented", "No activity history or completion trend series is collected."],
+ ["Usage analytics", "Built · Usage tab", "Day and week digest of taps, screen time, errors, rage and dead taps, chat speed and kit opens, from the laptop's usage log. Untracked interactions are listed there too."],
 ];
 for (const [name,status,description] of capabilities) {
  const row=node("div","capability-row");row.append(node("strong","",name),node("span","source-chip",status),node("p","muted",description));$("#implementation-tracker").append(row);
@@ -1416,10 +1417,42 @@ $("#refresh-stats").addEventListener("click",async()=>{
 for(const button of $$("[data-analytics-tab]"))button.addEventListener("click",()=>{
  for(const tab of $$("[data-analytics-tab]")){const active=tab===button;tab.classList.toggle("active",active);tab.setAttribute("aria-pressed",String(active));}
  for(const panel of $$("[data-analytics-panel]"))panel.hidden=panel.dataset.analyticsPanel!==button.dataset.analyticsTab;
+ if(button.dataset.analyticsTab==="usage")renderUsage();
+});
+// Usage tab: the ux digest (same code as scripts/ux-digest.mjs) over the tracker's store files, read through /local/store.
+// Past days are cached for the session; today is always re-read. New errors = not seen in the 28 days before the window.
+const uxDayCache=new Map();let uxSpan=1,uxEpoch=0;
+async function uxDay(date,today){
+ if(!today&&uxDayCache.has(date))return uxDayCache.get(date);
+ const data=[];
+ for(let part=1;part<=9;part++){
+  const r=await fetch(`/local/store?ns=ux-${date}${part>1?"-"+part:""}`,{cache:"no-store",credentials:"same-origin"});
+  if(!r.ok){if(part===1)throw new Error("store "+r.status);break;}
+  const d=(await r.json()).data;if(!d||!Object.keys(d).length)break;data.push(d);
+ }
+ const day={date,data};if(!today)uxDayCache.set(date,day);return day;
+}
+async function renderUsage(){
+ const epoch=++uxEpoch,status=$("#ux-digest-status"),all=uxDays(new Date(),uxSpan+28),today=all.at(-1);
+ status.textContent="Reading…";
+ let days;
+ try{days=await Promise.all(all.map(d=>uxDay(d,d===today)));}
+ catch{if(epoch===uxEpoch){status.textContent="Usage data is only on the laptop.";$("#ux-digest").replaceChildren();}return;}
+ if(epoch!==uxEpoch)return;
+ const screens=[{view:"home",name:"Home"},{view:"tools",name:"Tools"},...desktopTools().map(({view,name})=>({view,name}))];
+ const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens});
+ status.textContent=d.sessions?"":"No usage recorded yet.";
+ renderUxBoard($("#ux-digest"),d);
+}
+for(const b of $$("[data-ux-span]"))b.addEventListener("click",()=>{
+ uxSpan=Number(b.dataset.uxSpan);
+ for(const x of $$("[data-ux-span]")){const on=x===b;x.classList.toggle("active",on);x.setAttribute("aria-pressed",String(on));}
+ renderUsage();
 });
 const externalConnections=[["Apple Notes & Reminders","Not connected · iPhone bridge required"],["Background notifications","Not implemented"]];
 function renderExternalConnections(){for(const [label,status] of externalConnections){const row=node("p","",label+": "+status);$("#analytics-connections").append(row);}}
 $("#refresh-stats").addEventListener("click",renderExternalConnections);
+$("#refresh-stats").addEventListener("click",()=>{if(!$('[data-analytics-panel="usage"]').hidden)renderUsage();});
 if(state.view === "analytics")$("#refresh-stats").click();
 
 const implementationSummary=$(".implementation-summary");
