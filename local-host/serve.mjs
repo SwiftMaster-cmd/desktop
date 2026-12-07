@@ -195,8 +195,13 @@ const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;
 
+const { createRequestLog } = await import("./request-log.mjs");
+const requestLog = createRequestLog({ dataDir });
+process.once("exit", () => requestLog.close());
+
 let automaticRefresh = null, mutatingRequests = 0, refreshing = false, applyingRefresh = false;
 const server = createServer(async (req, res) => {
+  requestLog.track(req, res);
   if(refreshing){res.writeHead(503,{'content-type':'text/plain','retry-after':'3'});res.end('A completed update is being activated. Retry shortly.');return;}
   if(!['GET','HEAD','OPTIONS'].includes(req.method)){
     mutatingRequests++;let counted=true;
@@ -221,6 +226,7 @@ const server = createServer(async (req, res) => {
       catch(e){return send(500,{ok:false,code:'error',error:e.message});}
       finally{applyingRefresh=false;}
     }
+    if (await requestLog.handler(req, res, (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? ""))) return;
     if (await orchestration(req, res)) return;
     if (await resourceTracker.handler(req, res, codexAccessError)) return;
     if (await notifier(req, res)) return;
@@ -263,6 +269,7 @@ const server = createServer(async (req, res) => {
     res.end();
     if (req.url.startsWith("/api/")) console.log(req.method, req.url.split("?")[0], response.status);
   } catch (e) {
+    res.requestError = e;
     console.error(req.method, req.url, e);
     if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
     res.end("Local host error");
