@@ -1,6 +1,6 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { spendPatterns, spendNudges, sleepNudge, isSpend, mergeSwipeLog } from "./nudges.mjs";
-const tx = (iso, amount, m = "Casey's", extra = {}) => ({ date: iso, amount, is_debit: true, merchant_name: m, description: m, category: "Gas", ...extra });
+import { spendPatterns, spendNudges, sleepNudge, isSpend, mergeSwipeLog, whenOf } from "./nudges.mjs";
+const tx = (iso, amount, m = "Casey's", extra = {}) => ({ date: iso, amount, is_debit: true, merchant_name: m, description: m, category: "Gas", type: "PendingTransaction", ...extra });
 // 10:05pm–11:40pm CST on four different days → the 10 PM–12 AM slot
 const night = ["2026-12-01T04:05:00Z", "2026-12-02T04:30:00Z", "2026-12-03T05:10:00Z", "2026-12-04T04:06:00Z"].map((d) => tx(d, 10));
 test("a slot needs spend on 3+ different days; transfers don't count", () => {
@@ -41,4 +41,12 @@ test("swipe log keeps pending (real-time) purchases only, deduped, 60 days", () 
   assert.deepEqual(log.map((t) => t.trn_id), ["a"]);
   assert.equal(mergeSwipeLog(log, [tx("2026-12-04T04:06:00Z", 10, "Casey's", { trn_id: "a", type: "PendingTransaction" })], at).length, 1);
   assert.equal(mergeSwipeLog(log, [], at + 61 * 864e5).length, 0);
+});
+test("posted rows use user_transaction_date; posted rows without it don't teach times", () => {
+  const posted = { date: "2026-12-05T12:06:32Z", user_transaction_date: "2026-12-04T04:06:54Z", amount: 10.49, is_debit: true, category: "Gas", type: "PostedTransaction" };
+  assert.equal(whenOf(posted), Date.parse("2026-12-04T04:06:54Z"));
+  assert.ok(Number.isNaN(whenOf({ ...posted, user_transaction_date: undefined })));
+  const four = ["01", "02", "03"].map((d) => ({ ...posted, date: `2026-12-${d}T12:00:00Z`, user_transaction_date: `2026-12-${d}T04:10:00Z` }));
+  assert.equal(spendPatterns(four)[0].hour, 22);
+  assert.deepEqual(spendPatterns(four.map((t) => ({ ...t, user_transaction_date: undefined }))), []);
 });

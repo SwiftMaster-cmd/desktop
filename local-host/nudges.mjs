@@ -12,10 +12,11 @@ function parts(ms, timeZone) {
 }
 const hourLabel = (h) => `${h % 12 || 12} ${h < 12 || h === 24 ? "AM" : "PM"}`;
 const money = (v) => `$${(Math.round(v * 100) / 100).toFixed(2).replace(/\.00$/, "")}`;
+// Purchase time: posted rows carry it in user_transaction_date ("date" is the bank's posting time); pending rows' date is the swipe.
+export const whenOf = (t) => Date.parse(t?.user_transaction_date ?? (/pending/i.test(t?.type ?? "") ? t?.date : "") ?? "");
 export const isSpend = (t) => t?.is_debit === true && Number.isFinite(+t.amount) && +t.amount > 0 && !NOT_SPEND.test(`${t.category ?? ""} ${t.description ?? ""} ${t.type ?? ""}`) && Number.isFinite(Date.parse(t.date));
 
-// Only pending (card-swipe) times are real purchase times; posted times are bank processing times
-// (e.g. 8am while asleep), so slots are learned from a running log of pending transactions.
+// Pending swipes are also kept in a log so purchases older than the 50-row snapshot still count.
 export function mergeSwipeLog(log, txs, at, keepDays = 60) {
   const byId = new Map((log ?? []).map((t) => [t.trn_id, t]));
   for (const t of txs ?? []) if (/pending/i.test(t.type ?? "") && t.trn_id && isSpend(t) && !byId.has(t.trn_id))
@@ -26,7 +27,8 @@ export function mergeSwipeLog(log, txs, at, keepDays = 60) {
 export function spendPatterns(txs, timeZone = "America/Chicago") {
   const slots = new Map();
   for (const t of (txs ?? []).filter(isSpend)) {
-    const { date, min } = parts(Date.parse(t.date), timeZone), h = Math.floor(min / 120) * 2;
+    const at = whenOf(t); if (!Number.isFinite(at)) continue;     // no real purchase time: don't learn from it
+    const { date, min } = parts(at, timeZone), h = Math.floor(min / 120) * 2;
     const s = slots.get(h) ?? { hour: h, days: new Set(), merchants: new Map(), total: 0 };
     s.days.add(date); s.total += +t.amount; const m = t.merchant_name || t.description || "?"; s.merchants.set(m, (s.merchants.get(m) ?? 0) + 1); slots.set(h, s);
   }
@@ -34,7 +36,7 @@ export function spendPatterns(txs, timeZone = "America/Chicago") {
     .map((s) => ({ hour: s.hour, days: s.days.size, total: s.total, top: [...s.merchants].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([m]) => m) }))
     .sort((a, b) => b.days - a.days);
 }
-export function spentSince(txs, fromMs, toMs) { return (txs ?? []).filter(isSpend).filter((t) => { const d = Date.parse(t.date); return d >= fromMs && d <= toMs; }).reduce((a, t) => a + +t.amount, 0); }
+export function spentSince(txs, fromMs, toMs) { return (txs ?? []).filter(isSpend).filter((t) => { const w = whenOf(t), d = Number.isFinite(w) ? w : Date.parse(t.date); return d >= fromMs && d <= toMs; }).reduce((a, t) => a + +t.amount, 0); }
 
 // Local midnight of `at` and of that week's Monday (budget week = Mon–Sun).
 function bounds(at, timeZone) {
@@ -48,7 +50,8 @@ export function spendNudges({ txs, swipes = txs, syncedAt, at, facts = {} }) {
   if (!Number.isFinite(syncedAt) || at - syncedAt > FRESH_MS) return out;            // stale money data: say nothing
   const dayCap = facts.dayCap ?? 18, weekCap = facts.weekCap ?? 125, { dayStart, weekStart, date } = bounds(at, tz);
   const today = spentSince(txs, dayStart, at), week = spentSince(txs, weekStart, at);
-  for (const p of spendPatterns(swipes, tz)) {
+  const seen = new Set((txs ?? []).map((t) => `${whenOf(t)}:${t.amount}`)), all = [...(txs ?? []), ...(swipes === txs ? [] : (swipes ?? []).filter((t) => !seen.has(`${whenOf(t)}:${t.amount}`)))];
+  for (const p of spendPatterns(all, tz)) {
     const when = dayStart + (p.hour * 60 - LEAD_MIN) * MIN;
     if (at >= when && at - when <= WINDOW_MS) out.push({ key: `spend:${date}:${p.hour}`, payload: { title: "Spending time coming up",
       body: `You've spent around ${hourLabel(p.hour)}–${hourLabel(p.hour + 2)} on ${p.days} different days lately${p.top.length ? `, mostly ${p.top.join(" and ")}` : ""}. Today: ${money(today)} of ${money(dayCap)}. Skip it if you can.`, tag: "nudge-spend", url: "/?view=claude" } });
