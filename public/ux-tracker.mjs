@@ -11,6 +11,14 @@
 //   s [dt,"s",screen,ms]          visible time on the current screen up to the page being hidden
 //   e [dt,"e",kind,name,hash,src,n] JS error (kind "err") or unhandled rejection ("rej"); hash of the message; n repeats
 // id/from/to/screen/src are indexes into `i`. Element ids read "screen|label|role".
+// Structured events from the chat and its kit views (uxEvent): strings become indexes into `i`, numbers stay numbers.
+//   t [dt,"t",ttft,total,end,files,again]  one chat turn: ms to first output (-1 none), ms total, end done|stop|error|lost|busy,
+//                                           files attached, again=1 when it resends the previous message
+//   a [dt,"a",what,n,of]                    chat action: stop | retry (connection bar) | choice / quick (option n of `of`) |
+//                                           bottom (scroll-to-bottom button) | attach / unattach (n files)
+//   v [dt,"v",view,what,...]                kit view (view = random id per view):
+//      render ok(1/0) ms errors ...pieces · use piece (first used after render) · err name hash · tile i / peek i (-1 = "+N more")
+//      know layer · layer i · tab i · row i · expand checks|more · ask i of · copy
 
 export const RAGE_TAPS = 3, RAGE_MS = 1000, DEAD_MS = 600;
 export const INTERACTIVE = "button,a[href],summary,label,select,input,textarea,[role=button],[role=tab],[role=link],[role=menuitem],[role=option],[role=switch],[role=checkbox],[data-view],[data-ux],[tabindex]:not([tabindex='-1'])";
@@ -18,6 +26,7 @@ export const INTERACTIVE = "button,a[href],summary,label,select,input,textarea,[
 export const PRIVATE = "[contenteditable],input,textarea,select,.ct-msg,.ct-user,.ct-assistant,.ct-text,.ct-compose,article,li,[data-id],[data-ux-private]";
 export const NO_DEAD = "input,textarea,select,[contenteditable],a[target],label,option";
 
+export const EVENT_CODES = new Set(["t", "a", "v"]);
 const hash = (s) => { let h = 2166136261; for (const ch of String(s)) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
 const pad = (n) => String(n).padStart(2, "0");
 export const dayNs = (d) => `ux-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -163,8 +172,16 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
   }
   setScreen(getScreen());
 
+  // A structured event (see EVENT_CODES above): short id-like strings are indexed, numbers rounded, anything else dropped.
+  function event(code, ...vals) {
+    if (stopped || !EVENT_CODES.has(code)) return;
+    push(code, ...vals.slice(0, 24).map((v) => typeof v === "number" ? (Number.isFinite(v) ? Math.round(v) : -1)
+      : typeof v === "string" && /^[\w:-]{1,24}$/.test(v) ? ix(v) : -1));
+  }
+
   return {
     screen: setScreen,
+    event,
     flush,
     stop() { stopped = true; listeners.forEach((f) => f()); observer?.disconnect(); return flush({ keepalive: true }); },
     get pending() { return (batch?.e.length ?? 0) + queue.reduce((n, b) => n + b.e.length, 0); },
@@ -173,7 +190,23 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
 }
 
 // The app's tracker: posts to the local store with the page's own session cookie.
+let active = null;
 export function startUxTracker(getScreen) {
   const send = (body, { keepalive } = {}) => fetch("/local/store", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive, credentials: "same-origin" }).then((r) => r.status);
-  return createTracker({ send, getScreen });
+  const tr = createTracker({ send, getScreen }), stop = tr.stop;
+  tr.stop = () => { if (active === tr) active = null; return stop(); };
+  return (active = tr);
+}
+// For other modules (chat, kit views): records into the running tracker, or does nothing when signed out.
+export const uxEvent = (code, ...vals) => active?.event(code, ...vals);
+// Kit views post [what, ...]; only these shapes get through (numbers, fixed words, kit piece names, error name + hash).
+const VIEW_WORDS = { render: "n", use: "w", err: "w", tile: "n", peek: "n", know: "n", layer: "n", tab: "n", row: "n", expand: "w", ask: "n", copy: "" };
+export function viewEvent(viewId, msg) {
+  if (!Array.isArray(msg) || !Object.hasOwn(VIEW_WORDS, msg[0])) return false;
+  const [what, ...rest] = msg, kind = VIEW_WORDS[what];
+  const ok = what === "render" ? rest.length <= 23 && rest.slice(0, 3).every((v) => typeof v === "number") && rest.slice(3).every((v) => typeof v === "string")
+    : rest.length <= 3 && rest.every((v) => (kind === "n" ? typeof v === "number" : typeof v === "string" || typeof v === "number"));
+  if (!ok) return false;
+  uxEvent("v", String(viewId).slice(0, 8), what, ...rest);
+  return true;
 }

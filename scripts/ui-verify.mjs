@@ -49,6 +49,8 @@ for (let k = 0; k < 4; k++) $("#ux-nav").click(); // rage taps that lead to a sc
 view = "finance"; tr.screen("finance"); setTimeout(() => { throw new TypeError("boom 42.50"); });
 setTimeout(async () => { await tr.flush(); window.__ux = sent; const ev = sent.map((x) => x.value).flatMap((b) => b.e.map((e) => [e[1], ...e.slice(2).map((x, k) => typeof x === "number" && (k === 0 || e[1] === "n" && k === 1) && e[1] !== "e" ? b.i[x] : x)]));
   $("#ux-out").textContent = ev.map((e) => e.join("  ")).join("\\n"); }, 60);${CL}`,
+  // kit view usage: a real view posts render + pieces, tile open/peek, tab, row, (i) and its layer, ask, and errors — ids and counts only.
+  "kit-usage": `<script>addEventListener("message",(e)=>{if(e.data&&e.data.ux)(window.__kux||=[]).push(e.data.ux)});setTimeout(()=>{document.getElementById("kux").textContent=(window.__kux||[]).map((m)=>m.join("  ")).join("\\n")},950)${CL}` + bubV("Opening sentence.", view(`kit.title("Usage","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",peek:()=>kit.note("Cap 555")},{title:"Gas",value:"$119"},{title:"Food",value:"$74"}]);kit.tabs({"One":()=>kit.note("first"),"Two":()=>kit.note("second")});kit.rows([{title:"Row",meta:"m",detail:"secret detail 555"}]);kit.ask(["Fix it $40","Later"]);` + KNOW + `setTimeout(()=>{const q=(s)=>document.querySelector(s),all=(s)=>[...document.querySelectorAll(s)];q(".k-board > .k-tile").click();q(".k-board > .k-tile").click();const g=all(".k-board > .k-tile")[1];g.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));setTimeout(()=>{dispatchEvent(new PointerEvent("pointerup"));all(".k-tabs button")[1].click();all(".k-row").at(-1).click();q(".k-info").click();all(".k-depth button")[1].click();all(".k-ask button")[1].click();setTimeout(()=>{throw new TypeError("boom 42.50")})},380)},250);`)) + `<pre id="kux" style="color:#ccc;font-size:12px;white-space:pre-wrap"></pre>`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -82,6 +84,17 @@ const probe = `(${function () {
       for (const [c, what] of [["c", "taps"], ["r", "rage tap"], ["d", "dead tap"], ["n", "screen change"], ["e", "error"]]) if (!codes.includes(c)) bad.push("no " + what + " event");
       if (codes.filter((c) => c === "d").length !== 1) bad.push("dead taps: " + codes.filter((c) => c === "d").length + " (want only the Nothing button)");
       for (const leak of ["typed", "secret", "private", "555", "120", "42.5"]) if (strings.includes(leak)) bad.push("tracker leaked '" + leak + "'"); }
+  }
+  if (document.body.dataset.scenario === "kit-usage") { // the view tells the chat what was used and tapped, never any text from it
+    const got = window.__kux || [], has = (w, ...v) => got.some((m) => m[0] === w && v.every((x, k) => m[k + 1] === x));
+    const render = got.find((m) => m[0] === "render");
+    if (!render) bad.push("view posted no render event");
+    else { if (render[1] !== 1) bad.push("render not marked ok"); if (!(render[2] > 0)) bad.push("render has no time");
+      for (const p of ["title", "board", "tabs", "rows", "ask", "know"]) if (!render.slice(4).includes(p)) bad.push("render pieces miss " + p + ": " + render.slice(4).join(",")); }
+    for (const [w, ...v] of [["tile", 0], ["peek", 1], ["tab", 1], ["row", 0], ["know", 0], ["layer", 1], ["ask", 1, 2]]) if (!has(w, ...v)) bad.push(`missing view event ${w} ${v.join(" ")}`);
+    if (got.filter((m) => m[0] === "tile").length !== 1) bad.push("closing a tile counted as an open");
+    if (!got.some((m) => m[0] === "err" && m[1] === "TypeError" && /^[0-9a-z]+$/.test(m[2]))) bad.push("view error not reported as name + hash");
+    const flat = JSON.stringify(got); for (const leak of ["555", "secret", "boom", "42", "Fix", "Betting", "80"]) if (flat.includes(leak)) bad.push("view usage leaked '" + leak + "'");
   }
   for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];

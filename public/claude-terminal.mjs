@@ -1,5 +1,6 @@
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
+import { uxEvent, viewEvent } from "./ux-tracker.mjs";
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -1383,10 +1384,12 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   // Attachments waiting to be sent.
   let attachments = [];
   function addFiles(files) {
+    let added = 0;
     for (const file of files) {
       if (file.size > 25 * 1024 * 1024) { toast?.(`${file.name} is over 25 MB.`); continue; }
-      attachments.push({ file, url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null });
+      attachments.push({ file, url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null }); added++;
     }
+    if (added) uxEvent("a", "attach", added);
     paintTray(); input.focus({ preventScroll: true });
   }
   function paintTray() {
@@ -1395,7 +1398,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       const chip = el("div", "ct-attach");
       if (a.url) { const img = el("img"); img.src = a.url; img.alt = ""; chip.append(img); } else chip.append(el("span", "ct-attach-name", a.file.name));
       const x = el("button", "ct-attach-x", "×"); x.type = "button"; x.setAttribute("aria-label", `Remove ${a.file.name}`);
-      x.onclick = () => { if (a.url) URL.revokeObjectURL(a.url); attachments.splice(i, 1); paintTray(); };
+      x.onclick = () => { if (a.url) URL.revokeObjectURL(a.url); attachments.splice(i, 1); uxEvent("a", "unattach", 1); paintTray(); };
       chip.append(x); tray.append(chip);
     });
     tray.hidden = !attachments.length;
@@ -1709,7 +1712,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   const pageLabel = el("span", "ct-page-label");
   pager.append(prevBtn, pageLabel, nextBtn);
   const jump = el("button", "ct-jump", "↓"); jump.type = "button"; jump.hidden = true; jump.setAttribute("aria-label", "Jump to the end of this reply");
-  jump.onclick = () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
+  jump.onclick = () => { uxEvent("a", "bottom"); log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }); };
   panelHead.after(pager);
   // Connection bar: says what's wrong, retries on its own, and has a Retry now button.
   const conn = el("div", "ct-conn"); conn.hidden = true; conn.setAttribute("role", "status");
@@ -1756,7 +1759,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     if (sig !== quickSig) {
       quickSig = sig; quick.replaceChildren();
       for (const o of opts) {
-        const b = el("button", "ct-quick-opt", o); b.type = "button";
+        const b = el("button", "ct-quick-opt", o), at = quick.children.length; b.type = "button";
+        b.addEventListener("click", () => uxEvent("a", "quick", at, opts.length));
         b.onpointerdown = (e) => { holdFocus(); e.preventDefault(); }; // keep the keyboard up
         b.onmousedown = (e) => e.preventDefault();   // iOS moves focus on the synthesized mousedown, not pointerdown
         if (chat === "together" && o === "Send to Development") {
@@ -1820,7 +1824,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     connTimer = setTimeout(() => { clearInterval(connTick); connText.textContent = `${connReason(err)} · retrying…`; retry(); }, connDelay * 1000);
   }
   function connOk() { if (conn.hidden && !connDelay) return; clearTimeout(connTimer); clearInterval(connTick); connDelay = 0; connRetryFn = null; reveal(conn, false); }
-  connRetry.onclick = () => { clearTimeout(connTimer); clearInterval(connTick); connText.textContent = "Retrying…"; connRetryFn?.(); };
+  connRetry.onclick = () => { uxEvent("a", "retry"); clearTimeout(connTimer); clearInterval(connTick); connText.textContent = "Retrying…"; connRetryFn?.(); };
   addEventListener("online", () => { if (connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
 
@@ -2331,6 +2335,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   window.addEventListener("message", (e) => {
     const f = e.data && viewFrames.get(e.data.ctView); if (!f || e.source !== f.contentWindow) return;
     if (!f.isConnected) { viewFrames.delete(e.data.ctView); return; }
+    if (e.data.ux) { viewEvent(e.data.ctView.slice(1, 7), e.data.ux); return; } // usage from the view: ids, counts, timings only
     if (e.data.sheet != null) { // a sheet inside the view needs room: grow the frame while it is open, then settle back
       f.classList.toggle("ct-sheet-frame", !!e.data.sheet); f.closest(".ct-assistant")?.classList.toggle("ct-sheet-on", !!e.data.sheet);
       if (e.data.sheet) { if (f._h0 == null) f._h0 = f.style.height; f.style.height = Math.round(Math.min(innerHeight * 0.8, 640)) + "px"; setTimeout(() => f.scrollIntoView({ block: "center", behavior: "smooth" }), 60); }
@@ -2450,6 +2455,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   // Taps inside replies: choices send, Copy copies, long items/code/your long messages expand.
   log.addEventListener("click", async (e) => {
     const choice = e.target.closest(".ct-choice");
+    if (choice) { const row = [...choice.parentNode.querySelectorAll(":scope > .ct-choice")]; uxEvent("a", "choice", row.indexOf(choice), row.length); }
     // This explicit owner action authorizes bounded queued work, using the current shared plan.
     if (choice && chat === "together" && choice.dataset.send === "Send to Development") {
       sendToDevelopment(choice);
@@ -2676,12 +2682,15 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   }
   newChat.onclick = () => { openPanel(false); onNew(); };
 
+  // A short hash of the last message sent, only to tell a resend from a new message (the text itself is never kept).
+  let lastPromptKey = "";
+  const promptKey = (p) => { let h = 2166136261; for (const ch of String(p ?? "")) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return String(h >>> 0); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
     const turnGeneration = generation;
-    if (poll) { post(`${api()}/stop`, { sessionId }); return; }
-    if (running) { if (running.runId) post(`${api()}/stop`, { runId: running.runId }); controller?.abort(); return; }
+    if (poll) { uxEvent("a", "stop"); post(`${api()}/stop`, { sessionId }); return; }
+    if (running) { uxEvent("a", "stop"); if (running.runId) post(`${api()}/stop`, { runId: running.runId }); controller?.abort(); return; }
     const typed = input.value.trim();
     if (!typed && !attachments.length) { if (!reduceMotion()) { form.classList.remove("ct-shake"); void form.offsetWidth; form.classList.add("ct-shake"); } input.focus(); return; }
     if (typed && !reduceMotion()) {
@@ -2689,7 +2698,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       field.append(ghost); setTimeout(() => ghost.remove(), 600);
       send.classList.remove("ct-pulse"); void send.offsetWidth; send.classList.add("ct-pulse");
     }
-    let prompt = typed;
+    let prompt = typed; const attachCount = attachments.length;
     if (attachments.length) {
       let paths;
       send.disabled = true;
@@ -2709,10 +2718,12 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const receipt = (txt, cls) => { if (!t.receipt) return; t.receipt.hidden = false; t.receipt.textContent = txt; t.receipt.className = "ct-receipt " + (cls || ""); };
     receipt("", "ct-r-sending"); buzz(8);
     t.startedAt = performance.now();
+    // Usage: one record per turn (timings, how it ended, files, whether it resends the last message). Never the text.
+    const ux = { first: -1, end: "done", files: attachCount, again: lastPromptKey === promptKey(prompt) ? 1 : 0 }; lastPromptKey = promptKey(prompt);
     const clock = setInterval(() => paintWork(t, true), 1000);
     let current = "", frame = 0, reconnectAfter = false, shown = 0, seen = false;
     const toolIds = new Map();
-    const markSeen = () => { if (!seen) { seen = true; receipt("", "ct-r-seen"); } };
+    const markSeen = () => { if (!seen) { seen = true; ux.first = performance.now() - t.startedAt; receipt("", "ct-r-seen"); } };
     running = {}; setBusy(true);
     const runController = new AbortController(); controller = runController;
     // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
@@ -2740,6 +2751,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       const r = await fetch(api(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim(), ...(chat === 'together' ? { requestId: crypto.randomUUID() } : {}) }), signal: runController.signal });
       if (turnGeneration !== generation) return;
       if (r.status === 409) {
+        ux.end = "busy"; uxEvent("t", ux.first, performance.now() - t.startedAt, ux.end, ux.files, ux.again);
         input.value = typed; input.oninput();
         running = null; controller = null; lastSig = "";
         toast?.(`${who()} is still working on this conversation. Your message is still in the box.`);
@@ -2793,8 +2805,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
             if (!current.trim() && ev.result) setAnswer(t, ev.result);
             t.ms = ev.duration_ms;
             t.cost = costLine(ev);
-            if (ev.is_error) addError(t, ev.result || `${who()} stopped with an error.`);
-          } else if (ev.type === "local_error") addError(t, ev.error);
+            if (ev.is_error) { ux.end = "error"; addError(t, ev.result || `${who()} stopped with an error.`); }
+          } else if (ev.type === "local_error") { ux.end = "error"; addError(t, ev.error); }
           else if (ev.type === "together_plan") planPath = ev.path;
           else if (ev.type === "together_handoff") { markSeen(); handoffUI?.acceptReceipt(ev); t.status = 'Submitted to Development'; paintWork(t, true); }
           else if (ev.type === "together_activity") { t.pond?.setActivity?.(ev.speaker, ev.label); t.status = `${VOICES[ev.speaker] ?? ""} ${ev.label}`.trim(); paintWork(t, true); }
@@ -2803,6 +2815,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       }
     } catch (err) {
       if (turnGeneration !== generation) return;
+      ux.end = err.name === "AbortError" ? "stop" : err instanceof TypeError || !navigator.onLine ? "lost" : "error";
       if (err.name === "AbortError") t.el.append(el("p", "ct-meta", "Stopped."));
       else if (err instanceof TypeError || !navigator.onLine) {
         // Network dropped: Claude keeps working on the laptop; reconnect and follow it from there.
@@ -2811,6 +2824,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       } else addError(t, err.message);
     } finally {
       if (turnGeneration !== generation) { clearInterval(clock); if (frame) cancelAnimationFrame(frame); return; }
+      if (ux.end !== "busy") uxEvent("t", ux.first, performance.now() - t.startedAt, runController.signal.aborted ? "stop" : ux.end, ux.files, ux.again);
       const streamed = !!current.trim() && !reduceMotion() && !runController.signal.aborted;
       if (streamed) { await typedOut(); if (frame) cancelAnimationFrame(frame); frame = 0; shown = current.length; setAnswer(t, current); }
       else flush();

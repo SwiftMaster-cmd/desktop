@@ -3,6 +3,37 @@
 // Add a piece here whenever a view needed something new, so later views can just call it.
 export function kitMain() {
   const ID = window.__VIEW_ID;
+  // Usage for the chat's tracker: ids, counts and timings only (never text). Only real taps count, not the fingertip's own.
+  const ux = (...m) => { try { parent.postMessage({ ctView: ID, ux: m }, "*"); } catch {} };
+  const uxHash = (s) => { let h = 2166136261; for (const ch of String(s)) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
+  const uxUsed = new Set(); let uxRendered = false, uxErrors = 0, uxAuto = false; // uxAuto: the fingertip is tapping, not you
+  const uxErr = (err) => { uxErrors++; if (uxErrors > 20) return; const name = String(err?.name || typeof err).replace(/[^\w]/g, "").slice(0, 24) || "Error"; ux("err", name, uxHash(err?.message ?? err ?? "")); };
+  addEventListener("error", (e) => uxErr(e.error ?? { name: "Error", message: e.message }));
+  addEventListener("unhandledrejection", (e) => uxErr(e.reason));
+  addEventListener("load", () => setTimeout(() => {
+    const shown = [...document.body.children].some((n) => !/^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName) && n.getBoundingClientRect().height > 0);
+    uxRendered = true; ux("render", shown ? 1 : 0, Math.round(performance.now()), uxErrors, ...[...uxUsed].slice(0, 20));
+  }, 0));
+  document.addEventListener("click", (e) => {
+    if (uxAuto) return; const t = e.target, idx = (el) => [...el.parentNode.children].indexOf(el);
+    if (uxTap(t, idx) === false) setTimeout(() => uxLate(t, idx), 0); // rows and "More" open after this listener: look once they have
+  });
+  function uxTap(t, idx) {
+    let b;
+    if ((b = t.closest(".k-board > .k-tile")) && b.classList.contains("on")) return ux("tile", b.dataset.more ? -1 : +b.dataset.i);
+    if ((b = t.closest(".k-info")) && b.classList.contains("on")) return ux("know", 0);
+    if ((b = t.closest(".k-depth button"))) return ux("layer", +b.dataset.d);
+    if ((b = t.closest(".k-tabs button"))) return ux("tab", idx(b));
+    if ((b = t.closest(".k-ask button"))) return ux("ask", idx(b), b.parentNode.children.length);
+    if ((b = t.closest(".k-copy"))) return ux("copy");
+    if ((b = t.closest(".k-ck-sum")) && b.parentNode.classList.contains("open")) return ux("expand", "checks");
+    return false;
+  }
+  function uxLate(t, idx) {
+    let b;
+    if ((b = t.closest(".k-fold > summary")) && b.parentNode.open) return ux("expand", "more");
+    if ((b = t.closest(".k-row")) && b.classList.contains("open") && !t.closest("button,a,input")) return ux("row", idx(b));
+  }
   const css = `
   *{box-sizing:border-box}html,body{margin:0;overflow:hidden;background:transparent;color:var(--text);font:14px/1.45 system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
   body{padding:0 0 4px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
@@ -705,7 +736,7 @@ export function kitMain() {
       const moreTile = { title: "More", peek: () => kit.board(rest, { cols: Math.min(cols, 3), all: true }) };
       let holdT = 0, peekClose = null, held = false;
       box.addEventListener("pointerdown", (e) => { const el = e.target.closest(".k-tile"); if (!el || el.parentNode !== box || el === openEl) return; held = false; clearTimeout(holdT);
-        holdT = setTimeout(() => { held = true; peekClose = open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); }, 320); });
+        holdT = setTimeout(() => { held = true; ux("peek", el.dataset.more ? -1 : +el.dataset.i); peekClose = open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); }, 320); });
       addEventListener("pointerup", () => { clearTimeout(holdT); if (held && peekClose) { peekClose(); peekClose = null; } });
       box.addEventListener("click", (e) => { const el = e.target.closest(".k-tile"); if (el && el.parentNode !== box) return; if (!el || held) { held = false; return; } open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); });
       return box;
@@ -741,7 +772,11 @@ export function kitMain() {
     /** escape hatch: append raw html (already trusted, written by the assistant) */
     html(h) { return add(h); },
   };
-  window.kit = kit;
+  // Which kit pieces this view used (reported with the render; later first uses one at a time).
+  const UX_SKIP = new Set(["esc", "num", "fnum", "device", "visible"]);
+  window.kit = new Proxy(kit, { get(o, k) { const v = o[k];
+    if (typeof v === "function" && typeof k === "string" && !UX_SKIP.has(k) && !uxUsed.has(k) && uxUsed.size < 40) { uxUsed.add(k); if (uxRendered) ux("use", k); }
+    return v; } });
   // The fingertip, inside views too: if you just watch, it presents what's tucked away — deeper layers, other tabs,
   // row details, the "before" side — one at a time, long enough to read, then puts each back. Touch anything and it stops.
   let touched = false; addEventListener("pointerdown", (e) => { if (e.isTrusted) touched = true; }, true);
@@ -751,7 +786,7 @@ export function kitMain() {
     const r = el.getBoundingClientRect(), x = r.left + Math.min(r.width * 0.3, 40), y = r.top + Math.min(r.height / 2, 20), h = hand();
     h.style.transform = `translate(${x}px,${y}px)`; h.classList.add("on"); await wait(480); if (touched) return false;
     const rp = document.createElement("span"); rp.className = "k-ripple"; rp.style.left = x + "px"; rp.style.top = y + "px"; document.body.append(rp); setTimeout(() => rp.remove(), 700);
-    h.classList.add("press"); await wait(180); h.classList.remove("press"); el.click(); return true;
+    h.classList.add("press"); await wait(180); h.classList.remove("press"); uxAuto = true; try { el.click(); } finally { uxAuto = false; } return true;
   }
   async function present() {
     await wait(3200); if (!window.__VIEW_HAND || touched || matchMedia("(prefers-reduced-motion: reduce)").matches) return; // off unless turned on in chat Settings
