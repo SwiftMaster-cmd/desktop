@@ -38,6 +38,7 @@ let mobileShell;
 import { mountOrganizer } from "./organizer.mjs";
 let organizerUI;
 import { mountPeople } from "./people.mjs";
+import { startUxTracker } from "./ux-tracker.mjs";
 let peopleUI;
 const firebaseMode =
   typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
@@ -332,6 +333,7 @@ async function openDesktop() {
   endSplash();
   mobileShell?.setAuthenticated(true);
   heartbeatUI?.start();
+  uxTracker ??= startUxTracker(() => state.view); // taps, screen time, errors, rage/dead taps → /local/store ux-*
   $("#password").value = "";
   $("#confirm-password").value = "";
   if(state.view === "analytics")$("#refresh-stats").click();
@@ -341,6 +343,7 @@ async function reload() {
   state.items = result.items;
   render();
 }
+let uxTracker = null;
 const knownViews = new Set([...registeredViews,...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 function changeView(view, {fromHistory=false} = {}) {
@@ -350,6 +353,7 @@ function changeView(view, {fromHistory=false} = {}) {
   viewScroll.set(state.view,main.scrollTop);
   const changed=state.view!==view;
   state.view = view;
+  uxTracker?.screen(view);
   try{localStorage.setItem("desktop.lastView",view);}catch{}
   state.search = "";
   $("#search").value = "";
@@ -926,6 +930,7 @@ $("#reset-password").addEventListener("click", async () => {
 $("#logout").addEventListener(
   "click",
   run(async () => {
+    await uxTracker?.stop(); uxTracker = null;
     await api("/api/logout", { method: "POST", body: "{}" });
     stopRealtime?.();
     stopRealtime = null;

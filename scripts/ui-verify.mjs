@@ -37,6 +37,18 @@ const SCEN = {
   "launcher-icon": `<nav class="mobile-nav" style="position:static;display:flex;justify-content:center;padding:14px"><button class="nav-item" style="color:#e8e8ee;background:#1a1a1a;border-radius:18px;padding:12px"><svg class="icon" viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round" data-orb="1"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg></button></nav>`,
   "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),300);`)) + `<p class="after">Text after the view</p>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
+  // ux tracker in a real page: taps on real markup, a private chat bubble, rage + dead taps, a screen change and an error.
+  "ux-tracker": `<nav style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="button secondary" data-view="finance" id="ux-nav">Money $120</button><button class="button" id="ux-save" onclick="this.textContent='Saved'">Save</button><button class="button secondary" id="ux-dead">Nothing</button><input id="ux-field" name="q" value="typed secret" style="width:120px"></nav>` + user("my private message 555") + `<pre id="ux-out" style="color:#ccc;font-size:12px;white-space:pre-wrap"></pre>
+<script type="module">import { createTracker } from "/ux-tracker.mjs"; const sent = []; let view = "home";
+const tr = createTracker({ getScreen: () => view, flushMs: 50, send: async (b) => (sent.push(b), 200) });
+const $ = (q) => document.querySelector(q);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+$("#ux-save").click(); $("#ux-field").click(); $(".ct-user").click(); await wait(30);
+$("#ux-dead").click(); await wait(650); // nothing changes after this tap: one dead tap
+for (let k = 0; k < 4; k++) $("#ux-nav").click(); // rage taps that lead to a screen change: not dead
+view = "finance"; tr.screen("finance"); setTimeout(() => { throw new TypeError("boom 42.50"); });
+setTimeout(async () => { await tr.flush(); window.__ux = sent; const ev = sent.map((x) => x.value).flatMap((b) => b.e.map((e) => [e[1], ...e.slice(2).map((x, k) => typeof x === "number" && (k === 0 || e[1] === "n" && k === 1) && e[1] !== "e" ? b.i[x] : x)]));
+  $("#ux-out").textContent = ev.map((e) => e.join("  ")).join("\\n"); }, 60);${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -60,6 +72,16 @@ const probe = `(${function () {
       if (pr.height < inner.height - 2) bad.push(`detail is cut off (${Math.round(pr.height)} < ${Math.round(inner.height)})`);
       if (pr.height > inner.height + 4) bad.push(`detail wastes space (${Math.round(pr.height)} for ${Math.round(inner.height)})`);
       if (!p.querySelector(".k-note, .k-table, table")) bad.push("detail has no content"); }
+  }
+  if (document.body.dataset.scenario === "ux-tracker") { // every kind of event lands, with ids only: no typed text, message text or money
+    const sent = window.__ux?.map((x) => x.value), strings = JSON.stringify(sent?.map((b) => [b.i, b.e.map((e) => e.filter((v) => typeof v === "string"))]) ?? null);
+    if (window.__ux?.some((x) => x.op !== "append" || !/^ux-\d{4}-\d\d-\d\d$/.test(x.ns) || !/^h\d\d$/.test(x.key))) bad.push("wrong store call " + JSON.stringify(window.__ux[0]).slice(0, 80));
+    if (!sent?.length) bad.push("tracker saved nothing");
+    else { const ids = sent.flatMap((x) => x.i), codes = sent.flatMap((x) => x.e.map((e) => e[1]));
+      for (const want of ["home|Save|button", "home|q|text", "home|view:finance|button", "home|Nothing|button"]) if (!ids.includes(want)) bad.push("missing element id " + want + " in " + ids.join(","));
+      for (const [c, what] of [["c", "taps"], ["r", "rage tap"], ["d", "dead tap"], ["n", "screen change"], ["e", "error"]]) if (!codes.includes(c)) bad.push("no " + what + " event");
+      if (codes.filter((c) => c === "d").length !== 1) bad.push("dead taps: " + codes.filter((c) => c === "d").length + " (want only the Nothing button)");
+      for (const leak of ["typed", "secret", "private", "555", "120", "42.5"]) if (strings.includes(leak)) bad.push("tracker leaked '" + leak + "'"); }
   }
   for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
