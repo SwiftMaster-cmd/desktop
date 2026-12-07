@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
-import { dueShiftAlerts, missingFacts, nextWake } from "./shift-alerts.mjs";
+import { dueShiftAlerts, missingFacts, nextWake, shiftSoon } from "./shift-alerts.mjs";
 import { spendNudges, sleepNudge, mergeSwipeLog, FRESH_MS } from "./nudges.mjs";
 
 // Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
@@ -315,7 +315,9 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       out.push(...spendNudges({ txs: money.txs, swipes, syncedAt: money.syncedAt, at, facts }));
     }
     const nights = await getNights(), events = await getEvents();
-    if (nights) out.push(...sleepNudge({ nights, at, facts, wakeAt: events ? nextWake(events, facts, at) : null }));
+    const wakeAt = events ? nextWake(events, facts, at) : null;
+    // Shift coming but its wake time unknown (no commute/ready facts): stay quiet rather than use the off-day wake time.
+    if (nights && (wakeAt !== null || !shiftSoon(events, at))) out.push(...sleepNudge({ nights, at, facts, wakeAt }));
     for (const a of out) await notifyEvent(a.key, "nudges", a.payload);
   }
   async function shiftStatus() {

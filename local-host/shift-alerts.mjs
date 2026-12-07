@@ -76,3 +76,5 @@ export function nextWake(events, facts = {}, at = Date.now()) {
   const r = planAll(events, facts).filter((a) => a.kind === "ready" && a.at > at && a.at - at < 20 * HOUR).sort((a, b) => a.at - b.at)[0];
   return r ? r.at : null;
 }
+// A shift starts within 20 hours (so the usual wake time doesn't apply, even if its wake time is unknown).
+export const shiftSoon = (events, at = Date.now()) => (events ?? []).some((ev) => isShift(ev) && Date.parse(ev.startAt) > at && Date.parse(ev.startAt) - at < 20 * HOUR);

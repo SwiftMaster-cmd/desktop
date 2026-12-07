@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { planAll, dueShiftAlerts, missingFacts, parseBreak, nextWake } from "./shift-alerts.mjs";
+import { planAll, dueShiftAlerts, missingFacts, parseBreak, nextWake, shiftSoon } from "./shift-alerts.mjs";
 const tz = "America/Chicago";
 const sun = { id: "s", title: "Walmart — Stocking 2 TA", startAt: "2026-12-06T19:00:00.000Z", endAt: "2026-12-07T04:00:00.000Z", timeZone: tz, location: "Site 342", details: "Meal break 5–6 PM; 8 paid hours." };
 const mon = { id: "m", title: "Walmart — OT shift (day off)", startAt: "2026-12-07T17:00:00.000Z", endAt: "2026-12-08T02:00:00.000Z", timeZone: tz, location: "Site 342", details: "Picked-up OT on a Monday day off." };
@@ -37,4 +37,9 @@ test("due window: fires within 15 min, never replays later", () => {
   assert.equal(dueShiftAlerts([mon], {}, soon + 20 * 60e3).length, 0);
   assert.equal(dueShiftAlerts([{ ...mon, archived: true }], {}, soon + 60e3).length, 0);
   assert.equal(dueShiftAlerts([{ ...mon, title: "Dentist" }], {}, soon + 60e3).length, 0);
+});
+test("shiftSoon: a shift within 20h", () => {
+  assert.equal(shiftSoon([mon], Date.parse("2026-12-07T05:00:00Z")), true);
+  assert.equal(shiftSoon([mon], Date.parse("2026-12-06T05:00:00Z")), false);
+  assert.equal(shiftSoon([mon], Date.parse("2026-12-07T18:00:00Z")), false);
 });
