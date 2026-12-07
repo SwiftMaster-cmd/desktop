@@ -50,3 +50,9 @@ test("posted rows use user_transaction_date; posted rows without it don't teach 
   assert.equal(spendPatterns(four)[0].hour, 22);
   assert.deepEqual(spendPatterns(four.map((t) => ({ ...t, user_transaction_date: undefined }))), []);
 });
+test("own-budget line: vape matched by merchant, alert once at its weekly cap", () => {
+  const at = Date.parse("2026-12-04T05:00:00Z"), facts = { lines: [{ name: "Vape", match: "country guyz", weekCap: 20 }] };
+  const vape = tx("2026-12-01T22:33:00Z", 21.79, "Country Guyz Dba Biz", { category: "Shopping" });
+  assert.ok(spendNudges({ txs: [vape], syncedAt: at, at, facts }).some((x) => x.key === "spend:line:Vape:2026-11-30"));
+  assert.ok(!spendNudges({ txs: [{ ...vape, amount: 9 }], syncedAt: at, at, facts }).some((x) => x.key.startsWith("spend:line")));
+});

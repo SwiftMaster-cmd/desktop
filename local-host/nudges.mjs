@@ -61,6 +61,13 @@ export function spendNudges({ txs, swipes = txs, syncedAt, at, facts = {} }) {
     out.push({ key: `spend:week:${parts(weekStart, tz).date}:${label}`, payload: { title: label === "over" ? "Week's limit reached" : "80% of this week's limit", body: `${money(week)} of ${money(weekCap)} spent since Monday.`, tag: "nudge-week", url: "/?view=claude" } });
     break;
   }
+  // Own-budget lines (facts.lines: [{ name, match, weekCap }]): matched by merchant, alerted once at the weekly cap.
+  for (const l of Array.isArray(facts.lines) ? facts.lines : []) {
+    let re; try { re = new RegExp(l.match, "i"); } catch { continue; }
+    if (!(l.weekCap > 0)) continue;
+    const spent = spentSince((txs ?? []).filter((t) => re.test(`${t.merchant_name ?? ""} ${t.description ?? ""}`)), weekStart, at);
+    if (spent >= l.weekCap) out.push({ key: `spend:line:${l.name}:${parts(weekStart, tz).date}`, payload: { title: `${l.name}: week's budget used`, body: `${money(spent)} of ${money(l.weekCap)} since Monday.`, tag: `nudge-line-${l.name}`, url: "/?view=claude" } });
+  }
   return out;
 }
 
