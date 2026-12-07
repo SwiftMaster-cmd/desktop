@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
-import { dueShiftAlerts, missingFacts } from "./shift-alerts.mjs";
+import { dueShiftAlerts, missingFacts, nextWake } from "./shift-alerts.mjs";
+import { spendNudges, sleepNudge, mergeSwipeLog, FRESH_MS } from "./nudges.mjs";
 
 // Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/, /^android\.googleapis\.com$/];
@@ -26,14 +27,14 @@ export function validSubscription(sub) {
   } catch { return false; }
 }
 
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null } = {}) {
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
   const vapid = () => (vapidP ??= loadVapid(join(dir, "vapid.json")));
   const blank = () => ({ schema: 1, devices: [], reminders: {}, jobs: {}, attempts: [] });
   // What to be told about. Work alerts cover Claude/Codex chats (from the shared task list) and Together rounds.
-  const PREFS = { reminders: true, shifts: true, workStart: true, workDone: true, workFailed: true, together: true };
+  const PREFS = { reminders: true, shifts: true, nudges: true, workStart: true, workDone: true, workFailed: true, together: true };
   const prefsOf = (s) => ({ ...PREFS, ...(s.prefs ?? {}) });
   const load = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return v?.schema === 1 ? v : blank(); } catch { return blank(); } };
   const save = async (state) => { await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${owner}.tmp`; await writeFile(tmp, JSON.stringify(state), { mode: 0o600 }); await rename(tmp, file); };
@@ -286,10 +287,47 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       else await notifyEvent(a.key, "shifts", a.payload);
     }
   }
-  async function shiftStatus() { const events = await getEvents(), facts = await readFacts(); return { calendar: !!events, facts, missing: events ? missingFacts(events, facts) : [] }; }
-  const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).then(() => runShifts()).catch(() => {});
+  // Pattern nudges (nudges.mjs): money from the OnePay snapshot, nights from the ring. Cached; failures keep the last copy.
+  const local = (path, init = {}) => fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}${path}`, { ...init, headers: { "content-type": "application/json", accept: "application/json, text/event-stream", origin: `http://localhost:${env.PORT ?? 3000}`, "sec-fetch-site": "same-origin", ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20e3) }).then((r) => r.json());
+  const defaultMoney = async () => {
+    const j = await local("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_onepay_snapshot", arguments: {} } }) });
+    const snap = JSON.parse(j?.result?.content?.[0]?.text ?? "{}"), src = snap.sources?.transactions;
+    const find = (o) => { for (const v of Object.values(o ?? {})) { if (Array.isArray(v) && v[0] && "is_debit" in v[0]) return v; if (v && typeof v === "object") { const r = find(v); if (r) return r; } } return null; };
+    return { txs: find(snap.snapshots) ?? [], syncedAt: Date.parse(src?.lastSuccessAt ?? "") };
+  };
+  const defaultNights = async () => {
+    const out = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now() - i * 864e5), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      try { const s = (await local(`/local/health/api/summary?date=${date}`)).sleep; if (s?.end) out.push({ start: s.start, end: s.end, asleepMin: s.asleepMin }); } catch {}
+    }
+    return out;
+  };
+  const cached = (fn, ms) => { let c = { at: 0, v: null }; return async () => { if (c.v && now() - c.at < ms) return c.v; try { const v = await fn(); if (v) c = { at: now(), v }; } catch {} return c.v; }; };
+  const getMoney = cached(() => (fetchMoney ?? defaultMoney)(), 10 * 60e3), getNights = cached(() => (fetchNights ?? defaultNights)(), 60 * 60e3);
+  async function runNudges() {
+    const facts = await readFacts(), at = now(), out = [];
+    const money = await getMoney();
+    if (money) {
+      const f = join(dir, "swipes.json"); let log = []; try { log = JSON.parse(await readFile(f, "utf8")); } catch {}
+      const swipes = mergeSwipeLog(log, money.txs, at);
+      if (swipes.length !== log.length) { const tmp = `${f}.${owner}.tmp`; await writeFile(tmp, JSON.stringify(swipes), { mode: 0o600 }); await rename(tmp, f); }
+      out.push(...spendNudges({ txs: money.txs, swipes, syncedAt: money.syncedAt, at, facts }));
+    }
+    const nights = await getNights(), events = await getEvents();
+    if (nights) out.push(...sleepNudge({ nights, at, facts, wakeAt: events ? nextWake(events, facts, at) : null }));
+    for (const a of out) await notifyEvent(a.key, "nudges", a.payload);
+  }
+  async function shiftStatus() {
+    const events = await getEvents(), facts = await readFacts(), money = await getMoney(), nights = await getNights();
+    const missing = events ? missingFacts(events, facts) : ["calendar"];
+    if (!money || !(now() - money.syncedAt <= FRESH_MS)) missing.push("onepayReconnect");
+    if (!nights || nights.length < 3) missing.push("sleepData");
+    return { calendar: !!events, facts, missing, moneySyncedAt: money?.syncedAt ? new Date(money.syncedAt).toISOString() : null, nights: nights?.length ?? 0 };
+  }
+  const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).then(() => runShifts()).then(() => runNudges()).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { runShifts, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
+  Object.assign(handler, { runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
   return handler;
 }

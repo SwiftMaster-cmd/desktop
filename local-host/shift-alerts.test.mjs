@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { planAll, dueShiftAlerts, missingFacts, parseBreak } from "./shift-alerts.mjs";
+import { planAll, dueShiftAlerts, missingFacts, parseBreak, nextWake } from "./shift-alerts.mjs";
 const tz = "America/Chicago";
 const sun = { id: "s", title: "Walmart — Stocking 2 TA", startAt: "2026-12-06T19:00:00.000Z", endAt: "2026-12-07T04:00:00.000Z", timeZone: tz, location: "Site 342", details: "Meal break 5–6 PM; 8 paid hours." };
 const mon = { id: "m", title: "Walmart — OT shift (day off)", startAt: "2026-12-07T17:00:00.000Z", endAt: "2026-12-08T02:00:00.000Z", timeZone: tz, location: "Site 342", details: "Picked-up OT on a Monday day off." };
@@ -17,19 +17,19 @@ test("no facts: only calendar-certain alerts, nothing guessed", () => {
   assert.equal(all.find((a) => a.key.startsWith("shift:m:end")).coach, true);
   assert.deepEqual(missingFacts([sun, mon], {}), ["commuteMin", "readyMin", "sleepHours", "windDownMin", "otBreak"]);
 });
-test("with confirmed facts: ready/leave/bed/wind-down/caffeine", () => {
+test("with confirmed facts: ready/leave/caffeine/break; wake time for the sleep nudge", () => {
   const facts = { commuteMin: 20, readyMin: 60, sleepHours: 8, windDownMin: 60, otBreak: "3-4 PM" };
   const all = planAll([sun, mon], facts), at = (k) => new Date(all.find((a) => a.key.startsWith(`shift:m:${k}:`)).at).toISOString();
   assert.equal(at("leave"), "2026-12-07T16:40:00.000Z");   // 10:40am
   assert.equal(at("ready"), "2026-12-07T15:40:00.000Z");   // 9:40am
-  assert.equal(at("bed"), "2026-12-07T07:40:00.000Z");     // 1:40am, after Sunday's 10pm end
-  assert.equal(at("winddown"), "2026-12-07T06:40:00.000Z");
+  assert.equal(at("caffeine"), "2026-12-07T01:40:00.000Z"); // bed 1:40am − 6h
+  assert.equal(new Date(nextWake([sun, mon], facts, Date.parse("2026-12-07T05:00:00Z"))).toISOString(), "2026-12-07T15:40:00.000Z");
   assert.equal(at("break"), "2026-12-07T21:00:00.000Z");   // 3pm
   assert.deepEqual(missingFacts([sun, mon], facts), []);
 });
-test("bed before the previous shift ends is skipped", () => {
+test("caffeine cutoff skipped when bedtime falls inside the previous shift", () => {
   const all = planAll([sun, mon], { commuteMin: 20, readyMin: 60, sleepHours: 13, windDownMin: 60 });
-  assert.equal(kinds(all, "m").includes("bed"), false);
+  assert.equal(kinds(all, "m").includes("caffeine"), false);
 });
 test("due window: fires within 15 min, never replays later", () => {
   const soon = Date.parse(mon.startAt) - 3600e3;

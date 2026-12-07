@@ -115,7 +115,7 @@ test('shift alerts: calendar shifts push once in their window, OT end goes to th
   await n.subscribe({ subscription: sub(1) });
   await n.runShifts(); await n.runShifts();
   assert.equal(sent.length, 1, '"shift in 1 hour" sent once');
-  assert.deepEqual((await n.shiftStatus()).missing, ['commuteMin', 'readyMin', 'sleepHours', 'windDownMin', 'otBreak']);
+  const st = await n.shiftStatus(); for (const k of ['commuteMin', 'readyMin', 'sleepHours', 'windDownMin', 'otBreak', 'onepayReconnect', 'sleepData']) assert.ok(st.missing.includes(k), k);
   await writeFile(join(dir, 'notify', 'checkins.json'), JSON.stringify({ times: [], session: '2acf2298-05b4-4344-8d59-a8227cca404f' }));
   clock = Date.parse(shift.endAt) + 60e3; await n.runShifts();
   assert.ok(sent.at(-1).endsWith('/local/claude'), 'OT end posted into the coach chat');

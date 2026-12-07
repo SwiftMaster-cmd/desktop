@@ -33,19 +33,15 @@ export function planShift(ev, facts = {}, prevEnd = null) {
   const tz = ev.timeZone || "America/Chicago", start = Date.parse(ev.startAt), end = Date.parse(ev.endAt);
   const where = ev.location ? ` at ${ev.location}` : "", ot = isOt(ev), out = [];
   const add = (kind, at, title, body, extra = {}) => out.push({ key: `shift:${ev.id}:${kind}:${new Date(at).toISOString()}`, kind, at, payload: { title, body, tag: `shift-${kind}`, url: "/?view=calendar" }, ...extra });
-  const commute = num(facts.commuteMin), ready = num(facts.readyMin), sleepH = num(facts.sleepHours), wind = num(facts.windDownMin);
+  const commute = num(facts.commuteMin), ready = num(facts.readyMin), sleepH = num(facts.sleepHours);
 
   if (commute !== null && ready !== null) {
     const leave = start - commute * MIN, wake = leave - ready * MIN;
     add("ready", wake, "Time to get ready", `Leave by ${clock(leave, tz)} for ${clock(start, tz)}${where}.`);
     add("leave", leave, "Leave now", `${ot ? "OT shift" : "Shift"} starts ${clock(start, tz)}${where}.`);
-    if (sleepH !== null) {
+    if (sleepH !== null) {                                       // bed / wind-down come from nudges.mjs (sleepNudge) using this wake time
       const bed = wake - sleepH * HOUR;
-      if (prevEnd === null || bed > prevEnd) {
-        add("bed", bed, "Bedtime", `Up at ${clock(wake, tz)} for your ${clock(start, tz)} ${ot ? "OT shift" : "shift"}.`);
-        if (wind !== null) add("winddown", bed - wind * MIN, "Wind down", `Dim lights and put screens away. Bed at ${clock(bed, tz)}.`);
-        add("caffeine", bed - CAFFEINE_CUTOFF_H * HOUR, "Last caffeine", `Bed at ${clock(bed, tz)}, so nothing caffeinated after now.`);
-      }
+      if (prevEnd === null || bed > prevEnd) add("caffeine", bed - CAFFEINE_CUTOFF_H * HOUR, "Last caffeine", `Bed at ${clock(bed, tz)}, so nothing caffeinated after now.`);
     }
   } else {
     add("soon", start - HOUR, "Shift in 1 hour", `${ot ? "OT shift" : "Shift"} starts ${clock(start, tz)}${where}.`);
@@ -74,4 +70,9 @@ export function missingFacts(events, facts = {}) {
   const otNoBreak = (events ?? []).some((ev) => isShift(ev) && isOt(ev) && !parseBreak(ev.details, Date.parse(ev.startAt), ev.timeZone || "America/Chicago"));
   if (otNoBreak && !facts.otBreak) need.push("otBreak");
   return need;
+}
+// When the next shift needs you awake (its "Time to get ready" alert), if that's within 20 hours.
+export function nextWake(events, facts = {}, at = Date.now()) {
+  const r = planAll(events, facts).filter((a) => a.kind === "ready" && a.at > at && a.at - at < 20 * HOUR).sort((a, b) => a.at - b.at)[0];
+  return r ? r.at : null;
 }
