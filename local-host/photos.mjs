@@ -71,7 +71,7 @@ export function createPhotos(env = {}) {
         const path = kind === "thumb" ? `/assets/${id}/thumbnail?size=thumbnail` : kind === "preview" ? `/assets/${id}/thumbnail?size=preview` : kind === "video" ? `/assets/${id}/video/playback` : `/assets/${id}/original`;
         const r = await immich(path, {}, req.headers.range ? { range: req.headers.range } : {});
         if (!r.ok && r.status !== 206) return json(res, r.status === 404 ? 404 : 502, { error: `Immich answered ${r.status}.` });
-        return pipe(res, r);
+        pipe(res, r); return true;
       }
       return json(res, 404, { error: "Not found." });
     } catch (e) { if (env.PHOTOS_DEBUG) console.error(e); return json(res, 502, { error: e.code === "ENOENT" ? "nokey" : "Couldn't reach Immich." }); }
