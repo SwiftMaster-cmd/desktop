@@ -108,7 +108,7 @@ button.on{background:var(--fg);color:var(--bg)}input{flex:1;min-width:120px;bord
 #msg{text-align:center;color:var(--mut);padding:18px}
 #lb{position:fixed;inset:0;background:#000;z-index:9;display:none;flex-direction:column}#lb.open{display:flex}
 #lb .bar{display:flex;justify-content:space-between;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;color:var(--mut);font-size:13px;align-items:center}
-#lb .st{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}#lb img,#lb video{max-width:100%;max-height:100%;object-fit:contain}
+#lb .st{flex:1;position:relative;overflow:hidden;touch-action:none;min-height:0}#lb .st img,#lb .st video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform-origin:0 0;will-change:transform;user-select:none;-webkit-user-drag:none}#lb .st video{touch-action:auto}
 #lb .nav{display:flex;justify-content:space-between;padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
 </style></head><body>
 <header><button data-f="" class="on">All</button><button data-f="IMAGE">Photos</button><button data-f="VIDEO">Videos</button><button data-f="fav">&#9733;</button><select id="al"><option value="">Albums</option></select><input id="q" type="search" placeholder="File name"></header>
@@ -123,17 +123,36 @@ async function load(reset){if(busy)return;if(reset){gen++;items=[];page=1;next=t
   for(const a of j.items){const i=items.push(a)-1,b=document.createElement("button");b.className="t";b.innerHTML='<img loading="lazy" src="/local/photos/thumb/'+a.id+'" alt="">'+(a.type==="VIDEO"?"<b>&#9654; "+(a.duration||"")+"</b>":"");b.onclick=()=>open(i);$("#grid").append(b)}
   next=!!j.next;page=j.next||page;$("#msg").textContent=items.length?(next?"":"End"):"Nothing here"}catch(e){if(e.message==="nokey"||e.message.includes("403")){$("#kf").hidden=false;$("#msg").textContent=""}else $("#msg").textContent=e.message}busy=false;
  if(next&&document.body.scrollHeight<=innerHeight+200)load()}
-function open(i){if(i<0||i>=items.length)return;cur=i;const a=items[i];$("#lb").classList.add("open");const st=$("#st");st.replaceChildren();
- let n;if(a.type==="VIDEO"){n=document.createElement("video");n.controls=true;n.autoplay=true;n.playsInline=true;n.src="/local/photos/video/"+a.id}else{n=document.createElement("img");n.src="/local/photos/preview/"+a.id}
- st.append(n);$("#cap").textContent=(a.at?new Date(a.at).toLocaleString():"")+" · "+(a.name||"");$("#dl").href="/local/photos/original/"+a.id;if(i>items.length-8)load()}
-function close(){$("#lb").classList.remove("open");$("#st").replaceChildren()}
+let sc=1,tx=0,ty=0,node=null;const pts=new Map();let p0=null,pinch=null,lastTap=0,swipe=null;
+function apply(){if(node)node.style.transform="translate("+tx+"px,"+ty+"px) scale("+sc+")"}
+function clamp(){const st=$("#st"),w=st.clientWidth,h=st.clientHeight;if(sc<=1){sc=1;tx=0;ty=0}else{tx=Math.min(0,Math.max(w-w*sc,tx));ty=Math.min(0,Math.max(h-h*sc,ty))}}
+function zoomAt(cx,cy,ns){ns=Math.max(1,Math.min(6,ns));tx=cx-(cx-tx)*ns/sc;ty=cy-(cy-ty)*ns/sc;sc=ns;clamp();apply()}
+function open(i){if(i<0||i>=items.length)return;cur=i;const a=items[i];$("#lb").classList.add("open");const st=$("#st");st.replaceChildren();sc=1;tx=0;ty=0;
+ let n;if(a.type==="VIDEO"){n=document.createElement("video");n.controls=true;n.autoplay=true;n.playsInline=true;n.src="/local/photos/video/"+a.id}else{n=document.createElement("img");n.draggable=false;n.src="/local/photos/preview/"+a.id}
+ node=n;st.append(n);$("#cap").textContent=(i+1)+"/"+items.length+" · "+(a.at?new Date(a.at).toLocaleString():"")+" · "+(a.name||"");$("#dl").href="/local/photos/original/"+a.id;if(i>items.length-8)load();
+ for(const j of [i-1,i+1]){const b=items[j];if(b&&b.type!=="VIDEO")new Image().src="/local/photos/preview/"+b.id}}
+function close(){$("#lb").classList.remove("open");$("#st").replaceChildren();node=null}
 $("#x").onclick=close;$("#pv").onclick=()=>open(cur-1);$("#nx").onclick=()=>open(cur+1);
 addEventListener("keydown",e=>{if(!$("#lb").classList.contains("open"))return;if(e.key==="Escape")close();if(e.key==="ArrowLeft")open(cur-1);if(e.key==="ArrowRight")open(cur+1)});
-let x0=null;$("#lb").addEventListener("touchstart",e=>x0=e.touches[0].clientX);$("#lb").addEventListener("touchend",e=>{if(x0==null)return;const d=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(d)>70)open(cur+(d<0?1:-1))});
+const st=$("#st");
+st.addEventListener("wheel",e=>{if(!node||node.tagName==="VIDEO")return;e.preventDefault();const r=st.getBoundingClientRect();zoomAt(e.clientX-r.left,e.clientY-r.top,sc*(e.deltaY<0?1.2:1/1.2))},{passive:false});
+st.addEventListener("pointerdown",e=>{if(!node||node.tagName==="VIDEO")return;st.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pts.size===2){const [a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),sc};swipe=null}
+ else{p0={x:e.clientX,y:e.clientY,tx,ty,t:Date.now()};swipe={x:e.clientX,y:e.clientY}}});
+st.addEventListener("pointermove",e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pts.size===2&&pinch){const [a,b]=[...pts.values()],r=st.getBoundingClientRect();zoomAt((a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top,pinch.sc*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d)}
+ else if(pts.size===1&&sc>1&&p0){tx=p0.tx+e.clientX-p0.x;ty=p0.ty+e.clientY-p0.y;clamp();apply()}});
+function up(e){if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);if(pts.size<2)pinch=null;
+ if(pts.size===0&&swipe&&p0){const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y,moved=Math.hypot(dx,dy);
+  if(sc===1&&Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*1.5){open(cur+(dx<0?1:-1))}
+  else if(sc===1&&dy>110&&Math.abs(dy)>Math.abs(dx)*1.5){close()}
+  else if(moved<10&&Date.now()-p0.t<300){const now=Date.now();if(now-lastTap<320){const r=st.getBoundingClientRect();sc>1?(sc=1,tx=0,ty=0,apply()):zoomAt(e.clientX-r.left,e.clientY-r.top,3);lastTap=0}else lastTap=now}}
+ swipe=null;if(!pts.size)p0=null}
+st.addEventListener("pointerup",up);st.addEventListener("pointercancel",up);
 document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-f]").forEach(x=>x.classList.toggle("on",x===b));f=b.dataset.f;album="";$("#al").value="";load(true)});
 $("#al").onchange=e=>{album=e.target.value;load(true)};let t;$("#q").oninput=e=>{clearTimeout(t);t=setTimeout(()=>{q=e.target.value.trim();load(true)},350)};
 addEventListener("scroll",()=>{if(innerHeight+scrollY>document.body.scrollHeight-600)load()});
 fetch("/local/photos/api/albums").then(r=>r.json()).then(j=>{for(const a of j.albums||[]){const o=document.createElement("option");o.value=a.id;o.textContent=a.name+" ("+a.count+")";$("#al").append(o)}}).catch(()=>{});
 $("#kf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/local/photos/api/key",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({apiKey:$("#kv").value})}),j=await r.json();if(r.ok){$("#kf").hidden=true;next=true;load(true)}else $("#ke").textContent=j.error};
-load(true);
+load(true).then(()=>{const id=new URLSearchParams(location.search).get("open");if(id){const i=items.findIndex(a=>a.id===id);if(i>=0)open(i);else{items.unshift({id,type:"IMAGE",name:"",at:null});open(0)}}});
 </script></body></html>`;
