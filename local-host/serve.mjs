@@ -167,6 +167,8 @@ process.once("exit", () => together.close());
 const { createNotifier } = await import("./notify.mjs");
 const { createHealth } = await import("./health.mjs");
 const health = createHealth({ ...env, DATA_DIR: dataDir });
+const { createPhotos } = await import("./photos.mjs");
+const photos = createPhotos({ ...env, DATA_DIR: dataDir });
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
 together.room.on("event", (ev) => {
@@ -223,6 +225,7 @@ const server = createServer(async (req, res) => {
     if (await resourceTracker.handler(req, res, codexAccessError)) return;
     if (await notifier(req, res)) return;
     if (await health(req, res)) return;
+    if (await photos(req, res)) return;
     if (await together(req, res)) return;
     if (await codexChat(req, res)) return;
     if (await codexTools(req, res)) return;
