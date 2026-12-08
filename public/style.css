@@ -5154,3 +5154,13 @@ dialog::backdrop{background:#000000a6!important;}
 /* the message box is a pill for one line and a rounded box once it wraps */
 .ct-compose{transition:border-radius .25s,border-color .25s,box-shadow .3s!important;}
 .claude-screen .ct-compose.ct-multi,.ct-compose.ct-multi{border-radius:26px!important;}
+
+/* TV mode (tv-mode.mjs): laptop on a big monitor. Only the live chat, full width, no chrome, no cursor. */
+html[data-tv] #sidebar,html[data-tv] .menu-backdrop,html[data-tv] .topbar,html[data-tv] .ct-compose,html[data-tv] .ct-head,html[data-tv] .ct-panel,html[data-tv] .ct-backdrop,html[data-tv] .ct-dock,html[data-tv] .ct-update,html[data-tv] .ct-upd,html[data-tv] .ct-cmd,html[data-tv] .ct-quick,html[data-tv] .ct-jump{display:none!important;}
+html[data-tv] .claude-screen{width:min(1900px,100%)!important;height:calc(100vh - 4vh);}
+html[data-tv] .desktop{display:block;width:100vw;max-width:none!important;margin:0!important;}
+html[data-tv] .desktop-main{margin:0!important;width:100vw;max-width:none;height:100vh;}
+html[data-tv] #main-content{padding:2vh 3vw!important;max-width:none;height:100vh;box-sizing:border-box;}
+html[data-tv] .ct-log{max-width:none;-webkit-mask-image:none;mask-image:none;scroll-behavior:smooth;}
+html[data-tv] .ct-text,html[data-tv] .ct-user{font-size:1.5rem;line-height:1.45;}
+html[data-tv],html[data-tv] *{cursor:none!important;}

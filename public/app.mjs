@@ -1,4 +1,6 @@
 import './light.mjs';
+import { startTvMode } from './tv-mode.mjs';
+startTvMode();
 import {mountPhotos} from './photos.mjs';
 let photosUI;
 import {mountCognitiveOperations} from './cognitive-operations.mjs';

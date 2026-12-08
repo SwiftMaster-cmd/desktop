@@ -25,6 +25,7 @@ const user = (t) => `<div class="ct-turn"><div class="ct-user">${t}</div></div>`
 const KNOW = `kit.know({"Should know":["**Not checked:** a long line of text that should wrap inside the panel without clipping at the edge.","**Second:** more."],"Can know":["**File:** x"]});`;
 
 const SCEN = {
+  "tv-mode": `<script>document.documentElement.dataset.tv="1"</script><style>body{padding:0!important}body>main{display:block!important;max-width:none!important;width:auto!important;margin:0!important;padding:0!important}</style><div class="desktop"><aside id="sidebar" class="sidebar"><nav class="main-nav"><button class="nav-item">Home</button></nav></aside><div class="desktop-main"><header class="topbar"><strong>Desktop</strong></header><main id="main-content"><section id="claude-screen" class="claude-screen"><div class="ct-chat-surfaces"><section class="ct-chat-surface"><header class="ct-head"><button class="ct-top">Chat</button></header><section class="ct-pane ct-claude"><div class="ct-log">${user("Plan tomorrow")}${bubV("Here's tomorrow.", checks)}${user("And the week?")}${bubV("Here's the week.", view(`kit.title("Week","Dec 7");kit.stats([["$104","spent","warn"],["1/4","OT"]]);kit.know({"Should know":["x"]});`))}</div><form class="ct-compose"><div class="ct-compose-row"><textarea class="ct-input">x</textarea></div></form></section></section></div><div class="ct-dock"><button>Claude</button></div></section></main></div></div>`,
   "reply-short": user("Short question") + bub("<p>Short answer.</p>"),
   "reply-long": bub("<p>" + "A longer reply that has to wrap across several lines inside the bubble. ".repeat(6) + "</p>"),
   "reply-checks": bubV("Opening sentence.", checks),
@@ -121,6 +122,11 @@ const probe = `(${function () {
     if (!got.some((m) => m[0] === "err" && m[1] === "TypeError" && /^[0-9a-z]+$/.test(m[2]))) bad.push("view error not reported as name + hash");
     const flat = JSON.stringify(got); for (const leak of ["555", "secret", "boom", "42", "Fix", "Betting", "80"]) if (flat.includes(leak)) bad.push("view usage leaked '" + leak + "'");
   }
+  if (document.body.dataset.scenario === "tv-mode") { // TV: no sidebar, top bar or message box; the live chat spans the screen
+    for (const sel of ["#sidebar", ".topbar", ".ct-compose", ".ct-head", ".ct-dock"]) { const e = document.querySelector(sel); if (e && e.getBoundingClientRect().width > 0) bad.push(sel + " still visible on the TV"); }
+    const lw = document.querySelector(".ct-log").getBoundingClientRect().width; if (lw < Math.min(1900, innerWidth * 0.85) - 2) bad.push(`chat only ${Math.round(lw)}px of ${innerWidth}`);
+    if (getComputedStyle(document.body).cursor !== "none") bad.push("cursor shows on the TV");
+  }
   for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
     if (r.right > vw + 1 || r.left < -1) bad.push(`${name} outside viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
@@ -165,7 +171,7 @@ const port = server.address().port;
 
 const only = process.argv.slice(2), names = Object.keys(SCEN).filter((n) => !only.length || only.includes(n));
 let failed = 0;
-for (const n of names) for (const [w, h] of WIDTHS) {
+for (const n of names) for (const [w, h] of (n.startsWith("tv-") ? [[2560, 1440]] : WIDTHS)) {
   const key = `${n}@${w}`, png = path.join(out, `${n}-${w}.png`);
   const url = `http://127.0.0.1:${port}/page?s=${n}&k=${encodeURIComponent(key)}`;
   // the report beacon carries ?k via location.search, so route it under the same key
