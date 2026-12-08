@@ -2561,6 +2561,10 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     send.innerHTML = on ? STOP_ICON : SEND_ICON;
   }
 
+  // The TV (tv-mode.mjs) is never typed on, so it must notice turns started on other devices by itself:
+  // recheck the open conversation every 1.5s while idle (an unchanged transcript is a cheap no-op).
+  const tvOn = () => !!document.documentElement.dataset.tv;
+  setInterval(() => { if (tvOn() && active && !running && !poll && sessionId && !document.hidden) loadHistory(sessionId); }, 1500);
   // Rebuild the conversation from the laptop's transcript (survives refreshes and works across devices).
   async function loadHistory(id) {
     clearInterval(poll); poll = null;
@@ -2576,7 +2580,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       connOk();
       if (id !== sessionId || running) return;
       const sig = `${id}:${messages.length}:${messages.at(-1)?.text?.length ?? 0}:${stillRunning}`;
-      if (sig === lastSig && log.children.length) { if (stillRunning && !poll) poll = setInterval(() => loadHistory(id), 3000); return; }
+      if (sig === lastSig && log.children.length) { if (stillRunning && !poll) poll = setInterval(() => loadHistory(id), tvOn() ? 1500 : 3000); return; }
       const firstLoad = !turns.length, savedPos = pref("pos." + id);
       const wasLatest = view < 0 || view >= turns.length - 1, keep = view, follow = nearBottom();
       lastSig = sig;
@@ -2604,7 +2608,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
         const todo = messages.slice(lastUser + 1).filter((m) => m.role === "tool" && m.name === "TodoWrite").at(-1);
         if (todo) lt.pond?.setTodos(todo.input?.todos, true);
         setBusy(true);
-        poll = setInterval(() => loadHistory(id), 3000);
+        poll = setInterval(() => loadHistory(id), tvOn() ? 1500 : 3000);
         if (wasLatest) scroll(follow);
       } else { setBusy(false); paintQuick(); if (livePond) { const lt = turns.at(-1); if (lt) { lt.pond = livePond.pond; lt.el.insertBefore(lt.pond.el, lt.answer); endPond(lt); } else livePond = null; } }
       requestAnimationFrame(() => requestAnimationFrame(() => log.classList.remove("ct-instant")));

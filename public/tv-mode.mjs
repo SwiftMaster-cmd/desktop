@@ -77,7 +77,7 @@ export async function startTvMode({ fetchImpl = (...a) => fetch(...a), reload = 
   const awake = async () => { try { if (!lock && document.visibilityState === "visible") { lock = await navigator.wakeLock?.request("screen"); lock?.addEventListener?.("release", () => (lock = null)); } } catch {} };
 
   follow(); watchServer(); awake();
-  const timers = [setInterval(follow, 5000), setInterval(watchServer, 4000), setInterval(stick, 1500), setInterval(awake, 60000)];
+  const timers = [setInterval(follow, 2000), setInterval(watchServer, 4000), setInterval(stick, 1500), setInterval(awake, 60000)];
   setTimeout(reload, 60 * 60e3);                                    // fresh page every hour, whatever happens
   addEventListener("resize", () => { if (!tvWanted(store.get(), window.innerWidth, role)) reload(); });
   return { stop: () => timers.forEach(clearInterval) };
