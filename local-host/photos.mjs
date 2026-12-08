@@ -103,7 +103,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 button,select,input{background:#17181c;color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:8px 13px;font:inherit}
 button.on{background:var(--fg);color:var(--bg)}input{flex:1;min-width:120px;border-radius:10px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:2px;padding:2px}
-.t{position:relative;aspect-ratio:1;background:#17181c;overflow:hidden;border:0;padding:0;border-radius:0}.t img{width:100%;height:100%;object-fit:cover;display:block}
+.t{touch-action:manipulation;-webkit-tap-highlight-color:transparent;position:relative;aspect-ratio:1;background:#17181c;overflow:hidden;border:0;padding:0;border-radius:0}.t img{width:100%;height:100%;object-fit:cover;display:block}
 .t b{position:absolute;right:5px;bottom:4px;font-size:11px;font-weight:600;background:#000a;padding:1px 6px;border-radius:9px}
 #msg{text-align:center;color:var(--mut);padding:18px}
 #lb{position:fixed;inset:0;background:#000;z-index:9;display:none;flex-direction:column}#lb.open{display:flex}
