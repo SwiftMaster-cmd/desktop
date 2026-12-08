@@ -43,6 +43,23 @@ export function createPhotos(env = {}) {
       try { const c = []; let n = 0; for await (const x of req) { n += x.length; if (n > 2000) throw new Error("big"); c.push(x); } await setKey(JSON.parse(Buffer.concat(c).toString()).apiKey); return json(res, 200, { ok: true }); }
       catch (e) { return json(res, e.status ?? 400, { error: e.status ? e.message : "Send {apiKey}." }); }
     }
+    if (req.method === "POST" && p === "/local/photos/api/manage") {
+      try {
+        const c = []; let n = 0; for await (const x of req) { n += x.length; if (n > 20000) throw new Error("big"); c.push(x); }
+        const b = JSON.parse(Buffer.concat(c).toString()), ids = Array.isArray(b.ids) ? b.ids.filter((i) => ID.test(i)).slice(0, 200) : [];
+        const send = async (method, path, body) => { const r = await immich(path, { method, body: JSON.stringify(body) }, { "content-type": "application/json" }); if (!r.ok) throw Object.assign(new Error(`Immich answered ${r.status}.`), { status: 502 }); return r.status === 204 ? {} : r.json().catch(() => ({})); };
+        const need = () => { if (!ids.length) throw Object.assign(new Error("Send ids."), { status: 400 }); };
+        let out = {};
+        if (b.action === "favorite") { need(); await send("PUT", "/assets", { ids, isFavorite: b.value !== false }); }
+        else if (b.action === "archive") { need(); await send("PUT", "/assets", { ids, visibility: b.value === false ? "timeline" : "archive" }); }
+        else if (b.action === "describe") { need(); await send("PUT", "/assets", { ids, description: String(b.text ?? "").slice(0, 500) }); }
+        else if (b.action === "trash") { need(); await send("DELETE", "/assets", { ids, force: false }); } // recoverable in Immich's trash
+        else if (b.action === "createAlbum") { const name = String(b.name ?? "").trim().slice(0, 80); if (!name) throw Object.assign(new Error("Send name."), { status: 400 }); out = await send("POST", "/albums", { albumName: name, assetIds: ids }); out = { id: out.id }; }
+        else if (b.action === "addToAlbum" || b.action === "removeFromAlbum") { need(); if (!ID.test(b.album ?? "")) throw Object.assign(new Error("Bad album."), { status: 400 }); await send(b.action === "addToAlbum" ? "PUT" : "DELETE", `/albums/${b.album}/assets`, { ids }); }
+        else throw Object.assign(new Error("Unknown action."), { status: 400 });
+        return json(res, 200, { ok: true, count: ids.length, ...out });
+      } catch (e) { return json(res, e.status ?? 400, { error: e.status ? e.message : "Send valid JSON." }); }
+    }
     if (req.method !== "GET") return json(res, 405, { error: "Read only." });
     if (p === "/local/photos") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(PAGE); return true; }
     try {
