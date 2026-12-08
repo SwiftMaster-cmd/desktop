@@ -72,10 +72,11 @@ export function spendNudges({ txs, swipes = txs, syncedAt, at, facts = {} }) {
 }
 
 // nights: [{ start, end (unix s), asleepMin }] newest last. wakeAt: ms of the next required wake (from a shift), or null.
-export function sleepNudge({ nights, at, facts = {}, wakeAt = null }) {
+// Tonight's plan from the stated goal and measured nights: null without a goal or 3+ nights.
+export function sleepPlan({ nights, at, facts = {}, wakeAt = null }) {
   const goal = typeof facts.sleepHours === "number" ? facts.sleepHours * 60 : null;
   const real = (nights ?? []).filter((n) => Number.isFinite(n?.asleepMin) && Number.isFinite(n?.end));
-  if (goal === null || real.length < 3) return [];
+  if (goal === null || real.length < 3) return null;
   const tz = facts.timeZone ?? "America/Chicago", avg = real.reduce((a, n) => a + n.asleepMin, 0) / real.length;
   let wake = wakeAt, why = "your shift";
   if (!Number.isFinite(wake)) {                                    // no shift tomorrow: use your own usual wake time
@@ -84,6 +85,11 @@ export function sleepNudge({ nights, at, facts = {}, wakeAt = null }) {
   }
   const lag = real.reduce((a, n) => a + Math.max(0, (n.end - n.start) / 60 - n.asleepMin), 0) / real.length;   // awake time in bed
   const bed = wake - (goal + lag) * MIN, wind = typeof facts.windDownMin === "number" ? bed - facts.windDownMin * MIN : null;
+  return { tz, goal, avg, nights: real.length, last: real[real.length - 1].asleepMin, wake, why, bed, wind };
+}
+export function sleepNudge({ nights, at, facts = {}, wakeAt = null }) {
+  const pl = sleepPlan({ nights, at, facts, wakeAt }); if (!pl) return [];
+  const { tz, goal, avg, wake, why, bed, wind } = pl, real = { length: pl.nights };
   const h = (m) => `${Math.floor(m / 60)}h${Math.round(m % 60) ? ` ${Math.round(m % 60)}m` : ""}`;
   const clock = (ms) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
   const body = `You've averaged ${h(avg)} over ${real.length} nights; you need ${h(goal)}. Bed by ${clock(bed)} to be up at ${clock(wake)} (${why}).`;

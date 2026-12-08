@@ -8,8 +8,8 @@ import { randomUUID } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
-import { dueShiftAlerts, missingFacts, nextWake, shiftSoon } from "./shift-alerts.mjs";
-import { spendNudges, sleepNudge, mergeSwipeLog, FRESH_MS } from "./nudges.mjs";
+import { dueShiftAlerts, missingFacts, nextWake, shiftSoon, planAll, isShift, isOt } from "./shift-alerts.mjs";
+import { spendNudges, sleepNudge, sleepPlan, mergeSwipeLog, spentSince, isSpend, whenOf, FRESH_MS } from "./nudges.mjs";
 
 // Push services browsers actually use; anything else is refused so the endpoint can't be aimed at the LAN.
 const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/, /^android\.googleapis\.com$/];
@@ -238,6 +238,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       else if (p === "/local/notify/test" && req.method === "POST") json(res, 200, await test());
       else if (p === "/local/notify/presence" && req.method === "POST") json(res, 200, presence(await body(req)));
       else if (p === "/local/notify/shifts" && req.method === "GET") json(res, 200, await shiftStatus());
+      else if (p === "/local/notify/wall" && req.method === "GET") json(res, 200, await wall());
       else if (p === "/local/notify/prefs" && req.method === "POST") json(res, 200, { prefs: await setPrefs(await body(req)) });
       else json(res, 404, { error: "Not found." });
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }
@@ -320,6 +321,36 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     if (nights && (wakeAt !== null || !shiftSoon(events, at))) out.push(...sleepNudge({ nights, at, facts, wakeAt }));
     for (const a of out) await notifyEvent(a.key, "nudges", a.payload);
   }
+  // The TV wall: what's next and where things stand, from the same data the alerts use. Nothing guessed:
+  // a section is null when its data is missing or stale.
+  async function wall() {
+    const at = now(), facts = await readFacts(), tz = facts.timeZone ?? "America/Chicago";
+    const [events, money, nights] = await Promise.all([getEvents(), getMoney(), getNights()]);
+    const shifts = (events ?? []).filter(isShift).filter((e) => Date.parse(e.endAt) > at).sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+    const next = shifts[0] ? { start: shifts[0].startAt, end: shifts[0].endAt, ot: isOt(shifts[0]), where: shifts[0].location || null, now: Date.parse(shifts[0].startAt) <= at } : null;
+    const upcoming = (events ? planAll(events, facts) : []).filter((a) => a.at > at && a.at - at < 24 * 3600e3).map((a) => ({ at: new Date(a.at).toISOString(), title: a.payload.title, body: a.payload.body }));
+    const pl = nights ? sleepPlan({ nights, at, facts, wakeAt: events ? nextWake(events, facts, at) : null }) : null;
+    if (pl && !(pl.why !== "your shift" && shiftSoon(events, at))) {
+      // One bedtime everywhere: the sleep plan's (it counts the time you usually lie awake), so its caffeine cutoff replaces the shift one.
+      for (let i = upcoming.length - 1; i >= 0; i--) if (upcoming[i].title === "Last caffeine") upcoming.splice(i, 1);
+      const hm = (ms) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz }), r = (ms) => Math.round(ms / 60e3) * 60e3, bed = r(pl.bed);
+      for (const [t, ms, body] of [["Last caffeine", bed - 6 * 3600e3, `Bed at ${hm(bed)}`], ["Wind down", pl.wind && r(pl.wind), `Bed at ${hm(bed)}`], ["Bedtime", bed, `Up at ${hm(pl.wake)}`]])
+        if (ms && ms > at && ms - at < 24 * 3600e3) upcoming.push({ at: new Date(ms).toISOString(), title: t, body });
+    }
+    const st = await load();
+    for (const r of Object.values(st.reminders ?? {})) { const d = Date.parse(r.dueAt); if (d > at && d - at < 7 * 864e5) upcoming.push({ at: r.dueAt, title: r.title, body: "Reminder" }); }
+    upcoming.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    let cash = null;
+    if (money && at - money.syncedAt <= FRESH_MS) {
+      const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", weekday: "short", hourCycle: "h23", timeZone: tz }).formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+      const dayStart = at - (+p.hour * 60 + +p.minute) * 60e3 - (at % 60e3), weekStart = dayStart - ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) * 864e5;
+      const lines = (Array.isArray(facts.lines) ? facts.lines : []).map((l) => { let re; try { re = new RegExp(l.match, "i"); } catch { return null; } return { name: l.name, cap: l.weekCap, spent: Math.round(spentSince(money.txs.filter((t) => re.test(`${t.merchant_name ?? ""} ${t.description ?? ""}`)), weekStart, at) * 100) / 100 }; }).filter(Boolean);
+      const bets = spentSince(money.txs.filter((t) => /draftkings|fanduel/i.test(`${t.merchant_name ?? ""} ${t.description ?? ""}`)), weekStart, at);
+      cash = { syncedAt: new Date(money.syncedAt).toISOString(), today: Math.round(spentSince(money.txs, dayStart, at) * 100) / 100, week: Math.round(spentSince(money.txs, weekStart, at) * 100) / 100, dayCap: facts.dayCap ?? 18, weekCap: facts.weekCap ?? 125, lines, bets: Math.round(bets * 100) / 100 };
+    }
+    let ot = null; try { const c = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8")); if (Array.isArray(c.otDays)) ot = { done: (c.done ?? []).length, total: c.otDays.length, next: c.otDays.find((d) => !(c.done ?? []).includes(d) && Date.parse(d + "T23:59:59") > at) ?? null }; } catch {}
+    return { at: new Date(at).toISOString(), tz, next, upcoming: upcoming.slice(0, 6), cash, sleep: pl ? { last: pl.last, avg: Math.round(pl.avg), goal: pl.goal, nights: pl.nights } : null, ot };
+  }
   async function shiftStatus() {
     const events = await getEvents(), facts = await readFacts(), money = await getMoney(), nights = await getNights();
     const missing = events ? missingFacts(events, facts) : ["calendar"];
@@ -330,6 +361,6 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const pass = () => tick().then(() => withLock(watchTasks)).then(() => runCheckins()).then(() => runShifts()).then(() => runNudges()).catch(() => {});
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
+  Object.assign(handler, { wall, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent });
   return handler;
 }

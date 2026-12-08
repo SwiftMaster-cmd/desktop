@@ -1,3 +1,4 @@
+import { mountWall } from "./tv-wall.mjs";
 // TV mode: the laptop driving a big monitor (a window wider than 1080p). No sidebar, no message box,
 // no panels: the newest Claude chat fills the screen and updates live, and the page reloads itself
 // when the server restarts or a new build lands, so the TV never needs a tap.
@@ -25,6 +26,12 @@ export function pickSession(sessions) {
   return own[0]?.id ?? null;
 }
 
+export function isIdle(sessions, now = Date.now(), quietMs = 3 * 60e3) {
+  const own = (sessions ?? []).filter((s) => s && !s.external);
+  if (own.some((s) => s.running === true)) return false;
+  const last = Math.max(0, ...own.map((s) => Date.parse(s.updatedAt ?? 0) || 0));
+  return now - last > quietMs;
+}
 export async function startTvMode({ fetchImpl = (...a) => fetch(...a), reload = () => location.reload(), go = (u) => location.replace(u) } = {}) {
   const url = new URL(location.href), pref = tvPreference(url), id = deviceId();
   const get = (p) => fetchImpl(p, { cache: "no-store", headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
@@ -42,10 +49,13 @@ export async function startTvMode({ fetchImpl = (...a) => fetch(...a), reload = 
   // The chat strips ?chat/&session from the URL after reading them and keeps the open one in ct.session.
   const shown = () => { try { return localStorage.getItem("ct.session"); } catch { return null; } };
   let switching = false;
+  // Idle (nothing replying, nothing new for 3 min): the wall replaces the chat until a chat moves again.
+  const wall = mountWall({ get });
   async function follow() {
     if (switching) return;
     try {
       const { sessions = [] } = await get("/local/claude/sessions"), target = pickSession(sessions);
+      wall.show(isIdle(sessions));
       if (target && target !== shown()) {
         switching = true;
         const u = new URL(location.href); u.searchParams.set("view", "claude"); u.searchParams.set("chat", "claude"); u.searchParams.set("session", target); go(u.href);
