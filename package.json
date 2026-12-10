@@ -16,7 +16,10 @@
     "ui:verify": "node scripts/ui-verify.mjs",
     "ui:begin": "node scripts/ui-flow.mjs begin",
     "ui:ship": "node scripts/ui-flow.mjs ship",
-    "ui:confirm": "node scripts/ui-flow.mjs confirm"
+    "ui:confirm": "node scripts/ui-flow.mjs confirm",
+    "twin:build": "node scripts/build-twin.mjs",
+    "twin:serve": "node scripts/build-twin.mjs --dev && node twin/serve.mjs",
+    "devlog": "node scripts/devlog-draft.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.12"
