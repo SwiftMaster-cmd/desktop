@@ -5203,3 +5203,21 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .tvw-bar i{display:block;height:100%;border-radius:inherit;background:#e8e8ee;}
 .tvw-bar[data-t=warn] i{background:#f5a524;} .tvw-bar[data-t=bad] i{background:#ff5a5f;}
 .tvw-dots{display:flex;gap:12px;margin-bottom:1.6vh;} .tvw-dots i{width:28px;height:28px;border-radius:50%;background:#ffffff1a;} .tvw-dots i.on{background:#e8e8ee;}
+/* Notifications tile: per type, a bar as long as the number shown, split opened / swiped (ignored = the rest). */
+.uxd-nkey {display:flex;gap:.9rem;font-size:.75rem;color:var(--muted);margin:.1rem 0 .4rem;}
+.uxd-nkey span {display:inline-flex;align-items:center;gap:.3rem;}
+.uxd-nkey i {width:.6rem;height:.6rem;border-radius:2px;background:var(--border);}
+.uxd-nrows {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.4rem;align-content:start;}
+.uxd-nrow {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.2rem .6rem;padding:.35rem 0;font-size:.85rem;border-bottom:1px solid var(--border);}
+.uxd-nrow b {font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.uxd-nrow small {grid-column:1/-1;font-size:.75rem;color:var(--muted);}
+.uxd-nsub {padding-left:.9rem;font-size:.8rem;}
+.uxd-stack {grid-column:1/-1;display:block;height:6px;}
+.uxd-stack > span {display:flex;height:100%;border-radius:3px;overflow:hidden;background:var(--border);}
+.uxd-stack i {display:block;height:100%;}
+.uxd-stack i.o, .uxd-nkey i.o {background:var(--muted);}
+.uxd-stack i.x, .uxd-nkey i.x {background:var(--uxd-bad);opacity:.75;}
+.uxd-nrow.uxd-warn b {color:var(--uxd-warn);}
+.uxd-nrow.uxd-bad b {color:var(--uxd-bad);}
+@media(max-width:650px){.uxd-nrows{grid-template-columns:minmax(0,1fr);}}
+.uxd-ngroup {min-width:0;}

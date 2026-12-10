@@ -63,8 +63,11 @@ const N = Date.now(), Hr = 36e5, opsRow = (at, outdated) => ({ at, src: { onepay
   job: { overnight: { t: at - 9 * Hr, ok: true, r: "1 shipped, 1 blocked" }, codex: { t: at - 0.4 * Hr, ok: true, r: "no change" }, checkins: { t: at - 85 * Hr, ok: false, r: "0 of 3 due today" }, reload: { t: at - 5 * Hr, ok: true, r: "restarted when idle" } },
   ins: { outdated }, q: { claude: { h5: 33, wk: 42 }, codex: { h5: 0, wk: 100, lim: true } } });
 const ops = { "2026-12-08": opsRow(N - 48 * Hr, 60), "2026-12-09": opsRow(N - 24 * Hr, 65), "2026-12-10": opsRow(N - 6e5, 65) };
-const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
-const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true;${CL}`,
+const td = new Date(N), today = td.getFullYear() + "-" + String(td.getMonth() + 1).padStart(2, "0") + "-" + String(td.getDate()).padStart(2, "0"), S = (k, sub = "", f = 0) => [N, k, "s", -1, sub, f], ev = (k, w, ms, sub = "") => [N, k, w, ms, sub, 0], rep = (n, x) => Array(n).fill(x);
+const notify = { [today]: [...rep(9, S("chat", "", 1)), ...rep(6, ev("chat", "o", 9e4)), ev("chat", "a", 4000), ...rep(7, S("nudge", "spend")), ...rep(5, ev("nudge", "x", 6e4, "spend")), ...rep(4, S("nudge", "sleep")), ev("nudge", "o", 3e5, "sleep"),
+  ...rep(6, S("shift", "before")), ...rep(3, S("checkin", "evening")), ...rep(2, ev("checkin", "o", 12e5, "evening"))] };
+const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, notify, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
+const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true; g.querySelector('[data-ux="usage:notify"]').open = true;${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -101,7 +104,7 @@ const probe = `(${function () {
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];
-    if (!g || tiles.length !== 9) bad.push(`usage board has ${tiles.length} tiles (want 9)`);
+    if (!g || tiles.length !== 10) bad.push(`usage board has ${tiles.length} tiles (want 10)`);
     else { const gr = g.getBoundingClientRect(), cols = getComputedStyle(g).gridTemplateColumns.split(" ").length, want = vw <= 650 ? 2 : 4;
       if (cols !== want) bad.push(`usage board has ${cols} columns at ${vw}px (want ${want})`);
       if (gr.right > vw + 1 || g.scrollWidth > g.clientWidth + 1) bad.push("usage board overflows sideways");
@@ -110,9 +113,9 @@ const probe = `(${function () {
         if (s.height < 44) bad.push(`tile ${t.dataset.ux} tap target ${Math.round(s.height)}px`);
         if (t.open) { if (Math.abs(r.width - gr.width) > 2) bad.push(`open tile ${t.dataset.ux} does not span the row`);
           const det = t.querySelector(".uxd-detail"), dr = det.getBoundingClientRect();
-          if (!det.querySelector(".uxd-bar")) bad.push(`open tile ${t.dataset.ux} detail is empty`);
+          if (!det.querySelector(".uxd-bar,.uxd-nrow")) bad.push(`open tile ${t.dataset.ux} detail is empty`);
           if (dr.top < s.bottom - 1 || dr.bottom > r.bottom + 1) bad.push(`detail of ${t.dataset.ux} is not inside its tile under the header`);
-          for (const b of det.querySelectorAll(".uxd-bar")) if (b.getBoundingClientRect().right > dr.right + 1) bad.push("a detail row sticks out"); } }
+          for (const b of det.querySelectorAll(".uxd-bar,.uxd-nrow")) if (b.getBoundingClientRect().right > dr.right + 1) bad.push("a detail row sticks out"); } }
       const err = document.querySelector('[data-ux="usage:errors"] strong'); if (!err || getComputedStyle(err).color === getComputedStyle(document.querySelector('[data-ux="usage:taps"] strong')).color) bad.push("new errors are not flagged");
       const ops = document.querySelector('[data-ux="usage:ops"]'); // stale-or-broken: first, full width, flagged, rows wrap inside it
       if (!ops || tiles[0] !== ops) bad.push("stale-or-broken tile is not first");
@@ -121,7 +124,17 @@ const probe = `(${function () {
         if (!ops.classList.contains("uxd-bad")) bad.push("stale-or-broken is not flagged bad");
         if (!/3 days/.test(ops.textContent)) bad.push("stale-or-broken does not say how long OnePay has been stale");
         for (const n of ops.querySelectorAll(".uxd-bar-name")) if (n.scrollWidth > n.clientWidth + 1) bad.push("a stale-or-broken row is cut off"); }
-      for (const [k, v] of [["ops", "4"], ["taps", "8"], ["errors", "4"], ["never", "2"], ["turns", "2/3"]]) { const s = document.querySelector(`[data-ux="usage:${k}"] strong`)?.textContent; if (s !== v) bad.push(`tile ${k} shows ${s} (want ${v})`); } }
+      const nt = document.querySelector('[data-ux="usage:notify"]'); // notifications: per type rows, cut candidates flagged, nothing cut off
+      if (!nt) bad.push("no notifications tile");
+      else { const rows = [...nt.querySelectorAll(".uxd-nrow")], names = rows.map((r) => r.querySelector(".uxd-bar-name").textContent);
+        if (rows.length !== 6) bad.push(`notifications lists ${rows.length} rows (want 6: 4 types + 2 nudge kinds)`);
+        if (!nt.classList.contains("uxd-bad")) bad.push("a mostly-swiped notification type is not flagged");
+        const spend = rows[names.indexOf("spend")], chat = rows[names.indexOf("Chat replies")];
+        if (!spend?.classList.contains("uxd-bad")) bad.push("spend nudges are not flagged to cut"); if (chat?.className.match(/uxd-(warn|bad)/)) bad.push("well-opened chat replies are flagged");
+        if (!/9 while in app/.test(chat?.textContent ?? "")) bad.push("chat row does not say how many came while the app was open");
+        const dr = nt.querySelector(".uxd-detail").getBoundingClientRect();
+        for (const r of rows) { const rr = r.getBoundingClientRect(); if (rr.right > dr.right + 1) bad.push("a notifications row sticks out"); const st = r.querySelector(".uxd-stack > span"); if (!st || st.getBoundingClientRect().width < 4) bad.push("a notifications row has no bar"); } }
+      for (const [k, v] of [["ops", "4"], ["notify", "31%"], ["taps", "8"], ["errors", "4"], ["never", "2"], ["turns", "2/3"]]) { const s = document.querySelector(`[data-ux="usage:${k}"] strong`)?.textContent; if (s !== v) bad.push(`tile ${k} shows ${s} (want ${v})`); } }
   }
   if (document.body.dataset.scenario === "kit-usage") { // the view tells the chat what was used and tapped, never any text from it
     const got = window.__kux || [], has = (w, ...v) => got.some((m) => m[0] === w && v.every((x, k) => m[k + 1] === x));

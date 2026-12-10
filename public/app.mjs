@@ -43,6 +43,7 @@ import { mountPeople } from "./people.mjs";
 import { startUxTracker } from "./ux-tracker.mjs";
 import { digest as uxDigest, renderBoard as renderUxBoard, dayList as uxDays } from "./ux-digest.mjs";
 import { NS as OPS_NS, collectLocal as opsLocal, collectApi as opsApi, writePart as opsWrite } from "./health-ops.mjs";
+import { NS as NOTIFY_NS, armAct, takeParam as takeNotifyParam, oldKeys as notifyOldKeys } from "./ux-notify.mjs";
 let peopleUI;
 const firebaseMode =
   typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
@@ -1313,6 +1314,10 @@ $("#editor-form").addEventListener("change",updateDraftStatus);
 mountAppearance();
 mobileShell = mountMobileShell({getTools:desktopTools,icon,toast});
 netStatus = mountNetStatus({ onRetry: async () => { await reload(); changeView(state.view); } });
+// Opened from a notification (the service worker adds ?nfy=<type>): drop it from the address and record whether you act.
+{const n=takeNotifyParam(location.href);if(n.type){history.replaceState(history.state,"",n.href);armAct(n.type);}}
+// Notification tapped while the app is already open: go where it points (chat links are handled by the chat dock).
+navigator.serviceWorker?.addEventListener("message",e=>{if(e.data?.type!=="open-url")return;try{const u=new URL(e.data.url);if(u.origin===location.origin&&!u.searchParams.has("chat"))location.href=u.href;}catch{}});
 const requestedView = new URL(location.href).searchParams.get("view");
 let rememberedView=null;try{rememberedView=localStorage.getItem("desktop.lastView");}catch{}
 // The installed app launches at "?view=home"; that's just the default, so it shouldn't override where you were.
@@ -1383,8 +1388,8 @@ const capabilities = [
  ["Mobile & appearance", "Built", "Reading view, simplified navigation, themes, text sizing, and Home Screen support."],
  ["Apple / iCloud website access", "Partial · authorization required", "Calendar & Contacts support automatic refresh and direct iCloud editing. Notes and Reminders still need an iPhone bridge."],
  ["Linux system telemetry", "Built · check live report health", "Authenticated background reporter, CPU, RAM, disk, uptime, battery and recent samples. Live status requires a fresh device report."],
- ["Background notifications", "Not implemented", "Reminders currently store tasks without background alerts."],
- ["Usage analytics", "Built · Usage tab", "Day and week digest of taps, screen time, errors, rage and dead taps, chat speed and kit opens, from the laptop's usage log. Untracked interactions are listed there too."],
+ ["Background notifications", "Built · laptop push", "Reminders, chat replies, check-ins, shift alerts and nudges arrive as Web Push from the laptop. Opens, swipes and ignores per type are on the Usage tab."],
+ ["Usage analytics", "Built · Usage tab", "Day and week digest of taps, screen time, errors, rage and dead taps, chat speed, kit opens and notification engagement, from the laptop's usage log. Untracked interactions are listed there too."],
 ];
 for (const [name,status,description] of capabilities) {
  const row=node("div","capability-row");row.append(node("strong","",name),node("span","source-chip",status),node("p","muted",description));$("#implementation-tracker").append(row);
@@ -1438,12 +1443,14 @@ async function uxDay(date,today){
 async function renderUsage(){
  const epoch=++uxEpoch,status=$("#ux-digest-status"),all=uxDays(new Date(),uxSpan+28),today=all.at(-1);
  status.textContent="Reading…";
- let days,ops=null;
- try{[days,ops]=await Promise.all([Promise.all(all.map(d=>uxDay(d,d===today))),fetch(`/local/store?ns=${OPS_NS}`,{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(j=>j.data&&Object.keys(j.data).length?j.data:null).catch(()=>null)]);}
+ let days,ops=null,notify=null;
+ const storeNs=ns=>fetch(`/local/store?ns=${ns}`,{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(j=>j.data&&Object.keys(j.data).length?j.data:null).catch(()=>null);
+ try{[days,ops,notify]=await Promise.all([Promise.all(all.map(d=>uxDay(d,d===today))),storeNs(OPS_NS),storeNs(NOTIFY_NS)]);}
  catch{if(epoch===uxEpoch){status.textContent="Usage data is only on the laptop.";$("#ux-digest").replaceChildren();}return;}
  if(epoch!==uxEpoch)return;
  const screens=[{view:"home",name:"Home"},{view:"tools",name:"Tools"},...desktopTools().map(({view,name})=>({view,name}))];
- const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens,ops});
+ const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens,ops,notify});
+ for(const key of notifyOldKeys(notify))fetch("/local/store",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({ns:NOTIFY_NS,op:"delete",key})}).catch(()=>{}); // keeps the file under the store cap
  status.textContent=d.sessions?"":"No usage recorded yet.";
  renderUxBoard($("#ux-digest"),d);
 }
@@ -1464,7 +1471,7 @@ async function recordOps(){
  catch{clearTimeout(opsTimer);}
 }
 setTimeout(recordOps,20000);
-const externalConnections=[["Apple Notes & Reminders","Not connected · iPhone bridge required"],["Background notifications","Not implemented"]];
+const externalConnections=[["Apple Notes & Reminders","Not connected · iPhone bridge required"]];
 function renderExternalConnections(){for(const [label,status] of externalConnections){const row=node("p","",label+": "+status);$("#analytics-connections").append(row);}}
 $("#refresh-stats").addEventListener("click",renderExternalConnections);
 $("#refresh-stats").addEventListener("click",()=>{if(!$('[data-analytics-panel="usage"]').hidden)renderUsage();});
