@@ -42,6 +42,7 @@ let organizerUI;
 import { mountPeople } from "./people.mjs";
 import { startUxTracker } from "./ux-tracker.mjs";
 import { digest as uxDigest, renderBoard as renderUxBoard, dayList as uxDays } from "./ux-digest.mjs";
+import { NS as OPS_NS, collectLocal as opsLocal, collectApi as opsApi, writePart as opsWrite } from "./health-ops.mjs";
 let peopleUI;
 const firebaseMode =
   typeof __FIREBASE_DESKTOP__ !== "undefined" && __FIREBASE_DESKTOP__;
@@ -1437,12 +1438,12 @@ async function uxDay(date,today){
 async function renderUsage(){
  const epoch=++uxEpoch,status=$("#ux-digest-status"),all=uxDays(new Date(),uxSpan+28),today=all.at(-1);
  status.textContent="Reading…";
- let days;
- try{days=await Promise.all(all.map(d=>uxDay(d,d===today)));}
+ let days,ops=null;
+ try{[days,ops]=await Promise.all([Promise.all(all.map(d=>uxDay(d,d===today))),fetch(`/local/store?ns=${OPS_NS}`,{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(j=>j.data&&Object.keys(j.data).length?j.data:null).catch(()=>null)]);}
  catch{if(epoch===uxEpoch){status.textContent="Usage data is only on the laptop.";$("#ux-digest").replaceChildren();}return;}
  if(epoch!==uxEpoch)return;
  const screens=[{view:"home",name:"Home"},{view:"tools",name:"Tools"},...desktopTools().map(({view,name})=>({view,name}))];
- const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens});
+ const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens,ops});
  status.textContent=d.sessions?"":"No usage recorded yet.";
  renderUxBoard($("#ux-digest"),d);
 }
@@ -1451,6 +1452,18 @@ for(const b of $$("[data-ux-span]"))b.addEventListener("click",()=>{
  for(const x of $$("[data-ux-span]")){const on=x===b;x.classList.toggle("active",on);x.setAttribute("aria-pressed",String(on));}
  renderUsage();
 });
+// Automation and data health log: today's row in /local/store ns health-ops, refreshed hourly while the app is open
+// (the TV keeps it open all day, so the last write of the day carries the end-of-day quota). Off the laptop/tailnet the
+// store write fails and the recorder stops quietly. scripts/health-ops.mjs and safe-reload.mjs add the laptop-only parts.
+let opsTimer=0;
+async function recordOps(){
+ try{const signedIn=!$("#desktop").hidden&&$("#auth-screen").hidden; // never call the account API signed out (a 401 opens the sign-in)
+  const [local,remote]=await Promise.all([opsLocal(fetch),signedIn?opsApi(api):{}]);
+  const part={...local,...remote,src:{...local.src,...remote.src},at:Date.now()};if(!signedIn)delete part.job;
+  await opsWrite(part);opsTimer=setTimeout(recordOps,36e5);}
+ catch{clearTimeout(opsTimer);}
+}
+setTimeout(recordOps,20000);
 const externalConnections=[["Apple Notes & Reminders","Not connected · iPhone bridge required"],["Background notifications","Not implemented"]];
 function renderExternalConnections(){for(const [label,status] of externalConnections){const row=node("p","",label+": "+status);$("#analytics-connections").append(row);}}
 $("#refresh-stats").addEventListener("click",renderExternalConnections);

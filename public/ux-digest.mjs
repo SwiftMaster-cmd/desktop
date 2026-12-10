@@ -1,6 +1,8 @@
 // Digest of the ux tracker's store files (ux-YYYY-MM-DD[-N], see ux-tracker.mjs for the event format).
 // Pure functions shared by scripts/ux-digest.mjs (reads the files) and the Status & Analytics "Usage" board (fetches /local/store).
 // Input days: [{date:"YYYY-MM-DD", data:[storeObject, ...]}] where a store object is {hHH:[batch, ...]}.
+// ops: the health-ops store (see health-ops.mjs) → one "what's stale or broken" tile across the top of the board.
+import { opsDigest, opsText } from "./health-ops.mjs";
 
 export const SLOW_FIRST_MS = 8000, SLOW_TOTAL_MS = 90000;
 // Kit view events → the kit piece the person opened.
@@ -65,7 +67,7 @@ export function* events(days) {
 
 // days: the window (1 for daily, 7 for weekly). before: earlier days, only used to tell which errors are new.
 // screens: [{view, name}] — the app's tools list; screens never opened in the window are "never used".
-export function digest(days, { before = [], screens = [] } = {}) {
+export function digest(days, { before = [], screens = [], ops = null, now = Date.now() } = {}) {
   const taps = new Map(), rage = new Map(), dead = new Map(), visits = new Map(), time = new Map(), errs = new Map(), actions = new Map();
   const sessions = new Set(), started = new Set(), turns = [], rendered = new Map(), opened = new Map(), views = new Map();
   let renders = 0, renderFails = 0, kitErrors = 0, tapCount = 0;
@@ -111,6 +113,7 @@ export function digest(days, { before = [], screens = [] } = {}) {
       pieces: OPENABLE.filter((p) => rendered.get(p)).map((p) => ({ piece: p, shown: rendered.get(p), opened: Math.min(opened.get(p) ?? 0, rendered.get(p)) }))
         .sort((p, q) => q.opened / q.shown - p.opened / p.shown || q.shown - p.shown) },
     gaps: COVERAGE_GAPS,
+    ops: ops ? opsDigest(ops, now) : null,
   };
 }
 
@@ -122,7 +125,7 @@ const errName = (x) => `${x.name}${x.kind === "rej" ? " (promise)" : ""} @ ${x.s
 
 // Plain-text digest for the terminal.
 export function digestText(d, title) {
-  const L = [`${title} · ${d.days[0]}${d.days.length > 1 ? " → " + d.days.at(-1) : ""} · ${d.sessions} sessions · ${d.taps} taps`];
+  const L = [`${title} · ${d.days[0]}${d.days.length > 1 ? " → " + d.days.at(-1) : ""} · ${d.sessions} sessions · ${d.taps} taps`, "", opsText(d.ops)];
   const list = (h, rows) => { L.push("", h); if (!rows.length) L.push("  none"); for (const r of rows) L.push("  " + r); };
   list("Most used elements", d.elements.most.map((x) => `${String(x.n).padStart(5)}  ${elName(x.id)}`));
   if (d.elements.least.length) list("Least used elements", d.elements.least.map((x) => `${String(x.n).padStart(5)}  ${elName(x.id)}`));
@@ -154,8 +157,15 @@ export function renderBoard(host, d, doc = host.ownerDocument) {
   const head = (b, text) => b.append(el("h3", "", text));
   const max = (rows, k = "n") => rows.reduce((m, x) => Math.max(m, x[k]), 0);
   const grid = el("div", "uxd-board");
-  const e = d.elements, t = d.turns;
-  grid.append(
+  const e = d.elements, t = d.turns, o = d.ops;
+  const ops = tile("ops", "Stale or broken", o ? String(o.issues.length) : "–", o ? (o.issues.slice(0, 3).map((c) => c.label).join(" · ") || "all fresh") : "not recorded yet",
+    o?.bad ? "bad" : o?.issues.length ? "warn" : "", (b) => {
+      if (!o) { b.append(el("p", "muted", "Nothing recorded yet. The app records once an hour while it is open on the laptop or tailnet.")); return; }
+      b.append(bars(o.issues.map((c) => [`${c.label} · ${c.text}`, c.days > 1 ? `${c.days} days` : "today", c.days ?? 1, c.tone === "bad"]), Math.max(1, ...o.issues.map((c) => c.days ?? 1))));
+      if (o.ok.length) { head(b, "Fresh"); const ul = el("div", "uxd-chips"); for (const c of o.ok) { const s = el("span", "", c.label); s.title = c.text; ul.append(s); } b.append(ul); }
+      b.append(el("p", "muted uxd-note", `${o.recorded} day${o.recorded === 1 ? "" : "s"} recorded · latest ${new Date(o.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`)); });
+  ops.classList.add("uxd-wide");
+  grid.append(ops,
     tile("taps", "Taps", String(d.taps), `${d.sessions} session${d.sessions === 1 ? "" : "s"}`, "", (b) => {
       head(b, "Most used"); b.append(bars(e.most.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most)));
       if (e.least.length) { head(b, "Least used"); b.append(bars(e.least.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most))); } }),

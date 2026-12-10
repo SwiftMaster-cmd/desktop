@@ -59,8 +59,12 @@ setTimeout(async () => { await tr.flush(); window.__ux = sent; const ev = sent.m
 const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance"];
 const e = [[0, "c", 1], [1, "c", 1], [2, "c", 1], [3, "r", 1, 4], [4, "d", 3], [5, "c", 3], [6, "c", 4], [7, "c", 5], [8, "c", 15], [9, "c", 17], [10, "n", 0, 2, 64000], [11, "n", 2, 18, 920000], [12, "e", "err", "TypeError", "k2j", 6, 3], [13, "e", "rej", "AbortError", "p0q", 6, 1],
   [20, "t", 1300, 9000, 7, 0, 0], [21, "t", 14500, 62000, 7, 1, 0], [22, "t", -1, 4000, 16, 0, 0], [30, "v", 8, 9, 1, 50, 0, 10, 11, 13, 14], [31, "v", 8, 12, 0], [40, "s", 18, 30000]];
-const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
-const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true;${CL}`,
+const N = Date.now(), Hr = 36e5, opsRow = (at, outdated) => ({ at, src: { onepay: { t: at - 40 * Hr, s: "reauthorization-required" }, health: { t: at - 2 * Hr }, icloud: { t: at - Hr, s: "connected" }, hub: { t: at - 6e4, s: "running" } },
+  job: { overnight: { t: at - 9 * Hr, ok: true, r: "1 shipped, 1 blocked" }, codex: { t: at - 0.4 * Hr, ok: true, r: "no change" }, checkins: { t: at - 85 * Hr, ok: false, r: "0 of 3 due today" }, reload: { t: at - 5 * Hr, ok: true, r: "restarted when idle" } },
+  ins: { outdated }, q: { claude: { h5: 33, wk: 42 }, codex: { h5: 0, wk: 100, lim: true } } });
+const ops = { "2026-12-08": opsRow(N - 48 * Hr, 60), "2026-12-09": opsRow(N - 24 * Hr, 65), "2026-12-10": opsRow(N - 6e5, 65) };
+const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
+const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true;${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -97,7 +101,7 @@ const probe = `(${function () {
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];
-    if (!g || tiles.length !== 8) bad.push(`usage board has ${tiles.length} tiles (want 8)`);
+    if (!g || tiles.length !== 9) bad.push(`usage board has ${tiles.length} tiles (want 9)`);
     else { const gr = g.getBoundingClientRect(), cols = getComputedStyle(g).gridTemplateColumns.split(" ").length, want = vw <= 650 ? 2 : 4;
       if (cols !== want) bad.push(`usage board has ${cols} columns at ${vw}px (want ${want})`);
       if (gr.right > vw + 1 || g.scrollWidth > g.clientWidth + 1) bad.push("usage board overflows sideways");
@@ -110,7 +114,14 @@ const probe = `(${function () {
           if (dr.top < s.bottom - 1 || dr.bottom > r.bottom + 1) bad.push(`detail of ${t.dataset.ux} is not inside its tile under the header`);
           for (const b of det.querySelectorAll(".uxd-bar")) if (b.getBoundingClientRect().right > dr.right + 1) bad.push("a detail row sticks out"); } }
       const err = document.querySelector('[data-ux="usage:errors"] strong'); if (!err || getComputedStyle(err).color === getComputedStyle(document.querySelector('[data-ux="usage:taps"] strong')).color) bad.push("new errors are not flagged");
-      for (const [k, v] of [["taps", "8"], ["errors", "4"], ["never", "2"], ["turns", "2/3"]]) { const s = document.querySelector(`[data-ux="usage:${k}"] strong`)?.textContent; if (s !== v) bad.push(`tile ${k} shows ${s} (want ${v})`); } }
+      const ops = document.querySelector('[data-ux="usage:ops"]'); // stale-or-broken: first, full width, flagged, rows wrap inside it
+      if (!ops || tiles[0] !== ops) bad.push("stale-or-broken tile is not first");
+      else { const or = ops.getBoundingClientRect(); if (Math.abs(or.width - gr.width) > 2) bad.push("stale-or-broken tile does not span the board");
+        if (ops.querySelectorAll(".uxd-bar").length !== 4) bad.push(`stale-or-broken lists ${ops.querySelectorAll(".uxd-bar").length} issues (want 4)`);
+        if (!ops.classList.contains("uxd-bad")) bad.push("stale-or-broken is not flagged bad");
+        if (!/3 days/.test(ops.textContent)) bad.push("stale-or-broken does not say how long OnePay has been stale");
+        for (const n of ops.querySelectorAll(".uxd-bar-name")) if (n.scrollWidth > n.clientWidth + 1) bad.push("a stale-or-broken row is cut off"); }
+      for (const [k, v] of [["ops", "4"], ["taps", "8"], ["errors", "4"], ["never", "2"], ["turns", "2/3"]]) { const s = document.querySelector(`[data-ux="usage:${k}"] strong`)?.textContent; if (s !== v) bad.push(`tile ${k} shows ${s} (want ${v})`); } }
   }
   if (document.body.dataset.scenario === "kit-usage") { // the view tells the chat what was used and tapped, never any text from it
     const got = window.__kux || [], has = (w, ...v) => got.some((m) => m[0] === w && v.every((x, k) => m[k + 1] === x));

@@ -2,6 +2,15 @@
 // Run outside the service. Failed observations never count as an idle assistant.
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { writePart } from '../public/health-ops.mjs';
+
+// Best effort: note the outcome in today's health-ops row. Never changes what the reload does.
+async function noteReload(base, ok, r, {tries=1}={}) {
+  for (let i = 0; i < tries; i++) {
+    try { await writePart({ at: Date.now(), job: { reload: { t: Date.now(), ok, r } } }, { base }); return; }
+    catch { if (i < tries - 1) await new Promise(res => setTimeout(res, 3000)); }
+  }
+}
 
 export async function assistantActivity(base, {fetchImpl=fetch}={}) {
   const sources=[['/local/agents/tasks','tasks',r=>r.status==='running'],['/local/claude/sessions','sessions',r=>r.running],['/local/codexchat/sessions','sessions',r=>r.running],['/local/together/sessions','sessions',r=>r.running],['/local/status','terminals',()=>true]];
@@ -79,9 +88,11 @@ async function main() {
   if(!Number.isFinite(maxMin)||maxMin<=0||maxMin>1440)throw Error('Use --max=1 through --max=1440 minutes.');
   if (!await waitForIdle({ activity: () => assistantActivity(base), maxMs: maxMin * 60000 })) {
     process.exitCode = 2;
+    await noteReload(base, false, 'timed out waiting for idle');
     return;
   }
   await new Promise((resolve,reject)=>execFile('systemctl',['--user','restart','bossmans-desktop-local'],e=>e?reject(e):resolve()));
   console.log('safe-reload: restarted after all known assistant processes were idle.');
+  await noteReload(base, true, 'restarted when idle', { tries: 20 });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{console.error('safe-reload: '+e.message);process.exitCode=1;});

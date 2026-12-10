@@ -26,6 +26,7 @@ async function load(date) {
 const span = week ? 7 : 1, all = dayList(end, span + 28);
 const days = await Promise.all(all.slice(28).map(load)), before = await Promise.all(all.slice(0, 28).map(load));
 const screens = [{ view: "home", name: "Home" }, { view: "tools", name: "Tools" }, ...getDesktopTools(true).map(({ view, name }) => ({ view, name }))];
-const d = digest(days, { before, screens });
+const ops = await fs.readFile(path.join(dir, "health-ops.json"), "utf8").then(JSON.parse).catch(() => null);
+const d = digest(days, { before, screens, ops });
 if (!days.some((x) => x.data.length)) console.error(`no ux files for ${days[0].date}${span > 1 ? " → " + days.at(-1).date : ""} in ${dir}`);
 console.log(json ? JSON.stringify(d, null, 2) : digestText(d, week ? "Weekly UX digest" : "Daily UX digest"));
