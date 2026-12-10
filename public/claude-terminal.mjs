@@ -2,6 +2,7 @@ import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
 import { uxEvent, viewEvent } from "./ux-tracker.mjs";
+import { publishNotificationContext } from "./notification-context.mjs";
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -1055,9 +1056,10 @@ function stepDetail(name, i) {
 
 // A conversation owns its controller for its whole lifetime. Navigating changes which
 // controller is visible; it never changes a running controller's provider or session.
-export function createParallelChatRouter({ mount, initialSession = () => null, remember = () => {} }) {
+export function createParallelChatRouter({ mount, initialSession = () => null, remember = () => {}, onVisible = () => {} }) {
   const surfaces = new Map(), latest = new Map();
   let current = null, visible = false, sequence = 0;
+  const publishPresence = () => onVisible(visible && current && current.tab !== 'terminal' ? { chat: current.provider, sessionId: current.sessionId } : null);
   const isWorking = () => [...new Set(surfaces.values())].some((surface) => surface.ui?.isWorking());
   const hasPendingInput = () => [...new Set(surfaces.values())].some(surface => surface.ui?.hasPendingInput?.());
   const select = (provider, { sessionId, fresh = false, tab = provider } = {}) => {
@@ -1081,20 +1083,22 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
           surfaces.delete(surface.key); surface.key = provider + ':' + next;
           surface.sessionId = next; surfaces.set(surface.key, surface);
           remember(provider, next);
+          if (current === surface) publishPresence();
         },
       });
     }
     if (current && current !== surface) current.ui.hide();
     current = surface; surface.tab = tab; latest.set(provider, surface);
     if (visible) surface.ui.show(tab);
+    publishPresence();
     return surface.ui;
   };
   return {
     select,
-    setVisible(next) { visible = next; if (current) next ? current.ui.show(current.tab) : current.ui.hide(); },
+    setVisible(next) { visible = next; if (current) next ? current.ui.show(current.tab) : current.ui.hide(); publishPresence(); },
     isWorking,
     hasPendingInput,
-    lock() { visible = false; for (const surface of new Set(surfaces.values())) surface.ui.lock(); surfaces.clear(); latest.clear(); current = null; },
+    lock() { visible = false; for (const surface of new Set(surfaces.values())) surface.ui.lock(); surfaces.clear(); latest.clear(); current = null; publishPresence(); },
     get current() { return current; },
     get size() { return surfaces.size; },
     get all() { return [...new Set(surfaces.values())]; },
@@ -1204,6 +1208,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const router = createParallelChatRouter({
     initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
     remember: (provider, id) => pref(provider === 'claude' ? 'session' : 'session.' + provider, id),
+    onVisible: publishNotificationContext,
     mount(options) {
       const surface = el('section', 'ct-chat-surface'); surface.hidden = true;
       surfaces.append(surface);

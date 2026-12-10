@@ -1,5 +1,6 @@
 // Reminder notifications: opt-in on this device, and keep the laptop's schedule in sync with your
 // open reminders so alerts arrive while the site is closed. Talks only to the owner-only /local/notify/*.
+import { watchNotificationContext } from './notification-context.mjs';
 const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 const b64uToBytes = (s) => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -46,7 +47,14 @@ export async function disableNotifications() {
   const reg = await registration(), sub = await reg?.pushManager.getSubscription();
   if (sub) { await post("/local/notify/unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
 }
-export const sendTestNotification = async () => { const r = await post("/local/notify/test"); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? "Test failed."); return j; };
+export const sendTestNotification = async () => {
+  const sub = await (await registration())?.pushManager.getSubscription();
+  if (!sub) throw new Error("Notifications aren't enabled on this device.");
+  const r = await post("/local/notify/test", { endpoint: sub.endpoint });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? "Test failed.");
+  return j;
+};
 
 // Replace the laptop's schedule with the current open reminders (only id, title, due time, state).
 let lastSync = "";
@@ -78,7 +86,7 @@ export function notificationControl({ toast } = {}) {
     r.c.onchange = async () => { r.c.disabled = true; try { const x = await post("/local/notify/prefs", { [k]: r.c.checked }); if (!x.ok) throw new Error("Couldn't save that."); } catch (e) { r.c.checked = !r.c.checked; toast?.(e.message); } finally { r.c.disabled = false; } };
   }
   const test = document.createElement("button"); test.type = "button"; test.className = "notify-test"; test.textContent = "Send a test"; test.hidden = true;
-  test.onclick = async () => { test.disabled = true; try { const r = await sendTestNotification(); toast?.(r.sent ? "Sent. It should land on this device." : "The push service refused it."); } catch (e) { toast?.(e.message); } finally { test.disabled = false; } };
+  test.onclick = async () => { test.disabled = true; try { const r = await sendTestNotification(); toast?.(r.sent ? "Accepted by the push service. Device display is not confirmed yet." : "The push service refused it."); } catch (e) { toast?.(e.message); } finally { test.disabled = false; } };
   master.c.onchange = async () => {
     master.c.disabled = true;
     try { if (master.c.checked) await enableNotifications(); else await disableNotifications(); } catch (e) { toast?.(e.message); } finally { master.c.disabled = false; paint(); }
@@ -99,21 +107,31 @@ export function notificationControl({ toast } = {}) {
 }
 
 // While this page is open and visible, tell the laptop so chat alerts don't ping a device you're already using.
-let presenceTimer = null, presenceEndpoint = null;
+let presenceTimer = null, presenceEndpoint = null, activeChat = null, lastInput = Date.now();
+const INPUT_IDLE_MS = 2 * 60e3;
+const flushReceipts = async () => {
+  try { const reg = await navigator.serviceWorker?.getRegistration("/"); reg?.active?.postMessage({ type: "flush-notification-receipts" }); } catch {}
+};
 async function beat(visible = document.visibilityState === "visible") {
   try {
     presenceEndpoint ??= (await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager.getSubscription())?.endpoint ?? null;
-    if (presenceEndpoint) await post("/local/notify/presence", { endpoint: presenceEndpoint, visible });
+    const engaged = visible && document.hasFocus() && Date.now() - lastInput < INPUT_IDLE_MS && !!activeChat;
+    if (presenceEndpoint) await post("/local/notify/presence", { endpoint: presenceEndpoint, visible: engaged, chat: activeChat?.chat ?? null, sessionId: activeChat?.sessionId ?? null });
   } catch {}
 }
 export function startPresence() {
   if (presenceTimer || !("serviceWorker" in navigator)) return;
   presenceTimer = setInterval(() => { if (document.visibilityState === "visible") beat(true); }, 5000);
   // Any touch, key or scroll proves you're here right now: say so at once (at most every 1.5s), so a reply never pings the phone you're holding.
-  let lastTap = 0; const tap = () => { const t = Date.now(); if (t - lastTap > 1500 && document.visibilityState === "visible") { lastTap = t; beat(true); } };
+  let lastTap = 0; const tap = () => { const t = Date.now(); lastInput = t; if (t - lastTap > 1500 && document.visibilityState === "visible") { lastTap = t; beat(true); } };
   for (const ev of ["pointerdown", "keydown", "touchstart", "scroll", "focus"]) addEventListener(ev, tap, { passive: true, capture: true });
   document.addEventListener("visibilitychange", () => beat());
+  addEventListener("blur", () => beat(false));
+  watchNotificationContext((context) => { activeChat = context; beat(); });
+  addEventListener("online", () => { beat(); flushReceipts(); });
+  navigator.serviceWorker.addEventListener("controllerchange", flushReceipts);
   addEventListener("pagehide", () => beat(false));
+  registration().then((reg) => { reg?.update?.().catch(() => {}); flushReceipts(); }).catch(() => {});
   beat();
 }
 startPresence();

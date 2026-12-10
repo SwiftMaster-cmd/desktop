@@ -43,8 +43,40 @@ function record(ev) {
   };
   return (chain = chain.then(run, run));
 }
-const inFront = async () => (await self.clients.matchAll({ type: "window" })).some((c) => c.visibilityState === "visible" && c.focused) ? 1 : 0;
+const inFront = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).some((c) => c.visibilityState === "visible" && c.focused) ? 1 : 0;
 const meta = (n) => n.data?.nfy ?? { k: "other", sub: "" };
+
+// Correlate transport acceptance with this worker actually showing the notification.
+// Queue before posting: a locked/offline phone can report after the app reconnects.
+const RECEIPTS = "notify-receipts-v1", RKEY = "/__notify-receipts";
+let receiptChain = Promise.resolve();
+function receiptWork(value) {
+  const run = async () => {
+    const cache = await caches.open(RECEIPTS).catch(() => null);
+    const queued = cache ? await cache.match(RKEY).then((r) => r ? r.json() : [], () => []) : [];
+    const pending = [...queued, ...(value ? [value] : [])].slice(-QMAX);
+    if (cache && pending.length) await cache.put(RKEY, new Response(JSON.stringify(pending)));
+    const left = [];
+    for (const v of pending) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const r = await fetch("/local/notify/receipt", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(v), signal: controller.signal });
+        if (!r.ok) left.push(v); // authorization may recover when the owner's private connection returns
+      } catch { left.push(v); }
+      finally { clearTimeout(timer); }
+    }
+    if (cache) await (left.length ? cache.put(RKEY, new Response(JSON.stringify(left))) : cache.delete(RKEY));
+  };
+  return (receiptChain = receiptChain.then(run, run));
+}
+function receipt(data, what, front) {
+  const r = data?.receipt;
+  if (!r || !/^[a-zA-Z0-9-]{1,64}$/.test(r.id ?? "") || !/^[a-zA-Z0-9_-]{32,128}$/.test(r.token ?? "")) return receiptWork();
+  return receiptWork({ id: r.id, token: r.token, what, front });
+}
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "flush-notification-receipts") event.waitUntil(receiptWork().catch(() => {}));
+});
 
 self.addEventListener("push", (event) => {
   let data = {};
@@ -56,9 +88,10 @@ self.addEventListener("push", (event) => {
   event.waitUntil((async () => {
     await self.registration.showNotification(data.title || "Desktop", {
       body: data.body || "", tag: data.tag || undefined, renotify: !!data.tag && !data.quiet, silent: !!data.quiet, icon: "/app-icon-192.png", badge: "/app-icon-192.png",
-      data: { url, nfy: { k, sub, sent } }, timestamp: sent,
+      data: { url, nfy: { k, sub, sent }, receipt: data.receipt }, timestamp: sent,
     });
-    await record([Date.now(), k, "s", -1, sub, await inFront()]).catch(() => {});
+    const front = await inFront();
+    await Promise.all([record([Date.now(), k, "s", -1, sub, front]).catch(() => {}), receipt(data, "shown", front).catch(() => {})]);
   })());
 });
 // Tapping opens (or focuses) the app at the reminder; the app's normal sign-in still applies. App pages get ?nfy=<type>
@@ -70,7 +103,8 @@ self.addEventListener("notificationclick", (event) => {
   if (u.pathname === "/") u.searchParams.set("nfy", n.k);
   const url = u.href;
   event.waitUntil((async () => {
-    const done = record([now, n.k, "o", ms, n.sub ?? "", await inFront()]).catch(() => {});
+    const front = await inFront();
+    const done = Promise.all([record([now, n.k, "o", ms, n.sub ?? "", front]).catch(() => {}), receipt(event.notification.data, "opened", front).catch(() => {})]);
     for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
       if (new URL(c.url).origin === self.location.origin && "navigate" in c) { await c.focus(); c.postMessage({ type: "open-url", url }); return done; }
     }
