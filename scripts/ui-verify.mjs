@@ -29,6 +29,8 @@ const KNOW = `kit.know({"Should know":["**Not checked:** a long line of text tha
 const hiddenReply = (markup) => `<div id="kit-history" style="display:none">${bubV("Preview ready.", markupView(markup))}</div><script>setTimeout(()=>{window.__hiddenKitEvents=(window.__renderEvents||[]).slice();window.__hiddenKitHeights=(window.__heightEvents||[]).slice();document.getElementById("kit-history").style.display=""},350);${CL}`;
 
 const SCEN = {
+  ...Object.fromEntries(['claude', 'codex', 'together'].map(provider => [`chat-recovery-${provider}`, `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`])),
+  'chat-recovery-claude-unaccepted': `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`,
   "kit-history-hidden": hiddenReply(historyReply),
   "kit-board-hidden": hiddenReply(boardReply),
   "kit-board-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);${CL}`,
@@ -84,6 +86,24 @@ const WIDTHS = [[390, 760], [900, 700]];
 // Assertions run inside the page. Each returns a list of problem strings.
 const probe = `(${function () {
   const bad = [], vw = document.documentElement.clientWidth;
+  if (document.body.dataset.scenario === 'chat-recovery-claude-unaccepted') {
+    const r = window.__chatRecovery;
+    if (!r?.done || r.posts !== 1 || r.stops !== 0 || r.gets !== 1 || r.errors.length) bad.push('unconfirmed send lifecycle: ' + JSON.stringify(r));
+    if (document.querySelector('.ct-input')?.value !== 'One requested message') bad.push('unconfirmed message was not restored');
+    if (!document.querySelector('.ct-error')?.textContent.includes("Delivery couldn't be confirmed")) bad.push('unconfirmed delivery was not shown');
+    if (document.querySelector('.ct-log')?.textContent.includes('Reconnecting…')) bad.push('settled delivery still says reconnecting');
+  } else if (document.body.dataset.scenario.startsWith('chat-recovery-')) {
+    const r = window.__chatRecovery;
+    const together = document.body.dataset.scenario.endsWith('together');
+    if (!r?.done || r.posts !== 1 || r.stops !== 0 || r.gets !== (together ? 3 : 2) || r.maxConcurrent !== 1) bad.push('recovery lifecycle: ' + JSON.stringify(r));
+    if (together && !r?.keptLaggingPreview) bad.push('lagging transcript erased the partial reply');
+    if (!r?.keptPartial || !r?.busyWhileRecovering) bad.push('partial answer or working state was lost during recovery');
+    if (r?.errors.length) bad.push('chat runtime errors: ' + r.errors.join('; '));
+    if (document.body.dataset.scenario.endsWith('codex') && r?.cancelled !== 1) bad.push('foreground did not detach stalled stream');
+    if (!document.querySelector('.ct-log')?.textContent.includes('Recovered reply from the laptop.')) bad.push('saved answer was not recovered');
+    if (!document.querySelector('.ct-conn')?.hidden) bad.push('retry bar remained after successful recovery');
+    if (document.querySelector('.ct-compose')?.classList.contains('ct-working')) bad.push('composer remained working after recovery');
+  }
   if (document.body.dataset.scenario === "kit-error-render") {
     const events = window.__renderEvents || [], d = document.querySelector("iframe[data-kit]")?.contentDocument;
     if (events.length !== 1 || events[0][1] !== 0 || events[0][3] !== 1) bad.push("a real script exception was not reported as a failed render");
@@ -189,7 +209,9 @@ const probe = `(${function () {
     if (getComputedStyle(document.body).cursor !== "none") bad.push("cursor shows on the TV");
   }
   for (const el of document.querySelectorAll(".ct-assistant:not(.ct-sheet-on),.ct-user")) {
-    const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.className.split(" ")[0];
+    if (el.hidden || el.closest('.ct-turn[hidden]')) continue; // pending/older answers are intentionally hidden
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el), name = el.classList.contains('ct-user') ? 'ct-user' : 'ct-assistant';
+    if (r.height === 0 && el.closest('.ct-folded')) continue; // real chat folds the answered user bubble
     if (r.right > vw + 1 || r.left < -1) bad.push(`${name} outside viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
     if (el.scrollWidth > el.clientWidth + 1) bad.push(`${name} content overflows horizontally (${el.scrollWidth}>${el.clientWidth})`);
     const a = rgb(cs.backgroundColor)[3]; if (a === 0 || cs.backgroundColor === "rgba(0, 0, 0, 0)") bad.push(`${name} has no background`);
@@ -226,6 +248,7 @@ const server = http.createServer((req, res) => {
   if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, 1800);
   if (u.pathname === "/report") { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { reports.set(new URLSearchParams(u.searchParams.get("n")).get("k"), JSON.parse(b)); res.end("ok"); }); return; }
   if (u.pathname === "/page") { const n = u.searchParams.get("s"); res.writeHead(200, { "content-type": "text/html" }); return void res.end(page(n, SCEN[n])); }
+  if (u.pathname === '/chat-recovery-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-recovery-fixture.mjs'))); }
   const f = path.join(pub, path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ""));
   fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); return void res.end(); } res.writeHead(200, { "content-type": f.endsWith(".css") ? "text/css" : f.endsWith(".mjs") ? "text/javascript" : "application/octet-stream" }); res.end(d); });
 });

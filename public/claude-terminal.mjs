@@ -1,3 +1,4 @@
+import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
 import { uxEvent, viewEvent } from "./ux-tracker.mjs";
@@ -1290,7 +1291,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   };
 }
 
-function mountChatSurface({ toast, root, provider, sessionId: initialSession, onProvider, onSession, onNew, onIdentity, onHandoff, isAnyWorking, hasAnyPendingInput = () => false, sharedTasks = () => [] }) {
+export function mountChatSurface({ toast, root, provider, sessionId: initialSession, onProvider, onSession, onNew, onIdentity, onHandoff, isAnyWorking, hasAnyPendingInput = () => false, sharedTasks = () => [] }) {
   let active = false, checked = false, available = false, tab = provider, generation = 0;
   const chat = provider;
   const storageKey = provider + '.' + (initialSession || 'new-' + Math.random().toString(36).slice(2));
@@ -1344,7 +1345,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   }
 
   // ---------- Claude chat ----------
-  let planPath = null, sessionId = initialSession || null, running = null, controller = null, poll = null, lastSig = "", knownSessions = [], convoSig = "";
+  let planPath = null, sessionId = initialSession || null, running = null, controller = null, poll = null, following = false, followRunId = null, historyFlight = null, historyController = null, lastSig = "", knownSessions = [], convoSig = "";
+  let recoveryPreview = null;
   root.dataset.chat = chat;
   function paintTitle() {
     if (tab === "terminal") { topTitle.textContent = "Terminal"; return; }
@@ -1754,7 +1756,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   const holdFocus = () => { focusHeldUntil = Date.now() + 700; };   // a tap on send/quick replies must not count as leaving the box
   function quickOptions() { const t = turns.at(-1); return t && !t.answer.hidden ? [...t.answerText.querySelectorAll(".ct-choice")].map((b) => b.dataset.send) : []; }
   function paintQuick() {
-    const opts = running || poll ? [] : quickOptions();
+    const opts = running || following ? [] : quickOptions();
     const sig = opts.join("\u0001");
     if (sig !== quickSig) {
       quickSig = sig; quick.replaceChildren();
@@ -1824,9 +1826,23 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     connTimer = setTimeout(() => { clearInterval(connTick); connText.textContent = `${connReason(err)} · retrying…`; retry(); }, connDelay * 1000);
   }
   function connOk() { if (conn.hidden && !connDelay) return; clearTimeout(connTimer); clearInterval(connTick); connDelay = 0; connRetryFn = null; reveal(conn, false); }
-  connRetry.onclick = () => { uxEvent("a", "retry"); clearTimeout(connTimer); clearInterval(connTick); connText.textContent = "Retrying…"; connRetryFn?.(); };
-  addEventListener("online", () => { if (connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && connRetryFn) { clearTimeout(connTimer); clearInterval(connTick); connRetryFn(); } });
+  const retryConnection = () => {
+    if (!connRetryFn || connRetry.disabled) return;
+    clearTimeout(connTimer); clearInterval(connTick); connText.textContent = "Reconnecting…";
+    connRetryFn();
+  };
+  connRetry.onclick = () => { uxEvent("a", "retry"); retryConnection(); };
+  function resumeConnection(reason) {
+    if (running?.recover) running.recover(reason);
+    else if (connRetryFn) retryConnection();
+    else if (active && sessionId && !running) loadHistory(sessionId);
+  }
+  addEventListener("online", () => resumeConnection("online"));
+  let wasHidden = document.hidden;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) wasHidden = true;
+    else if (wasHidden) { wasHidden = false; resumeConnection("foreground"); }
+  });
 
   // ----- exchanges ("turns") -----
   let turns = [], view = -1;
@@ -2463,10 +2479,10 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     }
     const handoff = choice && chat === "together" && /^Hand off to (Claude|Codex)$/.exec(choice.dataset.send);
     if (handoff) {
-      if (running || poll) return toast?.("Wait for this round to finish first.");
+      if (running || following) return toast?.("Wait for this round to finish first.");
       return sendToDevelopment(choice, handoff[1].toLowerCase());
     }
-    if (choice) { if (running || poll) return toast?.(`${who()} is still working.`); input.value = choice.dataset.send; input.oninput(); form.requestSubmit(); return; }
+    if (choice) { if (running || following) return toast?.(`${who()} is still working.`); input.value = choice.dataset.send; input.oninput(); form.requestSubmit(); return; }
     const copy = e.target.closest(".ct-copy");
     if (copy) { try { await navigator.clipboard.writeText(copy.closest(".ct-code").querySelector("pre").textContent); copy.textContent = "Copied"; } catch { copy.textContent = "Can't copy"; } setTimeout(() => (copy.textContent = "Copy"), 1500); return; }
     const more = e.target.closest(".ct-code-more");
@@ -2511,7 +2527,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   });
 
   async function sendToDevelopment(button, requestedAgent = null) {
-    if (running || poll) return toast?.("Wait for this round to finish first.");
+    if (running || following) return toast?.("Wait for this round to finish first.");
     if (!sessionId) return toast?.("Run a planning round before sending to Development.");
     button.disabled = true; handoffUI?.setRoom(sessionId);
     try { await handoffUI?.send({ requestedAgent }); }
@@ -2564,23 +2580,55 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
   // The TV (tv-mode.mjs) is never typed on, so it must notice turns started on other devices by itself:
   // recheck the open conversation every 1.5s while idle (an unchanged transcript is a cheap no-op).
   const tvOn = () => !!document.documentElement.dataset.tv;
-  setInterval(() => { if (tvOn() && active && !running && !poll && sessionId && !document.hidden) loadHistory(sessionId); }, 1500);
+  setInterval(() => { if (tvOn() && active && !running && !following && sessionId && !document.hidden) loadHistory(sessionId); }, 1500);
   // Rebuild the conversation from the laptop's transcript (survives refreshes and works across devices).
-  async function loadHistory(id) {
-    clearInterval(poll); poll = null;
+  function loadHistory(id) {
+    if (historyFlight) return historyFlight;
+    const epoch = generation;
+    historyController = new AbortController();
+    connRetry.disabled = true;
+    historyFlight = loadHistoryNow(id, epoch, historyController.signal).finally(() => {
+      historyFlight = null; historyController = null;
+      if (epoch === generation) connRetry.disabled = false;
+    });
+    return historyFlight;
+  }
+  async function loadHistoryNow(id, epoch, signal) {
+    clearTimeout(poll); poll = null;
     handoffUI?.setRoom(id);
     if (active) handoffUI?.refresh();
-    if (!id) { lastSig = ""; return empty(); }
+    if (!id) { lastSig = ""; following = false; return empty(); }
     if (!turns.length && !log.children.length) log.replaceChildren(el("p", "ct-hint ct-hint-dots"));   // calm dots, never a blank pane
     try {
-      const r = await fetch(`${api()}/history?id=${encodeURIComponent(id)}`, { cache: "no-store" });
-      if (!r.ok) throw Object.assign(new Error("history " + r.status), { status: r.status });
-      const { messages = [], running: stillRunning, steps: roundSteps, planPath: savedPlan } = await r.json();
+      const { messages = [], running: stillRunning, steps: roundSteps, planPath: savedPlan } = await readChatHistory(`${api()}/history?id=${encodeURIComponent(id)}`, { signal });
+      if (epoch !== generation || id !== sessionId || running) return;
       if (savedPlan) planPath = savedPlan;
       connOk();
-      if (id !== sessionId || running) return;
+      following = !!stillRunning;
+      if (!following) followRunId = null;
+      setBusy(following);
+      if (recoveryPreview) {
+        const lastUser = messages.map(m => m.role).lastIndexOf('user');
+        const savedText = messages.slice(lastUser + 1).filter(m => m.role === 'assistant').map(m => m.text || '').join('\n\n');
+        const savedPrompt = messages.filter(m => m.role === 'user').length > recoveryPreview.priorUsers && messages[lastUser]?.text === recoveryPreview.prompt;
+        // The transcript may lag the stream. Keep the partial answer until it catches up.
+        if (!savedPrompt || savedText.length < recoveryPreview.text.length) {
+          if (stillRunning) {
+            paintWork(recoveryPreview.turn, true);
+            poll = setTimeout(() => loadHistory(id), tvOn() ? 1500 : 3000);
+          } else {
+            recoveryPreview.turn.connectionNote?.remove();
+            if (!savedPrompt && !input.value) { input.value = recoveryPreview.prompt; input.oninput(); }
+            addError(recoveryPreview.turn, savedPrompt ? 'The reply was interrupted. Received output is kept here.' : "Delivery couldn't be confirmed. Your message is still in the box.");
+            paintWork(recoveryPreview.turn, false); endPond(recoveryPreview.turn);
+            recoveryPreview = null;
+          }
+          return;
+        }
+      }
+      recoveryPreview = null;
       const sig = `${id}:${messages.length}:${messages.at(-1)?.text?.length ?? 0}:${stillRunning}`;
-      if (sig === lastSig && log.children.length) { if (stillRunning && !poll) poll = setInterval(() => loadHistory(id), tvOn() ? 1500 : 3000); return; }
+      if (sig === lastSig && log.children.length) { if (stillRunning && !poll) poll = setTimeout(() => loadHistory(id), tvOn() ? 1500 : 3000); return; }
       const firstLoad = !turns.length, savedPos = pref("pos." + id);
       const wasLatest = view < 0 || view >= turns.length - 1, keep = view, follow = nearBottom();
       lastSig = sig;
@@ -2608,12 +2656,12 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
         const todo = messages.slice(lastUser + 1).filter((m) => m.role === "tool" && m.name === "TodoWrite").at(-1);
         if (todo) lt.pond?.setTodos(todo.input?.todos, true);
         setBusy(true);
-        poll = setInterval(() => loadHistory(id), tvOn() ? 1500 : 3000);
+        poll = setTimeout(() => loadHistory(id), tvOn() ? 1500 : 3000);
         if (wasLatest) scroll(follow);
       } else { setBusy(false); paintQuick(); if (livePond) { const lt = turns.at(-1); if (lt) { lt.pond = livePond.pond; lt.el.insertBefore(lt.pond.el, lt.answer); endPond(lt); } else livePond = null; } }
       requestAnimationFrame(() => requestAnimationFrame(() => log.classList.remove("ct-instant")));
     } catch (err) {
-      if (id !== sessionId || running) return;
+      if (epoch !== generation || id !== sessionId || running || signal.aborted) return;
       // Keep whatever is already on screen; explain the problem and try again on our own.
       if (!turns.length) log.replaceChildren(el("p", "ct-hint ct-hint-dots"));
       connProblem(err, () => loadHistory(id));
@@ -2693,8 +2741,8 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     e.preventDefault();
     const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
     const turnGeneration = generation;
-    if (poll) { uxEvent("a", "stop"); post(`${api()}/stop`, { sessionId }); return; }
-    if (running) { uxEvent("a", "stop"); if (running.runId) post(`${api()}/stop`, { runId: running.runId }); controller?.abort(); return; }
+    if (following) { uxEvent("a", "stop"); post(`${api()}/stop`, sessionId ? { sessionId } : { runId: followRunId }); return; }
+    if (running) { uxEvent("a", "stop"); if (running.runId || sessionId) post(`${api()}/stop`, running.runId ? { runId: running.runId } : { sessionId }); controller?.abort(); return; }
     const typed = input.value.trim();
     if (!typed && !attachments.length) { if (!reduceMotion()) { form.classList.remove("ct-shake"); void form.offsetWidth; form.classList.add("ct-shake"); } input.focus(); return; }
     if (typed && !reduceMotion()) {
@@ -2713,6 +2761,7 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     }
     log.querySelector(".ct-empty, .ct-hint, .ct-tw")?.remove();
     pagerUse.decay();
+    const priorUsers = log.querySelectorAll('.ct-user').length;
     const t = makeTurn(prompt);
     showTurn(turns.length - 1, turns.length > 1 ? 1 : 0);
     input.value = ""; input.oninput(); openPanel(false); form.classList.remove("ct-tools-open");
@@ -2730,6 +2779,15 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
     const markSeen = () => { if (!seen) { seen = true; ux.first = performance.now() - t.startedAt; receipt("", "ct-r-seen"); } };
     running = {}; setBusy(true);
     const runController = new AbortController(); controller = runController;
+    let recovering = false, receivedFinal = false, recoveryTask = null;
+    const detach = (reason) => {
+      if (receivedFinal || runController.signal.aborted) return;
+      recovering = true;
+      uxEvent("a", "reconnect", chat, matchMedia("(max-width:650px)").matches ? "phone" : "wide", document.hidden ? "hidden" : "visible", reason);
+      runController.abort(); // detach this viewer; the laptop's assistant continues
+    };
+    running.recover = detach;
+    const headerTimer = setTimeout(() => detach("headers"), 45000);
     // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
     // Scrambled letters type in at a steady pace; the descramble runs once the whole reply is in.
     let lastPaint = 0, cleared = 0; const typedWaiters = [];
@@ -2756,25 +2814,18 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       if (turnGeneration !== generation) return;
       if (r.status === 409) {
         ux.end = "busy"; uxEvent("t", ux.first, performance.now() - t.startedAt, ux.end, ux.files, ux.again);
-        input.value = typed; input.oninput();
-        running = null; controller = null; lastSig = "";
+        input.value = prompt; input.oninput();
+        reconnectAfter = true;
         toast?.(`${who()} is still working on this conversation. Your message is still in the box.`);
-        return loadHistory(sessionId);
+        return;
       }
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${who()} is unavailable.`);
-      const reader = r.body.getReader(), dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (turnGeneration !== generation) { reader.cancel().catch(() => {}); return; }
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i); buf = buf.slice(i + 1);
-          let ev; try { ev = JSON.parse(line); } catch { continue; }
+      if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error ?? `${who()} is unavailable.`), { status: r.status });
+      clearTimeout(headerTimer);
+      connOk();
+      await consumeChatStream(r, { signal: runController.signal, onEvent(ev) {
+          if (turnGeneration !== generation) return;
           if (ev.type === "local_run") {
-            running.runId = ev.runId; receipt("", "ct-r-delivered");
+            running.runId = ev.runId; recoveryTask = ev.taskId || ev.runId; receipt("", "ct-r-delivered");
             if (chat === 'codex' && MODES.some(mode => mode[0] === ev.mode)) { modeSelect.value = ev.mode; chatPref('mode', ev.mode); pref(chat + '.mode', ev.mode); paintSettings(); }
             if (ev.cwd) { cwdInput.value = ev.cwd; chatPref('cwd', ev.cwd); paintSettings(); }
             if (ev.taskId) root.dataset.taskId = ev.taskId;
@@ -2805,30 +2856,69 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
               else { t.pond?.stepEnd(b.tool_use_id, true, tool.name); t.pond?.fixBugs(tool.name); }
             }
           } else if (ev.type === "result") {
+            receivedFinal = true;
             flush();
             if (!current.trim() && ev.result) setAnswer(t, ev.result);
             t.ms = ev.duration_ms;
             t.cost = costLine(ev);
             if (ev.is_error) { ux.end = "error"; addError(t, ev.result || `${who()} stopped with an error.`); }
-          } else if (ev.type === "local_error") { ux.end = "error"; addError(t, ev.error); }
+          } else if (ev.type === "local_error") { receivedFinal = true; ux.end = "error"; addError(t, ev.error); }
           else if (ev.type === "together_plan") planPath = ev.path;
           else if (ev.type === "together_handoff") { markSeen(); handoffUI?.acceptReceipt(ev); t.status = 'Submitted to Development'; paintWork(t, true); }
           else if (ev.type === "together_activity") { t.pond?.setActivity?.(ev.speaker, ev.label); t.status = `${VOICES[ev.speaker] ?? ""} ${ev.label}`.trim(); paintWork(t, true); }
           else if (ev.type === "together_steps") { t.pond?.setSteps?.(ev.steps); const live = ev.steps?.find((x) => x.status === "thinking"); t.status = live ? `${VOICES[live.speaker]} is thinking…` : "Discussing…"; }
-        }
-      }
+      } });
     } catch (err) {
       if (turnGeneration !== generation) return;
-      ux.end = err.name === "AbortError" ? "stop" : err instanceof TypeError || !navigator.onLine ? "lost" : "error";
-      if (err.name === "AbortError") t.el.append(el("p", "ct-meta", "Stopped."));
-      else if (err instanceof TypeError || !navigator.onLine) {
+      ux.end = err.name === "AbortError" && !recovering ? "stop" : recovering || err instanceof TypeError || !navigator.onLine ? "lost" : "error";
+      if (err.name === "AbortError" && !recovering) t.el.append(el("p", "ct-meta", "Stopped."));
+      else if (ux.end === "lost" || [502, 503, 504].includes(err.status)) {
         // Network dropped: Claude keeps working on the laptop; reconnect and follow it from there.
-        t.el.append(el("p", "ct-meta", `Connection lost — ${who()} keeps working on your laptop. Reconnecting…`));
+        t.connectionNote = el("p", "ct-meta", "Reconnecting…"); t.el.append(t.connectionNote);
         reconnectAfter = true;
-      } else addError(t, err.message);
+        if (!recovering) uxEvent("a", "reconnect", chat, matchMedia("(max-width:650px)").matches ? "phone" : "wide", document.hidden ? "hidden" : "visible", err.code || "network");
+      } else {
+        if (!recoveryTask && !input.value) { input.value = prompt; input.oninput(); }
+        addError(t, err.message);
+      }
     } finally {
+      clearTimeout(headerTimer);
       if (turnGeneration !== generation) { clearInterval(clock); if (frame) cancelAnimationFrame(frame); return; }
-      if (ux.end !== "busy") uxEvent("t", ux.first, performance.now() - t.startedAt, runController.signal.aborted ? "stop" : ux.end, ux.files, ux.again);
+      if (ux.end !== "busy") uxEvent("t", ux.first, performance.now() - t.startedAt, runController.signal.aborted && !recovering ? "stop" : ux.end, ux.files, ux.again);
+      if (reconnectAfter) {
+        flush(); closeStep(t); clearInterval(clock);
+        t.answer.classList.remove("ct-streaming");
+        recoveryPreview = ux.end === 'busy' ? null : { turn: t, prompt, text: current, priorUsers };
+        followRunId = running?.runId ?? null;
+        running = null; controller = null; lastSig = ""; following = true; setBusy(true);
+        let recoveryFlight = null;
+        const recover = () => {
+          if (recoveryFlight) return recoveryFlight;
+          recoveryFlight = reconcile().finally(() => { recoveryFlight = null; });
+          return recoveryFlight;
+        };
+        const reconcile = async () => {
+          if (turnGeneration !== generation) return;
+          if (!sessionId && recoveryTask) {
+            try {
+              const { tasks = [] } = await readChatHistory("/local/agents/tasks");
+              if (turnGeneration !== generation) return;
+              const exact = tasks.find((task) => task.provider === chat && (task.id === recoveryTask || task.runId === recoveryTask));
+              if (!exact?.sessionId) throw new ChatConnectionError("Conversation is still starting.", "identity");
+              sessionId = exact.sessionId; handoffUI?.setRoom(sessionId); onIdentity(sessionId);
+            } catch (err) { if (turnGeneration === generation) connProblem(err, recover); return; }
+          }
+          if (sessionId) return loadHistory(sessionId);
+          // No server identity was received. Keep the draft rather than guessing another conversation or sending twice.
+          following = false; setBusy(false); connOk();
+          t.connectionNote?.remove();
+          if (!input.value) { input.value = prompt; input.oninput(); }
+          addError(t, "Delivery couldn't be confirmed. Check conversations before sending again.");
+          paintWork(t, false); endPond(t); recoveryPreview = null;
+        };
+        await recover();
+        return;
+      }
       const streamed = !!current.trim() && !reduceMotion() && !runController.signal.aborted;
       if (streamed) { await typedOut(); if (frame) cancelAnimationFrame(frame); frame = 0; shown = current.length; setAnswer(t, current); }
       else flush();
@@ -2849,7 +2939,6 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       requestAnimationFrame(() => { fitTurn(t); log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
       running = null; controller = null; lastSig = ""; setBusy(false);
       loadSessions();
-      if (reconnectAfter && sessionId) connProblem({}, () => loadHistory(sessionId));
     }
   };
 
@@ -3077,17 +3166,18 @@ function mountChatSurface({ toast, root, provider, sessionId: initialSession, on
       setTab(nextTab); check(); setTimeout(() => { doFit(); if (turns[view]) fitTurn(turns[view]); }, 0);
     },
     hide() { active = false; root.hidden = true; root.style.display = 'none'; handoffUI?.hide(); openPanel(false); presenter++; },
-    isWorking() { return !!(running || poll); },
+    isWorking() { return !!(running || following); },
     hasPendingInput() { return !!(input.value.trim() || attachments.length || cmd.value.trim()); },
     currentTab() { return tab; },
     pagerInfo() { return { n: turns.length, at: view }; },
     page(d) { if (d === 'latest') showTurn(turns.length - 1, 1); else showTurn(view + d, d); },
     openPanel() { openPanel(true); },
-    status() { const lt = turns.at(-1); return { working: !!(running || poll), label: (running || poll) ? (lt?.status || "") : "", since: (running || poll) ? lt?.startedAt : null, steps: lt?.steps ?? 0, title: topTitle.textContent, error: !running && !poll && !!lt?.el.querySelector(".ct-error") }; },
+    status() { const lt = turns.at(-1); return { working: !!(running || following), label: (running || following) ? (lt?.status || "") : "", since: (running || following) ? lt?.startedAt : null, steps: lt?.steps ?? 0, title: topTitle.textContent, error: !running && !following && !!lt?.el.querySelector(".ct-error") }; },
     lock() {
       generation++; active = false; controller?.abort(); controller = null; running = null;
       handoffUI?.lock();
       source?.close(); source = null; clearInterval(poll); poll = null;
+      historyController?.abort(); following = false; followRunId = null; recoveryPreview = null;
       clearTimeout(connTimer); clearInterval(connTick); connRetryFn = null; presenter++;
       for (const stream of roomStreams.values()) stream.es.close(); roomStreams.clear();
       turns = []; view = -1; sessionId = null; input.value = ''; chatPref('draft', '');
