@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { historyReply, boardReply } from "../test/fixtures/kit-render-replies.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pub = path.join(root, "public");
@@ -16,15 +17,24 @@ const CL = "</" + "script>";
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
 // A real kit view in a frame; the page grows the frame from the view's own height reports, exactly like the app does.
-const kitDoc = (code) => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>:root{color-scheme:dark;--canvas:#000;--tile:#121212;--soft:#1a1a1a;--text:#f2f2f2;--muted:#999;--line:#262626;--aur1:#8a7cf0;--lx:0;--ly:0}</style><script>window.__VIEW_ID="v1";window.__VIEW_MAX=600;(${kitMain.toString()})();${CL}</head><body><script>${code}${CL}</body></html>`;
-const view = (code, slim) => `<div class="ct-w ct-view ct-view-ready${slim ? " ct-view-slim" : ""}"><iframe class="ct-view-frame" style="height:44px;color-scheme:dark" data-kit="1" srcdoc="${esc(kitDoc(code))}"></iframe></div>`;
+const kitDoc = (markup) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:dark;--canvas:#000;--tile:#121212;--soft:#1a1a1a;--text:#f2f2f2;--muted:#999;--line:#262626;--aur1:#8a7cf0;--lx:0;--ly:0}</style><script>window.__VIEW_ID="v1";window.__VIEW_MAX=600;(${kitMain.toString()})();${CL}</head><body>${markup}</body></html>`;
+const markupView = (markup, slim) => `<div class="ct-w ct-view ct-view-ready${slim ? " ct-view-slim" : ""}"><iframe class="ct-view-frame" style="height:44px;color-scheme:dark" data-kit="1" srcdoc="${esc(kitDoc(markup))}"></iframe></div>`;
+const view = (code, slim) => markupView(`<script>${code}${CL}`, slim);
 const checks = `<div class="ct-w ct-checks"><span class="ct-ck" data-s="ok" style="--i:0"><span class="ct-st-ico"></span>Pushed<b>committed</b></span><span class="ct-ck" data-s="wait" style="--i:1"><span class="ct-st-ico"></span>Live<b>after reply</b></span></div>`;
 const bub = (inner, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text">${inner}</div></div></div>`;
 const bubV = (text, v, cls = "") => `<div class="ct-turn"><div class="ct-assistant ${cls}"><div class="ct-text"><p>${text}</p>${v}</div></div></div>`; // views sit inside .ct-text, as in the app
 const user = (t) => `<div class="ct-turn"><div class="ct-user">${t}</div></div>`;
 const KNOW = `kit.know({"Should know":["**Not checked:** a long line of text that should wrap inside the panel without clipping at the edge.","**Second:** more."],"Can know":["**File:** x"]});`;
+// Reproduce a reply folded after mounting but before iframe load, then opened again.
+const hiddenReply = (markup) => `<div id="kit-history" style="display:none">${bubV("Preview ready.", markupView(markup))}</div><script>setTimeout(()=>{window.__hiddenKitEvents=(window.__renderEvents||[]).slice();window.__hiddenKitHeights=(window.__heightEvents||[]).slice();document.getElementById("kit-history").style.display=""},350);${CL}`;
 
 const SCEN = {
+  "kit-history-hidden": hiddenReply(historyReply),
+  "kit-board-hidden": hiddenReply(boardReply),
+  "kit-board-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);${CL}`,
+  "kit-board-open-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>const tile=()=>document.querySelector("iframe").contentDocument.querySelector(".k-tile");setTimeout(()=>{tile().click();window.__boardOpened=!!document.querySelector("iframe").contentDocument.querySelector(".k-tile.on")},180);setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);setTimeout(()=>tile().click(),500);${CL}`,
+  "kit-fold-hidden": hiddenReply(`<script>kit.title("Details");for(let i=0;i<10;i++)kit.note("Item "+(i+1)+": "+"A longer detail that wraps across lines. ".repeat(3));${KNOW}${CL}`),
+  "kit-error-render": bubV("Preview unavailable.", markupView(`<script>kit.title("Preview");throw new TypeError("Fixture failure");${CL}`)),
   "tv-wall": `<style>body{padding:0!important}body>main{display:block!important;max-width:none!important;margin:0!important;padding:0!important}</style><script type="module">import { wallHtml } from "/tv-wall.mjs"; const w = {"at":"2026-01-06T23:40:00.000Z","tz":"America/Chicago","next":{"start":"2026-01-07T19:00:00.000Z","end":"2026-01-08T04:00:00.000Z","ot":false,"where":"Store 1","now":false},"upcoming":[{"at":"2026-01-07T03:40:00.000Z","title":"Last caffeine","body":"Bed at 3:40 AM"},{"at":"2026-01-07T08:40:00.000Z","title":"Wind down","body":"Bed at 3:40 AM"},{"at":"2026-01-07T09:40:00.000Z","title":"Bedtime","body":"Up at 12:40 PM"},{"at":"2026-01-07T18:40:00.000Z","title":"Time to get ready","body":"Leave by 12:50 PM for 1:00 PM at Store 1."},{"at":"2026-01-07T18:50:00.000Z","title":"Leave now","body":"Shift starts 1:00 PM at Store 1."},{"at":"2026-01-07T23:00:00.000Z","title":"Meal break","body":"Until 6:00 PM."}],"cash":{"syncedAt":"2026-01-06T23:00:00.000Z","today":12.5,"week":96,"dayCap":18,"weekCap":125,"lines":[{"name":"Food","cap":40,"spent":22},{"name":"Fuel","cap":20,"spent":20},{"name":"Other","cap":10,"spent":0}],"bets":5},"sleep":{"last":360,"avg":385,"goal":450,"nights":7},"ot":{"done":1,"total":4,"next":"2026-01-12"}}; const r = document.createElement("div"); r.id = "tv-wall"; r.innerHTML = wallHtml(w, Date.parse(w.at)); document.body.append(r);</script>`,
   "tv-mode": `<script>document.documentElement.dataset.tv="1"</script><style>body{padding:0!important}body>main{display:block!important;max-width:none!important;width:auto!important;margin:0!important;padding:0!important}</style><div class="desktop"><aside id="sidebar" class="sidebar"><nav class="main-nav"><button class="nav-item">Home</button></nav></aside><div class="desktop-main"><header class="topbar"><strong>Desktop</strong></header><main id="main-content"><section id="claude-screen" class="claude-screen"><div class="ct-chat-surfaces"><section class="ct-chat-surface"><header class="ct-head"><button class="ct-top">Chat</button></header><section class="ct-pane ct-claude"><div class="ct-log">${user("Plan tomorrow")}${bubV("Here's tomorrow.", checks)}${user("And the week?")}${bubV("Here's the week.", view(`kit.title("Week","Dec 7");kit.stats([["$104","spent","warn"],["1/4","OT"]]);kit.know({"Should know":["x"]});`))}</div><form class="ct-compose"><div class="ct-compose-row"><textarea class="ct-input">x</textarea></div></form></section></section></div><div class="ct-dock"><button>Claude</button></div></section></main></div></div>`,
   "reply-short": user("Short question") + bub("<p>Short answer.</p>"),
@@ -74,6 +84,27 @@ const WIDTHS = [[390, 760], [900, 700]];
 // Assertions run inside the page. Each returns a list of problem strings.
 const probe = `(${function () {
   const bad = [], vw = document.documentElement.clientWidth;
+  if (document.body.dataset.scenario === "kit-error-render") {
+    const events = window.__renderEvents || [], d = document.querySelector("iframe[data-kit]")?.contentDocument;
+    if (events.length !== 1 || events[0][1] !== 0 || events[0][3] !== 1) bad.push("a real script exception was not reported as a failed render");
+    if (!d?.body.textContent.includes("View error:")) bad.push("a real script exception has no visible error");
+  }
+  if (/^kit-(history|board|fold)-/.test(document.body.dataset.scenario)) {
+    const events = window.__renderEvents || [], f = document.querySelector("iframe[data-kit]"), d = f?.contentDocument;
+    if (events.length !== 1 || events[0][1] !== 1 || events[0][3] !== 0) bad.push("expected one successful Kit render without errors: " + JSON.stringify(events));
+    if (window.__hiddenKitEvents?.length) bad.push("a folded reply was marked rendered before it had layout");
+    if (window.__hiddenKitHeights?.length) bad.push("a folded reply sent a zero-layout height");
+    if (d?.body.textContent.includes("View error:")) bad.push("history reply shows an error instead of content");
+    const board = d?.querySelector(".k-board");
+    if (board) {
+      const width = f.contentWindow.innerWidth, want = width < 430 ? 3 : width < 720 ? 4 : 6;
+      const cols = f.contentWindow.getComputedStyle(board).gridTemplateColumns.split(" ").length;
+      if (cols !== want) bad.push(`revealed/resized board has ${cols} columns at ${width}px (want ${want})`);
+      if (board.querySelector(".k-tile-open")) bad.push("closed tile detail was left in the board");
+      if (document.body.dataset.scenario === "kit-board-open-resize" && !window.__boardOpened) bad.push("resize did not exercise an open tile");
+    }
+    if (document.body.dataset.scenario === "kit-fold-hidden" && !d?.querySelector(".k-fold")) bad.push("revealed tall reply did not fold into More");
+  }
   const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
   const lum = (c) => { const [r, g, b] = rgb(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
@@ -181,10 +212,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold" width="1" height="1" alt="">
 <script>
+window.__renderEvents=[];window.__heightEvents=[];
+addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},1100);
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" ? 1600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();

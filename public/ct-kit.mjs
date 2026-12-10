@@ -10,10 +10,15 @@ export function kitMain() {
   const uxErr = (err) => { uxErrors++; if (uxErrors > 20) return; const name = String(err?.name || typeof err).replace(/[^\w]/g, "").slice(0, 24) || "Error"; ux("err", name, uxHash(err?.message ?? err ?? "")); };
   addEventListener("error", (e) => uxErr(e.error ?? { name: "Error", message: e.message }));
   addEventListener("unhandledrejection", (e) => uxErr(e.reason));
-  addEventListener("load", () => setTimeout(() => {
+  // A folded exchange can hide this frame between mounting and load. Zero layout is not a failed render.
+  let uxLoaded = false;
+  const hasLayout = () => document.body?.getClientRects().length > 0 && document.body.getBoundingClientRect().width > 0;
+  const uxRender = () => {
+    if (!uxLoaded || uxRendered || !hasLayout()) return;
     const shown = [...document.body.children].some((n) => !/^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName) && n.getBoundingClientRect().height > 0);
-    uxRendered = true; ux("render", shown ? 1 : 0, Math.round(performance.now()), uxErrors, ...[...uxUsed].slice(0, 20));
-  }, 0));
+    uxRendered = true; ux("render", shown && !uxErrors ? 1 : 0, Math.round(performance.now()), uxErrors, ...[...uxUsed].slice(0, 20));
+  };
+  addEventListener("load", () => { uxLoaded = true; setTimeout(uxRender, 0); });
   document.addEventListener("click", (e) => {
     if (uxAuto) return; const t = e.target, idx = (el) => [...el.parentNode.children].indexOf(el);
     if (uxTap(t, idx) === false) setTimeout(() => uxLate(t, idx), 0); // rows and "More" open after this listener: look once they have
@@ -685,7 +690,8 @@ export function kitMain() {
      *  Tiles size themselves so the whole board fits the screen; extras fold into a "+N" tile. */
     board(tiles, opts = {}) {
       const box = add(`<div class="k-board"></div>`), gap = 6;
-      const cols = opts.cols || (innerWidth < 430 ? 3 : innerWidth < 720 ? 4 : 6), minH = opts.minH || 74;
+      const columns = () => opts.cols || (innerWidth < 430 ? 3 : innerWidth < 720 ? 4 : 6), minH = opts.minH || 74;
+      let cols = columns();
       const cells = (list) => list.reduce((a, t) => a + Math.min(cols, t.span || 1), 0);
       let shown = tiles.slice(), rest = [];
       const mini = (t) => {
@@ -698,7 +704,8 @@ export function kitMain() {
       const tileHtml = (t, i) => `<div class="k-tile" data-i="${i}" data-tone="${t.tone || ""}" style="grid-column:span ${Math.min(cols, t.span || 1)};animation-delay:${i * 35}ms"><span>${esc(t.title)}</span><b>${esc(t.value ?? "")}</b>${mini(t)}</div>`;
       // Size to the room actually left once laid out: the view's height budget minus what sits above and below the board.
       const fit = () => {
-        if (panel) return; // a tile is open: keep it, relayout once it closes
+        if (panel || !hasLayout()) return; // a tile is open or the exchange is folded: wait for layout
+        cols = columns();
         const sheet = box.closest(".k-sheet-body, .k-tile-open"), top = box.getBoundingClientRect().top;
         const below = sheet ? 8 : Math.max(0, document.documentElement.scrollHeight - box.getBoundingClientRect().bottom - 4);
         const avail = opts.all ? 1e5 : Math.max(200, sheet ? sheet.getBoundingClientRect().bottom - top - 12 : (window.__VIEW_MAX || 640) - top - below);
@@ -713,12 +720,13 @@ export function kitMain() {
       box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.setProperty("--th", `${minH}px`);
       box.innerHTML = tiles.map(tileHtml).join("");
       requestAnimationFrame(() => requestAnimationFrame(fit)); addEventListener("load", fit); let rz, lw = innerWidth; addEventListener("resize", () => { if (innerWidth === lw) return; lw = innerWidth; clearTimeout(rz); rz = setTimeout(fit, 120); }); // height changes are the frame growing to fit us
+      let bw = 0; new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w <= 0 || w === bw) return; bw = w; requestAnimationFrame(fit); }).observe(box);
       // Tap a tile: it lights up and its detail unfolds right under its row, as tall as the detail and no taller; the rows below glide down.
       const close = (el = openEl) => {
         if (!panel || el !== openEl) return; const p = panel; panel = null; openEl = null;
         el.classList.remove("on"); box.classList.remove("has-open");
         p.style.height = p.offsetHeight + "px"; void p.offsetHeight; p.classList.remove("open"); p.style.height = "0px";
-        setTimeout(() => p.remove(), 440);
+        setTimeout(() => { p.remove(); fit(); }, 440);
       };
       const open = (t, el) => {
         if (openEl === el) return close(el);
@@ -831,7 +839,7 @@ export function kitMain() {
   };
   setTimeout(fitView, 0); addEventListener("load", fitView);
   // Grow the chat bubble to fit the view.
-  let last = 0; const report = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); if (Math.abs(h - last) > 2) { last = h; parent.postMessage({ ctView: ID, h }, "*"); } };
-  const watch = () => { new ResizeObserver(report).observe(document.body); report(); }; document.body ? watch() : addEventListener("DOMContentLoaded", watch); addEventListener("load", report); setTimeout(report, 50); setTimeout(report, 600);
+  let last = 0; const report = () => { if (!hasLayout()) return; fitView(); uxRender(); const h = Math.ceil(document.body.getBoundingClientRect().height); if (Math.abs(h - last) > 2) { last = h; parent.postMessage({ ctView: ID, h }, "*"); } };
+  const watch = () => { let queued = false; new ResizeObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; report(); }); }).observe(document.body); report(); }; document.body ? watch() : addEventListener("DOMContentLoaded", watch); addEventListener("load", report); setTimeout(report, 50); setTimeout(report, 600);
   addEventListener("error", (e) => { const d = document.createElement("div"); d.className = "k-card"; d.style.color = "#ff6b5f"; d.textContent = "View error: " + e.message; document.body.append(d); });
 }
