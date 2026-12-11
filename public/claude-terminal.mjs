@@ -1063,7 +1063,7 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
   const isWorking = () => [...new Set(surfaces.values())].some((surface) => surface.ui?.isWorking());
   const hasPendingInput = () => [...new Set(surfaces.values())].some(surface => surface.ui?.hasPendingInput?.());
   const select = (provider, { sessionId, fresh = false, tab = provider } = {}) => {
-    if (!['claude', 'codex', 'together'].includes(provider)) throw new Error('Unknown chat provider.');
+    if (!['claude', 'codex', 'together', 'local'].includes(provider)) throw new Error('Unknown chat provider.');
     let surface = !fresh && sessionId === undefined ? latest.get(provider) : null;
     const id = sessionId === undefined ? initialSession(provider) : sessionId;
     if (!surface && !fresh && id) surface = surfaces.get(provider + ':' + id);
@@ -1105,15 +1105,16 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
   };
 }
 
-// The dock: one place to switch between Claude, Codex, Together and Terminal, see who is working
+// The dock: one place to switch between Claude, Codex, Together, Local and Terminal, see who is working
 // and what is happening right now. Everything else (shared tasks, other devices' runs) is one tap away.
-const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["terminal", "Terminal"]];
+const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["local", "Local"], ["terminal", "Terminal"]];
 // One symbol per assistant (stroke icons, coloured by voice): spark = Claude, hexagon = Codex,
-// two rings = Together, prompt = Terminal.
+// two rings = Together, chip = Local, prompt = Terminal.
 const DOCK_ICON = {
   claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
   codex: '<path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="M9.5 10 7.5 12l2 2M14.5 10l2 2-2 2"/>',
   together: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+  local: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 1.5v2.5M15 1.5v2.5M9 20v2.5M15 20v2.5M1.5 9h2.5M1.5 15h2.5M20 9h2.5M20 15h2.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15.5h4"/>',
 };
 const dockIcon = (id) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DOCK_ICON[id]}</svg>`;
@@ -1127,6 +1128,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const dock = el('div', 'ct-dock'), island = el('div', 'ct-island');
   island.setAttribute('role', 'tablist'); island.setAttribute('aria-label', 'Assistants');
   const beads = new Map(), seg = el('div', 'ct-seg'), pill = el('span', 'ct-pill'), status = el('button', 'ct-dock-status'); status.type = 'button';
+  seg.style.setProperty('--n', String(DOCK.length));
   pill.setAttribute('aria-hidden', 'true'); status.setAttribute('aria-live', 'polite'); seg.append(pill);
   // Tap the live line to switch a bubbly overlay of what the assistant is doing (replaces the pill above the reply).
   let liveSheet = null, liveTimer = 0;
@@ -1203,7 +1205,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     document.addEventListener('touchend', () => { x0 = null; }, { passive: true }); }
   let visible = false, generation = 0, tasksLoading = false, serverTasks = [], dockTab = pref('tab') || 'claude';
   // Opened from a notification (?chat=codex&session=…): land on that chat.
-  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
+  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together', 'local'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
   if (linked) { dockTab = linked.chat; if (linked.session) pref(linked.chat === 'claude' ? 'session' : 'session.' + linked.chat, linked.session); }
   const router = createParallelChatRouter({
     initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
@@ -1278,11 +1280,11 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type !== 'open-url') return;
     const u = new URL(e.data.url), chat = u.searchParams.get('chat'), session = u.searchParams.get('session');
-    if (!['claude', 'codex', 'together'].includes(chat)) return;
+    if (!['claude', 'codex', 'together', 'local'].includes(chat)) return;
     if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
     location.href = u.href;
   });
-  const initialProvider = ['codex', 'together'].includes(dockTab) ? dockTab : 'claude';
+  const initialProvider = ['codex', 'together', 'local'].includes(dockTab) ? dockTab : 'claude';
   router.select(initialProvider, { tab: dockTab });
   paint();
   return {
@@ -1302,13 +1304,13 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const storageKey = provider + '.' + (initialSession || 'new-' + Math.random().toString(36).slice(2));
   const chatPref = (key, value) => pref(storageKey + '.' + key, value);
   // "together" = you + Codex + Claude in one planning conversation (discussion only, no tools).
-  const who = () => ({ codex: "Codex", together: "Codex & Claude" })[chat] ?? "Claude";
-  const api = () => ({ codex: "/local/codexchat", together: "/local/together" })[chat] ?? "/local/claude";
+  const who = () => ({ codex: "Codex", together: "Codex & Claude", local: "Local AI" })[chat] ?? "Claude";
+  const api = () => ({ codex: "/local/codexchat", together: "/local/together", local: "/local/ollama" })[chat] ?? "/local/claude";
 
   // ---------- layout ----------
   // Top: one button (conversation title ▾) that opens a panel holding everything else.
   const head = el("header", "ct-head");
-  const h1 = el("h1", "ct-visually-hidden", "Claude & Terminal");
+  const h1 = el("h1", "ct-visually-hidden", `${who()} chat`);
   const topBtn = el("button", "ct-top"); topBtn.type = "button"; topBtn.setAttribute("aria-expanded", "false"); topBtn.setAttribute("aria-haspopup", "true");
   const topTitle = el("span", "ct-top-title", "New conversation");
   const modeTag = el("span", "ct-mode-tag"); modeTag.append(el("span", "", "Full"), el("span", "ct-mode-tag-more", " access")); modeTag.hidden = true;
@@ -1323,9 +1325,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
 
   const tabs = el("div", "ct-tabs"); tabs.setAttribute("role", "tablist");
   const tabBtn = (id, label) => { const b = el("button", "ct-tab", label); b.type = "button"; b.setAttribute("role", "tab"); b.onclick = () => { setTab(id); openPanel(false); }; b.dataset.tab = id; return b; };
-  tabs.append(tabBtn("claude", "Claude"), tabBtn("codex", "Codex"), tabBtn("together", "Together"), tabBtn("terminal", "Terminal"));
+  tabs.append(tabBtn("claude", "Claude"), tabBtn("codex", "Codex"), tabBtn("together", "Together"), tabBtn("local", "Local"), tabBtn("terminal", "Terminal"));
   const newChat = el("button", "ct-new"); newChat.type = "button";
-  newChat.innerHTML = `<span class="ct-new-ico ct-v-${chat}">${dockIcon(chat)}</span><span>New ${({ codex: "Codex", together: "Together" })[chat] ?? "Claude"} chat</span><span class="ct-new-plus">＋</span>`;
+  newChat.innerHTML = `<span class="ct-new-ico ct-v-${chat}">${dockIcon(chat)}</span><span>New ${({ codex: "Codex", together: "Together", local: "Local AI" })[chat] ?? "Claude"} chat</span><span class="ct-new-plus">＋</span>`;
   const convoList = el("div", "ct-convos"); convoList.setAttribute("role", "list");
   const panelTop = el("div", "ct-panel-top"); panelTop.append(tabs, newChat);
 
@@ -1367,6 +1369,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // ≡ opens the app's own navigation (other pages and tools); + attaches photos and files.
   const navBtn = iconBtn("ct-nav", "Menu: pages and tools", "≡");
   const addBtn = iconBtn("ct-add", "Attach photos or files", "+");
+  addBtn.hidden = chat === "local";
   navBtn.onclick = (e) => { e.stopPropagation(); document.querySelector("#menu-toggle")?.click(); };
   const addMenu = el("div", "ct-add-menu"); addMenu.hidden = true;
   const picker = (accept, capture) => { const f = el("input"); f.type = "file"; f.multiple = !capture; f.hidden = true; if (accept) f.accept = accept; if (capture) f.capture = "environment"; f.onchange = () => { addFiles([...f.files]); f.value = ""; }; return f; };
@@ -1377,7 +1380,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   document.addEventListener("click", (e) => { if (isOpen(addMenu) && !addMenu.contains(e.target)) { reveal(addMenu, false); addBtn.classList.remove("ct-on"); } });
   const tray = el("div", "ct-tray"); tray.hidden = true;
   // While typing, ≡ and + fold into a small › so the text gets the room; tap › to bring them back.
-  const moreBtn = iconBtn("ct-more", "Show menu and attach", "›");
+  const moreBtn = iconBtn("ct-more", chat === "local" ? "Show menu" : "Show menu and attach", "›");
   moreBtn.onclick = (e) => { e.stopPropagation(); form.classList.add("ct-tools-open"); };
   const tools = el("div", "ct-tools-btns"); tools.append(navBtn, addBtn);
   // Placeholder overlay: rotates example prompts with a gentle slide.
@@ -1391,6 +1394,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Attachments waiting to be sent.
   let attachments = [];
   function addFiles(files) {
+    if (chat === "local") { toast?.("Local AI supports text messages. Paste the text you want to discuss."); return; }
     let added = 0;
     for (const file of files) {
       if (file.size > 25 * 1024 * 1024) { toast?.(`${file.name} is over 25 MB.`); continue; }
@@ -1439,7 +1443,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   handBox.onchange = () => { pref("hand", handBox.checked ? "on" : "off"); if (handBox.checked) { const t = turns[view]; if (t) { t.agenda = null; t.agendaAt = 0; present(t); } } else presenter++; paintSettings(); };
   settings.append(modeLabel, cwdLabel, handToggle, modeHelp);
   import("./notifications.mjs").then((m) => { const n = m.notificationControl({ toast: (t) => { const d = el("div", "ct-mini-toast", t); document.body.append(d); setTimeout(() => d.remove(), 2600); } }); n.classList.add("ct-notify"); settings.append(n); }).catch(() => {});
-  if (chat === "together") { modeLabel.hidden = cwdLabel.hidden = modeHelp.hidden = true; } // planning only: no folder, no permissions
+  if (chat === "together" || chat === "local") { modeLabel.hidden = cwdLabel.hidden = modeHelp.hidden = true; } // planning only: no folder, no permissions
   const convoSearch = el("input", "ct-convo-search"); convoSearch.type = "search"; convoSearch.placeholder = "Search conversations"; convoSearch.setAttribute("aria-label", "Search conversations"); convoSearch.autocapitalize = "off";
   convoSearch.oninput = () => filterConvos();
   function filterConvos() {
@@ -1710,7 +1714,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !upBusy) paintUpdate(); });
   panel.append(el("span", "ct-panel-grip"), panelHead, upBox, convoList, activity, resBox, settingsBox);
-  if (chat === "together") settingsBox.querySelector(".ct-settings-name").textContent = "Display";
+  if (chat === "together" || chat === "local") settingsBox.querySelector(".ct-settings-name").textContent = "Display";
 
   // Pager: one exchange (your message + the reply) at a time; swipe or tap ‹ › for earlier ones.
   const pager = el("div", "ct-pager"); pager.hidden = true;
@@ -1735,6 +1739,12 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
   function paintSettings() {
+    if (chat === "local") {
+      modeHelp.textContent = ""; modeHelp.dataset.danger = "false";
+      topBtn.dataset.danger = "false"; modeTag.hidden = true;
+      settingsPeek.textContent = handBox.checked ? "Tour on" : "Text chat";
+      return;
+    }
     const m = MODES.find((x) => x[0] === modeSelect.value);
     modeHelp.textContent = chat === 'codex' ? ({plan:'Codex can read files and plan.',acceptEdits:'Codex can edit the selected folder; system access is restricted.',auto:'Codex uses the access configured by the laptop owner.',bypassPermissions:'Codex runs with your laptop user permissions, without its command sandbox or approval prompts.'})[m[0]] : m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
     topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = chat === "together" || m[0] !== "bypassPermissions";
@@ -1862,7 +1872,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       t.receipt = el("span", "ct-receipt"); t.receipt.hidden = true;
       u.append(body);
       // Longer than about two lines: show a two-line rewrite; tapping scrambles to the original and back.
-      if (text.length > 64 || text.includes("\n")) {
+      if (chat !== "local" && (text.length > 64 || text.includes("\n"))) {
         u.classList.add("ct-brief"); u.dataset.full = text;
         briefFor(text).then((b) => { if (b && b.length < text.length && !u.classList.contains("ct-full")) { u.dataset.brief = b; scrambleTo(body, b); } });
       }
@@ -2562,15 +2572,18 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   // Start screen for a single agent: its mark, one line, and a few ways to begin.
   function soloWelcome() {
-    const id = chat === "codex" ? "codex" : "claude", w = el("div", `ct-tw ct-solo ct-v-${id}`), ico = el("span", "ct-tw-ico ct-solo-ico");
+    const id = chat === "local" ? "local" : chat === "codex" ? "codex" : "claude", w = el("div", `ct-tw ct-solo ct-v-${id}`), ico = el("span", "ct-tw-ico ct-solo-ico");
     ico.innerHTML = dockIcon(id);
     const starts = el("div", "ct-choices ct-tw-starts");
-    for (const [label, text] of [["What's next?", "Look at my Desktop notes and repo. What should I work on next?"], ["Review my changes", "Review my latest uncommitted changes for bugs."], ["Explain something", "Explain: "]]) {
+    const suggestions = chat === "local"
+      ? [["Explore an idea", "Help me think through this idea: "], ["Draft a message", "Help me draft a message: "], ["Explain something", "Explain: "]]
+      : [["What's next?", "Look at my Desktop notes and repo. What should I work on next?"], ["Review my changes", "Review my latest uncommitted changes for bugs."], ["Explain something", "Explain: "]];
+    for (const [label, text] of suggestions) {
       const b = el("button", "ct-choice", label); b.type = "button";
       b.onclick = (e) => { e.stopPropagation(); input.value = text; input.oninput(); input.focus(); if (!text.endsWith(": ")) form.requestSubmit(); };
       starts.append(b);
     }
-    w.append(ico, el("h2", "ct-solo-name", who()), el("p", "ct-tw-line", "Ask anything about your Desktop, code or notes."), starts);
+    w.append(ico, el("h2", "ct-solo-name", who()), el("p", "ct-tw-line", chat === "local" ? "Think through an idea, draft something, or ask a question. Local AI works with the text you share here." : "Ask anything about your Desktop, code or notes."), starts);
     return w;
   }
   const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : soloWelcome()); };
@@ -2815,7 +2828,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     });
     const flush = () => { const was = frame; if (frame) cancelAnimationFrame(frame); frame = 0; if (current && (shown < current.length || was)) { shown = current.length; setAnswer(t, current); } };
     try {
-      const r = await fetch(api(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, mode: modeSelect.value, cwd: cwdInput.value.trim(), ...(chat === 'together' ? { requestId: crypto.randomUUID() } : {}) }), signal: runController.signal });
+      const r = await fetch(api(), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, sessionId, ...(chat === 'local' ? {} : { mode: modeSelect.value, cwd: cwdInput.value.trim() }), ...(chat === 'together' ? { requestId: crypto.randomUUID() } : {}) }), signal: runController.signal });
       if (turnGeneration !== generation) return;
       if (r.status === 409) {
         ux.end = "busy"; uxEvent("t", ux.first, performance.now() - t.startedAt, ux.end, ux.files, ux.again);

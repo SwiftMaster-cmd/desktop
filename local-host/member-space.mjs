@@ -5,7 +5,7 @@
 //
 // members.json (private, never in the repo):
 //   { "friend@example.com": { "name": "Friend", "ollama": "http://100.x.y.z:11434", "model": "qwen3:8b" } }
-import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -56,8 +56,26 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
 
   const dir = (m, ...p) => join(dataDir, "members", m.slug, ...p);
   const readJson = async (p, d) => { try { return JSON.parse(await readFile(p, "utf8")); } catch { return d; } };
-  async function writeJson(p, v) { await mkdir(join(p, ".."), { recursive: true, mode: 0o700 }); const tmp = p + ".tmp"; await writeFile(tmp, JSON.stringify(v), { mode: 0o600 }); await rename(tmp, p); }
-  const runs = new Map(); // runId|sessionId -> AbortController
+  async function writeJson(p, v) {
+    await mkdir(join(p, ".."), { recursive: true, mode: 0o700 });
+    const tmp = p + "." + randomUUID() + ".tmp";
+    try { await writeFile(tmp, JSON.stringify(v), { mode: 0o600, flag: "wx" }); await rename(tmp, p); }
+    finally { await rm(tmp, { force: true }); }
+  }
+  const runs = new Map(); // member-scoped runId|sessionId -> AbortController
+  const runKey = (m, id) => `${m.slug}:${id}`;
+  const activeSessions = new Map(), indexWrites = new Map();
+  async function updateSessions(m, update) {
+    const index = dir(m, "sessions.json");
+    const job = (indexWrites.get(index) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const list = update(await readJson(index, []));
+      await writeJson(index, list);
+      return list;
+    });
+    indexWrites.set(index, job);
+    try { return await job; }
+    finally { if (indexWrites.get(index) === job) indexWrites.delete(index); }
+  }
 
   async function chat(req, res, m) {
     const { prompt, sessionId: given } = await readBody(req);
@@ -65,13 +83,14 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     if (!text) return json(res, 400, { error: "Type a message first." });
     if (!m.ollama) return json(res, 503, { error: "Your AI isn't set up yet." });
     const sessionId = UUID.test(given ?? "") ? given : randomUUID(), runId = randomUUID();
-    const chatFile = dir(m, "chats", sessionId + ".json"), index = dir(m, "sessions.json");
+    const chatFile = dir(m, "chats", sessionId + ".json");
     const convo = await readJson(chatFile, { messages: [] });
-    if (runs.has(sessionId)) return json(res, 409, { error: "Still answering the last message." });
-    const ctrl = new AbortController(); runs.set(runId, ctrl); runs.set(sessionId, ctrl);
-    req.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
+    if (runs.has(runKey(m, sessionId))) return json(res, 409, { error: "Still answering the last message." });
+    const ctrl = new AbortController(); runs.set(runKey(m, runId), ctrl); runs.set(runKey(m, sessionId), ctrl);
+    activeSessions.set(runKey(m, sessionId), { scope: m.slug, id: sessionId, title: text.replace(/\s+/g, " ").slice(0, 60), custom: false, updatedAt: new Date().toISOString() });
+    res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
-    const send = (ev) => res.write(JSON.stringify(ev) + "\n");
+    const send = (ev) => !res.destroyed && !res.writableEnded && res.write(JSON.stringify(ev) + "\n");
     send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
     const started = Date.now(), filter = thinkFilter();
     let answer = "", error = null;
@@ -80,28 +99,40 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
       const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
         body: JSON.stringify({ model: m.model, stream: true, think: false, messages: [{ role: "system", content: m.system || SYSTEM(m.name) }, ...history, { role: "user", content: text }] }) });
       if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
-      const dec = new TextDecoder(); let buf = "";
+      const dec = new TextDecoder(); let buf = "", completed = false;
+      const line = (text) => {
+        if (!text.trim()) return;
+        const ev = JSON.parse(text); if (ev.error) throw new Error(String(ev.error));
+        const piece = filter(ev.message?.content ?? "", ev.done === true);
+        if (piece) { answer += piece; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
+        if (ev.done === true) completed = true;
+      };
       for await (const c of r.body) {
         buf += dec.decode(c, { stream: true }); let i;
         while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
-          const ev = JSON.parse(line); if (ev.error) throw new Error(ev.error);
-          const piece = filter(ev.message?.content ?? "", ev.done === true);
-          if (piece) { answer += piece; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
+          line(buf.slice(0, i)); buf = buf.slice(i + 1);
         }
       }
+      buf += dec.decode();
+      if (buf.trim()) line(buf); // The final NDJSON record need not have a trailing newline.
+      if (!completed) throw new Error("Your AI stopped before finishing the reply. Please try again.");
     } catch (e) { error = e.name === "AbortError" ? "Stopped." : /fetch failed|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH/i.test(String(e.cause?.code ?? e.message)) ? "Can't reach your AI. Is your PC on, with Ollama running?" : e.message; }
-    finally { runs.delete(runId); runs.delete(sessionId); }
-    const now = new Date().toISOString();
-    convo.messages.push({ role: "user", text, at: now }, ...(answer ? [{ role: "assistant", text: answer, at: now }] : []));
-    await writeJson(chatFile, convo);
-    const list = (await readJson(index, [])).filter((s) => s.id !== sessionId);
-    const prev = (await readJson(index, [])).find((s) => s.id === sessionId);
-    list.unshift({ id: sessionId, title: prev?.title ?? text.replace(/\s+/g, " ").slice(0, 60), custom: prev?.custom ?? false, updatedAt: now });
-    await writeJson(index, list.slice(0, 100));
-    if (error) send({ type: "local_error", error });
-    send({ type: "result", result: answer, is_error: !!error && !answer, duration_ms: Date.now() - started });
-    res.end();
+    try {
+      const now = new Date().toISOString();
+      convo.messages.push({ role: "user", text, at: now }, ...(answer ? [{ role: "assistant", text: answer, at: now }] : []));
+      await writeJson(chatFile, convo);
+      await updateSessions(m, (saved) => {
+        const prev = saved.find((s) => s.id === sessionId), list = saved.filter((s) => s.id !== sessionId);
+        list.unshift({ id: sessionId, title: prev?.title ?? text.replace(/\s+/g, " ").slice(0, 60), custom: prev?.custom ?? false, updatedAt: now });
+        return list.slice(0, 100);
+      });
+      if (error) send({ type: "local_error", error });
+      send({ type: "result", result: answer, is_error: !!error && !answer, duration_ms: Date.now() - started });
+    } finally {
+      runs.delete(runKey(m, runId)); runs.delete(runKey(m, sessionId));
+      activeSessions.delete(runKey(m, sessionId));
+      res.end();
+    }
   }
 
   /** Handles every non-static request from a member. Returns false only for static assets and /coop, which may fall through. */
@@ -122,22 +153,29 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
       if (p === "/local/agents/tasks" && req.method === "GET") return json(res, 200, { tasks: [] }), true;
       if (p === "/local/claude" && req.method === "POST") return await chat(req, res, m), true;
       if (p === "/local/claude/sessions" && req.method === "GET") {
+        const active = [...activeSessions.values()].filter((s) => s.scope === m.slug);
         const list = await readJson(dir(m, "sessions.json"), []);
-        return json(res, 200, { sessions: list.map((s) => ({ ...s, running: runs.has(s.id) })) }), true;
+        const merged = new Map(list.map((s) => [s.id, s]));
+        for (const { scope, ...s } of active) merged.set(s.id, { ...s, ...merged.get(s.id), updatedAt: s.updatedAt });
+        const sessions = [...merged.values()].map((s) => ({ ...s, running: runs.has(runKey(m, s.id)) })).sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")));
+        return json(res, 200, { sessions }), true;
       }
       if (p === "/local/claude/history" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!UUID.test(id)) return json(res, 400, { error: "Bad conversation id." }), true;
         const c = await readJson(dir(m, "chats", id + ".json"), { messages: [] });
-        return json(res, 200, { messages: c.messages.map(({ role, text }) => ({ role, text })), running: runs.has(id) }), true;
+        return json(res, 200, { messages: c.messages.map(({ role, text }) => ({ role, text })), running: runs.has(runKey(m, id)) }), true;
       }
-      if (p === "/local/claude/stop" && req.method === "POST") { const { runId, sessionId } = await readBody(req); (runs.get(runId) ?? runs.get(sessionId))?.abort(); return json(res, 200, { ok: true }), true; }
+      if (p === "/local/claude/stop" && req.method === "POST") { const { runId, sessionId } = await readBody(req); (runs.get(runKey(m, runId)) ?? runs.get(runKey(m, sessionId)))?.abort(); return json(res, 200, { ok: true }), true; }
       if (p === "/local/claude/rename" && req.method === "POST") {
         const { id, title } = await readBody(req), clean = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
         if (!UUID.test(id ?? "") || !clean) return json(res, 400, { error: "Give it a name." }), true;
-        const list = await readJson(dir(m, "sessions.json"), []), s = list.find((x) => x.id === id);
-        if (!s) return json(res, 404, { error: "Conversation not found." }), true;
-        Object.assign(s, { title: clean, custom: true }); await writeJson(dir(m, "sessions.json"), list);
+        await updateSessions(m, (list) => {
+          const s = list.find((x) => x.id === id);
+          if (!s) throw Object.assign(new Error("Conversation not found."), { status: 404 });
+          Object.assign(s, { title: clean, custom: true });
+          return list;
+        });
         return json(res, 200, { ok: true, title: clean }), true;
       }
       if (p === "/local/claude/brief" && req.method === "POST") return json(res, 200, { brief: "" }), true;
@@ -159,5 +197,17 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); return true; }
   }
 
-  return { memberOf, handle, load };
+  /** The owner's "Local" chat: the same engine at /local/ollama*, on members.json "_owner" ({ ollama, model }). Call only after the owner check. */
+  async function ownerHandle(req, res) {
+    const url = new URL(req.url, "http://x");
+    if (!url.pathname.startsWith("/local/ollama")) return false;
+    const o = (await load())["_owner"] ?? {};
+    const me = { login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), system: typeof o.system === "string" ? o.system : "" };
+    const sub = url.pathname.slice("/local/ollama".length);
+    if (!["", "/sessions", "/history", "/stop", "/rename", "/brief"].includes(sub)) return json(res, 404, { error: "Not found." }), true;
+    req.url = "/local/claude" + sub + url.search;
+    return handle(req, res, me);
+  }
+
+  return { memberOf, handle, ownerHandle, load };
 }

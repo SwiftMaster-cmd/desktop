@@ -102,6 +102,75 @@ function streamReply(prompt, sessionId) {
 }
 const sessions = () => Object.entries(conversations).map(([id, c]) => ({ id, title: c.title, running: false, updatedAt: c.updatedAt })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+// The fourth chat has its own conversations and no file/tool access. Its scripted stream uses
+// the same lifecycle as the private Ollama bridge, including Stop and transcript recovery.
+const localConversations = new Map(), localRuns = new Map();
+const localJson = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+const localWait = (ms, signal) => new Promise((resolve) => {
+  const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+  const timer = setTimeout(finish, ms);
+  if (signal.aborted) finish(); else signal.addEventListener("abort", finish, { once: true });
+});
+function localStream(prompt, givenSessionId, viewerSignal) {
+  const text = String(prompt ?? "").trim();
+  if (!text) return localJson({ error: "Type a message first." }, 400);
+  const sessionId = /^[0-9a-f-]{36}$/i.test(givenSessionId ?? "") ? givenSessionId : crypto.randomUUID();
+  if (localRuns.has(sessionId)) return localJson({ error: "Still answering the last message." }, 409);
+  const convo = localConversations.get(sessionId) ?? { title: text.replace(/\s+/g, " ").slice(0, 60), updatedAt: iso(Date.now()), messages: [] };
+  localConversations.set(sessionId, convo);
+  convo.messages.push({ role: "user", text });
+  const answer = "This is a scripted Local AI reply in the public demo. The private chat uses your configured Ollama model. I can help explore an idea or draft a message using the text you share here.";
+  const runId = crypto.randomUUID(), abort = new AbortController();
+  const run = { runId, sessionId, abort, controller: null };
+  localRuns.set(runId, run); localRuns.set(sessionId, run);
+  const enc = new TextEncoder();
+  const send = (value) => { if (run.controller) try { run.controller.enqueue(enc.encode(JSON.stringify(value) + "\n")); } catch { run.controller = null; } };
+  const detach = () => { if (run.controller) try { run.controller.error(new DOMException("Viewer disconnected", "AbortError")); } catch {} run.controller = null; };
+  return new Response(new ReadableStream({
+    start(controller) {
+      run.controller = controller;
+      if (viewerSignal?.aborted) detach(); else viewerSignal?.addEventListener("abort", detach, { once: true });
+      send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
+      void (async () => {
+        let received = "";
+        try {
+          for (const piece of answer.match(/[\s\S]{1,24}/g) ?? []) {
+            await localWait(160, abort.signal);
+            if (abort.signal.aborted) break;
+            received += piece;
+            send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
+          }
+          if (received) convo.messages.push({ role: "assistant", text: received });
+          convo.updatedAt = iso(Date.now());
+          if (abort.signal.aborted) send({ type: "local_error", error: "Stopped." });
+          send({ type: "result", result: received, is_error: abort.signal.aborted && !received, duration_ms: 1600 });
+        } finally {
+          localRuns.delete(runId); localRuns.delete(sessionId);
+          viewerSignal?.removeEventListener("abort", detach);
+          if (run.controller) try { run.controller.close(); } catch {}
+          run.controller = null;
+        }
+      })();
+    },
+    cancel() { run.controller = null; }, // leaving a viewer does not cancel the laptop's answer
+  }), { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+}
+function localRoute({ method, url, body, signal }) {
+  const sub = url.pathname.slice("/local/ollama".length);
+  if (!sub && method === "POST") return localStream(body?.prompt, body?.sessionId, signal);
+  if (sub === "/sessions" && method === "GET") return { sessions: [...localConversations].map(([id, convo]) => ({ id, title: convo.title, updatedAt: convo.updatedAt, running: localRuns.has(id) })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };
+  if (sub === "/history" && method === "GET") return { messages: localConversations.get(url.searchParams.get("id"))?.messages ?? [], running: localRuns.has(url.searchParams.get("id")) };
+  if (sub === "/stop" && method === "POST") { (localRuns.get(body?.runId) ?? localRuns.get(body?.sessionId))?.abort.abort(); return ok; }
+  if (sub === "/brief" && method === "POST") return { brief: "" };
+  if (sub === "/rename" && method === "POST") {
+    const convo = localConversations.get(body?.id), title = String(body?.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!convo) return localJson({ error: "Conversation not found." }, 404);
+    if (!title) return localJson({ error: "Give it a name." }, 400);
+    convo.title = title; return { ok: true, title };
+  }
+  return localJson({ error: "Not found." }, 404);
+}
+
 // ---------- laptop, sources, wall ----------
 const sources = [
   { id: "onepay", name: "Bank", status: "available", stale: false, lastSuccessAt: iso(now - 40 * 60e3) },
@@ -156,6 +225,7 @@ export const routes = [
   ["/local/claude/sessions", () => ({ sessions: sessions() })],
   ["/local/codexchat/sessions", () => ({ sessions: [] })],
   ["/local/together/sessions", () => ({ sessions: [] })],
+  [/^\/local\/ollama(?:\/(sessions|history|stop|rename|brief))?$/, localRoute],
   [/^\/local\/(claude|codexchat|together)\/history$/, ({ url }) => ({ messages: conversations[url.searchParams.get("id")]?.messages ?? [], running: false })],
   [/^\/local\/(claude|codexchat|together)$/, ({ method, body }) => method === "POST" ? streamReply(body?.prompt ?? "", body?.sessionId || "demo-" + Math.random().toString(36).slice(2, 8)) : undefined],
   [/^\/local\/(claude|codexchat|together)\/(stop|rename)$/, () => ok],

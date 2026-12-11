@@ -4329,14 +4329,14 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 @media (min-width:900px){.ct-text:has(>.ct-voice+.ct-voice){display:grid;grid-template-columns:1fr 1fr;column-gap:.7rem;align-items:start}.ct-text:has(>.ct-voice+.ct-voice)>:not(.ct-voice){grid-column:1/-1}}
 
 /* ---------- Chat dock: switch assistants, see who's working, what's happening now. Neutral, no glow. ---------- */
-.ct-v-together{--voice:#a08bd6}.ct-v-terminal{--voice:var(--muted)}
+.ct-v-together{--voice:#a08bd6}.ct-v-local{--voice:#c9a54a}.ct-v-terminal{--voice:var(--muted)}
 #claude-screen{position:relative}
 .ct-chat-surfaces{display:flex;flex-direction:column;flex:1;min-height:0}
 .ct-chat-surface{flex:1;min-height:0;flex-direction:column;gap:.4rem;position:relative}
 .ct-chat-surface .ct-panel-top .ct-tabs{display:none}
 .ct-dock{flex:none;display:grid;gap:.35rem;padding:.15rem 0 .35rem}
 .ct-dock-row{display:flex;align-items:center;gap:.4rem;min-width:0}
-.ct-dock-seg{flex:1;min-width:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:3px;border-radius:12px;background:var(--ct-soft,var(--tint))}
+.ct-dock-seg{flex:1;min-width:0;display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));gap:3px;padding:3px;border-radius:12px;background:var(--ct-soft,var(--tint))}
 .ct-dock-btn{display:flex;align-items:center;justify-content:center;gap:.4rem;min-width:0;min-height:36px;padding:0 .5rem;border:0;border-radius:9px;background:none;color:var(--muted);font:inherit;font-size:.86rem;font-weight:650;cursor:pointer;transition:background-color .2s,color .2s}
 .ct-dock-btn.on{background:var(--surface,var(--bg));color:var(--text);box-shadow:0 1px 2px #0002}
 .ct-dock-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -4396,7 +4396,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 @media (max-width:520px){.ct-dock-btn{width:33px}.ct-dock-now-more{display:none}.ct-dock-row:has(.ct-dock-now:not(.is-idle)) .ct-dock-pager{display:none}.ct-dock-now{padding:0 .5rem}}
 
 /* ---------- Island dock (v3): centred, living. ---------- */
-.ct-v-claude{--voice:#d28a62}.ct-v-codex{--voice:#6f8fd6}.ct-v-together{--voice:#a08bd6}.ct-v-terminal{--voice:var(--muted)}
+.ct-v-claude{--voice:#d28a62}.ct-v-codex{--voice:#6f8fd6}.ct-v-together{--voice:#a08bd6}.ct-v-local{--voice:#c9a54a}.ct-v-terminal{--voice:var(--muted)}
 .ct-dock{display:flex;justify-content:center;padding:.15rem 0 .35rem}
 .ct-island{display:flex;align-items:center;gap:2px;max-width:100%;min-width:0;padding:3px;border-radius:16px;background:var(--ct-soft,var(--tint));transition:box-shadow .3s}
 .ct-bead{position:relative;display:flex;align-items:center;gap:.45rem;min-width:0;height:36px;padding:0 9px;border:0;border-radius:12px;background:none;color:var(--muted);font:inherit;cursor:pointer;transition:background-color .25s,color .25s,padding .35s cubic-bezier(.3,.7,.4,1)}
@@ -4814,10 +4814,10 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
 .ct-dock {padding-bottom:calc(.1rem + env(safe-area-inset-bottom) * .7);}
 
-/* Dock: one glass capsule, four equal cells, one spring pill positioned by --p (fractional cell index). */
+/* Dock: one glass capsule, one equal cell per option, one spring pill positioned by --p. */
 .ct-dock{display:flex;flex-direction:column;align-items:center;gap:.4rem}
 .ct-island{touch-action:pan-y;gap:.6rem;align-items:center}
-.ct-seg{--cell:58px;--h:46px;position:relative;display:grid;grid-template-columns:repeat(4,var(--cell));gap:0;padding:4px;border-radius:999px;touch-action:pan-y;user-select:none;-webkit-user-select:none;
+.ct-seg{--cell:clamp(44px,calc((100vw - 100px) / var(--n,4)),58px);--h:46px;position:relative;display:grid;grid-template-columns:repeat(var(--n,4),var(--cell));gap:0;padding:4px;border-radius:999px;touch-action:pan-y;user-select:none;-webkit-user-select:none;
   background:color-mix(in srgb,var(--text) 6%,var(--surface));-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent),0 8px 24px #0003}
 .ct-pill{position:absolute;left:4px;top:4px;width:var(--cell);height:var(--h);border-radius:999px;pointer-events:none;
@@ -4837,6 +4837,7 @@ body:has(#claude-screen:not([hidden])) #main-content {padding-bottom:0;}
 .ct-dock-status{max-width:min(86vw,360px);font-size:.76rem;line-height:1;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
   height:0;opacity:0;transform:translateY(4px);transition:height .3s,opacity .3s,transform .3s}
 .ct-dock-status.is-on{height:.95rem;opacity:1;transform:none}
+@media(pointer:coarse){.ct-seg{--cell:clamp(44px,calc((100vw - 48px) / var(--n,4)),58px)}}
 @media (prefers-reduced-motion:reduce){.ct-pill,.ct-seg .ct-bead,.ct-seg .ct-bead-ico,.ct-dock-status{transition:none}}
 
 

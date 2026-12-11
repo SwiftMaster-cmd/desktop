@@ -215,6 +215,7 @@ const server = createServer(async (req, res) => {
     const member = await memberSpace.memberOf(req);
     if (member) { if (await memberSpace.handle(req, res, member)) return; }
     else if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
       res.writeHead(denied?403:200,{'content-type':'application/json','cache-control':'private, no-store'});

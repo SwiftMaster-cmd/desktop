@@ -13,7 +13,7 @@ async function noteReload(base, ok, r, {tries=1}={}) {
 }
 
 export async function assistantActivity(base, {fetchImpl=fetch}={}) {
-  const sources=[['/local/agents/tasks','tasks',r=>r.status==='running'],['/local/claude/sessions','sessions',r=>r.running],['/local/codexchat/sessions','sessions',r=>r.running],['/local/together/sessions','sessions',r=>r.running],['/local/status','terminals',()=>true]];
+  const sources=[['/local/agents/tasks','tasks',r=>r.status==='running'],['/local/claude/sessions','sessions',r=>r.running],['/local/codexchat/sessions','sessions',r=>r.running],['/local/together/sessions','sessions',r=>r.running],['/local/ollama/sessions','sessions',r=>r.running],['/local/status','terminals',()=>true]];
   const results=await Promise.all(sources.map(async([path,key,running])=>{
     try {
       const response=await fetchImpl(base+path,{cache:'no-store',signal:AbortSignal.timeout(5000)});
@@ -38,6 +38,7 @@ export function activitySummary(state) {
     '/local/claude/sessions': 'Claude turn',
     '/local/codexchat/sessions': 'Codex turn',
     '/local/together/sessions': 'Together turn',
+    '/local/ollama/sessions': 'Local AI turn',
     '/local/status': 'Desktop terminal',
     orchestration: 'orchestration run',
   };

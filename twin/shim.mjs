@@ -12,11 +12,11 @@ const miss = (method, path) => {
   if (globalThis.__TWIN_DEV__) realFetch("/__miss", { method: "POST", body: k }).catch(() => {});
 };
 
-async function answer(method, url, body) {
+async function answer(method, url, body, signal) {
   for (const [pattern, handler] of routes) {
     const m = typeof pattern === "string" ? (pattern === url.pathname ? [] : null) : url.pathname.match(pattern);
     if (!m) continue;
-    const out = await handler({ method, url, body, params: m.slice?.(1) ?? [] });
+    const out = await handler({ method, url, body, signal, params: m.slice?.(1) ?? [] });
     if (out instanceof Response) return out;
     if (out !== undefined) return json(out);
   }
@@ -31,7 +31,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (local && /^\/(api|local|coop|mcp|__)/.test(url.pathname) && url.pathname !== "/__miss") {
     let body = init.body;
     try { body = typeof body === "string" ? JSON.parse(body) : body; } catch {}
-    return answer(method, url, body);
+    return answer(method, url, body, init.signal ?? input?.signal);
   }
   if (!local) return json({ error: "The demo works offline." }, 503); // no third-party calls from the twin
   return realFetch(input, init);
