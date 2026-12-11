@@ -9,7 +9,7 @@ import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-const SYSTEM = (name) => `You are a helpful assistant inside ${name ? name + "'s" : "a"} personal desktop app. Reply in clear, short Markdown. Use bullet lists or a small table when it helps. Never claim to be Claude or to have access to files, money, health or the internet.`;
+const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
 const readBody = async (req, max = 200_000) => { let s = ""; for await (const c of req) { s += c; if (s.length > max) throw Object.assign(new Error("Too large."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
 const slugOf = (login) => login.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 60);
@@ -51,7 +51,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     const login = loginOf(req);
     if (!login || !viaProxy(req) || (ownerLogin && login === ownerLogin.toLowerCase())) return null;
     const m = (await load())[login];
-    return m ? { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b") } : null;
+    return m ? { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b"), system: typeof m.system === "string" ? m.system.slice(0, 4000) : "" } : null;
   }
 
   const dir = (m, ...p) => join(dataDir, "members", m.slug, ...p);
@@ -78,7 +78,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     try {
       const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-20).map(({ role, text }) => ({ role, content: text }));
       const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
-        body: JSON.stringify({ model: m.model, stream: true, think: false, messages: [{ role: "system", content: SYSTEM(m.name) }, ...history, { role: "user", content: text }] }) });
+        body: JSON.stringify({ model: m.model, stream: true, think: false, messages: [{ role: "system", content: m.system || SYSTEM(m.name) }, ...history, { role: "user", content: text }] }) });
       if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
       const dec = new TextDecoder(); let buf = "";
       for await (const c of r.body) {
