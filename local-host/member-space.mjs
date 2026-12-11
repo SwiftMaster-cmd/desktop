@@ -5,7 +5,7 @@
 //
 // members.json (private, never in the repo):
 //   { "friend@example.com": { "name": "Friend", "ollama": "http://100.x.y.z:11434", "model": "qwen3:8b" } }
-import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, rm, appendFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -65,6 +65,57 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
   const runs = new Map(); // member-scoped runId|sessionId -> AbortController
   const runKey = (m, id) => `${m.slug}:${id}`;
   const activeSessions = new Map(), indexWrites = new Map();
+
+  // ---- tracking: one row per reply (llm-stats.jsonl) and a health probe every 5 min (llm-health.jsonl). Counts and timings only, never text.
+  const STATS = join(dataDir, "llm-stats.jsonl"), HEALTH = join(dataDir, "llm-health.jsonl");
+  async function track(file, row) {
+    try {
+      const st = await stat(file).catch(() => null);
+      if (st && st.size > 5_000_000) await rename(file, file + ".1");
+      await appendFile(file, JSON.stringify({ at: new Date().toISOString(), ...row }) + "\n", { mode: 0o600 });
+    } catch {}
+  }
+  async function gpuShare(host, model) {
+    try {
+      const r = await fetchImpl(`${host}/api/ps`, { signal: AbortSignal.timeout(3000) }); if (!r.ok) return null;
+      const m = (await r.json()).models?.find((x) => !model || x.name === model || x.model === model) ?? null;
+      return m ? { vram: m.size ? Math.round((m.size_vram ?? 0) / m.size * 100) / 100 : null, sizeGb: Math.round(m.size / 1e7) / 100, ctx: m.context_length ?? null, model: m.name } : { vram: null, model: null };
+    } catch { return null; }
+  }
+  async function probe() {
+    const hosts = new Map();
+    for (const [who, m] of Object.entries(await load())) if (m?.ollama) hosts.set(String(m.ollama).replace(/\/$/, ""), String(m.model ?? ""));
+    for (const [host, model] of hosts) {
+      const t0 = Date.now(); let up = false, version = null;
+      try { const r = await fetchImpl(`${host}/api/version`, { signal: AbortSignal.timeout(4000) }); up = r.ok; version = up ? (await r.json()).version ?? null : null; } catch {}
+      const g = up ? await gpuShare(host, "") : null;
+      await track(HEALTH, { host, up, ms: up ? Date.now() - t0 : null, version, loaded: g?.model ?? null, vram: g?.vram ?? null });
+    }
+  }
+  let prober = null;
+  function startTracking(everyMs = 5 * 60_000) { if (prober) return; prober = setInterval(() => probe().catch(() => {}), everyMs); prober.unref?.(); probe().catch(() => {}); }
+  const readLines = async (file, sinceMs) => { const out = []; for (const f of [file + ".1", file]) { const t = await readFile(f, "utf8").catch(() => ""); for (const l of t.split("\n")) { if (!l) continue; try { const r = JSON.parse(l); if (Date.parse(r.at) >= sinceMs) out.push(r); } catch {} } } return out; };
+  const q = (xs, p) => { const a = xs.filter((x) => x != null).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : null; };
+  const avg = (xs) => { const a = xs.filter((x) => x != null); return a.length ? Math.round(a.reduce((s, x) => s + x, 0) / a.length * 10) / 10 : null; };
+  /** Summary for the owner: replies, speed, waits, errors, uptime, GPU share, per-day series. */
+  async function stats({ days = 7, now = Date.now() } = {}) {
+    const since = now - days * 864e5, day = 864e5;
+    const [rows, health] = await Promise.all([readLines(STATS, since), readLines(HEALTH, since)]);
+    const last24 = rows.filter((r) => Date.parse(r.at) >= now - day), h24 = health.filter((r) => Date.parse(r.at) >= now - day);
+    const uptime = (hs) => hs.length ? Math.round(hs.filter((h) => h.up).length / hs.length * 1000) / 10 : null;
+    const series = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const a = now - (i + 1) * day, b = now - i * day, r = rows.filter((x) => { const t = Date.parse(x.at); return t >= a && t < b; }), hh = health.filter((x) => { const t = Date.parse(x.at); return t >= a && t < b; });
+      series.push({ day: new Date(b - 1).toISOString().slice(0, 10), replies: r.length, tokPerSec: avg(r.map((x) => x.tokPerSec)), uptime: uptime(hh) });
+    }
+    const by = {}; for (const r of rows) by[r.who] = (by[r.who] ?? 0) + 1;
+    const lastHealth = health.at(-1) ?? null;
+    return { days, replies: { day: last24.length, week: rows.length, byWho: by }, errors: { day: last24.filter((r) => !r.ok).length, week: rows.filter((r) => !r.ok).length },
+      tokPerSec: { avg: avg(rows.map((r) => r.tokPerSec)), p50: q(rows.map((r) => r.tokPerSec), .5), last: rows.at(-1)?.tokPerSec ?? null },
+      firstTokenMs: { p50: q(rows.map((r) => r.firstTokenMs), .5), p90: q(rows.map((r) => r.firstTokenMs), .9) },
+      uptime: { day: uptime(h24), week: uptime(health), checks: health.length }, vram: { last: rows.at(-1)?.vram ?? lastHealth?.vram ?? null, avg: avg(rows.map((r) => r.vram)) },
+      model: rows.at(-1)?.model ?? lastHealth?.loaded ?? null, lastSeenUp: [...health].reverse().find((h) => h.up)?.at ?? null, up: lastHealth?.up ?? null, series };
+  }
   async function updateSessions(m, update) {
     const index = dir(m, "sessions.json");
     const job = (indexWrites.get(index) ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -93,7 +144,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     const send = (ev) => !res.destroyed && !res.writableEnded && res.write(JSON.stringify(ev) + "\n");
     send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
     const started = Date.now(), filter = thinkFilter();
-    let answer = "", error = null;
+    let answer = "", error = null, firstAt = null, done = null;
     try {
       const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-20).map(({ role, text }) => ({ role, content: text }));
       const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
@@ -104,7 +155,8 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
         if (!text.trim()) return;
         const ev = JSON.parse(text); if (ev.error) throw new Error(String(ev.error));
         const piece = filter(ev.message?.content ?? "", ev.done === true);
-        if (piece) { answer += piece; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
+        if (ev.done === true) done = ev;
+        if (piece) { if (!firstAt) firstAt = Date.now(); answer += piece; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
         if (ev.done === true) completed = true;
       };
       for await (const c of r.body) {
@@ -128,6 +180,12 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
       });
       if (error) send({ type: "local_error", error });
       send({ type: "result", result: answer, is_error: !!error && !answer, duration_ms: Date.now() - started });
+      const ns = 1e9, firstMs = firstAt ? firstAt - started : null, totalMs = Date.now() - started;
+      (async () => { const g = error ? null : await gpuShare(m.ollama, m.model); await track(STATS, { who: m.slug, model: m.model, ok: !error, error: error ? String(error).slice(0, 120) : null,
+        promptTokens: done?.prompt_eval_count ?? null, outTokens: done?.eval_count ?? null,
+        tokPerSec: done?.eval_count && done?.eval_duration ? Math.round(done.eval_count / (done.eval_duration / ns) * 10) / 10 : null,
+        promptTokPerSec: done?.prompt_eval_count && done?.prompt_eval_duration ? Math.round(done.prompt_eval_count / (done.prompt_eval_duration / ns) * 10) / 10 : null,
+        loadMs: done?.load_duration ? Math.round(done.load_duration / 1e6) : null, firstTokenMs: firstMs, totalMs, vram: g?.vram ?? null, ctx: g?.ctx ?? null }); })();
     } finally {
       runs.delete(runKey(m, runId)); runs.delete(runKey(m, sessionId));
       activeSessions.delete(runKey(m, sessionId));
@@ -204,10 +262,11 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     const o = (await load())["_owner"] ?? {};
     const me = { login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), system: typeof o.system === "string" ? o.system : "" };
     const sub = url.pathname.slice("/local/ollama".length);
+    if (sub === "/stats" && req.method === "GET") return json(res, 200, await stats({ days: Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7)) })), true;
     if (!["", "/sessions", "/history", "/stop", "/rename", "/brief"].includes(sub)) return json(res, 404, { error: "Not found." }), true;
     req.url = "/local/claude" + sub + url.search;
     return handle(req, res, me);
   }
 
-  return { memberOf, handle, ownerHandle, load };
+  return { memberOf, handle, ownerHandle, load, stats, probe, startTracking };
 }

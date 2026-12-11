@@ -13,10 +13,13 @@ const OWNER = "owner@example.com", FRIEND = "friend@example.com";
 function fakeOllama() {
   const seen = [];
   const srv = http.createServer(async (req, res) => {
-    let b = ""; for await (const c of req) b += c; seen.push({ path: req.url, body: JSON.parse(b || "{}") });
+    let b = ""; for await (const c of req) b += c;
+    if (req.url === "/api/ps") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ models: [{ name: "qwen3:8b", model: "qwen3:8b", size: 4e9, size_vram: 3e9, context_length: 4096 }] })); }
+    if (req.url === "/api/version") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ version: "9.9" })); }
+    seen.push({ path: req.url, body: JSON.parse(b || "{}") });
     res.writeHead(200, { "content-type": "application/x-ndjson" });
     for (const piece of ["<thi", "nk>plan</think>", "\n\nHello", " there"]) res.write(JSON.stringify({ message: { content: piece }, done: false }) + "\n");
-    res.end(JSON.stringify({ message: { content: "" }, done: true }) + "\n");
+    res.end(JSON.stringify({ message: { content: "" }, done: true, eval_count: 40, eval_duration: 2e9, prompt_eval_count: 10, prompt_eval_duration: 5e8, load_duration: 1e6 }) + "\n");
   });
   return new Promise((ok) => srv.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${srv.address().port}`, seen, close: () => srv.close() })));
 }
@@ -28,6 +31,7 @@ function app(dataDir) {
     const m = await space.memberOf(req);
     if (m) { if (await space.handle(req, res, m)) return; }
     else if (coop.wall(req, res)) return;
+    else if (await space.ownerHandle(req, res)) return;
     res.writeHead(200, { "content-type": "text/plain" }); res.end("SERVED " + req.url);
   });
   return new Promise((ok) => srv.listen(0, "127.0.0.1", () => ok({ base: `http://127.0.0.1:${srv.address().port}`, close: () => srv.close() })));
@@ -104,4 +108,31 @@ test("a member whose AI is off gets a plain error, not a crash", async () => {
     const events = (await r.text()).trim().split("\n").map((l) => JSON.parse(l));
     assert.match(events.find((e) => e.type === "local_error").error, /Can't reach your AI/);
   } finally { close(); }
+});
+
+test("every reply is tracked (timings only) and the owner can read a summary", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "member-")), ai = await fakeOllama();
+  writeFileSync(join(dataDir, "members.json"), JSON.stringify({ _owner: { ollama: ai.url, model: "qwen3:8b" }, [FRIEND]: { name: "Friend", ollama: ai.url, model: "qwen3:8b" } }));
+  const space = createMemberSpace({ dataDir, ownerLogin: OWNER });
+  const { base, close } = await app(dataDir);
+  try {
+    await (await fetch(base + "/local/claude", { method: "POST", headers: as(FRIEND, { origin: "http://pop-os.example" }), body: JSON.stringify({ prompt: "secret words" }) })).text();
+    const ownerReply = await (await fetch(base + "/local/ollama", { method: "POST", headers: as(OWNER, { origin: "http://pop-os.example" }), body: JSON.stringify({ prompt: "hi" }) })).text();
+    assert.match(ownerReply, /Hello there/, ownerReply);
+    await new Promise((ok) => setTimeout(ok, 300));
+    await space.probe();
+    const raw = readFileSync(join(dataDir, "llm-stats.jsonl"), "utf8");
+    assert.ok(!raw.includes("secret words"), "no message text in stats");
+    const rows = raw.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(rows.length, 2, raw);
+    assert.equal(rows[0].tokPerSec, 20);
+    assert.equal(rows[0].vram, 0.75);
+    const s = await (await fetch(base + "/local/ollama/stats", { headers: as(OWNER) })).json();
+    assert.equal(s.replies.week, 2);
+    assert.equal(s.replies.byWho["friend-example-com"], 1);
+    assert.equal(s.tokPerSec.avg, 20);
+    assert.equal(s.uptime.week, 100);
+    assert.equal(s.series.length, 7);
+    assert.equal((await fetch(base + "/local/ollama/stats", { headers: as(FRIEND) })).status, 403);
+  } finally { close(); ai.close(); }
 });

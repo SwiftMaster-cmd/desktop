@@ -68,7 +68,7 @@ export function* events(days) {
 
 // days: the window (1 for daily, 7 for weekly). before: earlier days, only used to tell which errors are new.
 // screens: [{view, name}] — the app's tools list; screens never opened in the window are "never used".
-export function digest(days, { before = [], screens = [], ops = null, notify = null, now = Date.now() } = {}) {
+export function digest(days, { before = [], screens = [], ops = null, notify = null, local = null, now = Date.now() } = {}) {
   const taps = new Map(), rage = new Map(), dead = new Map(), visits = new Map(), time = new Map(), errs = new Map(), actions = new Map();
   const sessions = new Set(), started = new Set(), turns = [], rendered = new Map(), opened = new Map(), views = new Map();
   let renders = 0, renderFails = 0, kitErrors = 0, tapCount = 0;
@@ -116,6 +116,7 @@ export function digest(days, { before = [], screens = [], ops = null, notify = n
     gaps: COVERAGE_GAPS,
     ops: ops ? opsDigest(ops, now) : null,
     notify: notify ? notifyDigest(notify, now) : null,
+    local: local && local.series ? local : null,
   };
 }
 
@@ -188,7 +189,19 @@ export function renderBoard(host, d, doc = host.ownerDocument) {
       };
       for (const t of n.types) { const g = el("div", "uxd-ngroup"); row(t, false, g); if (t.subs.length > 1) for (const s of t.subs) row(s, true, g); box.append(g); }
       b.append(box, el("p", "muted uxd-note", `last ${n.days} days · ${n.total} shown · ${n.opened} opened`)); });
-  grid.append(ops, notify,
+  // Local AI (Ollama on the shared GPU PC): speed, waits, uptime and how much of the model sits on the GPU.
+  const L = d.local, gpu = L?.vram?.last;
+  const localTone = !L ? "" : L.up === false ? "bad" : (L.uptime?.day != null && L.uptime.day < 90) || (gpu != null && gpu < 0.9) ? "warn" : "";
+  const local = tile("local", "Local AI", L?.tokPerSec?.avg != null ? `${L.tokPerSec.avg} tok/s` : L ? (L.up ? "up" : "down") : "–",
+    !L ? "not recorded yet" : [L.up === false ? "offline" : L.uptime?.day != null ? `${L.uptime.day}% up` : null, gpu != null ? `${Math.round(gpu * 100)}% on GPU` : null, `${L.replies.day} today`].filter(Boolean).join(" · "),
+    localTone, (b) => {
+      if (!L) { b.append(el("p", "muted", "Nothing recorded yet. Each Local reply and a 5-minute health check are saved on the laptop.")); return; }
+      head(b, "Speed per day (tokens/sec)"); b.append(bars(L.series.map((x) => [x.day.slice(5), x.tokPerSec != null ? String(x.tokPerSec) : "–", x.tokPerSec ?? 0]), Math.max(1, ...L.series.map((x) => x.tokPerSec ?? 0))));
+      head(b, "Uptime per day"); b.append(bars(L.series.map((x) => [x.day.slice(5), x.uptime != null ? x.uptime + "%" : "–", x.uptime ?? 0, x.uptime != null && x.uptime < 90]), 100));
+      head(b, "Replies"); b.append(bars(Object.entries(L.replies.byWho).map(([w, n]) => [w === "owner-local" || w === "_owner-local" ? "You" : w.split("-")[0], String(n), n]), Math.max(1, ...Object.values(L.replies.byWho))));
+      b.append(el("p", "muted uxd-note", [L.model, L.firstTokenMs?.p50 != null ? `first words in ~${Math.round(L.firstTokenMs.p50 / 100) / 10}s (p50), ${Math.round((L.firstTokenMs.p90 ?? 0) / 100) / 10}s (p90)` : null, `${L.errors.week} errors this week`, `${L.uptime.checks} health checks`].filter(Boolean).join(" · ")));
+    });
+  grid.append(ops, local, notify,
     tile("taps", "Taps", String(d.taps), `${d.sessions} session${d.sessions === 1 ? "" : "s"}`, "", (b) => {
       head(b, "Most used"); b.append(bars(e.most.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most)));
       if (e.least.length) { head(b, "Least used"); b.append(bars(e.least.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most))); } }),

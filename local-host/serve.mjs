@@ -193,6 +193,7 @@ if (!ownerLogin) try {
 const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
 const memberSpace = createMemberSpace({ dataDir, ownerLogin });
+memberSpace.startTracking();
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;

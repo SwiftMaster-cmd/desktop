@@ -24,6 +24,7 @@ async function setup(t) {
   const dataDir = await mkdtemp(join(tmpdir(), "owner-local-")), seen = [], held = new Map();
   const upstream = http.createServer(async (req, res) => {
     let text = ""; for await (const chunk of req) text += chunk;
+    if (req.method === "GET") { res.writeHead(404); res.end(); return; } // usage tracking probes (/api/ps, /api/version) aren't chats
     const body = JSON.parse(text), prompt = body.messages.at(-1).content;
     const record = { body, closed: false }; seen.push(record); res.on("close", () => { record.closed = true; });
     if (prompt === "http-error") { res.writeHead(500); res.end("unavailable"); return; }

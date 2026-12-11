@@ -1443,13 +1443,13 @@ async function uxDay(date,today){
 async function renderUsage(){
  const epoch=++uxEpoch,status=$("#ux-digest-status"),all=uxDays(new Date(),uxSpan+28),today=all.at(-1);
  status.textContent="Reading…";
- let days,ops=null,notify=null;
+ let days,ops=null,notify=null,local=null;
  const storeNs=ns=>fetch(`/local/store?ns=${ns}`,{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():{}).then(j=>j.data&&Object.keys(j.data).length?j.data:null).catch(()=>null);
- try{[days,ops,notify]=await Promise.all([Promise.all(all.map(d=>uxDay(d,d===today))),storeNs(OPS_NS),storeNs(NOTIFY_NS)]);}
+ try{[days,ops,notify,local]=await Promise.all([Promise.all(all.map(d=>uxDay(d,d===today))),storeNs(OPS_NS),storeNs(NOTIFY_NS),fetch("/local/ollama/stats?days=7",{cache:"no-store",credentials:"same-origin"}).then(r=>r.ok?r.json():null).catch(()=>null)]);}
  catch{if(epoch===uxEpoch){status.textContent="Usage data is only on the laptop.";$("#ux-digest").replaceChildren();}return;}
  if(epoch!==uxEpoch)return;
  const screens=[{view:"home",name:"Home"},{view:"tools",name:"Tools"},...desktopTools().map(({view,name})=>({view,name}))];
- const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens,ops,notify});
+ const d=uxDigest(days.slice(28),{before:days.slice(0,28),screens,ops,notify,local});
  for(const key of notifyOldKeys(notify))fetch("/local/store",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({ns:NOTIFY_NS,op:"delete",key})}).catch(()=>{}); // keeps the file under the store cap
  status.textContent=d.sessions?"":"No usage recorded yet.";
  renderUxBoard($("#ux-digest"),d);

@@ -78,7 +78,7 @@ const ops = { "2026-12-08": opsRow(N - 48 * Hr, 60), "2026-12-09": opsRow(N - 24
 const td = new Date(N), today = td.getFullYear() + "-" + String(td.getMonth() + 1).padStart(2, "0") + "-" + String(td.getDate()).padStart(2, "0"), S = (k, sub = "", f = 0) => [N, k, "s", -1, sub, f], ev = (k, w, ms, sub = "") => [N, k, w, ms, sub, 0], rep = (n, x) => Array(n).fill(x);
 const notify = { [today]: [...rep(9, S("chat", "", 1)), ...rep(6, ev("chat", "o", 9e4)), ev("chat", "a", 4000), ...rep(7, S("nudge", "spend")), ...rep(5, ev("nudge", "x", 6e4, "spend")), ...rep(4, S("nudge", "sleep")), ev("nudge", "o", 3e5, "sleep"),
   ...rep(6, S("shift", "before")), ...rep(3, S("checkin", "evening")), ...rep(2, ev("checkin", "o", 12e5, "evening"))] };
-const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, notify, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
+const local = { days: 7, replies: { day: 4, week: 21, byWho: { "_owner-local": 15, "friend-example-com": 6 } }, errors: { day: 0, week: 1 }, tokPerSec: { avg: 9.5, p50: 9.4, last: 9.8 }, firstTokenMs: { p50: 2100, p90: 6400 }, uptime: { day: 96.5, week: 92.1, checks: 1900 }, vram: { last: 0.5, avg: 0.5 }, model: "qwen3.5:4b", up: true, series: [["12-05",null,null],["12-06",null,null],["12-07",6.1,80],["12-08",6.3,91],["12-09",8.9,100],["12-10",9.5,96],["12-11",9.8,100]].map(([d,t,u]) => ({ day: "2026-" + d, replies: t ? 3 : 0, tokPerSec: t, uptime: u })) }; const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, notify, local, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
 const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true; g.querySelector('[data-ux="usage:notify"]').open = true;${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
@@ -155,7 +155,7 @@ const probe = `(${function () {
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];
-    if (!g || tiles.length !== 10) bad.push(`usage board has ${tiles.length} tiles (want 10)`);
+    if (!g || tiles.length !== 11) bad.push(`usage board has ${tiles.length} tiles (want 11)`);
     else { const gr = g.getBoundingClientRect(), cols = getComputedStyle(g).gridTemplateColumns.split(" ").length, want = vw <= 650 ? 2 : 4;
       if (cols !== want) bad.push(`usage board has ${cols} columns at ${vw}px (want ${want})`);
       if (gr.right > vw + 1 || g.scrollWidth > g.clientWidth + 1) bad.push("usage board overflows sideways");
