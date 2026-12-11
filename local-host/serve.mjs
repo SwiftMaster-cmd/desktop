@@ -256,12 +256,13 @@ const server = createServer(async (req, res) => {
       return res.end("This desktop requires a Cloudflare Access login.");
     }
     if (await coop.handle(req, res)) return;
-    // Devices listed in PRESENCE_IPS (Tailscale IPs; default: the Pixel) open Presence at "/".
+    // Devices listed in PRESENCE_IPS (legacy setting; default: the Pixel) open Codex chat at "/".
+    // The chat dock restores this device's saved Codex conversation.
     // "/?desktop" still opens the full Desktop on those devices.
     const clientIp = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
     const presenceIps = (env.PRESENCE_IPS ?? "100.93.155.42").split(",").map((s) => s.trim());
     if (req.method === "GET" && req.url === "/" && !viaCloudflare && presenceIps.includes(clientIp)) {
-      res.writeHead(302, { location: "/presence/", "cache-control": "no-store" });
+      res.writeHead(302, { location: "/?view=codex", "cache-control": "no-store" });
       return res.end();
     }
     if (process.env.DEBUG_IP && req.url === "/") console.log("client ip:", clientIp || "(direct)");
