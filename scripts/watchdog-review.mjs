@@ -16,7 +16,31 @@ const localDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: TZ }
 const localHour = (t = Date.now()) => Number(new Date(t).toLocaleString("en-US", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }));
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return d; } };
 const lines = (p) => { try { return fs.readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+// Anything that looks like a secret never leaves the laptop: keys, tokens, recovery codes, long IDs, emails, private IPs.
+export const redact = (t) => String(t ?? "")
+  .replace(/[A-Za-z0-9+/_=-]{20,}/g, (m) => (/[0-9]/.test(m) && /[A-Za-z]/.test(m) ? "[redacted]" : m))
+  .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[redacted]")
+  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/gi, "[email]")
+  .replace(/\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g, "[ip]");
 const cap = (o, n = 3500) => { const s = JSON.stringify(o); return s.length > n ? s.slice(0, n) + "…(cut)" : s; };
+
+// One owner message + the assistant's final text reply, per turn (tool calls and thinking skipped).
+const turnCache = new Map();
+function chatTurns(file) {
+  let mtime = 0; try { mtime = fs.statSync(file).mtimeMs; } catch {}
+  const hit = turnCache.get(file); if (hit && hit.mtime === mtime) return hit.turns;
+  const turns = []; let cur = null;
+  for (const e of lines(file)) {
+    const c = e.message?.content;
+    if (e.type === "user" && (typeof c === "string" || (Array.isArray(c) && c.some((b) => b.type === "text")))) {
+      const text = typeof c === "string" ? c : c.filter((b) => b.type === "text").map((b) => b.text).join(" ");
+      if (/^\[Request interrupted|^<command-|^Caveat:/.test(text.trim())) continue;
+      cur = { user: text.replace(/\s+/g, " ").trim(), reply: "" }; turns.push(cur);
+    } else if (e.type === "assistant" && cur && Array.isArray(c)) { const t = c.filter((b) => b.type === "text").map((b) => b.text).join(" "); if (t.trim()) cur.reply = t.replace(/\s+/g, " ").trim(); }
+  }
+  turnCache.set(file, { mtime, turns });
+  return turns;
+}
 
 /** Every reviewable source: which days exist, and a compact (small-model-sized) summary of one day. */
 export function sources({ data, state, base = "http://127.0.0.1:3000" }) {
@@ -61,6 +85,35 @@ export function sources({ data, state, base = "http://127.0.0.1:3000" }) {
       days: () => days(lines(path.join(state, "log.jsonl")).map((r) => localDay(r.at))),
       day: (d) => { const r = lines(path.join(state, "log.jsonl")).filter((x) => localDay(x.at) === d); return { runs: r.length, fresh: [...new Set(r.flatMap((x) => x.fresh))], queued: r.flatMap((x) => x.queued), aiDecided: r.filter((x) => x.llm).length }; },
     },
+    code: {
+      label: "Desktop app source code", undated: true,
+      hint: "Review this code for REAL bugs only: wrong logic, unhandled errors that would crash, security holes (auth checks, path traversal, secrets), data loss, race conditions. Do not flag style, naming, length or missing comments.",
+      units: () => { const out = spawnSync("git", ["ls-files", "-s", "--", "*.mjs", "*.js"], { cwd: REPO, encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+        const units = []; for (const l of out) { const [, sha, , file] = l.split(/\s+/); if (!file || /^(test|dist|node_modules)\//.test(file) || /\.min\./.test(file)) continue;
+          let n = 0; try { n = fs.readFileSync(path.join(REPO, file), "utf8").split("\n").length; } catch { continue; } for (let p = 0; p * 120 < n; p++) units.push(`${file}@${sha.slice(0, 8)}#${p + 1}`); } return units; },
+      unit: (u) => { const [, file, p] = u.match(/^(.*)@[0-9a-f]+#(\d+)$/) ?? []; if (!file) return null; const all = fs.readFileSync(path.join(REPO, file), "utf8").split("\n"), s0 = (Number(p) - 1) * 120;
+        return { file, lines: `${s0 + 1}-${Math.min(all.length, s0 + 120)} of ${all.length}`, code: all.slice(s0, s0 + 120).map((l, i) => `${s0 + i + 1}: ${redact(l).slice(0, 200)}`).join("\n") }; },
+    },
+    chats: {
+      label: "The owner's conversations with Claude", undated: true,
+      hint: "Look for: things the owner asked for that never got done, promises the assistant made without follow-through, the owner correcting the assistant or getting frustrated, questions left unanswered. Use owner \"claude\" for app/assistant follow-ups, \"owner\" for decisions only they can make.",
+      units: () => { const dir = path.join(HOME, ".claude/projects/-home-misha"), units = [];
+        let files = []; try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")); } catch {}
+        for (const f of files) { const full = path.join(dir, f), st = fs.statSync(full), turns = chatTurns(full), done = Date.now() - st.mtimeMs > 6 * 3600e3;
+          for (let w = 0; w * 12 < turns.length; w++) if ((w + 1) * 12 <= turns.length || done) units.push(`${f.slice(0, 8)}#${w + 1}`); }
+        return units; },
+      unit: (u) => { const [id, w] = u.split("#"), dir = path.join(HOME, ".claude/projects/-home-misha"), f = fs.readdirSync(dir).find((x) => x.startsWith(id) && x.endsWith(".jsonl")); if (!f) return null;
+        const turns = chatTurns(path.join(dir, f)).slice((Number(w) - 1) * 12, Number(w) * 12); return { conversation: id, part: Number(w), turns: turns.map((t) => ({ owner: redact(t.user).slice(0, 280), assistant: redact(t.reply).slice(0, 320) })) }; },
+    },
+    builds: {
+      label: "Overnight build logs (what the developer models actually did)", undated: true,
+      hint: "Did the run do what was asked? Look for skipped or failing tests, errors it ignored, risky shortcuts, or a summary that overstates what was done.",
+      units: () => { try { return fs.readdirSync(path.join(HOME, ".local/state/claude-overnight/runs")).filter((f) => /\.jsonl$/.test(f)); } catch { return []; } },
+      unit: (f) => { const evs = lines(path.join(HOME, ".local/state/claude-overnight/runs", f)), res = evs.filter((e) => e.type === "result").at(-1);
+        const errs = evs.flatMap((e) => (e.message?.content ?? []).filter?.((b) => b.type === "tool_result" && b.is_error).map((b) => String(Array.isArray(b.content) ? b.content.map((x) => x.text ?? "").join(" ") : b.content).slice(0, 160)) ?? []);
+        const tools = evs.flatMap((e) => (e.type === "assistant" ? (e.message?.content ?? []).filter((b) => b.type === "tool_use").map((b) => b.name + (b.input?.command ? ": " + String(b.input.command).slice(0, 80) : "")) : [])).slice(-25);
+        return { run: f, final: redact(String(res?.result ?? "").slice(-1500)), toolErrors: errs.slice(0, 8).map(redact), lastSteps: tools.map(redact) }; },
+    },
   };
 }
 
@@ -92,15 +145,16 @@ export async function reviewTick({ data, state, model, budgetMs = 240_000, maxSl
   const next = () => {
     const todo = [];
     for (const [id, s] of Object.entries(S)) {
+      if (s.undated) { const u = s.units().find((x) => !cur.done[`${id}:${x}`]); if (u) todo.push({ kind: "unit", id, d: "~" + u, u }); continue; } // after all dated work
       const ds = s.days().filter((d) => d < today && !cur.done[`${id}:${d}`]);
       if (ds.length) todo.push({ kind: "day", id, d: ds[0] });
       const checked = Object.keys(cur.done).filter((k) => k.startsWith(id + ":")).map((k) => k.slice(id.length + 1)).sort(), unrolled = checked.filter((d) => !cur.rolled[`${id}:${d}`]);
       if (unrolled.length >= 7) todo.push({ kind: "week", id, d: unrolled.slice(0, 7) });
     }
-    const first = todo.sort((x, y) => String(x.d).localeCompare(String(y.d)))[0];
+    const first = todo.sort((x, y) => (x.kind === "unit") - (y.kind === "unit") || (String(x.d) < String(y.d) ? -1 : String(x.d) > String(y.d) ? 1 : 0))[0]; // dated data first, then code/chats/builds
     if (first) return first;
     // Caught up: look at today-so-far, each source at most every 2 hours, so it keeps moving on fresh data.
-    for (const [id, s] of Object.entries(S)) if (s.days().includes(today) && now - (cur.live?.[id] ?? 0) > 2 * 3600e3 && !liveDone.has(id)) return { kind: "live", id, d: today };
+    for (const [id, s] of Object.entries(S)) if (!s.undated && s.days().includes(today) && now - (cur.live?.[id] ?? 0) > 2 * 3600e3 && !liveDone.has(id)) return { kind: "live", id, d: today };
     return null;
   };
   const liveDone = new Set();
@@ -109,19 +163,20 @@ export async function reviewTick({ data, state, model, budgetMs = 240_000, maxSl
     const s = S[t.id];
     let content, chunk;
     if (t.kind === "live") { const x = s.day(t.d); liveDone.add(t.id); (cur.live ??= {})[t.id] = now; if (!x) continue; chunk = `${t.id}:${t.d}:so-far@${new Date(now).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}`; content = `Source: ${s.label}. TODAY so far (${t.d}, partial day — don't flag low totals just because the day isn't over).\nData: ${cap(x)}`; }
+    else if (t.kind === "unit") { let x = null; try { x = s.unit(t.u); } catch {} chunk = `${t.id}:${t.u}`; if (!x) { cur.done[chunk] = now; continue; } content = `Source: ${s.label}.${s.hint ? "\n" + s.hint : ""}\nData: ${cap(x, 6000)}`; }
     else if (t.kind === "day") { const x = s.day(t.d); chunk = `${t.id}:${t.d}`; content = `Source: ${s.label}. Day: ${t.d}.\nData: ${cap(x)}`; if (!x) { cur.done[chunk] = now; continue; } }
     else { const past = lines(notesFile).filter((n) => t.d.some((d) => n.chunk === `${t.id}:${d}`)); chunk = `${t.id}:week:${t.d[0]}..${t.d.at(-1)}`; content = `Source: ${s.label}. Weekly roll-up ${t.d[0]} to ${t.d.at(-1)}: look for TRENDS across these daily reviews (slow drifts, repeats, things that stopped).\nDaily reviews: ${cap(past.map((n) => ({ chunk: n.chunk, summary: n.summary, flags: n.flags.map((f) => f.title) })), 3800)}`; }
     try {
       const r = await askImpl(model, content);
       const note = { id: `n${now.toString(36)}${reviewed.length}`, at: new Date().toISOString(), chunk, source: t.id, ...r, flags: r.flags.map((f, i) => ({ ...f, id: `n${now.toString(36)}${reviewed.length}f${i}`, status: "open" })) };
       fs.appendFileSync(notesFile, JSON.stringify(note) + "\n", { mode: 0o600 });
-      if (t.kind === "day") cur.done[chunk] = now; else if (t.kind === "week") for (const d of t.d) cur.rolled[`${t.id}:${d}`] = now;
+      if (t.kind === "day" || t.kind === "unit") cur.done[chunk] = now; else if (t.kind === "week") for (const d of t.d) cur.rolled[`${t.id}:${d}`] = now;
       reviewed.push(chunk);
     } catch { break; } // model unavailable: try again next tick, nothing marked
   }
   fs.writeFileSync(cursorFile, JSON.stringify(cur), { mode: 0o600 });
-  const total = Object.values(S).reduce((n, s) => n + s.days().filter((d) => d < today).length, 0), done = Object.keys(cur.done).length;
-  return { reviewed, backlog: Math.max(0, total - done), checked: done };
+  const total = Object.entries(S).reduce((n, [id, s]) => n + (s.undated ? s.units().filter((u) => !cur.done[`${id}:${u}`]).length : s.days().filter((d) => d < today && !cur.done[`${id}:${d}`]).length), 0), done = Object.keys(cur.done).length;
+  return { reviewed, backlog: total, checked: done };
 }
 
 /** Once a night (00:45–01:25) before the overnight run: write brief.md and queue one review item for Claude/Codex. */

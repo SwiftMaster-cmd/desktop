@@ -60,3 +60,19 @@ test("maxSlices reviews exactly one slice per call; caught-up sources get a 'tod
   const r3 = await reviewTick({ data: state, state, model: {}, now: now + 60e3, askImpl, srcs, maxSlices: 1 });
   assert.equal(r3.reviewed.length, 0, "live slice not repeated within 2h");
 });
+
+test("secrets never leave the laptop: keys, codes, emails and tailnet IPs are redacted", async () => {
+  const { redact } = await import("../scripts/watchdog-review.mjs");
+  const out = redact("token Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy and 11111111-2222-3333-4444-555555555555, write me at someone@example.org from 100.101.102.103; plain words stay");
+  assert.doesNotMatch(out, /Ab3dEf6|11111111-2222|someone@|100\.101/);
+  assert.match(out, /plain words stay/);
+});
+
+test("undated sources (code, chats, builds) are reviewed after dated data and marked checked by unit", async () => {
+  const state = mkdtempSync(join(tmpdir(), "wr-")), seen = [];
+  const srcs = { usage: { label: "u", days: () => ["2026-01-01"], day: () => ({ a: 1 }) }, code: { label: "c", undated: true, units: () => ["a.mjs@1#1", "a.mjs@1#2"], unit: (u) => ({ u }) } };
+  const askImpl = async (_m, c) => { seen.push(c); return { summary: "s", flags: [] }; };
+  const r = await reviewTick({ data: state, state, model: {}, now: NOW, askImpl, srcs });
+  assert.deepEqual(r.reviewed, ["usage:2026-01-01", "code:a.mjs@1#1", "code:a.mjs@1#2"]);
+  assert.equal(r.backlog, 0);
+});
