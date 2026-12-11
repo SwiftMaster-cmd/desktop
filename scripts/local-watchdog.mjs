@@ -35,7 +35,7 @@ export async function collect({ run = spawnSync } = {}) {
     routes.set(k, row);
   }
   for (const [k, r] of routes) if (r.errors >= 5 && r.errors / r.count > 0.02) add(`route:${k}`, r.errors / r.count > 0.2 ? "bad" : "warn", `${k}: ${r.errors} errors in ${r.count} requests today (${[...r.kinds].map(([x, n]) => `${x} ×${n}`).join(", ")})`);
-  const ux = run(process.execPath, ["scripts/ux-digest.mjs", "--json"], { cwd: REPO, encoding: "utf8", timeout: 60_000 });
+  const ux = run(process.execPath, ["scripts/ux-digest.mjs", "--json", "--dir", path.join(DATA, "view-store")], { cwd: REPO, encoding: "utf8", timeout: 60_000 });
   let d = null; try { d = JSON.parse(ux.stdout); } catch {}
   if (d) {
     if ((d.kit?.renderFails ?? 0) >= 2) add("kit-render-fails", "warn", `${d.kit.renderFails} of ${d.kit.renders} chat views failed to render today`);
@@ -117,6 +117,16 @@ export async function runOnce({ dry = false, findings, decideImpl = decide, queu
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const r = await runOnce({ dry: process.argv.includes("--dry") });
+  const dry = process.argv.includes("--dry");
+  const r = await runOnce({ dry });
+  // Then the slow part: review tracked data chunk by chunk with the leftover time, and the nightly brief for Claude/Codex.
+  if (!dry && !process.argv.includes("--no-review")) {
+    const { reviewTick, nightlyBrief } = await import("./watchdog-review.mjs");
+    const o = readJson(path.join(DATA, "members.json"), {})._owner;
+    if (o?.ollama) { const rv = await reviewTick({ data: DATA, state: STATE_DIR, model: { ollama: o.ollama, model: o.model ?? "qwen3.5:4b" }, budgetMs: Number(process.env.WATCHDOG_REVIEW_MS ?? 180_000) }); r.review = rv; }
+    const b = nightlyBrief({ state: STATE_DIR }); if (b) r.brief = b;
+  }
+  if (r.review) console.log(`review: ${r.review.reviewed.length} slices checked now · ${r.review.checked} total · ${r.review.backlog} left`);
+  if (r.brief) console.log(`brief: ${r.brief.dev} for developers, ${r.brief.owner} for you, queued ${r.brief.queued}`);
   console.log(process.argv.includes("--json") ? JSON.stringify(r, null, 1) : `${r.findings} checks flagged · ${r.fresh.length} new · ${r.llm ? "Local AI decided" : r.fresh.length ? "rules decided" : "nothing to decide"} · queued ${r.queued.length}`);
 }
