@@ -2,6 +2,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAgentCoordination } from './agent-coordination.mjs';
 import { prepareAgentWorkspace } from './agent-workspaces.mjs';
+import { sharedServiceInstructions } from './agent-services.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +26,7 @@ export function createAgentLaunches(env, { coordinator } = {}) {
       });
       const cli = join(here, 'agent-task-cli.mjs');
       const instructions = [
+        sharedServiceInstructions(),
         'You share this computer with another independent assistant: Codex and Claude may both be working.',
         'Each chat has its own process, conversation and working folder. Continue your own task while the other works.',
         `Your task ID is ${task.id}. Your working folder is ${workspace.cwd}.`,
