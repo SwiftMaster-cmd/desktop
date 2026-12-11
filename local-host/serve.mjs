@@ -192,7 +192,8 @@ if (!ownerLogin) try {
 } catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
 const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
-const memberSpace = createMemberSpace({ dataDir, ownerLogin });
+const { createLocalAiTools } = await import("./local-ai-tools.mjs");
+const memberSpace = createMemberSpace({ dataDir, ownerLogin, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));

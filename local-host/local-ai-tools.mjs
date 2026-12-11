@@ -1,0 +1,108 @@
+// Tools for the owner's Local AI (a small model on the shared GPU PC). Every tool runs HERE on the laptop; only its
+// text result travels to the model. Reading is free; the one write tool hands a task to the overnight queue, where
+// Claude/Codex build it through the staged flow with tests — so the small model can ask for anything but break nothing.
+// Never exposed: the Vault, secrets, shell, deleting, money movement, trades. Members never get tools.
+import { spawn } from "node:child_process";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join, resolve, relative, isAbsolute, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const HOME = homedir();
+const DENY = /(^|\/)(\.env|\.dev\.vars|node_modules|\.git)(\/|$)|secret|vault|token|credential|\.pem$|\.key$/i;
+const clip = (s, n = 6000) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters cut)` : s; };
+
+function run(cmd, args, { cwd = REPO, timeout = 20_000 } = {}) {
+  return new Promise((ok) => {
+    let out = "", err = "";
+    const p = spawn(cmd, args, { cwd, env: { ...process.env, LOCAL_AI_TOOL: "1" } });
+    const t = setTimeout(() => p.kill("SIGKILL"), timeout);
+    p.stdout.on("data", (c) => { out += c; if (out.length > 200_000) p.kill("SIGKILL"); });
+    p.stderr.on("data", (c) => { err += c; });
+    p.on("close", (code) => { clearTimeout(t); ok({ code, out, err }); });
+    p.on("error", (e) => { clearTimeout(t); ok({ code: -1, out: "", err: e.message }); });
+  });
+}
+
+export const TOOL_DEFS = [
+  { name: "health_today", description: "Last night's sleep (score, hours, stages, HRV) and today's ring data for the owner.", parameters: { type: "object", properties: {} } },
+  { name: "week_overview", description: "The owner's last 7 days: sleep minutes and score, steps, resting heart rate, calories, recovery, plus logged spending totals.", parameters: { type: "object", properties: {} } },
+  { name: "alpaca_status", description: "The owner's Alpaca stock account: cash, value, positions, rules and this week's spending caps. Read-only.", parameters: { type: "object", properties: {} } },
+  { name: "overnight_queue", description: "The list of Desktop app tasks queued for the overnight builders, with status and results.", parameters: { type: "object", properties: {} } },
+  { name: "usage_digest", description: "How the owner used the Desktop app this week: most used buttons and screens, never-used tools, errors, failed views, slow replies.", parameters: { type: "object", properties: {} } },
+  { name: "local_ai_stats", description: "Speed, uptime and GPU share of this Local AI over the last 7 days.", parameters: { type: "object", properties: {} } },
+  { name: "recent_changes", description: "Recent changes (commits) to the Desktop app's code.", parameters: { type: "object", properties: { count: { type: "integer", description: "How many, 1-30" } } } },
+  { name: "search_code", description: "Search the Desktop app's source code for text. Returns matching lines with file paths.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "read_code", description: "Read part of one Desktop app source file (path relative to the repo, as returned by search_code).", parameters: { type: "object", properties: { path: { type: "string" }, start: { type: "integer" }, count: { type: "integer" } }, required: ["path"] } },
+  { name: "queue_for_overnight", description: "Ask the overnight builders (Claude/Codex) to change or fix something in the Desktop app. They build and test it tonight. Use this for ANY change instead of trying to change things yourself. Describe the problem and what the owner wants, in plain words.", parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } },
+].map((f) => ({ type: "function", function: f }));
+
+export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fetchImpl = fetch, runImpl = run, maxQueuedPerDay = 3 } = {}) {
+  const get = async (path) => { const r = await fetchImpl(base + path, { signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
+  const day = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+  const tools = {
+    async health_today() {
+      const d = await get("/local/health/api/summary"), s = d.sleep ?? {};
+      return { date: d.date, sleep: { score: s.score, asleepMin: s.asleepMin, inBedMin: s.inBedMin, stages: s.stages, hrv: s.hrv, tosses: s.toss, start: s.start && new Date(s.start * 1000).toISOString(), end: s.end && new Date(s.end * 1000).toISOString() }, ring: d.ring };
+    },
+    async week_overview() {
+      const d = await get("/local/health/api/week");
+      return { days: (d.days ?? []).map(({ date, sleepMin, sleepScore, steps, restingHr, hrv, recovery, kcal, protein }) => ({ date, sleepMin, sleepScore, steps, restingHr, hrv, recovery, kcal, protein })), averages: d.mean, spending: d.spend, goals: d.goals };
+    },
+    async alpaca_status() {
+      const r = await runImpl(join(HOME, ".local/bin/alpaca"), ["status"]);
+      if (r.code !== 0) throw new Error("Alpaca status unavailable: " + clip(r.err, 200));
+      return JSON.parse(r.out);
+    },
+    async overnight_queue() {
+      const r = await runImpl(join(HOME, ".local/bin/overnight"), ["list"]);
+      return clip(r.out || r.err, 5000);
+    },
+    async usage_digest() {
+      const r = await runImpl(process.execPath, ["scripts/ux-digest.mjs", "--week", "--json"], { timeout: 60_000 });
+      const d = JSON.parse(r.out);
+      return { days: d.days?.length, sessions: d.sessions, taps: d.taps, mostUsed: d.elements?.most?.slice(0, 10), screens: d.screens?.slice(0, 8), neverUsed: d.neverUsed?.map((x) => x.name), errors: d.errorCount, newErrors: d.newErrors, rageTaps: d.rage?.slice(0, 5), deadTaps: d.dead?.slice(0, 5), chatTurns: d.turns?.count, kit: d.kit && { renders: d.kit.renders, failed: d.kit.renderFails, pieces: d.kit.pieces } };
+    },
+    async local_ai_stats() { return get("/local/ollama/stats?days=7"); },
+    async recent_changes({ count = 10 } = {}) {
+      const n = Math.max(1, Math.min(30, Number(count) || 10));
+      return (await runImpl("git", ["log", "--no-merges", `-${n}`, "--date=short", "--pretty=format:%h %ad %s"])).out;
+    },
+    async search_code({ query } = {}) {
+      const q = String(query ?? "").slice(0, 200); if (!q.trim()) throw new Error("Give some text to search for.");
+      const r = await runImpl("git", ["grep", "-n", "-I", "-F", "--max-count=5", "-e", q, "--", ".", ":!*.lock", ":!package-lock.json"]);
+      const lines = r.out.split("\n").filter((l) => l && !DENY.test(l.split(":")[0])).slice(0, 40).map((l) => l.slice(0, 220));
+      return lines.length ? lines.join("\n") : "No matches.";
+    },
+    async read_code({ path: p, start = 1, count = 120 } = {}) {
+      const rel = String(p ?? "").replace(/^\/+/, ""), full = resolve(REPO, rel), r = relative(REPO, full);
+      if (!rel || r.startsWith("..") || isAbsolute(r) || DENY.test(r)) throw new Error("That file isn't readable from here.");
+      const text = await readFile(full, "utf8"), all = text.split("\n");
+      const s = Math.max(1, Number(start) || 1), n = Math.max(1, Math.min(200, Number(count) || 120));
+      return `${r} lines ${s}-${Math.min(all.length, s + n - 1)} of ${all.length}\n` + all.slice(s - 1, s - 1 + n).map((l, i) => `${s + i}: ${l.slice(0, 300)}`).join("\n");
+    },
+    async queue_for_overnight({ task } = {}) {
+      const t = String(task ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      if (t.length < 15) throw new Error("Describe the change in a sentence or two.");
+      const f = join(dataDir, "local-ai-queue.json"); let log = {};
+      try { log = JSON.parse(await readFile(f, "utf8")); } catch {}
+      const today = (log[day()] ??= []);
+      if (today.length >= maxQueuedPerDay) throw new Error(`Already queued ${maxQueuedPerDay} tasks today; the owner can add more in a Claude chat.`);
+      if (today.some((x) => x.toLowerCase() === t.toLowerCase())) return "Already queued today.";
+      const r = await runImpl(join(HOME, ".local/bin/overnight"), ["add", `From the owner via Local AI: ${t}`]);
+      if (r.code !== 0) throw new Error("The overnight queue didn't accept it: " + clip(r.err, 200));
+      today.push(t); for (const k of Object.keys(log)) if (k < day()) delete log[k];
+      await mkdir(dataDir, { recursive: true }); await writeFile(f, JSON.stringify(log), { mode: 0o600 });
+      return r.out.trim() + " — it will be built and tested tonight; the 7am report says how it went.";
+    },
+  };
+  async function call(name, args) {
+    const fn = tools[name]; if (!fn) return `Unknown tool ${name}.`;
+    try { const out = await fn(typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}); return clip(typeof out === "string" ? out : JSON.stringify(out)); }
+    catch (e) { return "Tool error: " + clip(e.message, 300); }
+  }
+  return { defs: TOOL_DEFS, call, names: Object.keys(tools) };
+}
+
+export const TOOL_GUIDE = `You can look things up with tools. Tools run on the owner's laptop and only read data, except queue_for_overnight. Use a tool whenever the answer depends on the owner's real data or the app's code; don't guess numbers. For ANY request to change, fix or build something in the app, call queue_for_overnight with a clear description — never claim you changed anything yourself. Keep replies short, in Markdown.`;

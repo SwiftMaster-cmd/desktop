@@ -8,6 +8,8 @@
 import { readFile, writeFile, mkdir, rename, rm, appendFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { TOOL_GUIDE } from "./local-ai-tools.mjs";
+const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
@@ -34,7 +36,7 @@ export function thinkFilter() {
   };
 }
 
-export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch } = {}) {
+export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null } = {}) {
   const file = join(dataDir, "members.json");
   let members = {}, loadedAt = 0;
   async function load() {
@@ -144,9 +146,36 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     const send = (ev) => !res.destroyed && !res.writableEnded && res.write(JSON.stringify(ev) + "\n");
     send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
     const started = Date.now(), filter = thinkFilter();
-    let answer = "", error = null, firstAt = null, done = null;
+    let answer = "", error = null, firstAt = null, done = null; const steps = [];
     try {
       const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-20).map(({ role, text }) => ({ role, content: text }));
+      if (m.tools && localTools) {
+        // Owner only: up to 6 rounds of tool calls, each tool run here on the laptop; the final answer is sent as text.
+        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() }, ...history, { role: "user", content: text }];
+        for (let round = 0; round < 6; round++) {
+          const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
+            body: JSON.stringify({ model: m.model, stream: false, think: false, tools: localTools.defs, messages: msgs }) });
+          if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
+          const d = await r.json(); if (d.error) throw new Error(String(d.error));
+          const calls = round < 5 ? d.message?.tool_calls ?? [] : [];
+          if (!calls.length) {
+            done = d; const out = filter(d.message?.content ?? "", true).trim() || "(no answer)";
+            firstAt = Date.now(); answer = out;
+            for (const piece of out.match(/[\s\S]{1,48}/g) ?? []) send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
+            break;
+          }
+          msgs.push({ role: "assistant", content: d.message?.content ?? "", tool_calls: calls });
+          for (const c of calls) {
+            const id = randomUUID(), name = String(c.function?.name ?? ""), input = c.function?.arguments ?? {};
+            send({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+            const result = await localTools.call(name, input);
+            send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: result.startsWith("Tool error") }] } });
+            steps.push({ role: "tool", name, input, ok: !result.startsWith("Tool error") });
+            msgs.push({ role: "tool", content: result, tool_name: name });
+          }
+        }
+        if (!answer) throw new Error("Your AI didn't finish. Try asking more simply.");
+      } else {
       const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
         body: JSON.stringify({ model: m.model, stream: true, think: false, messages: [{ role: "system", content: m.system || SYSTEM(m.name) }, ...history, { role: "user", content: text }] }) });
       if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
@@ -168,10 +197,11 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
       buf += dec.decode();
       if (buf.trim()) line(buf); // The final NDJSON record need not have a trailing newline.
       if (!completed) throw new Error("Your AI stopped before finishing the reply. Please try again.");
+      }
     } catch (e) { error = e.name === "AbortError" ? "Stopped." : /fetch failed|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH/i.test(String(e.cause?.code ?? e.message)) ? "Can't reach your AI. Is your PC on, with Ollama running?" : e.message; }
     try {
       const now = new Date().toISOString();
-      convo.messages.push({ role: "user", text, at: now }, ...(answer ? [{ role: "assistant", text: answer, at: now }] : []));
+      convo.messages.push({ role: "user", text, at: now }, ...steps.map((x) => ({ ...x, at: now })), ...(answer ? [{ role: "assistant", text: answer, at: now }] : []));
       await writeJson(chatFile, convo);
       await updateSessions(m, (saved) => {
         const prev = saved.find((s) => s.id === sessionId), list = saved.filter((s) => s.id !== sessionId);
@@ -222,7 +252,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
         const id = url.searchParams.get("id") ?? "";
         if (!UUID.test(id)) return json(res, 400, { error: "Bad conversation id." }), true;
         const c = await readJson(dir(m, "chats", id + ".json"), { messages: [] });
-        return json(res, 200, { messages: c.messages.map(({ role, text }) => ({ role, text })), running: runs.has(runKey(m, id)) }), true;
+        return json(res, 200, { messages: c.messages.map(({ role, text, name, input }) => role === "tool" ? { role, name, input } : { role, text }), running: runs.has(runKey(m, id)) }), true;
       }
       if (p === "/local/claude/stop" && req.method === "POST") { const { runId, sessionId } = await readBody(req); (runs.get(runKey(m, runId)) ?? runs.get(runKey(m, sessionId)))?.abort(); return json(res, 200, { ok: true }), true; }
       if (p === "/local/claude/rename" && req.method === "POST") {
@@ -260,7 +290,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch 
     const url = new URL(req.url, "http://x");
     if (!url.pathname.startsWith("/local/ollama")) return false;
     const o = (await load())["_owner"] ?? {};
-    const me = { login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), system: typeof o.system === "string" ? o.system : "" };
+    const me = { tools: true, login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), system: typeof o.system === "string" ? o.system : "" };
     const sub = url.pathname.slice("/local/ollama".length);
     if (sub === "/stats" && req.method === "GET") return json(res, 200, await stats({ days: Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7)) })), true;
     if (!["", "/sessions", "/history", "/stop", "/rename", "/brief"].includes(sub)) return json(res, 404, { error: "Not found." }), true;
