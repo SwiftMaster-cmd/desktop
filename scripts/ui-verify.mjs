@@ -234,18 +234,18 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") ? "?ms=5200" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" ? 1600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
-  if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, 1800);
+  if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, Number(u.searchParams.get("ms")) || 1800);
   if (u.pathname === "/report") { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { reports.set(new URLSearchParams(u.searchParams.get("n")).get("k"), JSON.parse(b)); res.end("ok"); }); return; }
   if (u.pathname === "/page") { const n = u.searchParams.get("s"); res.writeHead(200, { "content-type": "text/html" }); return void res.end(page(n, SCEN[n])); }
   if (u.pathname === '/chat-recovery-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-recovery-fixture.mjs'))); }

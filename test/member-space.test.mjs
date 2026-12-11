@@ -136,3 +136,38 @@ test("every reply is tracked (timings only) and the owner can read a summary", a
     assert.equal((await fetch(base + "/local/ollama/stats", { headers: as(FRIEND) })).status, 403);
   } finally { close(); ai.close(); }
 });
+
+test("a Local answer keeps going when the viewer disconnects, and history shows it in progress then saved", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "member-"));
+  let release; const gate = new Promise((ok) => { release = ok; });
+  const srv = http.createServer(async (req, res) => {
+    let b = ""; for await (const c of req) b += c;
+    if (req.method === "GET") { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    res.write(JSON.stringify({ message: { content: "Half " }, done: false }) + "\n");
+    await gate;
+    res.end(JSON.stringify({ message: { content: "and done." }, done: true }) + "\n");
+  });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  writeFileSync(join(dataDir, "members.json"), JSON.stringify({ [FRIEND]: { name: "Friend", ollama: `http://127.0.0.1:${srv.address().port}`, model: "m" } }));
+  const { base, close } = await app(dataDir);
+  try {
+    const ctl = new AbortController(), h = as(FRIEND, { origin: "http://pop-os.example" });
+    const r = await fetch(base + "/local/claude", { method: "POST", headers: h, body: JSON.stringify({ prompt: "go" }), signal: ctl.signal });
+    const reader = r.body.getReader(); let got = ""; while (!got.includes('"session_id"')) got += new TextDecoder().decode((await reader.read()).value);
+    const sid = got.match(/"session_id":"([^"]+)"/)[1];
+    await new Promise((ok) => setTimeout(ok, 100));
+    ctl.abort(); // the phone goes to the background
+    await new Promise((ok) => setTimeout(ok, 100));
+    const mid = await (await fetch(base + `/local/claude/history?id=${sid}`, { headers: h })).json();
+    assert.equal(mid.running, true);
+    assert.deepEqual(mid.messages.map((m) => m.role), ["user", "assistant"]);
+    assert.equal(mid.messages[1].text, "Half ");
+    release();
+    await new Promise((ok) => setTimeout(ok, 300));
+    const end = await (await fetch(base + `/local/claude/history?id=${sid}`, { headers: h })).json();
+    assert.equal(end.running, false);
+    assert.equal(end.messages.at(-1).text, "Half and done.");
+    assert.equal(JSON.parse(readFileSync(join(dataDir, "llm-busy.json"), "utf8")).active, 0);
+  } finally { close(); srv.close(); }
+});

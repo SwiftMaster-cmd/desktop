@@ -62,8 +62,13 @@ ui.show();
 await wait(60);
 ui.send('One requested message');
 if (foreground) {
+  // A quick glance away with the stream still live keeps it attached (no needless reconnect)...
   await wait(70); hidden = true; document.dispatchEvent(new Event('visibilitychange'));
   await wait(50); hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+  await wait(30); if (result.cancelled) result.errors.push('a 50 ms glance away detached a live stream');
+  // ...while being away ≥3 s (phones freeze background streams) re-attaches and recovers from the laptop.
+  hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+  await wait(3100); hidden = false; document.dispatchEvent(new Event('visibilitychange'));
 }
 await wait(320);
 if (!unaccepted) {

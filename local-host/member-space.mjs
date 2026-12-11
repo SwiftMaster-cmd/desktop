@@ -6,6 +6,7 @@
 // members.json (private, never in the repo):
 //   { "friend@example.com": { "name": "Friend", "ollama": "http://100.x.y.z:11434", "model": "qwen3:8b" } }
 import { readFile, writeFile, mkdir, rename, rm, appendFile, stat } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { TOOL_GUIDE } from "./local-ai-tools.mjs";
@@ -66,6 +67,9 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
   }
   const runs = new Map(); // member-scoped runId|sessionId -> AbortController
   const runKey = (m, id) => `${m.slug}:${id}`;
+  // GPU-busy marker for the watchdog: it pauses its reviews while anyone is chatting with a Local model.
+  let chatting = 0;
+  const busy = (d) => { chatting = Math.max(0, chatting + d); try { writeFileSync(join(dataDir, "llm-busy.json"), JSON.stringify({ active: chatting, at: Date.now() })); } catch {} };
   const activeSessions = new Map(), indexWrites = new Map();
 
   // ---- tracking: one row per reply (llm-stats.jsonl) and a health probe every 5 min (llm-health.jsonl). Counts and timings only, never text.
@@ -140,8 +144,11 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const convo = await readJson(chatFile, { messages: [] });
     if (runs.has(runKey(m, sessionId))) return json(res, 409, { error: "Still answering the last message." });
     const ctrl = new AbortController(); runs.set(runKey(m, runId), ctrl); runs.set(runKey(m, sessionId), ctrl);
-    activeSessions.set(runKey(m, sessionId), { scope: m.slug, id: sessionId, title: text.replace(/\s+/g, " ").slice(0, 60), custom: false, updatedAt: new Date().toISOString() });
-    res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
+    const live = { scope: m.slug, id: sessionId, title: text.replace(/\s+/g, " ").slice(0, 60), custom: false, updatedAt: new Date().toISOString(), user: text, partial: "", steps: [] };
+    activeSessions.set(runKey(m, sessionId), live);
+    // A viewer leaving (app backgrounded, network blip) does NOT stop the answer: it keeps going and is saved;
+    // the reopened app follows it through /history like a Claude run. Only Stop ends it early.
+    busy(+1);
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
     const send = (ev) => !res.destroyed && !res.writableEnded && res.write(JSON.stringify(ev) + "\n");
     send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
@@ -160,7 +167,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
           const calls = round < 5 ? d.message?.tool_calls ?? [] : [];
           if (!calls.length) {
             done = d; const out = filter(d.message?.content ?? "", true).trim() || "(no answer)";
-            firstAt = Date.now(); answer = out;
+            firstAt = Date.now(); answer = out; live.partial = out;
             for (const piece of out.match(/[\s\S]{1,48}/g) ?? []) send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
             break;
           }
@@ -170,7 +177,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
             send({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
             const result = await localTools.call(name, input);
             send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: result.startsWith("Tool error") }] } });
-            steps.push({ role: "tool", name, input, ok: !result.startsWith("Tool error") });
+            steps.push({ role: "tool", name, input, ok: !result.startsWith("Tool error") }); live.steps = steps;
             msgs.push({ role: "tool", content: result, tool_name: name });
           }
         }
@@ -185,7 +192,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
         const ev = JSON.parse(text); if (ev.error) throw new Error(String(ev.error));
         const piece = filter(ev.message?.content ?? "", ev.done === true);
         if (ev.done === true) done = ev;
-        if (piece) { if (!firstAt) firstAt = Date.now(); answer += piece; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
+        if (piece) { if (!firstAt) firstAt = Date.now(); answer += piece; live.partial = answer; send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } }); }
         if (ev.done === true) completed = true;
       };
       for await (const c of r.body) {
@@ -218,7 +225,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
         loadMs: done?.load_duration ? Math.round(done.load_duration / 1e6) : null, firstTokenMs: firstMs, totalMs, vram: g?.vram ?? null, ctx: g?.ctx ?? null }); })();
     } finally {
       runs.delete(runKey(m, runId)); runs.delete(runKey(m, sessionId));
-      activeSessions.delete(runKey(m, sessionId));
+      activeSessions.delete(runKey(m, sessionId)); busy(-1);
       res.end();
     }
   }
@@ -251,8 +258,10 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
       if (p === "/local/claude/history" && req.method === "GET") {
         const id = url.searchParams.get("id") ?? "";
         if (!UUID.test(id)) return json(res, 400, { error: "Bad conversation id." }), true;
-        const c = await readJson(dir(m, "chats", id + ".json"), { messages: [] });
-        return json(res, 200, { messages: c.messages.map(({ role, text, name, input }) => role === "tool" ? { role, name, input } : { role, text }), running: runs.has(runKey(m, id)) }), true;
+        const c = await readJson(dir(m, "chats", id + ".json"), { messages: [] }), live = activeSessions.get(runKey(m, id));
+        const saved = c.messages.map(({ role, text, name, input }) => role === "tool" ? { role, name, input } : { role, text });
+        const inflight = live ? [{ role: "user", text: live.user }, ...live.steps.map(({ name, input }) => ({ role: "tool", name, input })), ...(live.partial ? [{ role: "assistant", text: live.partial }] : [])] : [];
+        return json(res, 200, { messages: [...saved, ...inflight], running: runs.has(runKey(m, id)) }), true;
       }
       if (p === "/local/claude/stop" && req.method === "POST") { const { runId, sessionId } = await readBody(req); (runs.get(runKey(m, runId)) ?? runs.get(runKey(m, sessionId)))?.abort(); return json(res, 200, { ok: true }), true; }
       if (p === "/local/claude/rename" && req.method === "POST") {

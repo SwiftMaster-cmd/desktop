@@ -1848,15 +1848,18 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   };
   connRetry.onclick = () => { uxEvent("a", "retry"); retryConnection(); };
   function resumeConnection(reason) {
+    // Back in the app after a quick glance away with the reply still flowing: keep the live stream (no "Reconnecting…").
+    // Away ≥3s (phones may freeze a backgrounded stream) or silent ≥12s: re-attach and follow the run from the laptop.
+    if (running?.recover && reason === "foreground" && awayMs < 3e3 && Date.now() - (running.lastEventAt ?? 0) < 12e3) return;
     if (running?.recover) running.recover(reason);
     else if (connRetryFn) retryConnection();
     else if (active && sessionId && !running) loadHistory(sessionId);
   }
   addEventListener("online", () => resumeConnection("online"));
-  let wasHidden = document.hidden;
+  let wasHidden = document.hidden, hiddenAt = document.hidden ? Date.now() : 0, awayMs = 0;
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) wasHidden = true;
-    else if (wasHidden) { wasHidden = false; resumeConnection("foreground"); }
+    if (document.hidden) { wasHidden = true; hiddenAt = Date.now(); }
+    else if (wasHidden) { wasHidden = false; awayMs = Date.now() - hiddenAt; resumeConnection("foreground"); }
   });
 
   // ----- exchanges ("turns") -----
@@ -2804,7 +2807,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       uxEvent("a", "reconnect", chat, matchMedia("(max-width:650px)").matches ? "phone" : "wide", document.hidden ? "hidden" : "visible", reason);
       runController.abort(); // detach this viewer; the laptop's assistant continues
     };
-    running.recover = detach;
+    running.recover = detach; running.lastEventAt = Date.now();
     const headerTimer = setTimeout(() => detach("headers"), 45000);
     // Text flows in at an even pace (faster when there's a backlog) instead of arriving in jumps.
     // Scrambled letters type in at a steady pace; the descramble runs once the whole reply is in.
@@ -2841,6 +2844,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       clearTimeout(headerTimer);
       connOk();
       await consumeChatStream(r, { signal: runController.signal, onEvent(ev) {
+          running.lastEventAt = Date.now();
           if (turnGeneration !== generation) return;
           if (ev.type === "local_run") {
             running.runId = ev.runId; recoveryTask = ev.taskId || ev.runId; receipt("", "ct-r-delivered");

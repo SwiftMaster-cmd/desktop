@@ -204,8 +204,10 @@ const requestLog = createRequestLog({ dataDir });
 process.once("exit", () => requestLog.close());
 
 let automaticRefresh = null, mutatingRequests = 0, refreshing = false, applyingRefresh = false;
+const { keepChatStreamsAlive } = await import("./stream-keepalive.mjs");
 const server = createServer(async (req, res) => {
   requestLog.track(req, res);
+  keepChatStreamsAlive(res);
   if(refreshing){res.writeHead(503,{'content-type':'text/plain','retry-after':'3'});res.end('A completed update is being activated. Retry shortly.');return;}
   if(!['GET','HEAD','OPTIONS'].includes(req.method)){
     mutatingRequests++;let counted=true;

@@ -128,6 +128,8 @@ async function loop() {
       const b = nightlyBrief({ state: STATE_DIR }); if (b) console.log(`brief: ${b.dev} for developers, ${b.owner} for you, queued ${b.queued}`);
       const o = readJson(path.join(DATA, "members.json"), {})._owner;
       if (!o?.ollama) { await sleep(60e3); continue; }
+      const busy = readJson(path.join(DATA, "llm-busy.json"), {}); // someone is chatting with Local: give them the GPU
+      if (busy.active > 0 || Date.now() - (busy.at ?? 0) < 90e3) { await sleep(15e3); continue; }
       const rv = await reviewTick({ data: DATA, state: STATE_DIR, model: { ollama: o.ollama, model: o.model ?? "qwen3.5:4b" }, maxSlices: 1 }); // one slice, then loop
       if (rv.reviewed.length) { backoff = 0; console.log(`reviewed ${rv.reviewed[0]} · ${rv.backlog} left`); continue; }
       if (rv.backlog > 0) { backoff = Math.min(300e3, (backoff || 15e3) * 2); console.log(`Local AI unavailable; retrying in ${Math.round(backoff / 1000)}s`); await sleep(backoff); continue; }
