@@ -48,3 +48,15 @@ test("nightly brief lists dev flags for Claude/Codex, owner flags separately, qu
   assert.equal(again.dev, 0, "handed flags don't repeat"); assert.equal(queued.length, 1);
   assert.ok(existsSync(join(state, "brief-sent.json")));
 });
+
+test("maxSlices reviews exactly one slice per call; caught-up sources get a 'today so far' look at most every 2 hours", async () => {
+  const state = mkdtempSync(join(tmpdir(), "wr-")), now = Date.now(), today = new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+  const asked = [], askImpl = async (_m, c) => { asked.push(c); return { summary: "s", flags: [] }; };
+  const srcs = { usage: { label: "u", days: () => ["2026-01-01", today], day: () => ({ a: 1 }) } };
+  const r1 = await reviewTick({ data: state, state, model: {}, now, askImpl, srcs, maxSlices: 1 });
+  assert.deepEqual(r1.reviewed, ["usage:2026-01-01"]);
+  const r2 = await reviewTick({ data: state, state, model: {}, now, askImpl, srcs, maxSlices: 1 });
+  assert.match(r2.reviewed[0], /so-far/); assert.match(asked.at(-1), /TODAY so far/);
+  const r3 = await reviewTick({ data: state, state, model: {}, now: now + 60e3, askImpl, srcs, maxSlices: 1 });
+  assert.equal(r3.reviewed.length, 0, "live slice not repeated within 2h");
+});

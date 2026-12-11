@@ -116,7 +116,28 @@ export async function runOnce({ dry = false, findings, decideImpl = decide, queu
   return entry;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// --loop: always on. Review one slice after another with no fixed timer; quick checks every 5 minutes; when everything is
+// checked (and today's live slices are fresh) it waits a minute for new data. Backs off while the Local AI is unreachable.
+async function loop() {
+  const { reviewTick, nightlyBrief } = await import("./watchdog-review.mjs");
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let lastChecks = 0, backoff = 0;
+  for (;;) {
+    try {
+      if (Date.now() - lastChecks > 5 * 60e3) { const r = await runOnce({}); lastChecks = Date.now(); if (r.fresh.length || r.queued.length) console.log(`checks: ${r.findings} flagged · ${r.fresh.length} new · queued ${r.queued.length}`); }
+      const b = nightlyBrief({ state: STATE_DIR }); if (b) console.log(`brief: ${b.dev} for developers, ${b.owner} for you, queued ${b.queued}`);
+      const o = readJson(path.join(DATA, "members.json"), {})._owner;
+      if (!o?.ollama) { await sleep(60e3); continue; }
+      const rv = await reviewTick({ data: DATA, state: STATE_DIR, model: { ollama: o.ollama, model: o.model ?? "qwen3.5:4b" }, maxSlices: 1 }); // one slice, then loop
+      if (rv.reviewed.length) { backoff = 0; console.log(`reviewed ${rv.reviewed[0]} · ${rv.backlog} left`); continue; }
+      if (rv.backlog > 0) { backoff = Math.min(300e3, (backoff || 15e3) * 2); console.log(`Local AI unavailable; retrying in ${Math.round(backoff / 1000)}s`); await sleep(backoff); continue; }
+      await sleep(60e3); // caught up
+    } catch (e) { console.error("watchdog:", e.message); await sleep(60e3); }
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes("--loop")) await loop();
+else if (import.meta.url === `file://${process.argv[1]}`) {
   const dry = process.argv.includes("--dry");
   const r = await runOnce({ dry });
   // Then the slow part: review tracked data chunk by chunk with the leftover time, and the nightly brief for Claude/Codex.

@@ -81,7 +81,7 @@ async function ask(model, content, fetchImpl = fetch) {
 }
 
 /** Review as many unchecked chunks as fit in the time budget. Oldest first, round-robin across sources; weekly roll-ups once 7 days are checked. */
-export async function reviewTick({ data, state, model, budgetMs = 240_000, now = Date.now(), askImpl = ask, srcs } = {}) {
+export async function reviewTick({ data, state, model, budgetMs = 240_000, maxSlices = Infinity, now = Date.now(), askImpl = ask, srcs } = {}) {
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Health comes from the laptop server; cache it so past days stay reviewable after they leave the 7-day window.
   try { const r = await fetch("http://127.0.0.1:3000/local/health/api/week", { signal: AbortSignal.timeout(8000) }); if (r.ok) { const w = await r.json(), f = path.join(state, "health-cache.json"), old = readJson(f, { days: [] });
@@ -97,19 +97,25 @@ export async function reviewTick({ data, state, model, budgetMs = 240_000, now =
       const checked = Object.keys(cur.done).filter((k) => k.startsWith(id + ":")).map((k) => k.slice(id.length + 1)).sort(), unrolled = checked.filter((d) => !cur.rolled[`${id}:${d}`]);
       if (unrolled.length >= 7) todo.push({ kind: "week", id, d: unrolled.slice(0, 7) });
     }
-    return todo.sort((x, y) => String(x.d).localeCompare(String(y.d)))[0];
+    const first = todo.sort((x, y) => String(x.d).localeCompare(String(y.d)))[0];
+    if (first) return first;
+    // Caught up: look at today-so-far, each source at most every 2 hours, so it keeps moving on fresh data.
+    for (const [id, s] of Object.entries(S)) if (s.days().includes(today) && now - (cur.live?.[id] ?? 0) > 2 * 3600e3 && !liveDone.has(id)) return { kind: "live", id, d: today };
+    return null;
   };
+  const liveDone = new Set();
   for (let t = next(), guard = 0; t && guard < 500; t = next(), guard++) {
-    if (Date.now() - started > budgetMs) break;
+    if (Date.now() - started > budgetMs || reviewed.length >= maxSlices) break;
     const s = S[t.id];
     let content, chunk;
-    if (t.kind === "day") { const x = s.day(t.d); chunk = `${t.id}:${t.d}`; content = `Source: ${s.label}. Day: ${t.d}.\nData: ${cap(x)}`; if (!x) { cur.done[chunk] = now; continue; } }
+    if (t.kind === "live") { const x = s.day(t.d); liveDone.add(t.id); (cur.live ??= {})[t.id] = now; if (!x) continue; chunk = `${t.id}:${t.d}:so-far@${new Date(now).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}`; content = `Source: ${s.label}. TODAY so far (${t.d}, partial day — don't flag low totals just because the day isn't over).\nData: ${cap(x)}`; }
+    else if (t.kind === "day") { const x = s.day(t.d); chunk = `${t.id}:${t.d}`; content = `Source: ${s.label}. Day: ${t.d}.\nData: ${cap(x)}`; if (!x) { cur.done[chunk] = now; continue; } }
     else { const past = lines(notesFile).filter((n) => t.d.some((d) => n.chunk === `${t.id}:${d}`)); chunk = `${t.id}:week:${t.d[0]}..${t.d.at(-1)}`; content = `Source: ${s.label}. Weekly roll-up ${t.d[0]} to ${t.d.at(-1)}: look for TRENDS across these daily reviews (slow drifts, repeats, things that stopped).\nDaily reviews: ${cap(past.map((n) => ({ chunk: n.chunk, summary: n.summary, flags: n.flags.map((f) => f.title) })), 3800)}`; }
     try {
       const r = await askImpl(model, content);
       const note = { id: `n${now.toString(36)}${reviewed.length}`, at: new Date().toISOString(), chunk, source: t.id, ...r, flags: r.flags.map((f, i) => ({ ...f, id: `n${now.toString(36)}${reviewed.length}f${i}`, status: "open" })) };
       fs.appendFileSync(notesFile, JSON.stringify(note) + "\n", { mode: 0o600 });
-      if (t.kind === "day") cur.done[chunk] = now; else for (const d of t.d) cur.rolled[`${t.id}:${d}`] = now;
+      if (t.kind === "day") cur.done[chunk] = now; else if (t.kind === "week") for (const d of t.d) cur.rolled[`${t.id}:${d}`] = now;
       reviewed.push(chunk);
     } catch { break; } // model unavailable: try again next tick, nothing marked
   }
