@@ -191,6 +191,8 @@ if (!ownerLogin) try {
   ownerLogin = String(st.User?.[String(st.Self?.UserID)]?.LoginName ?? "").toLowerCase();
 } catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
 const coop = createCoop({ dataDir, ownerLogin });
+const { createMemberSpace } = await import("./member-space.mjs");
+const memberSpace = createMemberSpace({ dataDir, ownerLogin });
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;
@@ -209,7 +211,10 @@ const server = createServer(async (req, res) => {
     res.once('finish',finished);res.once('close',finished);
   }
   try {
-    if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    // Members (DATA_DIR/members.json) get their own chat + store; every other /api, /local, /mcp route is refused for them.
+    const member = await memberSpace.memberOf(req);
+    if (member) { if (await memberSpace.handle(req, res, member)) return; }
+    else if (coop.wall(req, res)) return; // guests never get past this line except into /coop
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
       res.writeHead(denied?403:200,{'content-type':'application/json','cache-control':'private, no-store'});

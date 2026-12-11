@@ -27,7 +27,8 @@ export function createCoop({ dataDir, ownerLogin }) {
 
   const login = (req) => String(req.headers["tailscale-user-login"] ?? "").trim().toLowerCase();
   // Without a known owner login, every Tailscale user counts as owner (the old behaviour) and pairing stays local-only.
-  const isOwner = (req) => { const l = login(req); return !l || !ownerLogin || l === ownerLogin; };
+  // A proxied (Tailscale Serve) request always carries the visitor's login; one without it is never the owner.
+  const isOwner = (req) => { const l = login(req); if (!l) return !req.headers["x-forwarded-for"] || !ownerLogin; return !ownerLogin || l === ownerLogin; };
   const deviceFor = (req) => {
     const key = String(req.headers["x-coop-key"] ?? new URL(req.url, "http://x").searchParams.get("key") ?? "");
     if (key.length < 20) return null; const h = hash(key);
