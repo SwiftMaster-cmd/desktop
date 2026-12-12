@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { createGuestDoor } from "../local-host/guest-door.mjs";
 import { createPeopleChat } from "../local-host/people-chat.mjs";
 
-async function setup() {
+async function setup(opts = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "door-")), asked = [], calls = [];
   const answer = async (c) => { calls.push(c); asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : "hi"; };
-  const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss",
+  const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss", ...opts,
     createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: answer, codex: answer }, ...hooks }) });
   const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
   await new Promise((ok) => pub.listen(0, "127.0.0.1", ok)); await new Promise((ok) => own.listen(0, "127.0.0.1", ok));
@@ -285,4 +285,41 @@ test("level up linked to an existing member login: no new account, member tools,
     assert.equal(t.asked.at(-1).role, "member");
     assert.equal((await t.call(t.P, "/door/api/login", { body: { code: k.code }, ip: "4.4.4.4" })).status, 200, "number signs in, no password prompt");
   } finally { await t.close(); }
+});
+
+test("Google for level-up members: approved guest signs in with Google; new devices need the number AND that same Google account", async () => {
+  const users = { "tok-ana": { uid: "u-ana", email: "ana@example.com" }, "tok-eve": { uid: "u-eve", email: "eve@example.com" } };
+  const t = await setup({ verifyGoogle: async (tok) => { if (!users[tok]) throw Object.assign(new Error("Sign in with Google again."), { status: 401 }); return users[tok]; } });
+  const wait = () => new Promise((r) => setTimeout(r, 40));
+  try {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Ana" } }));
+    assert.equal((await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "tok-ana" } })).status, 403, "not before approval");
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "level up" } }); await wait();
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    await t.call(t.O, "/local/door/level", { body: { id: g.id } });
+    assert.equal((await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "forged" } })).status, 401);
+    const me = await (await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "tok-ana" } })).json();
+    assert.equal(me.level, "member"); assert.equal(me.code, k.code);
+    assert.deepEqual(await (await t.call(t.P, "/door/api/login", { body: { code: k.code }, ip: "7.7.7.1" })).json(), { needGoogle: true });
+    assert.equal((await t.call(t.P, "/door/api/login", { body: { code: k.code, idToken: "tok-eve" }, ip: "7.7.7.2" })).status, 401, "a different Google account can't use the number");
+    assert.deepEqual(await (await t.call(t.P, "/door/api/login", { body: { code: k.code, password: "anything" }, ip: "7.7.7.3" })).json(), { needGoogle: true }, "a password never substitutes for Google");
+    const ok = await t.call(t.P, "/door/api/login", { body: { code: k.code, idToken: "tok-ana" }, ip: "7.7.7.5" });
+    assert.equal(ok.status, 200); assert.equal((await ok.json()).level, "member");
+    const hist = (await (await t.call(t.O, `/local/people/history?room=${g.id}`)).json()).messages.map((m) => m.text).join("\n");
+    assert.match(hist, /now a member \(Google: ana@example.com\)/);
+  } finally { await t.close(); }
+});
+
+test("the Google token check rejects tokens for other projects or non-Google accounts", async () => {
+  const { verifyGoogleToken } = await import("../local-host/guest-door.mjs");
+  const { firebaseConfig } = await import("../firebase.config.mjs");
+  const tok = (claims) => ["x", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+  const good = { aud: firebaseConfig.projectId, iss: `https://securetoken.google.com/${firebaseConfig.projectId}`, exp: Date.now() / 1000 + 600, user_id: "u1" };
+  const lookup = (user) => async () => ({ ok: true, json: async () => ({ users: [user] }) });
+  await assert.rejects(verifyGoogleToken(tok({ ...good, aud: "other" }), { fetchImpl: lookup({}) }), /Google/);
+  await assert.rejects(verifyGoogleToken(tok(good), { fetchImpl: lookup({ localId: "u1", providerUserInfo: [{ providerId: "password" }] }) }), /Google/);
+  await assert.rejects(verifyGoogleToken(tok(good), { fetchImpl: lookup({ localId: "u2", providerUserInfo: [{ providerId: "google.com" }] }) }), /Google/);
+  assert.deepEqual(await verifyGoogleToken(tok(good), { fetchImpl: lookup({ localId: "u1", email: "A@x.com", providerUserInfo: [{ providerId: "google.com" }] }) }), { uid: "u1", email: "a@x.com" });
 });

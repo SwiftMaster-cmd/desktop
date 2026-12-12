@@ -39,16 +39,20 @@
   <form class="gate" id="have" hidden>
     <input id="codeIn" placeholder="Your 4-digit number" inputmode="numeric" pattern="\d{4}" maxlength="4" autocomplete="one-time-code" required>
     <input id="pwIn" type="password" placeholder="Password" autocomplete="current-password" hidden>
+    <button type="button" id="googleIn" hidden>Continue with Google</button>
     <button type="submit">Sign in</button>
     <div class="sub" id="haveMsg"></div>
     <button class="link" id="backBtn" type="button">Get a new number</button>
   </form>
   <form class="gate" id="acct" hidden>
-    <div class="sub">Approved. Make your account to finish. You keep this chat and your number.</div>
-    <input id="acctUser" placeholder="Username" autocomplete="username" maxlength="30" required>
-    <input id="acctPw" type="password" placeholder="Password (10+ characters)" autocomplete="new-password" minlength="10" required>
-    <button type="submit">Create account</button>
+    <div class="sub">Approved. Sign in to finish. You keep this chat and your number.</div>
+    <button type="button" id="acctGoogle">Continue with Google</button>
     <div class="sub" id="acctMsg"></div>
+    <details class="sub" style="margin-top:14px"><summary>Use a username instead</summary>
+      <input id="acctUser" placeholder="Username" autocomplete="username" maxlength="30">
+      <input id="acctPw" type="password" placeholder="Password (10+ characters)" autocomplete="new-password" minlength="10">
+      <button type="submit">Create account</button>
+    </details>
   </form>
   <div id="chat" hidden style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
 </main>
@@ -61,7 +65,7 @@ let ticket = localStorage.getItem("door-ticket"), poll = null;
 let chatUI = null, watch = null;
 async function enter(d) {
   clearInterval(poll); localStorage.removeItem("door-ticket");
-  if (d.needsAccount) { show("acct"); $("acctUser").focus(); return; }
+  if (d.needsAccount) { show("acct"); return; }
   show("chat");
   clearInterval(watch); watch = setInterval(async () => { const m = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})); if (m.needsAccount) { clearInterval(watch); show("acct"); } }, 8000);
   if (chatUI) return chatUI.show();
@@ -85,7 +89,10 @@ async function knock() {
 $("name").onsubmit = async (e) => { e.preventDefault(); const d = await post("/door/api/join", { ticket, name: $("nameIn").value }); if (d.ok) enter(d); else alert(d.error); };
 $("haveBtn").onclick = () => { clearInterval(poll); show("have"); $("codeIn").focus(); };
 $("backBtn").onclick = () => knock();
-$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value, password: $("pwIn").value || undefined }); if (d.needPassword) { $("pwIn").hidden = false; $("pwIn").required = true; $("pwIn").focus(); $("haveMsg").textContent = "This number has an account. Enter its password."; return; } if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value, password: $("pwIn").value || undefined }); if (d.needGoogle) { $("googleIn").hidden = false; $("haveMsg").textContent = "This number signs in with Google."; return; } if (d.needPassword) { $("pwIn").hidden = false; $("pwIn").required = true; $("pwIn").focus(); $("haveMsg").textContent = "This number has an account. Enter its password."; return; } if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+const google = async () => { const { googleToken, googleError } = await import("/door/google.mjs"); try { return await googleToken(); } catch (e) { throw new Error(googleError(e)); } };
+$("acctGoogle").onclick = async () => { $("acctMsg").textContent = ""; try { const d = await post("/door/api/account", { idToken: await google() }); if (d.ok) enter(d); else $("acctMsg").textContent = d.error; } catch (err) { $("acctMsg").textContent = err.message; } };
+$("googleIn").onclick = async () => { $("haveMsg").textContent = ""; try { const d = await post("/door/api/login", { code: $("codeIn").value, idToken: await google() }); if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; } catch (err) { $("haveMsg").textContent = err.message; } };
 $("acct").onsubmit = async (e) => { e.preventDefault(); $("acctMsg").textContent = ""; const d = await post("/door/api/account", { user: $("acctUser").value, password: $("acctPw").value }); if (d.ok) enter(d); else $("acctMsg").textContent = d.error; };
 
 const me = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));

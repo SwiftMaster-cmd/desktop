@@ -18,6 +18,17 @@ import { fileURLToPath } from "node:url";
 import { randomBytes, randomInt, createHash, timingSafeEqual, scrypt as scryptCb } from "node:crypto";
 import { promisify } from "node:util";
 const scrypt = promisify(scryptCb);
+import { firebaseConfig } from "../firebase.config.mjs";
+/** Verifies a Firebase ID token from the door's Google button (Identity Toolkit lookup) → { uid, email } of a Google user. */
+export async function verifyGoogleToken(idToken, { fetchImpl = fetch } = {}) {
+  const bad = () => Object.assign(new Error("Sign in with Google again."), { status: 401 });
+  let claims; try { claims = JSON.parse(Buffer.from(String(idToken).split(".")[1], "base64url")); } catch { throw bad(); }
+  if (claims.aud !== firebaseConfig.projectId || claims.iss !== `https://securetoken.google.com/${firebaseConfig.projectId}` || !(claims.exp * 1000 > Date.now())) throw bad();
+  const r = await fetchImpl(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseConfig.apiKey}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken }), signal: AbortSignal.timeout(10_000) });
+  const u = (await r.json().catch(() => ({}))).users?.[0];
+  if (!r.ok || !u?.localId || u.localId !== claims.user_id || !(u.providerUserInfo ?? []).some((x) => x.providerId === "google.com")) throw bad();
+  return { uid: u.localId, email: String(u.email ?? "").toLowerCase() };
+}
 import { request as httpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
 
@@ -30,7 +41,7 @@ const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "he
 const cookieKey = (req) => /(?:^|;\s*)door=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie ?? ""))?.[1] ?? null;
 const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken }) {
   // app: { port, login: () => owner Tailscale login, host: () => owner Tailscale hostname } for owner-role devices.
   const file = join(dataDir, "guests", "guests.json");
   let db = { guests: [] };
@@ -132,6 +143,8 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       }
       // These public renderers contain no account data. Keep an exact allowlist so the guest port
       // cannot become a general filesystem or owner-module proxy through an import path.
+      if (req.method === "GET" && p === "/door/google.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "door", "google.mjs"), "utf8")); }
+      if (req.method === "GET" && p === "/door/firebase-config.json") return json(res, 200, firebaseConfig); // public app id, not a credential
       if (req.method === "GET" && ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
         res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         return res.end(await readFile(join(here, "../public", p.slice("/door/".length)), "utf8"));
@@ -144,7 +157,16 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (p === "/door/api/account" && req.method === "POST") {
         const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
         if (g.upgrade?.status !== "approved" || g.account) return json(res, 403, { error: "No approved upgrade waiting." });
-        const b = await readBody(req), user = String(b.user ?? "").trim().toLowerCase(), pw = String(b.password ?? "");
+        const b = await readBody(req);
+        if (b.idToken) { // level-up with Google
+          const gu = await verifyGoogle(b.idToken);
+          if (db.guests.some((x) => x !== g && x.account?.uid === gu.uid)) return json(res, 409, { error: "That Google account is already used here." });
+          g.account = { provider: "google", uid: gu.uid, email: gu.email, at: new Date(now()).toISOString() };
+          g.level = "member"; g.upgrade.status = "done"; await mkdir(workspaceOf(g), { recursive: true, mode: 0o700 }); await save();
+          await room(g).post("system", `${g.name} is now a member (Google: ${gu.email}), with their own workspace. New devices need their number and Google sign-in.`).catch(() => {});
+          return json(res, 200, meOf(g));
+        }
+        const user = String(b.user ?? "").trim().toLowerCase(), pw = String(b.password ?? "");
         if (!/^[a-z0-9._-]{3,30}$/.test(user)) return json(res, 400, { error: "Username: 3–30 letters, numbers, dots or dashes." });
         if (pw.length < 10 || pw.length > 200) return json(res, 400, { error: "Password: at least 10 characters." });
         if (db.guests.some((x) => x.account?.user === user)) return json(res, 409, { error: "That username is taken." });
@@ -190,7 +212,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const b = await readBody(req), code = String(b.code ?? "").replace(/\D/g, "");
         const g = code.length === 4 ? db.guests.find((x) => x.code === code) : null;
         if (!g) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "That number isn't let in." }); }
-        if (g.account && !g.account.linked) { // members: number + password (linked members use their own existing login instead)
+        if (g.account?.provider === "google") { // Google members: number + the same Google account
+          if (!b.idToken) return json(res, 200, { needGoogle: true });
+          const gu = await verifyGoogle(b.idToken).catch(() => null);
+          if (!gu || gu.uid !== g.account.uid) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "That isn't the Google account on this number." }); }
+        } else if (g.account && !g.account.linked) { // members: number + password (linked members use their own existing login instead)
           if (!b.password) return json(res, 200, { needPassword: true });
           const [salt, stored] = g.account.pass.split(":"), got = await scrypt(String(b.password).slice(0, 200), salt, 64);
           if (!same(stored, got.toString("hex"))) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "Wrong password." }); }
