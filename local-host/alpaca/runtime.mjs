@@ -6,6 +6,8 @@ import { AlpacaClient } from './client.mjs';
 import { createEngine } from './engine.mjs';
 import { collectReport, writeReport } from './reports.mjs';
 import { runAutomation, validateAutomation } from './automation.mjs';
+import { createPaperBooks } from './books.mjs';
+import { createPartnerPolicy } from './partner-policy.mjs';
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const envValues = text => Object.fromEntries(text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#') && line.includes('=')).map(line => {
@@ -38,6 +40,22 @@ export async function createTradingRuntime({ home = homedir(), botDir = join(hom
   if (!keyId || !secretKey) throw new Error(`${mode === 'paper' ? 'Paper' : 'Live'} Alpaca credentials are not installed. Enter them only through private setup, never in chat.`);
   const broker = new AlpacaClient({ mode, keyId, secretKey, fetchImpl });
   const engine = await createEngine({ broker, loadRules, stateDir: selectedState, now });
+  const partnerPolicy = createPartnerPolicy({ home, botDir, now });
+  let booksPromise;
+  const books = async () => {
+    if (mode !== 'paper') throw new Error('Partner books are available only in the paper account.');
+    return booksPromise ??= createPaperBooks({ broker, stateDir: selectedState, now, loadRules: () => partnerPolicy.executionRules(),
+      engine: { async submit(input) {
+        const scopedRules = async () => {
+          const r = await partnerPolicy.executionRules(input.symbol);
+          const account = await broker.account();
+          if (!r.accountId || account.id !== r.accountId) throw new Error('Paper partner policy belongs to a different account.');
+          return r;
+        };
+        const scoped = await createEngine({ broker, loadRules: scopedRules, stateDir: selectedState, now });
+        return scoped.submit(input);
+      } } });
+  };
   const automationFile = join(botDir, mode === 'paper' ? 'paper-automation.json' : 'automation.json');
   const loadAutomation = async () => {
     try { return validateAutomation(await readJson(automationFile), mode); }
@@ -53,7 +71,7 @@ export async function createTradingRuntime({ home = homedir(), botDir = join(hom
         throw new Error('The stop-switch state could not be verified.');
       }) };
   };
-  return { broker, engine, mode, stateDir: selectedState, loadRules, loadAutomation, automationStatus,
+  return { broker, engine, books, partnerPolicy, mode, stateDir: selectedState, loadRules, loadAutomation, automationStatus,
     async automation({ dryRun = true } = {}) { return runAutomation({ broker, engine, config: await loadAutomation(), mode, loadConfig: loadAutomation, now, dryRun }); },
     async report({ days = 30, save = false } = {}) {
       const report = await collectReport({ broker, mode, now, days, automation: await automationStatus() });

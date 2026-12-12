@@ -30,9 +30,10 @@ export const TOOL_DEFS = [
   { name: "health_today", description: "Last night's sleep (score, hours, stages, HRV) and today's ring data for the owner.", parameters: { type: "object", properties: {} } },
   { name: "week_overview", description: "The owner's last 7 days: sleep minutes and score, steps, resting heart rate, calories, recovery, plus logged spending totals.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_status", description: "The owner's Alpaca stock account: cash, value, positions, rules and this week's spending caps. Read-only.", parameters: { type: "object", properties: {} } },
-  { name: "alpaca_paper_status", description: "The owner's Alpaca PAPER account (fake money), approved limits and holdings. Never uses live credentials. Read-only; reports missing paper setup honestly.", parameters: { type: "object", properties: {} } },
+  { name: "alpaca_paper_status", description: "The owner's own book in the shared Alpaca PAPER account (fake money), limits, holdings and pending money moves. Never uses live credentials.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_paper_buy", description: "Buy with fake money in the owner's Alpaca PAPER account, only when explicitly requested. Saved paper rules, cash and market-hours checks still apply. Supply a unique requestId; reuse exactly that ID for a retry, never invent a new ID after an unconfirmed result. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "usd", "requestId"] } },
   { name: "alpaca_paper_sell", description: "Sell held shares in the owner's Alpaca PAPER account (fake money), only for an explicit owner request. quantity is a positive share count or 'all'. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order. Cannot sell in the live account.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { anyOf: [{ type: "number" }, { type: "string", enum: ["all"] }] }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "quantity", "requestId"] } },
+  { name: "alpaca_paper_request_money_move", description: "Request an internal fake-money allocation to (+) or from (-) Gabe's Alpaca paper book. This moves no real money and grants no approval. Both the owner and Gabe must personally type approve P-xxxxxx within ten minutes. Supply a stable requestId and reuse it on retries.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" }, requestId: { type: "string" } }, required: ["amount", "requestId"] } },
   { name: "overnight_queue", description: "The list of Desktop app tasks queued for the overnight builders, with status and results.", parameters: { type: "object", properties: {} } },
   { name: "usage_digest", description: "How the owner used the Desktop app this week: most used buttons and screens, never-used tools, errors, failed views, slow replies.", parameters: { type: "object", properties: {} } },
   { name: "local_ai_stats", description: "Speed, uptime and GPU share of this Local AI over the last 7 days.", parameters: { type: "object", properties: {} } },
@@ -56,11 +57,22 @@ const paperRequest = (id, dryRun) => {
   return ["--paper", `--request-id=${id}`, ...(dryRun ? ["--dry"] : [])];
 };
 const paperNumber = (value, label) => { if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) throw new Error(`${label} must be a positive number.`); return String(value); };
+const paperMove = value => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value === 0 || !Number.isSafeInteger(Math.round(value * 100)) || Math.abs(value * 100 - Math.round(value * 100)) > 1e-7) throw new Error("Money move must be a nonzero amount in dollars and cents.");
+  return String(value);
+};
+const paperLimits = ({ allowedSymbols, maxOrderUSD, maxDayUSD, maxWeekUSD, allowSales } = {}) => {
+  if (!Array.isArray(allowedSymbols) || !allowedSymbols.length || allowedSymbols.length > 100 || typeof allowSales !== "boolean") throw new Error("Choose allowed symbols, all three limits and whether sales are allowed.");
+  const symbols = allowedSymbols.map(sym);
+  if (new Set(symbols).size !== symbols.length) throw new Error("Allowed symbols must be unique.");
+  for (const cap of [maxOrderUSD, maxDayUSD, maxWeekUSD]) if (cap !== null && (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0 || !Number.isSafeInteger(Math.round(cap * 100)) || Math.abs(cap * 100 - Math.round(cap * 100)) > 1e-7)) throw new Error("Each limit must be a positive dollar-and-cent amount or null for no cap.");
+  return { allowedSymbols: symbols, maxOrderUSD, maxDayUSD, maxWeekUSD, allowSales };
+};
 const paperResult = (result) => {
   // Preserve the guarded engine's blocked/unknown receipt so a retry can retain its identity.
   let data; try { data = JSON.parse(result.out); } catch {}
+  if (data && typeof data === "object" && data.mode !== undefined && data.mode !== "paper") throw new Error("The Alpaca response did not match paper mode.");
   if (data && typeof data === "object" && typeof data.ok === "boolean") {
-    if (data.mode !== undefined && data.mode !== "paper") throw new Error("The Alpaca response did not match paper mode.");
     return { ...data, mode: "paper" };
   }
   return parsed(result);
@@ -83,14 +95,18 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
       if (r.code !== 0) throw new Error("Alpaca status unavailable: " + clip(r.err, 200));
       return JSON.parse(r.out);
     },
-    async alpaca_paper_status() { return parsed(await runImpl(join(HOME, ".local/bin/alpaca"), ["status", "--paper"])); },
+    async alpaca_paper_status() { return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "status", "owner", "--paper"])); },
     async alpaca_paper_buy({ symbol, usd, requestId, dryRun } = {}) {
       const flags = paperRequest(requestId, dryRun);
-      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["buy", sym(symbol), paperNumber(usd, "Buy amount"), ...flags]));
+      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["buy", sym(symbol), paperNumber(usd, "Buy amount"), "--book", "owner", ...flags]));
     },
     async alpaca_paper_sell({ symbol, quantity, requestId, dryRun } = {}) {
       const flags = paperRequest(requestId, dryRun), qty = quantity === "all" ? "all" : paperNumber(quantity, "Share quantity");
-      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["sell", sym(symbol), qty, "--owner", ...flags]));
+      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["sell", sym(symbol), qty, "--book", "owner", "--owner", ...flags]));
+    },
+    async alpaca_paper_request_money_move({ amount, note = "", requestId } = {}) {
+      const flags = paperRequest(requestId);
+      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "transfer", "gabe", paperMove(amount), "--by", "owner", "--note", String(note).slice(0, 100), ...flags]));
     },
     async overnight_queue() {
       const r = await runImpl(join(HOME, ".local/bin/overnight"), ["list"]);
@@ -147,17 +163,22 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
   return { defs: TOOL_DEFS, call, names: Object.keys(tools) };
 }
 
-/** A member's tools: only their own book in the shared Webull PAPER account. Money transfers can be REQUESTED here but
- *  only approved by each person typing "approve T-xxxxxx" themselves (never by an AI). */
+/** A member's tools: only their verified own books in shared PAPER accounts. Money moves can be requested here but
+ *  only approved by each person typing the provider's exact approval code themselves (never by an AI). */
 export function bookTools(book, { runImpl = run } = {}) {
   if (!/^[a-z]{2,20}$/.test(book) || book === "owner") throw new Error("bad book");
-  const W = join(HOME, ".local/bin/webull");
+  const W = join(HOME, ".local/bin/webull"), A = join(HOME, ".local/bin/alpaca");
   const defs = [
     { name: "my_book", description: "Your book in the shared Webull PAPER account (fake money): cash, positions, profit/loss, your rules, pending transfers.", parameters: { type: "object", properties: {} } },
     { name: "stock_quote", description: "Latest price for a US stock or ETF.", parameters: { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] } },
     { name: "buy", description: "Buy a stock/ETF for a dollar amount from YOUR book (paper). Market hours only.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" } }, required: ["symbol", "usd"] } },
     { name: "sell", description: "Sell shares from YOUR book (paper). quantity = number or 'all'.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { type: "string" } }, required: ["symbol", "quantity"] } },
     { name: "request_money_move", description: "Ask to add (+) or remove (-) money from YOUR book. Both people must then type 'approve <code>' within 10 minutes.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" } }, required: ["amount"] } },
+    { name: "alpaca_my_book", description: "YOUR own Alpaca PAPER book (fake money): allocated cash, equity, positions, limits and pending moves. The brokerage account belongs to the owner; this is your separate allocation. Never reads another person's book.", parameters: { type: "object", properties: {} } },
+    { name: "alpaca_buy", description: "Buy from YOUR Alpaca PAPER book. You may trade your own allocated balance repeatedly within your chosen limits; no owner approval per trade. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "usd", "requestId"] } },
+    { name: "alpaca_sell", description: "Sell only YOUR allocated Alpaca PAPER shares, within your chosen limits. quantity is a positive number or 'all'. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { anyOf: [{ type: "number" }, { type: "string", enum: ["all"] }] }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "quantity", "requestId"] } },
+    { name: "alpaca_request_money_move", description: "Request adding (+) or removing (-) an internal fake-money allocation in YOUR Alpaca paper book. No actual loan or bank deposit occurs. Both you and the owner must personally type approve P-xxxxxx within ten minutes; this tool cannot approve. Supply a stable requestId and reuse it on retries.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" }, requestId: { type: "string" } }, required: ["amount", "requestId"] } },
+    { name: "alpaca_set_my_limits", description: "Set YOUR Alpaca paper book's own allowed symbols, buy caps and sales choice. A null cap means no cap for that period; available allocated cash and covered shares are always enforced. Does not fund your book or approve money moves.", parameters: { type: "object", properties: { allowedSymbols: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100 }, maxOrderUSD: { type: ["number", "null"] }, maxDayUSD: { type: ["number", "null"] }, maxWeekUSD: { type: ["number", "null"] }, allowSales: { type: "boolean" } }, required: ["allowedSymbols", "maxOrderUSD", "maxDayUSD", "maxWeekUSD", "allowSales"] } },
   ].map((f) => ({ type: "function", function: f }));
   const fns = {
     my_book: async () => parsed(await runImpl(W, ["book", "status", book])),
@@ -165,6 +186,20 @@ export function bookTools(book, { runImpl = run } = {}) {
     buy: async ({ symbol, usd } = {}) => parsed(await runImpl(W, ["buy", sym(symbol), String(Number(usd)), "--book", book])),
     sell: async ({ symbol, quantity } = {}) => parsed(await runImpl(W, ["sell", sym(symbol), String(quantity).trim().toLowerCase() === "all" ? "all" : String(Number(quantity)), "--book", book])),
     request_money_move: async ({ amount, note = "" } = {}) => parsed(await runImpl(W, ["book", "transfer", book, String(Number(amount)), "--by", book, "--note", String(note).slice(0, 100)])),
+    alpaca_my_book: async () => paperResult(await runImpl(A, ["book", "status", book, "--paper"])),
+    alpaca_buy: async ({ symbol, usd, requestId, dryRun } = {}) => {
+      const flags = paperRequest(requestId, dryRun);
+      return paperResult(await runImpl(A, ["buy", sym(symbol), paperNumber(usd, "Buy amount"), "--book", book, ...flags]));
+    },
+    alpaca_sell: async ({ symbol, quantity, requestId, dryRun } = {}) => {
+      const flags = paperRequest(requestId, dryRun), qty = quantity === "all" ? "all" : paperNumber(quantity, "Share quantity");
+      return paperResult(await runImpl(A, ["sell", sym(symbol), qty, "--book", book, ...flags]));
+    },
+    alpaca_request_money_move: async ({ amount, note = "", requestId } = {}) => {
+      const flags = paperRequest(requestId);
+      return paperResult(await runImpl(A, ["book", "transfer", book, paperMove(amount), "--by", book, "--note", String(note).slice(0, 100), ...flags]));
+    },
+    alpaca_set_my_limits: async input => paperResult(await runImpl(A, ["book", "rules", book, "--by", book, `--rules-json=${JSON.stringify(paperLimits(input))}`, "--paper"])),
   };
   return { defs, names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; try { const o = await fn(typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}); return clip(typeof o === "string" ? o : JSON.stringify(o)); } catch (e) { return "Tool error: " + clip(e.message, 300); } } };
 }
