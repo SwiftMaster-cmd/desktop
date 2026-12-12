@@ -323,3 +323,26 @@ test("the Google token check rejects tokens for other projects or non-Google acc
   await assert.rejects(verifyGoogleToken(tok(good), { fetchImpl: lookup({ localId: "u2", providerUserInfo: [{ providerId: "google.com" }] }) }), /Google/);
   assert.deepEqual(await verifyGoogleToken(tok(good), { fetchImpl: lookup({ localId: "u1", email: "A@x.com", providerUserInfo: [{ providerId: "google.com" }] }) }), { uid: "u1", email: "a@x.com" });
 });
+
+test("paper-book approvals in a door room: owner signs as owner, a Google member as their own book, a plain guest never", async () => {
+  const users = { "tok-gabe": { uid: "u-g", email: "gabe@example.com" } }, signed = [];
+  const t = await setup({ verifyGoogle: async (tok) => users[tok], bookCommand: async (text, book) => { signed.push([text, book]); return `ok as ${book}`; } });
+  const wait = () => new Promise((r) => setTimeout(r, 60));
+  try {
+    await writeFile(join(t.dataDir, "members.json"), JSON.stringify({ "Gabe@Example.com": { name: "Gabe", book: "gabe" }, _owner: { name: "Boss" } }));
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Gabe" } }));
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "approve T-abc123" } }); await wait();
+    assert.deepEqual(signed, [], "a plain guest can't sign a money move");
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "level up" } }); await wait();
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    await t.call(t.O, "/local/door/level", { body: { id: g.id } });
+    await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "tok-gabe" } });
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "Approve t-abc123" } }); await wait();
+    await t.call(t.O, `/local/people/send?room=${g.id}`, { body: { text: "approve T-abc123" } }); await wait();
+    assert.deepEqual(signed, [["approve t-abc123", "gabe"], ["approve T-abc123", "owner"]]);
+    const hist = (await (await t.call(t.O, `/local/people/history?room=${g.id}`)).json()).messages.map((m) => m.text).join("\n");
+    assert.match(hist, /Only members with a paper book/); assert.match(hist, /ok as gabe/);
+  } finally { await t.close(); }
+});

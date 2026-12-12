@@ -41,7 +41,9 @@ const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "he
 const cookieKey = (req) => /(?:^|;\s*)door=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie ?? ""))?.[1] ?? null;
 const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null }) {
+  // bookCommand(text, book): typed "approve T-xxxxxx" for paper-book money moves. Identity comes from the door login:
+  // the owner signs as "owner"; a guest only as the book of the member they verified as (members.json, by Google email).
   // app: { port, login: () => owner Tailscale login, host: () => owner Tailscale hostname } for owner-role devices.
   const file = join(dataDir, "guests", "guests.json");
   let db = { guests: [] };
@@ -63,7 +65,18 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       return `${g.name} asked for more access. ${ownerName()}: type "approve ${g.upgrade.id}" or tap Level up in People.`;
     },
     approveLevel: async (code, who) => (who === "owner" ? approveLevel(g, code) : `Only ${ownerName()} can approve ${code}.`),
+    ...(bookCommand ? { bookCommand: async (text, who) => {
+      const book = who === "owner" ? "owner" : await bookOf(g);
+      if (!book) return `Only members with a paper book can approve money moves.`;
+      return bookCommand(text, book);
+    } } : {}),
   });
+  async function bookOf(g) {
+    if (g.level !== "member" || g.account?.provider !== "google" || !g.account?.email) return null;
+    const raw = JSON.parse(await readFile(join(dataDir, "members.json"), "utf8").catch(() => "{}")), email = String(g.account.email).toLowerCase();
+    const hit = Object.entries(raw).find(([k]) => k !== "_owner" && k.toLowerCase() === email);
+    return hit?.[1]?.book ?? null;
+  }
   // The owner can link a level-up to someone who already signs in with their own Tailscale/Google login (members.json),
   // so they don't make a second account. Only the owner can do this; the guest never names the login.
   async function memberFor(who) {

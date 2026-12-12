@@ -216,7 +216,7 @@ memberSpace.startTracking();
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare
 // tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
 const { createGuestDoor } = await import("./guest-door.mjs");
-const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner",
+const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, ...hooks }) });
 const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
