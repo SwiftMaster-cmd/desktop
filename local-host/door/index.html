@@ -65,9 +65,9 @@ let ticket = localStorage.getItem("door-ticket"), poll = null;
 let chatUI = null, watch = null;
 async function enter(d) {
   clearInterval(poll); localStorage.removeItem("door-ticket");
-  if (d.needsAccount) { show("acct"); return; }
+  if (d.needsAccount) { show("acct"); warmGoogle(); return; }
   show("chat");
-  clearInterval(watch); watch = setInterval(async () => { const m = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})); if (m.needsAccount) { clearInterval(watch); show("acct"); } }, 8000);
+  clearInterval(watch); watch = setInterval(async () => { const m = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})); if (m.needsAccount) { clearInterval(watch); show("acct"); warmGoogle(); } }, 8000);
   if (chatUI) return chatUI.show();
   document.title = d.owner ? `Chat with ${d.owner}` : "Chat";
   const { mountPeopleChat } = await import("/door/people-chat.mjs");
@@ -89,8 +89,11 @@ async function knock() {
 $("name").onsubmit = async (e) => { e.preventDefault(); const d = await post("/door/api/join", { ticket, name: $("nameIn").value }); if (d.ok) enter(d); else alert(d.error); };
 $("haveBtn").onclick = () => { clearInterval(poll); show("have"); $("codeIn").focus(); };
 $("backBtn").onclick = () => knock();
-$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value, password: $("pwIn").value || undefined }); if (d.needGoogle) { $("googleIn").hidden = false; $("haveMsg").textContent = "This number signs in with Google."; return; } if (d.needPassword) { $("pwIn").hidden = false; $("pwIn").required = true; $("pwIn").focus(); $("haveMsg").textContent = "This number has an account. Enter its password."; return; } if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
-const google = async () => { const { googleToken, googleError } = await import("/door/google.mjs"); try { return await googleToken(); } catch (e) { throw new Error(googleError(e)); } };
+$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value, password: $("pwIn").value || undefined }); if (d.needGoogle) { warmGoogle(); $("googleIn").hidden = false; $("haveMsg").textContent = "This number signs in with Google."; return; } if (d.needPassword) { $("pwIn").hidden = false; $("pwIn").required = true; $("pwIn").focus(); $("haveMsg").textContent = "This number has an account. Enter its password."; return; } if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+// Load Google's code ahead of the tap; the tap then opens the popup with no wait in between.
+let G = null; const loadGoogle = () => (G ??= import("/door/google.mjs").then(async (m) => { await m.prepareGoogle(); return m; }));
+const google = () => { if (!(G && G.done)) { loadGoogle(); return Promise.reject(new Error("Google sign-in is still loading. Tap again in a second.")); } const m = G.done; return m.googleToken().catch((e) => { throw new Error(m.googleError(e)); }); };
+const warmGoogle = () => loadGoogle().then((m) => { G.done = m; }).catch(() => { G = null; });
 $("acctGoogle").onclick = async () => { $("acctMsg").textContent = ""; try { const d = await post("/door/api/account", { idToken: await google() }); if (d.ok) enter(d); else $("acctMsg").textContent = d.error; } catch (err) { $("acctMsg").textContent = err.message; } };
 $("googleIn").onclick = async () => { $("haveMsg").textContent = ""; try { const d = await post("/door/api/login", { code: $("codeIn").value, idToken: await google() }); if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; } catch (err) { $("haveMsg").textContent = err.message; } };
 $("acct").onsubmit = async (e) => { e.preventDefault(); $("acctMsg").textContent = ""; const d = await post("/door/api/account", { user: $("acctUser").value, password: $("acctPw").value }); if (d.ok) enter(d); else $("acctMsg").textContent = d.error; };
