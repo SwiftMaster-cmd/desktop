@@ -105,9 +105,9 @@ test("room turns are serialized with receipt-time context; guest sticky controls
     await t.call("owner", "send", { text: "third-owner" });
     assert.equal(asked.length, 1, "second native session cannot start while first is active");
     release();
-    await waitFor(async () => (await t.history("owner")).messages.filter((m) => m.kind === "ai").length === 3);
-    assert.deepEqual(asked.map((c) => c.question), ["first-owner", "second-owner", "third-owner"]);
-    assert.ok(asked.every((c) => c.asker.role === "owner"));
+    await waitFor(async () => (await t.history("owner")).messages.filter((m) => m.kind === "ai").length === 4);
+    assert.deepEqual(asked.map((c) => c.question), ["first-owner", "second-owner", "later-guest-context", "third-owner"], "the owner's @claude! answers the guest too");
+    assert.deepEqual(asked.map((c) => c.asker.role), ["owner", "owner", "guest", "owner"], "each at their own level");
     assert.doesNotMatch(asked[1].transcript, /later-guest-context|third-owner|answer 1/, "queued turn keeps the accepted context, not later messages");
     await t.call("owner", "send", { text: "@claude!!" });
     await t.call("owner", "send", { text: "Shared human message" });
@@ -187,5 +187,23 @@ test("by default the owner's AI turns are shared with the room; only the private
     const guest = await t.history("guest");
     assert.ok(guest.messages.some((m) => m.text === "@claude shared-question"));
     assert.equal(guest.ownerAgentRepliesPrivate, false);
+  } finally { t.close(); }
+});
+
+test("members talk to the owner's @claude! without tagging it; not while the owner is in the private lane; it stops with the owner's @claude!!", async () => {
+  const asked = [];
+  const t = await fixture({ agent: async (ctx) => { asked.push(ctx); return "ok"; } });
+  try {
+    await t.call("owner", "send", { text: "@claude! hi all" });
+    await t.call("member", "send", { text: "what's VTI at?" });
+    await waitFor(() => asked.length === 2);
+    assert.equal(asked[1].question, "what's VTI at?"); assert.equal(asked[1].asker.role, "member");
+    await t.call("owner", "send", { text: "@claude!!" });
+    await t.call("member", "send", { text: "still there?" });
+    await t.call("owner", "send", { text: "@claude! secret", visibility: "owner" });
+    await waitFor(() => asked.length === 3);
+    await t.call("member", "send", { text: "hello?" });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(asked.map((c) => c.question), ["hi all", "what's VTI at?", "secret"], "no reply to members after stop, or while private");
   } finally { t.close(); }
 });
