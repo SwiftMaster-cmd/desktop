@@ -6,7 +6,15 @@ The installed `~/.local/bin/alpaca` delegates to this repository's `local-host/a
 
 The saved owner policy is unapproved, live, VTI/VOO only, $50/order, $50/day, $100/week, cash only, no options or shorting. VTI is a protected core holding; its sales require an explicit owner request. Automatic sales also require `sell.allowed=true` for non-core holdings. This implementation does not change those choices or choose an investment strategy.
 
-Live account reads work. The account was unfunded at verification. Paper credentials are separate and are not currently installed. Neither a passing simulator nor a successful account read proves a real brokerage fill.
+Live account reads work. The account was unfunded at the original verification. Paper credentials are separate; check the private paper setup status for current readiness. Neither a passing simulator nor a successful account read proves a brokerage fill.
+
+## Paper setup
+
+Open `/local/alpaca?mode=paper` as the authenticated owner. The paper setup form verifies keys against the fixed paper API with a read-only account request, then saves them privately in `~/Vault/alpaca-paper.env`. Keys never appear in chat, URLs, responses or browser storage. Missing, rejected and unchecked connections remain distinct. Setup uses version checks and preserves existing keys when verification fails. It never substitutes live credentials or changes the live account's policy.
+
+The owner separately chooses and approves manual paper limits in that page: allowed symbols, per-order/day/week caps and the saved sales policy. Current limits are displayed before approval. Cash-only, long-only, US equity and regular market-hour checks remain enforced. Protected core and payday settings are preserved; price-trigger automation is not enabled by setup. Installing this feature does not approve any trading policy or place a test order.
+
+The owner's Local AI has `alpaca_paper_status`, `alpaca_paper_buy` and `alpaca_paper_sell`. These always invoke the guarded CLI with `--paper`; buys and sells require a stable request ID, support dry previews and preserve blocked/unconfirmed receipts for explicit reconciliation. Paper sales represent explicit owner requests; no live sale tool is added. Main owner Claude/Codex can use the same existing paper CLI. Member book tools continue to address their existing Webull books; connecting the owner's Alpaca account does not create member subaccounts or grant members the owner's account.
 
 ## Commands
 
