@@ -10,7 +10,7 @@ test("book MCP lists only the member's book tools and runs them against their ow
   assert.equal((await h({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })).result.serverInfo.name, "book");
   assert.equal(await h({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const names = (await h({ jsonrpc: "2.0", id: 2, method: "tools/list" })).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["my_book", "stock_quote", "buy", "sell", "request_money_move"]);
+  assert.deepEqual(names.slice(0, 5), ["my_book", "stock_quote", "buy", "sell", "request_money_move"]); assert.ok(names.includes("alpaca_my_book") && !names.some((n) => n.includes("approve")));
   const r = await h({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "my_book", arguments: {} } });
   assert.match(r.result.content[0].text, /100/); assert.deepEqual(calls[0], ["book", "status", "gabe"]);
   assert.equal((await h({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "approve", arguments: {} } })).result.isError, true);

@@ -16,7 +16,7 @@ export const agentTag = (text) => { const m = /^@(ai|claude|codex)(!{1,2})?(?=$|
 export const levelCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(l-[0-9a-f]{6})\b/i); return m ? m[1].toUpperCase() : null; };
 export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const OWNER_APPROVAL_MARK = "[[OWNER_APPROVAL_REQUIRED]]";
-export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(t-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
+export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
 export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, now = () => Date.now() }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.

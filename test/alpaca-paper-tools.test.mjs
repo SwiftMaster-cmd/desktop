@@ -10,14 +10,19 @@ test('owner Alpaca paper tools force paper mode, stable IDs and explicit owner s
   await tools.call('alpaca_paper_buy', {symbol:'VOO',usd:25,requestId:'paper-once-1'});
   await tools.call('alpaca_paper_sell', {symbol:'VOO',quantity:'all',requestId:'paper-sale-1',dryRun:true});
   assert.deepEqual(calls.map(c=>c.args), [
-    ['status','--paper'],
-    ['buy','VOO','25','--paper','--request-id=paper-once-1'],
-    ['buy','VOO','25','--paper','--request-id=paper-once-1'],
-    ['sell','VOO','all','--owner','--paper','--request-id=paper-sale-1','--dry'],
+    ['book','status','owner','--paper'],
+    ['buy','VOO','25','--book','owner','--paper','--request-id=paper-once-1'],
+    ['buy','VOO','25','--book','owner','--paper','--request-id=paper-once-1'],
+    ['sell','VOO','all','--book','owner','--owner','--paper','--request-id=paper-sale-1','--dry'],
   ]);
   assert.ok(calls.every(c=>c.bin.endsWith('/.local/bin/alpaca')));
   assert.deepEqual(calls[1],calls[2],'retry preserves the complete broker request identity');
-  assert.ok(!bookTools('gabe',{runImpl:async()=>{throw Error('not called');}}).names.some(n=>n.startsWith('alpaca_')),'members never inherit owner Alpaca access');
+  // Members get only their own Alpaca paper book, never the owner's paper or live tools.
+  const mcalls = [], member = bookTools('gabe',{runImpl:async(bin,args)=>{mcalls.push(args);return {code:0,out:'{"ok":true,"mode":"paper"}',err:''};}});
+  assert.ok(!member.names.some(n=>n.startsWith('alpaca_paper_')||n==='alpaca_status'||n==='alpaca_buy_live'),'members never inherit owner Alpaca access');
+  await member.call('alpaca_my_book',{}); await member.call('alpaca_buy',{symbol:'vti',usd:5,requestId:'g1'}); await member.call('alpaca_sell',{symbol:'VTI',quantity:'all',requestId:'g2'});
+  assert.deepEqual(mcalls.map(a=>a.slice(0,3)),[['book','status','gabe'],['buy','VTI','5'],['sell','VTI','all']]);
+  assert.ok(mcalls.slice(1).every(a=>a[a.indexOf('--book')+1]==='gabe' && !a.includes('--owner')));
 });
 
 test('invalid paper order inputs never reach a subprocess and blocked/unknown receipts are preserved', async () => {

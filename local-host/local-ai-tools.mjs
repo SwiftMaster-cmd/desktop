@@ -33,7 +33,8 @@ export const TOOL_DEFS = [
   { name: "alpaca_paper_status", description: "The owner's own book in the shared Alpaca PAPER account (fake money), limits, holdings and pending money moves. Never uses live credentials.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_paper_buy", description: "Buy with fake money in the owner's Alpaca PAPER account, only when explicitly requested. Saved paper rules, cash and market-hours checks still apply. Supply a unique requestId; reuse exactly that ID for a retry, never invent a new ID after an unconfirmed result. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "usd", "requestId"] } },
   { name: "alpaca_paper_sell", description: "Sell held shares in the owner's Alpaca PAPER account (fake money), only for an explicit owner request. quantity is a positive share count or 'all'. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order. Cannot sell in the live account.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { anyOf: [{ type: "number" }, { type: "string", enum: ["all"] }] }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "quantity", "requestId"] } },
-  { name: "alpaca_paper_request_money_move", description: "Request an internal fake-money allocation to (+) or from (-) Gabe's Alpaca paper book. This moves no real money and grants no approval. Both the owner and Gabe must personally type approve P-xxxxxx within ten minutes. Supply a stable requestId and reuse it on retries.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" }, requestId: { type: "string" } }, required: ["amount", "requestId"] } },
+  { name: "alpaca_paper_request_money_move", description: "Request adding (+) or removing (-) fake money in the owner's or Gabe's Alpaca paper book. This moves no real money and grants no approval: both the owner and Gabe must personally type approve P-xxxxxx within ten minutes. Supply a stable requestId and reuse it on retries.", parameters: { type: "object", properties: { book: { type: "string", enum: ["owner", "gabe"] }, amount: { type: "number" }, note: { type: "string" }, requestId: { type: "string" } }, required: ["book", "amount", "requestId"] } },
+  { name: "alpaca_paper_set_my_limits", description: "Set the OWNER's own Alpaca paper book limits: allowed symbols (null = any US stock), per-order/day/week buy caps (null = no cap) and whether selling is allowed. Cannot change Gabe's limits.", parameters: { type: "object", properties: { allowedSymbols: { type: ["array", "null"], items: { type: "string" } }, maxOrderUSD: { type: ["number", "null"] }, maxDayUSD: { type: ["number", "null"] }, maxWeekUSD: { type: ["number", "null"] }, allowSales: { type: "boolean" } }, required: ["allowedSymbols", "maxOrderUSD", "maxDayUSD", "maxWeekUSD", "allowSales"] } },
   { name: "overnight_queue", description: "The list of Desktop app tasks queued for the overnight builders, with status and results.", parameters: { type: "object", properties: {} } },
   { name: "usage_digest", description: "How the owner used the Desktop app this week: most used buttons and screens, never-used tools, errors, failed views, slow replies.", parameters: { type: "object", properties: {} } },
   { name: "local_ai_stats", description: "Speed, uptime and GPU share of this Local AI over the last 7 days.", parameters: { type: "object", properties: {} } },
@@ -62,9 +63,8 @@ const paperMove = value => {
   return String(value);
 };
 const paperLimits = ({ allowedSymbols, maxOrderUSD, maxDayUSD, maxWeekUSD, allowSales } = {}) => {
-  if (!Array.isArray(allowedSymbols) || !allowedSymbols.length || allowedSymbols.length > 100 || typeof allowSales !== "boolean") throw new Error("Choose allowed symbols, all three limits and whether sales are allowed.");
-  const symbols = allowedSymbols.map(sym);
-  if (new Set(symbols).size !== symbols.length) throw new Error("Allowed symbols must be unique.");
+  if ((allowedSymbols !== null && (!Array.isArray(allowedSymbols) || !allowedSymbols.length || allowedSymbols.length > 100)) || typeof allowSales !== "boolean") throw new Error("Choose allowed symbols (or null for any), all three limits and whether sales are allowed.");
+  const symbols = allowedSymbols === null ? null : [...new Set(allowedSymbols.map(sym))];
   for (const cap of [maxOrderUSD, maxDayUSD, maxWeekUSD]) if (cap !== null && (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0 || !Number.isSafeInteger(Math.round(cap * 100)) || Math.abs(cap * 100 - Math.round(cap * 100)) > 1e-7)) throw new Error("Each limit must be a positive dollar-and-cent amount or null for no cap.");
   return { allowedSymbols: symbols, maxOrderUSD, maxDayUSD, maxWeekUSD, allowSales };
 };
@@ -104,10 +104,12 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
       const flags = paperRequest(requestId, dryRun), qty = quantity === "all" ? "all" : paperNumber(quantity, "Share quantity");
       return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["sell", sym(symbol), qty, "--book", "owner", "--owner", ...flags]));
     },
-    async alpaca_paper_request_money_move({ amount, note = "", requestId } = {}) {
+    async alpaca_paper_request_money_move({ book = "gabe", amount, note = "", requestId } = {}) {
+      if (!["owner", "gabe"].includes(book)) throw new Error("Book must be owner or gabe.");
       const flags = paperRequest(requestId);
-      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "transfer", "gabe", paperMove(amount), "--by", "owner", "--note", String(note).slice(0, 100), ...flags]));
+      return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "transfer", book, paperMove(amount), "--by", "owner", "--note", String(note).slice(0, 100), ...flags]));
     },
+    async alpaca_paper_set_my_limits(input) { return paperResult(await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "rules", "owner", "--by", "owner", `--rules-json=${JSON.stringify(paperLimits(input))}`, "--paper"])); },
     async overnight_queue() {
       const r = await runImpl(join(HOME, ".local/bin/overnight"), ["list"]);
       return clip(r.out || r.err, 5000);
@@ -178,7 +180,7 @@ export function bookTools(book, { runImpl = run } = {}) {
     { name: "alpaca_buy", description: "Buy from YOUR Alpaca PAPER book. You may trade your own allocated balance repeatedly within your chosen limits; no owner approval per trade. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "usd", "requestId"] } },
     { name: "alpaca_sell", description: "Sell only YOUR allocated Alpaca PAPER shares, within your chosen limits. quantity is a positive number or 'all'. Supply a stable requestId and reuse it on retries. dryRun previews without placing an order.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { anyOf: [{ type: "number" }, { type: "string", enum: ["all"] }] }, requestId: { type: "string" }, dryRun: { type: "boolean" } }, required: ["symbol", "quantity", "requestId"] } },
     { name: "alpaca_request_money_move", description: "Request adding (+) or removing (-) an internal fake-money allocation in YOUR Alpaca paper book. No actual loan or bank deposit occurs. Both you and the owner must personally type approve P-xxxxxx within ten minutes; this tool cannot approve. Supply a stable requestId and reuse it on retries.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" }, requestId: { type: "string" } }, required: ["amount", "requestId"] } },
-    { name: "alpaca_set_my_limits", description: "Set YOUR Alpaca paper book's own allowed symbols, buy caps and sales choice. A null cap means no cap for that period; available allocated cash and covered shares are always enforced. Does not fund your book or approve money moves.", parameters: { type: "object", properties: { allowedSymbols: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100 }, maxOrderUSD: { type: ["number", "null"] }, maxDayUSD: { type: ["number", "null"] }, maxWeekUSD: { type: ["number", "null"] }, allowSales: { type: "boolean" } }, required: ["allowedSymbols", "maxOrderUSD", "maxDayUSD", "maxWeekUSD", "allowSales"] } },
+    { name: "alpaca_set_my_limits", description: "Set YOUR Alpaca paper book's own allowed symbols (null = any US stock), buy caps and sales choice. A null cap means no cap for that period; available allocated cash and covered shares are always enforced. Does not fund your book or approve money moves.", parameters: { type: "object", properties: { allowedSymbols: { type: ["array", "null"], items: { type: "string" } }, maxOrderUSD: { type: ["number", "null"] }, maxDayUSD: { type: ["number", "null"] }, maxWeekUSD: { type: ["number", "null"] }, allowSales: { type: "boolean" } }, required: ["allowedSymbols", "maxOrderUSD", "maxDayUSD", "maxWeekUSD", "allowSales"] } },
   ].map((f) => ({ type: "function", function: f }));
   const fns = {
     my_book: async () => parsed(await runImpl(W, ["book", "status", book])),
@@ -207,6 +209,15 @@ export function bookTools(book, { runImpl = run } = {}) {
 /** Typed (not AI) commands every chat understands: "approve T-xxxxxx", "my book" / "books". Identity comes from the login. */
 export async function bookCommand(text, who, { runImpl = run } = {}) {
   const W = join(HOME, ".local/bin/webull"), t = String(text).trim();
+  const pm = t.match(/^approve\s+(p-?[0-9a-f]{6})$/i);
+  if (pm) {
+    const r = await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "approve", pm[1], "--by", who, "--paper"]);
+    if (r.code !== 0) return `Couldn't approve: ${clip(r.err || r.out, 200)}`;
+    const x = JSON.parse(r.out);
+    if (x.already) return `${x.id} was already finished earlier; nothing changed.`;
+    if (x.status === "done") return `Done: ${x.id} approved by both. $${Math.abs(x.amount)} ${x.amount > 0 ? "added to" : "removed from"} ${x.book}'s Alpaca paper book.`;
+    return `You approved ${x.id} (Alpaca paper). Waiting for: ${["owner", "gabe"].filter((p) => !x.approvals[p]).join(", ")} (expires in ${x.expiresInMin} min).`;
+  }
   const m = t.match(/^approve\s+(t-?[0-9a-f]{6})$/i);
   if (m) {
     const r = await runImpl(W, ["book", "approve", m[1], "--by", who]);
