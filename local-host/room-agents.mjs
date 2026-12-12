@@ -14,14 +14,14 @@ import { join } from "node:path";
 
 export const AGENT_LABELS = { ai: "Local AI", claude: "Claude", codex: "Codex" };
 
-export function toolTier(asker) { return asker?.role === "owner" ? "owner" : asker?.role === "member" && asker.book ? "member" : "guest"; }
+export function toolTier(asker) { return asker?.role === "owner" ? "owner" : asker?.role === "member" && (asker.book || asker.workspace) ? "member" : "guest"; }
 
 export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker) }) {
   const toolRule = tier === "owner"
     ? `${asker.name} owns this laptop. Talk to him exactly as you do in his own Claude chat: same assistant, same memory, full access to every tool, file and service. Do what he asks.`
     : tier === "member"
-      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.`
-      : `${asker.name} is a guest, not the owner. You only have web search at most. You can't reach the owner's laptop, files or accounts, so don't claim to.`;
+      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, their own workspace folder, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.`
+      : `${asker.name} is a guest, not the owner. You only have web search at most. You can't reach the owner's laptop, files or accounts, so don't claim to. If ${asker.name} asks for more access, an upgrade or an account, say you've asked the owner, and end your reply with [[LEVEL_UP]] on its own line. The owner decides; never promise it.`;
   return [
     `You are ${label}, taking part in a live group chat on the owner's Desktop. People in this room: ${people.join(", ") || "unknown"}.`,
     `The person talking to you now: ${asker.name}.`,
@@ -80,6 +80,9 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
       sessions[room] = sid; await saveSessions(); return out;
     }
     // Not the owner: an empty folder, none of the owner's settings, memory or MCP servers, and only web tools.
+    if (tier === "member" && ctx.asker.workspace) // a door member: their own folder, file tools only inside it, plus web
+      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch",
+        "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs })).trim();
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {
       return (await run(claudeBin, ["-p", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--permission-mode", "dontAsk",

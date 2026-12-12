@@ -20,17 +20,18 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   form.append(input, send);
   const bar = el("nav", "pc-rooms"); bar.hidden = true;
   root.replaceChildren(bar, head, log, form);
-  let roomList = [], waiting = [];
+  let roomList = [], waiting = [], levelUps = [];
   async function paintRooms() {
     if (!rooms) return;
     try {
       const [g, w] = await Promise.all([fetch("/local/door/guests", { cache: "no-store" }), fetch("/local/door/pending", { cache: "no-store" })]);
-      if (!g.ok) return; roomList = (await g.json()).guests; waiting = w.ok ? (await w.json()).pending.filter((k) => !k.approved) : [];
+      if (!g.ok) return; roomList = (await g.json()).guests; const wj = w.ok ? await w.json() : {}; waiting = (wj.pending ?? []).filter((k) => !k.approved); levelUps = wj.levelUps ?? [];
     } catch { return; }
-    bar.hidden = !roomList.length && !waiting.length;
+    bar.hidden = !roomList.length && !waiting.length && !levelUps.length;
+    const lvl = (u) => { const b = el("button", "pc-room pc-knock", `Level up ${u.name}`); b.type = "button"; b.onclick = async () => { b.disabled = true; const r = await post("/local/door/level", { id: u.id }); if (!r.ok) toast?.((await r.json()).error); paintRooms(); }; return b; };
     const chip = (label, id) => { const b = el("button", "pc-room", label); b.type = "button"; if ((id ?? null) === room) b.setAttribute("aria-current", "true"); b.onclick = () => switchRoom(id ?? null); return b; };
     const knock = (k) => { const b = el("button", "pc-room pc-knock", `Let ${k.code} in`); b.type = "button"; b.onclick = async () => { b.disabled = true; const r = await post("/local/door/approve", { code: k.code }); if (!r.ok) toast?.((await r.json()).error); paintRooms(); }; return b; };
-    bar.replaceChildren(...waiting.map(knock), ...(roomList.length ? [chip("Members"), ...roomList.map((g) => chip(g.name, g.id))] : []));
+    bar.replaceChildren(...waiting.map(knock), ...levelUps.map(lvl), ...(roomList.length ? [chip("Members"), ...roomList.map((g) => chip(g.name, g.id))] : []));
   }
   function switchRoom(id) { if (id === room) return; room = id; me = null; messages = []; es?.close(); es = null; log.replaceChildren(); load(); paintRooms(); }
 

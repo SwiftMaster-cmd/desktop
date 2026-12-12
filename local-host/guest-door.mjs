@@ -7,11 +7,17 @@
 // A guest the owner marks as role "owner" (POST /local/door/role) is the owner: their signed-in devices get the full
 // Desktop, proxied to the main app as the owner's verified Tailscale session (identity headers from the internet are
 // always dropped first). Sign-in by number has a global cap of 10 misses a day on top of the per-visitor limits.
+// Level up: a guest asks (types "level up", or tells any agent) → the owner approves ("approve L-xxxxxx" in their thread,
+// or the chip in People) → the guest MUST create an account (username + password) before it applies. They keep the
+// same thread and number. A member gets their own workspace folder (agents can make files there) and every NEW device
+// needs the number AND the password.
 // Guests reach only their own thread. Owner endpoints live on the main server behind the usual owner checks.
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, randomInt, createHash, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomInt, createHash, timingSafeEqual, scrypt as scryptCb } from "node:crypto";
+import { promisify } from "node:util";
+const scrypt = promisify(scryptCb);
 import { request as httpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
 
@@ -34,7 +40,25 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   const knocks = new Map(); // code -> { ticket, at, ip, approved }
   const hits = { knock: new Map(), fail: new Map(), failAll: [], failDay: [] };
   const rooms = new Map();
-  const room = (g) => { if (!rooms.has(g.id)) rooms.set(g.id, createRoom(g)); const r = rooms.get(g.id); r.names.owner = ownerName(); r.names.guest = g.name; return r; };
+  const workspaceOf = (g) => join(dataDir, "guests", g.id, "workspace");
+  const asker = (g) => (g.level === "member" && g.account ? { role: "member", name: g.name, workspace: workspaceOf(g) } : { role: "guest", name: g.name });
+  const hooksFor = (g) => ({
+    askerFor: (who) => (who === "owner" ? { role: "owner", name: ownerName() } : asker(g)),
+    levelUp: async (who) => {
+      if (who !== "guest") return null;
+      if (g.level === "member") return `${g.name} is already a member.`;
+      if (g.upgrade?.status === "approved") return `Approved already. ${g.name}, create your account to finish.`;
+      if (g.upgrade?.status !== "pending") { g.upgrade = { id: "L-" + randomBytes(3).toString("hex").toUpperCase(), status: "pending", at: new Date(now()).toISOString() }; await save(); }
+      return `${g.name} asked for more access. ${ownerName()}: type "approve ${g.upgrade.id}" or tap Level up in People.`;
+    },
+    approveLevel: async (code, who) => (who === "owner" ? approveLevel(g, code) : `Only ${ownerName()} can approve ${code}.`),
+  });
+  async function approveLevel(g, code) {
+    if (g.upgrade?.status !== "pending" || (code && g.upgrade.id !== code)) return `No pending request ${code ?? ""}.`.replace(" .", ".");
+    g.upgrade.status = "approved"; g.upgrade.approvedAt = new Date(now()).toISOString(); await save();
+    return `${ownerName()} approved. ${g.name}, create your account to finish. You keep this chat and your number.`;
+  }
+  const room = (g) => { if (!rooms.has(g.id)) rooms.set(g.id, createRoom(g, hooksFor(g))); const r = rooms.get(g.id); r.names.owner = ownerName(); r.names.guest = g.name; return r; };
   const ipOf = (req) => String(req.headers["cf-connecting-ip"] ?? req.socket?.remoteAddress ?? "?");
   const recent = (map, key, win) => { const t = (map.get(key) ?? []).filter((x) => now() - x < win); map.set(key, t); return t; };
   const sweep = () => { for (const [c, k] of knocks) if (now() - k.at > KNOCK_TTL) knocks.delete(c); };
@@ -49,6 +73,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   }
 
   const isOwnerGuest = (g) => g?.role === "owner" && app?.login?.();
+  const meOf = (g) => ({ in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest", level: g.level ?? "guest", needsAccount: g.upgrade?.status === "approved" && !g.account, upgrade: g.upgrade?.status ?? null });
   // Rebuild headers for the main app: nothing identity-like from the internet survives; the owner's login is set by us.
   function ownerHeaders(req) {
     const h = {}, appHost = app.host?.() || `127.0.0.1:${app.port}`;
@@ -93,7 +118,20 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       }
       if (req.method === "GET" && p === "/door/people-chat.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); return res.end(await readFile(join(here, "../public/people-chat.mjs"), "utf8")); }
       if (req.method === "GET" && p === "/door/pc.css") { const css = (await readFile(join(here, "../public/style.css"), "utf8")).split("\n").filter((l) => /^\.pc[-{ ,.:\[]/.test(l)).join("\n"); res.writeHead(200, { "content-type": "text/css", "cache-control": "no-store" }); return res.end(css); }
-      if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? { in: true, name: g.name, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest" } : { in: false }), true; }
+      if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? meOf(g) : { in: false }), true; }
+      if (p === "/door/api/account" && req.method === "POST") {
+        const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
+        if (g.upgrade?.status !== "approved" || g.account) return json(res, 403, { error: "No approved upgrade waiting." });
+        const b = await readBody(req), user = String(b.user ?? "").trim().toLowerCase(), pw = String(b.password ?? "");
+        if (!/^[a-z0-9._-]{3,30}$/.test(user)) return json(res, 400, { error: "Username: 3–30 letters, numbers, dots or dashes." });
+        if (pw.length < 10 || pw.length > 200) return json(res, 400, { error: "Password: at least 10 characters." });
+        if (db.guests.some((x) => x.account?.user === user)) return json(res, 409, { error: "That username is taken." });
+        const salt = randomBytes(16).toString("hex");
+        g.account = { user, pass: `${salt}:${(await scrypt(pw, salt, 64)).toString("hex")}`, at: new Date(now()).toISOString() };
+        g.level = "member"; g.upgrade.status = "done"; await mkdir(workspaceOf(g), { recursive: true, mode: 0o700 }); await save();
+        await room(g).post("system", `${g.name} is now a member, with their own workspace. New devices need their number and password.`).catch(() => {});
+        return json(res, 200, meOf(g));
+      }
       if (req.method === "POST") { // same-site only (no cross-site form posts)
         const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
         try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }); } catch { return json(res, 403, { error: "Cross-site request rejected." }); }
@@ -130,9 +168,14 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const b = await readBody(req), code = String(b.code ?? "").replace(/\D/g, "");
         const g = code.length === 4 ? db.guests.find((x) => x.code === code) : null;
         if (!g) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "That number isn't let in." }); }
+        if (g.account) { // members: number + password
+          if (!b.password) return json(res, 200, { needPassword: true });
+          const [salt, stored] = g.account.pass.split(":"), got = await scrypt(String(b.password).slice(0, 200), salt, 64);
+          if (!same(stored, got.toString("hex"))) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "Wrong password." }); }
+        }
         const ua = String(req.headers["user-agent"] ?? ""), kind = /iPhone/.test(ua) ? "an iPhone" : /iPad/.test(ua) ? "an iPad" : /Android/.test(ua) ? "an Android phone" : /Mac/.test(ua) ? "a Mac" : /Windows/.test(ua) ? "a Windows PC" : "a new device";
         await room(g).post("system", `${g.name} signed in on ${kind} with their number.`).catch(() => {});
-        const out = issueKey(g, res, { in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest" }); await save(); return out;
+        const out = issueKey(g, res, meOf(g)); await save(); return out;
       }
       if (p === "/door/api/logout" && req.method === "POST") {
         const g = guestFor(req), k = cookieKey(req);
@@ -159,8 +202,13 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     if (!p.startsWith("/local/door")) return false;
     await ready; sweep();
     try {
-      if (p === "/local/door/pending" && req.method === "GET") return json(res, 200, { pending: [...knocks.entries()].map(([code, k]) => ({ code, approved: k.approved, waitingSec: Math.round((now() - k.at) / 1000) })) }), true;
-      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys, role }) => ({ id, name, code, joinedAt, devices: keys.length, role: role ?? "guest" })) }), true;
+      if (p === "/local/door/pending" && req.method === "GET") return json(res, 200, { pending: [...knocks.entries()].map(([code, k]) => ({ code, approved: k.approved, waitingSec: Math.round((now() - k.at) / 1000) })),
+        levelUps: db.guests.filter((g) => g.upgrade?.status === "pending").map((g) => ({ id: g.id, name: g.name, code: g.upgrade.id })) }), true;
+      if (p === "/local/door/level" && req.method === "POST") {
+        const b = await readBody(req), g = db.guests.find((x) => x.id === b.id); if (!g) return json(res, 404, { error: "No such guest." }), true;
+        const out = await approveLevel(g, null); await room(g).post("system", out, { kind: "level" }).catch(() => {}); return json(res, 200, { ok: true, message: out }), true;
+      }
+      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys, role, level, account }) => ({ id, name, code, joinedAt, devices: keys.length, role: role ?? "guest", level: level ?? "guest", account: account?.user ?? null })) }), true;
       if (p === "/local/door/role" && req.method === "POST") {
         const b = await readBody(req), g = db.guests.find((x) => x.id === b.id || x.code === String(b.code ?? ""));
         if (!g) return json(res, 404, { error: "No such guest." }), true;

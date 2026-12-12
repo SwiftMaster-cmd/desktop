@@ -215,9 +215,7 @@ memberSpace.startTracking();
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner",
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g) => { const names = { owner: peopleNames.owner ?? "Owner", guest: g.name };
-    return createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names, agents: roomAgents,
-      askerFor: (who) => (who === "owner" ? { role: "owner", name: names.owner } : { role: "guest", name: names.guest }) }); } });
+  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, ...hooks }) });
 const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
 createServer((req, res) => door.publicHandle(req, res)).on("upgrade", (req, socket, head) => door.publicUpgrade(req, socket, head)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');

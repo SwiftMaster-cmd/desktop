@@ -38,23 +38,36 @@
   </form>
   <form class="gate" id="have" hidden>
     <input id="codeIn" placeholder="Your 4-digit number" inputmode="numeric" pattern="\d{4}" maxlength="4" autocomplete="one-time-code" required>
+    <input id="pwIn" type="password" placeholder="Password" autocomplete="current-password" hidden>
     <button type="submit">Sign in</button>
     <div class="sub" id="haveMsg"></div>
     <button class="link" id="backBtn" type="button">Get a new number</button>
+  </form>
+  <form class="gate" id="acct" hidden>
+    <div class="sub">Approved. Make your account to finish. You keep this chat and your number.</div>
+    <input id="acctUser" placeholder="Username" autocomplete="username" maxlength="30" required>
+    <input id="acctPw" type="password" placeholder="Password (10+ characters)" autocomplete="new-password" minlength="10" required>
+    <button type="submit">Create account</button>
+    <div class="sub" id="acctMsg"></div>
   </form>
   <div id="chat" hidden style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
 </main>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const post = (p, b) => fetch(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b ?? {}) }).then(async (r) => ({ ok: r.ok, ...(await r.json().catch(() => ({}))) }));
-const show = (id) => { for (const s of ["wait", "name", "have", "chat"]) $(s).hidden = s !== id; };
+const show = (id) => { for (const s of ["wait", "name", "have", "acct", "chat"]) $(s).hidden = s !== id; };
 let ticket = localStorage.getItem("door-ticket"), poll = null;
 
+let chatUI = null, watch = null;
 async function enter(d) {
-  clearInterval(poll); localStorage.removeItem("door-ticket"); show("chat");
+  clearInterval(poll); localStorage.removeItem("door-ticket");
+  if (d.needsAccount) { show("acct"); $("acctUser").focus(); return; }
+  show("chat");
+  clearInterval(watch); watch = setInterval(async () => { const m = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})); if (m.needsAccount) { clearInterval(watch); show("acct"); } }, 8000);
+  if (chatUI) return chatUI.show();
   document.title = d.owner ? `Chat with ${d.owner}` : "Chat";
   const { mountPeopleChat } = await import("/door/people-chat.mjs");
-  mountPeopleChat({ root: $("chat"), base: "/door/api/chat", rooms: false, emptyText: "Say hi." }).show();
+  chatUI = mountPeopleChat({ root: $("chat"), base: "/door/api/chat", rooms: false, emptyText: "Say hi." }); chatUI.show();
 }
 async function knock() {
   show("wait");
@@ -72,7 +85,8 @@ async function knock() {
 $("name").onsubmit = async (e) => { e.preventDefault(); const d = await post("/door/api/join", { ticket, name: $("nameIn").value }); if (d.ok) enter(d); else alert(d.error); };
 $("haveBtn").onclick = () => { clearInterval(poll); show("have"); $("codeIn").focus(); };
 $("backBtn").onclick = () => knock();
-$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value }); if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value, password: $("pwIn").value || undefined }); if (d.needPassword) { $("pwIn").hidden = false; $("pwIn").required = true; $("pwIn").focus(); $("haveMsg").textContent = "This number has an account. Enter its password."; return; } if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+$("acct").onsubmit = async (e) => { e.preventDefault(); $("acctMsg").textContent = ""; const d = await post("/door/api/account", { user: $("acctUser").value, password: $("acctPw").value }); if (d.ok) enter(d); else $("acctMsg").textContent = d.error; };
 
 const me = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
 if (me.in && me.role === "owner") location.reload(); else if (me.in) enter(me); else knock();

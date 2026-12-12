@@ -13,9 +13,12 @@ export const BOTS = new Set(["system", "ai", "claude", "codex"]);
 const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
 /** "@claude hi" → once · "@claude! hi" → stays in the conversation · "@claude!!" → leaves. */
 export const agentTag = (text) => { const m = /^@(ai|claude|codex)(!{1,2})?(?=$|[\s:,.?])[:,]?\s*/i.exec(String(text)); return m ? { id: m[1].toLowerCase(), mode: m[2] === "!!" ? "stop" : m[2] === "!" ? "stay" : "once", rest: String(text).slice(m[0].length).trim() } : null; };
+export const levelCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(l-[0-9a-f]{6})\b/i); return m ? m[1].toUpperCase() : null; };
+export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(t-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, now = () => Date.now() }) {
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, now = () => Date.now() }) {
+  // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
   const file = roomFile ?? join(dataDir, "people-chat", "room.jsonl"), dir = dirname(file); // guest threads pass their own file
@@ -49,6 +52,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
       await post("system", `${names[who] ?? who} approved ${code.toUpperCase()}. ${outcome}`, { kind: "approval", code: code.toUpperCase() });
     }
     if (code || BOTS.has(who)) return;
+    const lv = levelCode(msg.text);
+    if (lv && approveLevel) { const out = await approveLevel(lv, who).catch((e) => e.message); if (out) await post("system", out, { kind: "level" }); return; }
+    if (levelUp && /^\s*(level ?up|upgrade me|more access)\b/i.test(msg.text)) { const out = await levelUp(who, msg.text).catch((e) => e.message); if (out) await post("system", out, { kind: "level" }); return; }
     await loadState();
     const tag = agentTag(msg.text); let id = null, question = msg.text;
     if (tag) {
@@ -66,7 +72,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     touch(id, true);
     const reply = await agents[id]({ question, transcript, asker: askerFor(who), people, room: file.split("/").pop().replace(/\.jsonl$/, "") }).catch((e) => `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`);
     presence.delete(id);
-    await post(id, reply, { kind: "ai", name: LABEL[id] });
+    const asked = reply.includes(LEVEL_MARK);
+    await post(id, reply.split(LEVEL_MARK).join("").trim() || "I've asked.", { kind: "ai", name: LABEL[id] });
+    if (asked && levelUp) { const out = await levelUp(who, question).catch((e) => e.message); if (out) await post("system", out, { kind: "level" }); }
   }
 
   /** Handles /local/people/* for an already-identified person ("owner" or a member's book name). */
