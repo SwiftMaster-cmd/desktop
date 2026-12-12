@@ -196,8 +196,18 @@ if (!ownerLogin) try {
 } catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
 const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
-const { createLocalAiTools } = await import("./local-ai-tools.mjs");
-const memberSpace = createMemberSpace({ dataDir, ownerLogin, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
+const { createLocalAiTools, bookCommand } = await import("./local-ai-tools.mjs");
+const { createPeopleChat } = await import("./people-chat.mjs");
+// People chat (owner + members with a book). "@ai" questions go to the owner's Local model with the recent conversation.
+const peopleNames = {};
+const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, askAI: async ({ question, transcript, asker }) => {
+  const o = (await memberSpace.load())._owner ?? {}; if (!o.ollama) throw new Error("Local AI isn't set up");
+  const r = await fetch(String(o.ollama).replace(/\/$/, "") + "/api/chat", { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: o.model ?? "qwen3.5:4b", stream: false, think: false, messages: [{ role: "system", content: "You are a helpful assistant sitting in a private chat between two friends. Answer the question briefly and plainly using the conversation for context. You cannot approve, move money or trade; if asked, say each person must type the approval themselves." }, { role: "user", content: `Conversation so far:\n${transcript}\n\n${asker} asks: ${question}` }] }) });
+  return (await r.json()).message?.content?.trim() || "(no answer)";
+} });
+const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
+const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
@@ -223,6 +233,7 @@ const server = createServer(async (req, res) => {
     const member = await memberSpace.memberOf(req);
     if (member) { if (await memberSpace.handle(req, res, member)) return; }
     else if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');

@@ -1,3 +1,4 @@
+import { mountPeopleChat } from "./people-chat.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
@@ -1063,7 +1064,7 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
   const isWorking = () => [...new Set(surfaces.values())].some((surface) => surface.ui?.isWorking());
   const hasPendingInput = () => [...new Set(surfaces.values())].some(surface => surface.ui?.hasPendingInput?.());
   const select = (provider, { sessionId, fresh = false, tab = provider } = {}) => {
-    if (!['claude', 'codex', 'together', 'local'].includes(provider)) throw new Error('Unknown chat provider.');
+    if (!['claude', 'codex', 'together', 'local', 'people'].includes(provider)) throw new Error('Unknown chat provider.');
     let surface = !fresh && sessionId === undefined ? latest.get(provider) : null;
     const id = sessionId === undefined ? initialSession(provider) : sessionId;
     if (!surface && !fresh && id) surface = surfaces.get(provider + ':' + id);
@@ -1107,7 +1108,7 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
 
 // The dock: one place to switch between Claude, Codex, Together, Local and Terminal, see who is working
 // and what is happening right now. Everything else (shared tasks, other devices' runs) is one tap away.
-const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["local", "Local"], ["terminal", "Terminal"]];
+const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["local", "Local"], ["people", "People"], ["terminal", "Terminal"]];
 // One symbol per assistant (stroke icons, coloured by voice): spark = Claude, hexagon = Codex,
 // two rings = Together, chip = Local, prompt = Terminal.
 const DOCK_ICON = {
@@ -1115,6 +1116,7 @@ const DOCK_ICON = {
   codex: '<path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="M9.5 10 7.5 12l2 2M14.5 10l2 2-2 2"/>',
   together: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
   local: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 1.5v2.5M15 1.5v2.5M9 20v2.5M15 20v2.5M1.5 9h2.5M1.5 15h2.5M20 9h2.5M20 15h2.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/>',
+  people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.5" cy="9.5" r="2.6"/><path d="M15.2 14.3c2.6-.4 4.6 1.2 5.3 4.2"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15.5h4"/>',
 };
 const dockIcon = (id) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DOCK_ICON[id]}</svg>`;
@@ -1205,7 +1207,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     document.addEventListener('touchend', () => { x0 = null; }, { passive: true }); }
   let visible = false, generation = 0, tasksLoading = false, serverTasks = [], dockTab = pref('tab') || 'claude';
   // Opened from a notification (?chat=codex&session=…): land on that chat.
-  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together', 'local'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
+  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together', 'local', 'people'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
   if (linked) { dockTab = linked.chat; if (linked.session) pref(linked.chat === 'claude' ? 'session' : 'session.' + linked.chat, linked.session); }
   const router = createParallelChatRouter({
     initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
@@ -1214,6 +1216,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     mount(options) {
       const surface = el('section', 'ct-chat-surface'); surface.hidden = true;
       surfaces.append(surface);
+      if (options.provider === 'people') return mountPeopleChat({ root: surface, toast }); // real people, not an AI
       return mountChatSurface({ ...options, root: surface, toast, sharedTasks: () => serverTasks });
     },
   });
@@ -1284,7 +1287,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
     location.href = u.href;
   });
-  const initialProvider = ['codex', 'together', 'local'].includes(dockTab) ? dockTab : 'claude';
+  const initialProvider = ['codex', 'together', 'local', 'people'].includes(dockTab) ? dockTab : 'claude';
   router.select(initialProvider, { tab: dockTab });
   paint();
   return {

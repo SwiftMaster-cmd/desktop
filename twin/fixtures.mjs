@@ -239,5 +239,13 @@ export const routes = [
     if (body?.op === "set") cur[body.key] = body.value;
     store.set(ns, cur); return ok;
   }],
+  ["/local/people/history", () => ({ me: "owner", names: { owner: "You", gabe: "Sam" }, presence: { gabe: { name: "Sam", online: true, typing: false, lastSeen: iso(Date.now()) } }, messages: [
+    { id: "p1", from: "gabe", name: "Sam", text: "Moving $100 into my paper book, sent the request", at: iso(now - 14 * 60e3) },
+    { id: "p2", from: "owner", name: "You", text: "Got it, approve T-3f9a21", at: iso(now - 13 * 60e3) },
+    { id: "p3", from: "gabe", name: "Sam", text: "approve T-3f9a21", at: iso(now - 12 * 60e3) },
+    { id: "p4", from: "system", name: "system", text: "Sam approved T-3F9A21. Done: T-3f9a21 approved by both. $100 added to Sam's book.", at: iso(now - 12 * 60e3) },
+    { id: "p5", from: "owner", name: "You", text: "@ai what should we try first with $100 each?", at: iso(now - 5 * 60e3) },
+    { id: "p6", from: "ai", name: "Local AI", text: "Start simple: each buy one broad ETF (like VTI) and compare against a few hand-picked stocks over a month.", at: iso(now - 5 * 60e3) },
+  ] })],
   ["/api/intelligence-heartbeat", () => ({ status: "idle", lastRunAt: iso(now - 3 * H), items: [] })],
 ];

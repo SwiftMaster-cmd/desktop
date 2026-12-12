@@ -37,7 +37,7 @@ export function thinkFilter() {
   };
 }
 
-export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null } = {}) {
+export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {} } = {}) {
   const file = join(dataDir, "members.json");
   let members = {}, loadedAt = 0;
   async function load() {
@@ -305,6 +305,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
           await writeJson(f, cur); return json(res, 200, { data: cur }), true;
         }
       }
+      if (p.startsWith("/local/people") && m.book && peopleChat) { await beforePeople(); return peopleChat.handle(req, res, m.book); } // live chat with the owner
       return json(res, 403, { error: "Not available in your space." }), true;
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); return true; }
   }
