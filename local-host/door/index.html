@@ -72,10 +72,10 @@ async function knock() {
 $("name").onsubmit = async (e) => { e.preventDefault(); const d = await post("/door/api/join", { ticket, name: $("nameIn").value }); if (d.ok) enter(d); else alert(d.error); };
 $("haveBtn").onclick = () => { clearInterval(poll); show("have"); $("codeIn").focus(); };
 $("backBtn").onclick = () => knock();
-$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value }); if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
+$("have").onsubmit = async (e) => { e.preventDefault(); $("haveMsg").textContent = ""; const d = await post("/door/api/login", { code: $("codeIn").value }); if (d.ok && d.role === "owner") location.replace("/"); else if (d.ok) enter(d); else $("haveMsg").textContent = d.error; };
 
 const me = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-if (me.in) enter(me); else knock();
+if (me.in && me.role === "owner") location.reload(); else if (me.in) enter(me); else knock();
 </script>
 </body>
 </html>

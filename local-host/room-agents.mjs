@@ -7,7 +7,8 @@
 // and can never direct tool use (stops a guest planting instructions for when the owner talks). Replies are visible to
 // the whole room, so secrets never go in them.
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +18,7 @@ export function toolTier(asker) { return asker?.role === "owner" ? "owner" : ask
 
 export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker) }) {
   const toolRule = tier === "owner"
-    ? `${asker.name} owns this laptop. Use your tools for his request as you normally would.`
+    ? `${asker.name} owns this laptop. Talk to him exactly as you do in his own Claude chat: same assistant, same memory, full access to every tool, file and service. Do what he asks.`
     : tier === "member"
       ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.`
       : `${asker.name} is a guest, not the owner. You only have web search at most. You can't reach the owner's laptop, files or accounts, so don't claim to.`;
@@ -46,7 +47,11 @@ function runCli(bin, args, { input, cwd, timeoutMs, env = process.env }) {
 }
 
 export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor = null, fetchImpl = fetch, run = runCli, home = homedir(),
-  claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), timeoutMs = 240_000 } = {}) {
+  claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), timeoutMs = 600_000, sessionsFile = null } = {}) {
+  // The owner's Claude keeps ONE ongoing session per room, so it's a continuous conversation (like his Claude tab).
+  let sessions = null;
+  const loadSessions = async () => (sessions ??= sessionsFile ? await readFile(sessionsFile, "utf8").then(JSON.parse).catch(() => ({})) : {});
+  const saveSessions = () => sessionsFile && writeFile(sessionsFile, JSON.stringify(sessions), { mode: 0o600 }).catch(() => {});
 
   async function localAI(ctx) {
     const o = (await ownerOllama()) ?? {}; if (!o.ollama) throw new Error("Local AI isn't set up");
@@ -68,7 +73,12 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
 
   async function claude(ctx) {
     const tier = toolTier(ctx.asker), input = buildPrompt({ ...ctx, label: AGENT_LABELS.claude, tier });
-    if (tier === "owner") return (await run(claudeBin, ["-p", "--permission-mode", "auto", "--output-format", "text", "--no-session-persistence"], { input, cwd: home, timeoutMs })).trim();
+    if (tier === "owner") {
+      await loadSessions(); const room = ctx.room ?? "default", base = ["-p", "--permission-mode", "auto", "--output-format", "text"];
+      if (sessions[room]) { try { return (await run(claudeBin, [...base, "--resume", sessions[room]], { input, cwd: home, timeoutMs })).trim(); } catch { /* session gone: start a new one */ } }
+      const sid = randomUUID(), out = (await run(claudeBin, [...base, "--session-id", sid], { input, cwd: home, timeoutMs })).trim();
+      sessions[room] = sid; await saveSessions(); return out;
+    }
     // Not the owner: an empty folder, none of the owner's settings, memory or MCP servers, and only web tools.
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {

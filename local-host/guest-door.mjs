@@ -4,11 +4,16 @@
 //   3. The visitor types their name and is in: a private chat thread with the owner, shown in the owner's People tab.
 //   4. The number stays theirs: typing it on another device signs that device in too (rate-limited, and the owner
 //      gets a note in the thread each time a new device signs in).
+// A guest the owner marks as role "owner" (POST /local/door/role) is the owner: their signed-in devices get the full
+// Desktop, proxied to the main app as the owner's verified Tailscale session (identity headers from the internet are
+// always dropped first). Sign-in by number has a global cap of 10 misses a day on top of the per-visitor limits.
 // Guests reach only their own thread. Owner endpoints live on the main server behind the usual owner checks.
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomInt, createHash, timingSafeEqual } from "node:crypto";
+import { request as httpRequest } from "node:http";
+import { connect as netConnect } from "node:net";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const KNOCK_TTL = 30 * 60e3, HOUR = 3600e3;
@@ -19,14 +24,15 @@ const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "he
 const cookieKey = (req) => /(?:^|;\s*)door=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie ?? ""))?.[1] ?? null;
 const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null }) {
+  // app: { port, login: () => owner Tailscale login, host: () => owner Tailscale hostname } for owner-role devices.
   const file = join(dataDir, "guests", "guests.json");
   let db = { guests: [] };
   const ready = readFile(file, "utf8").then((t) => { db = { guests: [], ...JSON.parse(t) }; }).catch(() => {});
   let saving = Promise.resolve();
   const save = () => (saving = saving.then(async () => { await mkdir(dirname(file), { recursive: true, mode: 0o700 }); const tmp = file + ".tmp"; await writeFile(tmp, JSON.stringify(db, null, 1), { mode: 0o600 }); await rename(tmp, file); }));
   const knocks = new Map(); // code -> { ticket, at, ip, approved }
-  const hits = { knock: new Map(), fail: new Map(), failAll: [] };
+  const hits = { knock: new Map(), fail: new Map(), failAll: [], failDay: [] };
   const rooms = new Map();
   const room = (g) => { if (!rooms.has(g.id)) rooms.set(g.id, createRoom(g)); const r = rooms.get(g.id); r.names.owner = ownerName(); r.names.guest = g.name; return r; };
   const ipOf = (req) => String(req.headers["cf-connecting-ip"] ?? req.socket?.remoteAddress ?? "?");
@@ -42,18 +48,52 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     return json(res, 200, body, { "set-cookie": cookie });
   }
 
+  const isOwnerGuest = (g) => g?.role === "owner" && app?.login?.();
+  // Rebuild headers for the main app: nothing identity-like from the internet survives; the owner's login is set by us.
+  function ownerHeaders(req) {
+    const h = {}, appHost = app.host?.() || `127.0.0.1:${app.port}`;
+    for (const [k, v] of Object.entries(req.headers)) if (!/^(tailscale-|cf-|x-forwarded-|x-real-ip|forwarded|host$|origin$|oai-)/i.test(k)) h[k] = v;
+    Object.assign(h, { host: appHost, "x-forwarded-host": appHost, "x-forwarded-proto": "https", "x-forwarded-for": String(req.headers["cf-connecting-ip"] ?? "127.0.0.1"),
+      "tailscale-user-login": app.login(), "tailscale-user-name": ownerName() });
+    if (req.headers.origin) h.origin = `https://${appHost}`;
+    return h;
+  }
+  const sameSite = (req) => { try { return new URL(req.headers.origin).host === (req.headers["x-forwarded-host"] ?? req.headers.host); } catch { return false; } };
+  function proxyToApp(req, res) {
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !sameSite(req)) return json(res, 403, { error: "Cross-site request rejected." });
+    const up = httpRequest({ host: "127.0.0.1", port: app.port, method: req.method, path: req.url, headers: ownerHeaders(req) }, (r) => {
+      const out = { ...r.headers }, appHost = app.host?.();
+      if (appHost && out.location) out.location = String(out.location).replace(`https://${appHost}`, "").replace(`http://${appHost}`, "") || "/";
+      res.writeHead(r.statusCode, out); r.pipe(res);
+    });
+    up.on("error", (e) => { if (!res.headersSent) json(res, 502, { error: "Desktop is restarting. Try again in a moment." }); else res.destroy(e); });
+    req.pipe(up); res.on("close", () => up.destroy());
+  }
+  /** WebSocket upgrades (terminal etc.): owner devices only. */
+  async function publicUpgrade(req, socket, head) {
+    await ready; const g = guestFor(req);
+    if (!isOwnerGuest(g) || !sameSite(req)) return socket.destroy();
+    const up = netConnect(app.port, "127.0.0.1", () => {
+      const h = ownerHeaders(req);
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n` + Object.entries(h).map(([k, v]) => `${k}: ${[].concat(v).join(", ")}`).join("\r\n") + "\r\n\r\n");
+      if (head?.length) up.write(head); up.pipe(socket); socket.pipe(up);
+    });
+    up.on("error", () => socket.destroy()); socket.on("error", () => up.destroy());
+  }
+
   /** Everything the public tunnel can reach. Nothing else exists on this port. */
   async function publicHandle(req, res) {
     await ready; sweep();
     const url = new URL(req.url, "http://x"), p = url.pathname;
     try {
+      if (!p.startsWith("/door/")) { const g = guestFor(req); if (isOwnerGuest(g)) return proxyToApp(req, res); } // the owner gets the whole Desktop
       if (req.method === "GET" && (p === "/" || p === "/index.html")) {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
         return res.end(await readFile(join(here, "door", "index.html"), "utf8"));
       }
       if (req.method === "GET" && p === "/door/people-chat.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); return res.end(await readFile(join(here, "../public/people-chat.mjs"), "utf8")); }
       if (req.method === "GET" && p === "/door/pc.css") { const css = (await readFile(join(here, "../public/style.css"), "utf8")).split("\n").filter((l) => /^\.pc[-{ ,.:\[]/.test(l)).join("\n"); res.writeHead(200, { "content-type": "text/css", "cache-control": "no-store" }); return res.end(css); }
-      if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? { in: true, name: g.name, owner: ownerName() } : { in: false }), true; }
+      if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? { in: true, name: g.name, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest" } : { in: false }), true; }
       if (req.method === "POST") { // same-site only (no cross-site form posts)
         const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
         try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }); } catch { return json(res, 403, { error: "Cross-site request rejected." }); }
@@ -85,13 +125,14 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       }
       if (p === "/door/api/login" && req.method === "POST") {
         const ip = ipOf(req), fails = recent(hits.fail, ip, HOUR); hits.failAll = hits.failAll.filter((t) => now() - t < HOUR);
-        if (fails.length >= 5 || hits.failAll.length >= 30) return json(res, 429, { error: "Too many tries. Try again later." });
+        hits.failDay = hits.failDay.filter((t) => now() - t < 24 * HOUR);
+        if (fails.length >= 5 || hits.failAll.length >= 30 || hits.failDay.length >= 10) return json(res, 429, { error: "Too many tries. Try again later." });
         const b = await readBody(req), code = String(b.code ?? "").replace(/\D/g, "");
         const g = code.length === 4 ? db.guests.find((x) => x.code === code) : null;
-        if (!g) { fails.push(now()); hits.failAll.push(now()); return json(res, 401, { error: "That number isn't let in." }); }
+        if (!g) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "That number isn't let in." }); }
         const ua = String(req.headers["user-agent"] ?? ""), kind = /iPhone/.test(ua) ? "an iPhone" : /iPad/.test(ua) ? "an iPad" : /Android/.test(ua) ? "an Android phone" : /Mac/.test(ua) ? "a Mac" : /Windows/.test(ua) ? "a Windows PC" : "a new device";
         await room(g).post("system", `${g.name} signed in on ${kind} with their number.`).catch(() => {});
-        const out = issueKey(g, res, { in: true, name: g.name, code: g.code, owner: ownerName() }); await save(); return out;
+        const out = issueKey(g, res, { in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest" }); await save(); return out;
       }
       if (p === "/door/api/logout" && req.method === "POST") {
         const g = guestFor(req), k = cookieKey(req);
@@ -119,7 +160,12 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     await ready; sweep();
     try {
       if (p === "/local/door/pending" && req.method === "GET") return json(res, 200, { pending: [...knocks.entries()].map(([code, k]) => ({ code, approved: k.approved, waitingSec: Math.round((now() - k.at) / 1000) })) }), true;
-      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys }) => ({ id, name, code, joinedAt, devices: keys.length })) }), true;
+      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys, role }) => ({ id, name, code, joinedAt, devices: keys.length, role: role ?? "guest" })) }), true;
+      if (p === "/local/door/role" && req.method === "POST") {
+        const b = await readBody(req), g = db.guests.find((x) => x.id === b.id || x.code === String(b.code ?? ""));
+        if (!g) return json(res, 404, { error: "No such guest." }), true;
+        g.role = b.role === "owner" ? "owner" : "guest"; await save(); return json(res, 200, { ok: true, name: g.name, role: g.role }), true;
+      }
       if (p === "/local/door/approve" && req.method === "POST") {
         const code = String((await readBody(req)).code ?? "").replace(/\D/g, ""), k = knocks.get(code);
         if (!k) return json(res, 404, { error: `No visitor is waiting with ${code || "that number"}.` }), true;
@@ -134,5 +180,5 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       return json(res, 404, { error: "Not found." }), true;
     } catch (e) { return json(res, e.status ?? 500, { error: e.message }), true; }
   }
-  return { publicHandle, ownerHandle, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
+  return { publicHandle, publicUpgrade, ownerHandle, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
 }

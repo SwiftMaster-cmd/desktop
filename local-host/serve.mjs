@@ -188,11 +188,13 @@ const codexTools = createCodexTools({ ...env, DATA_DIR: dataDir });
 process.once("exit", () => codexTools.close());
 const { createCoop } = await import("./coop.mjs");
 // The owner's Tailscale login: from .env, else asked from tailscale itself (never hard-coded in the repo).
+let ownerTsHost = String(env.OWNER_TAILSCALE_HOST ?? "");
 let ownerLogin = String(env.OWNER_TAILSCALE_LOGIN ?? process.env.OWNER_TAILSCALE_LOGIN ?? "").toLowerCase();
 if (!ownerLogin) try {
   const { execFileSync } = await import("node:child_process");
   const st = JSON.parse(execFileSync("tailscale", ["status", "--json"], { encoding: "utf8", timeout: 5000 }));
   ownerLogin = String(st.User?.[String(st.Self?.UserID)]?.LoginName ?? "").toLowerCase();
+  ownerTsHost = String(st.Self?.DNSName ?? "").replace(/\.$/, "");
 } catch (e) { console.warn("co-op: could not read the owner's Tailscale login; guests stay disabled", e.message); }
 const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
@@ -203,7 +205,7 @@ const peopleNames = {};
 // @ai / @claude / @codex in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
-const roomAgents = createRoomAgents({ ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
+const roomAgents = createRoomAgents({ sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
@@ -212,11 +214,12 @@ memberSpace.startTracking();
 // tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner",
+  app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g) => { const names = { owner: peopleNames.owner ?? "Owner", guest: g.name };
     return createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names, agents: roomAgents,
       askerFor: (who) => (who === "owner" ? { role: "owner", name: names.owner } : { role: "guest", name: names.guest }) }); } });
 const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
-createServer((req, res) => door.publicHandle(req, res)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
+createServer((req, res) => door.publicHandle(req, res)).on("upgrade", (req, socket, head) => door.publicUpgrade(req, socket, head)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;

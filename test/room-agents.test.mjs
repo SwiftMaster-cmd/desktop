@@ -57,17 +57,20 @@ test("tools follow the sender: owner full, member own book, guest none; Codex de
   await agents.ai(ctx({ role: "owner", name: "Boss" })); await agents.ai(ctx({ role: "member", name: "Gabe", book: "gabe" })); await agents.ai(ctx({ role: "guest", name: "Ana" }));
   assert.deepEqual(bodies.map((b) => b.tools?.map((t) => t.function.name) ?? null), [["health_today"], ["my_book_gabe"], null]);
 
-  await agents.claude(ctx({ role: "owner", name: "Boss" }));
-  assert.ok(runs[0].args.includes("auto") && !runs[0].args.includes("--tools") && runs[0].cwd === "/home/x");
+  await agents.claude({ ...ctx({ role: "owner", name: "Boss" }), room: "r1" });
+  assert.ok(runs[0].args.includes("auto") && !runs[0].args.includes("--tools") && runs[0].cwd === "/home/x" && runs[0].args.includes("--session-id"));
+  await agents.claude({ ...ctx({ role: "owner", name: "Boss" }), room: "r1" });
+  assert.equal(runs[1].args[runs[1].args.indexOf("--resume") + 1], runs[0].args[runs[0].args.indexOf("--session-id") + 1], "same room = same ongoing session");
+  runs.splice(0, 2);
   await agents.claude(ctx({ role: "guest", name: "Ana" }));
-  const g = runs[1].args;
+  const g = runs[1 - 1].args;
   assert.equal(g[g.indexOf("--tools") + 1], "WebSearch,WebFetch"); assert.equal(g[g.indexOf("--setting-sources") + 1], ""); assert.ok(g.includes("--strict-mcp-config"));
-  assert.notEqual(runs[1].cwd, "/home/x", "guests' Claude runs in an empty folder");
+  assert.notEqual(runs[0].cwd, "/home/x", "guests' Claude runs in an empty folder"); assert.ok(g.includes("--no-session-persistence"));
 
   assert.match(await agents.codex(ctx({ role: "member", name: "Gabe", book: "gabe" })), /only take requests from the owner/);
-  assert.equal(runs.length, 2, "Codex never ran for a member");
+  assert.equal(runs.length, 1, "Codex never ran for a member");
   await agents.codex(ctx({ role: "owner", name: "Boss" }));
-  assert.equal(runs[2].bin, "codex");
+  assert.equal(runs[1].bin, "codex");
 });
 
 test("prompt: only the current speaker directs tools; replies are public; tier by role", () => {

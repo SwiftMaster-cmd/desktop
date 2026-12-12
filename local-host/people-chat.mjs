@@ -64,7 +64,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     const all = await messages(), people = [...new Set(Object.entries(names).filter(([k]) => !BOTS.has(k)).map(([, v]) => v))];
     const transcript = all.slice(-25, -1).map((m) => `${m.name}: ${m.text}`).join("\n");
     touch(id, true);
-    const reply = await agents[id]({ question, transcript, asker: askerFor(who), people }).catch((e) => `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`);
+    const reply = await agents[id]({ question, transcript, asker: askerFor(who), people, room: file.split("/").pop().replace(/\.jsonl$/, "") }).catch((e) => `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`);
     presence.delete(id);
     await post(id, reply, { kind: "ai", name: LABEL[id] });
   }

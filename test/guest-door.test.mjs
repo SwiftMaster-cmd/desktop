@@ -75,3 +75,45 @@ test("the public door exposes nothing else and rejects cross-site posts and stra
     assert.match(await (await t.call(t.P, "/")).text(), /Your number/);
   } finally { await t.close(); }
 });
+
+test("a number the owner marks as theirs opens the whole Desktop as the owner; spoofed identity never gets through", async () => {
+  const seen = [];
+  const appSrv = createServer((q, r) => { seen.push({ url: q.url, method: q.method, h: q.headers }); r.writeHead(200, { "content-type": "text/plain" }); r.end("DESKTOP"); });
+  await new Promise((ok) => appSrv.listen(0, "127.0.0.1", ok));
+  const dataDir = await mkdtemp(join(tmpdir(), "door-"));
+  const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss", app: { port: appSrv.address().port, login: () => "owner@example.com", host: () => "laptop.example.ts.net" },
+    createRoom: (g) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name } }) });
+  const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
+  await new Promise((ok) => pub.listen(0, "127.0.0.1", ok)); await new Promise((ok) => own.listen(0, "127.0.0.1", ok));
+  const P = `http://127.0.0.1:${pub.address().port}`, O = `http://127.0.0.1:${own.address().port}`;
+  const call = (base, path, { body, cookie, origin = base, headers = {} } = {}) => fetch(base + path, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", origin, "cf-connecting-ip": "5.5.5.5", ...(cookie ? { cookie } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+  try {
+    const k = await (await call(P, "/door/api/knock", { body: {} })).json();
+    await call(O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await call(P, "/door/api/join", { body: { ticket: k.ticket, name: "Me" } }));
+    assert.match(await (await call(P, "/", { cookie })).text(), /Your number/, "still a guest until marked");
+    assert.equal(seen.length, 0);
+    assert.equal((await (await call(O, "/local/door/role", { body: { code: k.code, role: "owner" } })).json()).role, "owner");
+    const r = await call(P, "/api/items?x=1", { cookie, headers: { "tailscale-user-login": "attacker@evil", "cf-ray": "abc", "x-forwarded-host": "evil" } });
+    assert.equal(await r.text(), "DESKTOP");
+    const h = seen.at(-1).h;
+    assert.equal(seen.at(-1).url, "/api/items?x=1");
+    assert.equal(h["tailscale-user-login"], "owner@example.com"); assert.equal(h["cf-ray"], undefined); assert.equal(h["x-forwarded-host"], "laptop.example.ts.net"); assert.equal(h["x-forwarded-for"], "5.5.5.5");
+    await call(P, "/api/items", { cookie, body: { a: 1 } }); assert.equal(seen.at(-1).h.origin, "https://laptop.example.ts.net", "same-site posts pass with the app's own origin");
+    const n = seen.length;
+    assert.equal((await call(P, "/api/items", { cookie, body: { a: 1 }, origin: "https://evil.example" })).status, 403); assert.equal(seen.length, n, "cross-site post never reaches the app");
+    assert.equal((await (await call(P, "/door/api/me", { cookie })).json()).role, "owner");
+    assert.equal((await call(P, "/api/items")).status, 404, "no cookie: nothing but the door");
+    // a second device signs in with the number and is the owner too
+    const d2 = await call(P, "/door/api/login", { body: { code: k.code }, headers: { "cf-connecting-ip": "6.6.6.6" } });
+    assert.equal((await d2.json()).role, "owner");
+  } finally { pub.closeAllConnections(); own.closeAllConnections(); appSrv.closeAllConnections(); pub.close(); own.close(); appSrv.close(); await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test("sign-in by number stops for the day after 10 misses from anywhere", async () => {
+  const t = await setup();
+  try {
+    for (let i = 0; i < 10; i++) await t.call(t.P, "/door/api/login", { body: { code: "9999" }, ip: `10.0.0.${i}` });
+    assert.equal((await t.call(t.P, "/door/api/login", { body: { code: "9999" }, ip: "10.0.1.1" })).status, 429);
+  } finally { await t.close(); }
+});
