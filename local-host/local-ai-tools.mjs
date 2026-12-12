@@ -150,10 +150,12 @@ export async function bookCommand(text, who, { runImpl = run } = {}) {
     const r = await runImpl(W, ["book", "approve", m[1], "--by", who]);
     if (r.code !== 0) return `Couldn't approve: ${clip(r.err || r.out, 200)}`;
     const x = JSON.parse(r.out);
+    if (x.status === "done" && x.doneAt && Date.now() - x.doneAt > 5000) return `${x.id} was already finished earlier; nothing changed.`;
+    if (x.status !== "done" && x.status !== "pending") return `${x.id} is ${x.status}; nothing changed. Start a new one.`;
     if (x.status === "done") return `Done: ${x.id} approved by both. $${Math.abs(x.amount)} ${x.amount > 0 ? "added to" : "removed from"} ${x.book}'s book.`;
     return `You approved ${x.id}. Waiting for: ${["owner", "gabe"].filter((p) => !x.approvals[p]).join(", ")} (expires in ${Math.max(0, Math.round((x.expires - Date.now()) / 60e3))} min).`;
   }
-  if (/^(my book|books|book status)$/i.test(t)) { const r = await runImpl(W, ["book", "status", who === "owner" ? "all" : who]); return r.code ? clip(r.err, 200) : "```json\n" + clip(r.out, 3000) + "\n```"; }
+  if (/^(show\s+(me\s+)?)?(my\s+)?(book|books|book status|balance)[.!?]*$/i.test(t)) { const r = await runImpl(W, ["book", "status", who === "owner" ? "all" : who]); return r.code ? clip(r.err, 200) : "```json\n" + clip(r.out, 3000) + "\n```"; }
   return null;
 }
 

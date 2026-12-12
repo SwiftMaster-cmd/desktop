@@ -104,3 +104,19 @@ test("a door member's Claude works only inside their own folder: file tools scop
   assert.ok(a.includes("Read(./**)") && a.includes("Edit(./**)") && a.includes("--strict-mcp-config") && a.includes("dontAsk"));
   assert.match(buildPrompt({ label: "Claude", asker: { role: "guest", name: "Ana" }, question: "x" }), /\[\[LEVEL_UP\]\]/);
 });
+
+test("a member with a paper book gets their own book tools in Claude (and only theirs); the owner book is never handed out", async () => {
+  const runs = [];
+  const agents = createRoomAgents({ ownerOllama: async () => ({}), run: async (bin, args, o) => { runs.push({ args, cwd: o.cwd }); return "ok"; }, claudeBin: "claude" });
+  await agents.claude({ question: "show me my books", transcript: "", asker: { role: "member", name: "Gabe", book: "gabe", workspace: "/data/guests/g/workspace" }, people: [] });
+  const a = runs[0].args, cfg = JSON.parse(a[a.indexOf("--mcp-config") + 1]);
+  assert.deepEqual(cfg.mcpServers.book.args.slice(-1), ["gabe"]); assert.match(cfg.mcpServers.book.args[0], /book-mcp\.mjs$/);
+  assert.ok(a.includes("mcp__book") && a.includes("--strict-mcp-config") && !a.join(" ").includes("Bash"));
+  assert.match(buildPrompt({ label: "Claude", asker: { role: "member", name: "Gabe", book: "gabe" }, question: "x" }), /call my_book/);
+  runs.length = 0;
+  await agents.claude({ question: "x", transcript: "", asker: { role: "member", name: "Ana", workspace: "/w" }, people: [] });
+  assert.ok(!runs[0].args.includes("--mcp-config"));
+  runs.length = 0;
+  await agents.claude({ question: "x", transcript: "", asker: { role: "guest", name: "Mo", book: "gabe" }, people: [] });
+  assert.ok(!runs[0].args.includes("--mcp-config"), "a guest never gets a book even if one is named");
+});

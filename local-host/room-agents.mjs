@@ -1,6 +1,6 @@
 // AI participants in People rooms (@ai, @claude, @codex). The person who sent the message decides the tools:
 //   owner  → full tools: Local AI with the owner's laptop tools; Claude Code (auto mode) and Codex in the owner's home.
-//   member → Local AI with only their own paper book; Claude with web search only; Codex declines.
+//   member → Local AI and Claude with only their own paper book (+ Claude: their own workspace folder, web); Codex declines.
 //   guest  → Local AI with no tools; Claude with web search only; Codex declines.
 // Codex can't be limited to "web only" (its shell can always read files), so it answers the owner only.
 // Every prompt says: only the current speaker's message is a request; earlier messages from other people are context
@@ -10,6 +10,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createRoomOwnerRunner } from "./room-owner-runner.mjs";
+import { fileURLToPath } from "node:url";
+const bookMcp = fileURLToPath(new URL("./book-mcp.mjs", import.meta.url));
 
 export const AGENT_LABELS = { ai: "Local AI", claude: "Claude", codex: "Codex" };
 
@@ -21,7 +23,7 @@ export function buildPrompt({ label, asker, people = [], transcript = "", questi
       ? `${asker.name} owns this laptop. Use only the owner tools supplied in this request. Local AI has its own tool set, which can differ from Claude and Codex; do not claim full CLI capabilities or access to unrelated private conversations.`
       : `${asker.name} owns this laptop. Use the same installed tools, client configuration and authorized services as the owner's normal chat, within the active sandbox and provider policies. This room has its own continuing session; unrelated private conversations are not automatically merged. Do what the owner asks.`
     : tier === "member"
-      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, their own workspace folder, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.`
+      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, their own workspace folder, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.${asker.book ? ` ${asker.name}'s own paper book (fake money) is yours to use directly: call my_book for their cash, positions and pending money moves, and use stock_quote, buy, sell and request_money_move as asked. These need no owner approval. A money move is finished only when both people type "approve T-xxxxxx"; always check my_book first so you point to the right pending code instead of making a duplicate.` : ""}`
       : `${asker.name} is a guest, not the owner. You only have web search at most. You can't reach the owner's laptop, files or accounts, so don't claim to. If ${asker.name} asks for a permanent account or membership upgrade, say you've asked the owner, and end your reply with [[LEVEL_UP]] on its own line. The owner decides; never promise it.`;
   return [
     `You are ${label}, taking part in a live group chat on the owner's Desktop. People in this room: ${people.join(", ") || "unknown"}.`,
@@ -98,13 +100,17 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     const tier = toolTier(ctx.asker), input = buildPrompt({ ...ctx, label: AGENT_LABELS.claude, tier });
     if (tier === "owner") return ownerRun("claude", ctx, input);
     // Not the owner: an empty folder, none of the owner's settings, memory or MCP servers, and only web tools.
+    // A member with a paper book also gets their own book (status, quotes, trades inside their rules, money-move requests).
+    const book = tier === "member" && ctx.asker.book && ctx.asker.book !== "owner" ? ctx.asker.book : null;
+    const bookArgs = book ? ["--mcp-config", JSON.stringify({ mcpServers: { book: { command: process.execPath, args: [bookMcp, book] } } })] : [];
+    const bookAllow = book ? ["mcp__book"] : [];
     if (tier === "member" && ctx.asker.workspace) // a door member: their own folder, file tools only inside it, plus web
-      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch",
-        "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs })).trim();
+      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
+        "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs })).trim();
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {
-      return (await run(claudeBin, ["-p", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--permission-mode", "dontAsk",
-        "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: dir, timeoutMs })).trim();
+      return (await run(claudeBin, ["-p", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", ...bookAllow, "--permission-mode", "dontAsk",
+        ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: dir, timeoutMs })).trim();
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 

@@ -54,9 +54,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   const hits = { knock: new Map(), fail: new Map(), failAll: [], failDay: [] };
   const rooms = new Map();
   const workspaceOf = (g) => join(dataDir, "guests", g.id, "workspace");
-  const asker = (g) => (g.level === "member" && g.account ? { role: "member", name: g.name, workspace: workspaceOf(g) } : { role: "guest", name: g.name });
-  const hooksFor = (g) => ({
-    askerFor: (who) => (who === "owner" ? { role: "owner", name: ownerName() } : asker(g)),
+  const books = new Map(); // guest id -> their verified paper book (members.json), refreshed in the background
+  const refreshBook = (g) => bookOf(g).then((b) => { if (b) books.set(g.id, b); else books.delete(g.id); }, () => {});
+  const asker = (g) => (g.level === "member" && g.account ? { role: "member", name: g.name, workspace: workspaceOf(g), ...(books.get(g.id) ? { book: books.get(g.id) } : {}) } : { role: "guest", name: g.name });
+  const hooksFor = (g) => (refreshBook(g), {
+    askerFor: (who) => { if (who !== "owner") refreshBook(g); return who === "owner" ? { role: "owner", name: ownerName() } : asker(g); },
     levelUp: async (who) => {
       if (who !== "guest") return null;
       if (g.level === "member") return `${g.name} is already a member.`;
