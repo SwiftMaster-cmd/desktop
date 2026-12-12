@@ -3,19 +3,28 @@
 // When someone writes an approval with a code ("approve T-3f9a21", "I approve t-3f9a21") it is applied as THAT
 // person (identity = their login) and the room gets a system message with the outcome. "@ai …" asks the Local model,
 // which sees the recent conversation and answers in the room. The AI never approves anything.
-import { readFile, appendFile, mkdir } from "node:fs/promises";
+import { readFile, appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 20_000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
+export const BOTS = new Set(["system", "ai", "claude", "codex"]);
+const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
+/** "@claude hi" → once · "@claude! hi" → stays in the conversation · "@claude!!" → leaves. */
+export const agentTag = (text) => { const m = /^@(ai|claude|codex)(!{1,2})?(?=$|[\s:,.?])[:,]?\s*/i.exec(String(text)); return m ? { id: m[1].toLowerCase(), mode: m[2] === "!!" ? "stop" : m[2] === "!" ? "stay" : "once", rest: String(text).slice(m[0].length).trim() } : null; };
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(t-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, now = () => Date.now() }) {
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, now = () => Date.now() }) {
+  // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
+  agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
   const file = roomFile ?? join(dataDir, "people-chat", "room.jsonl"), dir = dirname(file); // guest threads pass their own file
   const presence = new Map(); // who -> { at, typing }
   const listeners = new Set();
-  let cache = null;
+  let cache = null, state = null, agentRuns = [];
+  const stateFile = file.replace(/\.jsonl$/, "") + ".state.json";
+  const loadState = async () => (state ??= await readFile(stateFile, "utf8").then(JSON.parse).catch(() => ({ sticky: null })));
+  const saveState = () => writeFile(stateFile, JSON.stringify(state), { mode: 0o600 }).catch(() => {});
   async function messages() {
     if (cache) return cache;
     try { cache = (await readFile(file, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { cache = []; }
@@ -39,11 +48,25 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
       const outcome = await bookCommand(`approve ${code}`, who).catch((e) => `Couldn't process ${code}: ${e.message}`);
       await post("system", `${names[who] ?? who} approved ${code.toUpperCase()}. ${outcome}`, { kind: "approval", code: code.toUpperCase() });
     }
-    if (/^@ai\b/i.test(msg.text) && askAI) {
-      const recent = (await messages()).slice(-20).map((m) => `${m.name}: ${m.text}`).join("\n");
-      const reply = await askAI({ question: msg.text.replace(/^@ai\b[:,]?\s*/i, ""), transcript: recent, asker: names[who] ?? who }).catch((e) => `(AI unavailable: ${e.message})`);
-      await post("ai", reply, { kind: "ai" });
-    }
+    if (code || BOTS.has(who)) return;
+    await loadState();
+    const tag = agentTag(msg.text); let id = null, question = msg.text;
+    if (tag) {
+      if (tag.mode === "stop") { if (state.sticky) { const was = state.sticky; state.sticky = null; await saveState(); await post("system", `${LABEL[was]} left the conversation.`, { kind: "agent" }); } return; }
+      if (!agents[tag.id]) return void (await post("system", `${LABEL[tag.id]} isn't available in this chat.`, { kind: "agent" }));
+      if (tag.mode === "stay") { state.sticky = tag.id; await saveState(); await post("system", `${LABEL[tag.id]} is in the conversation. No need to tag it. @${tag.id}!! to stop.`, { kind: "agent" }); }
+      id = tag.id; question = tag.rest; if (!question) return;
+    } else if (state.sticky && agents[state.sticky]) id = state.sticky;
+    else return;
+    agentRuns = agentRuns.filter((t) => now() - t < 3600e3);
+    if (agentRuns.length >= maxAgentPerHour) return void (await post("system", `AI replies are paused in this chat for a bit (${maxAgentPerHour} an hour).`, { kind: "agent" }));
+    agentRuns.push(now());
+    const all = await messages(), people = [...new Set(Object.entries(names).filter(([k]) => !BOTS.has(k)).map(([, v]) => v))];
+    const transcript = all.slice(-25, -1).map((m) => `${m.name}: ${m.text}`).join("\n");
+    touch(id, true);
+    const reply = await agents[id]({ question, transcript, asker: askerFor(who), people }).catch((e) => `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`);
+    presence.delete(id);
+    await post(id, reply, { kind: "ai", name: LABEL[id] });
   }
 
   /** Handles /local/people/* for an already-identified person ("owner" or a member's book name). */

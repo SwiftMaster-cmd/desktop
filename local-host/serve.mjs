@@ -200,12 +200,11 @@ const { createLocalAiTools, bookCommand } = await import("./local-ai-tools.mjs")
 const { createPeopleChat } = await import("./people-chat.mjs");
 // People chat (owner + members with a book). "@ai" questions go to the owner's Local model with the recent conversation.
 const peopleNames = {};
-const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, askAI: async ({ question, transcript, asker }) => {
-  const o = (await memberSpace.load())._owner ?? {}; if (!o.ollama) throw new Error("Local AI isn't set up");
-  const r = await fetch(String(o.ollama).replace(/\/$/, "") + "/api/chat", { method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: o.model ?? "qwen3.5:4b", stream: false, think: false, messages: [{ role: "system", content: "You are a helpful assistant sitting in a private chat between two friends. Answer the question briefly and plainly using the conversation for context. You cannot approve, move money or trade; if asked, say each person must type the approval themselves." }, { role: "user", content: `Conversation so far:\n${transcript}\n\n${asker} asks: ${question}` }] }) });
-  return (await r.json()).message?.content?.trim() || "(no answer)";
-} });
+// @ai / @claude / @codex in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
+const { createRoomAgents } = await import("./room-agents.mjs");
+const { bookTools } = await import("./local-ai-tools.mjs");
+const roomAgents = createRoomAgents({ ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
+const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
@@ -213,7 +212,9 @@ memberSpace.startTracking();
 // tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner",
-  createRoom: (g) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name } }) });
+  createRoom: (g) => { const names = { owner: peopleNames.owner ?? "Owner", guest: g.name };
+    return createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names, agents: roomAgents,
+      askerFor: (who) => (who === "owner" ? { role: "owner", name: names.owner } : { role: "guest", name: names.guest }) }); } });
 const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
 createServer((req, res) => door.publicHandle(req, res)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');

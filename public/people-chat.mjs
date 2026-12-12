@@ -34,7 +34,8 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   }
   function switchRoom(id) { if (id === room) return; room = id; me = null; messages = []; es?.close(); es = null; log.replaceChildren(); load(); paintRooms(); }
 
-  const others = () => Object.keys(names).filter((k) => k !== me);
+  const BOTS = ["system", "ai", "claude", "codex"];
+  const others = () => Object.keys(names).filter((k) => k !== me && !BOTS.includes(k));
   function paintStatus() {
     const o = others()[0]; if (!o) { who.textContent = "People"; status.textContent = ""; return; }
     const p = presence[o]; who.textContent = names[o] ?? o;
@@ -42,7 +43,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     status.dataset.state = p?.online ? "on" : "off";
   }
   function bubble(m) {
-    const row = el("div", "pc-row pc-" + (m.from === me ? "me" : m.from === "system" ? "system" : m.from === "ai" ? "ai" : "them"));
+    const row = el("div", "pc-row pc-" + (m.from === me ? "me" : m.from === "system" ? "system" : BOTS.includes(m.from) ? "ai" : "them"));
     if (m.from !== me && m.from !== "system") row.append(el("span", "pc-name", m.from === "ai" ? "Local AI" : m.name));
     const b = el("div", "pc-bubble", m.text); b.title = time(m.at);
     row.append(b, el("span", "pc-time", time(m.at)));
