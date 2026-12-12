@@ -53,8 +53,22 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     },
     approveLevel: async (code, who) => (who === "owner" ? approveLevel(g, code) : `Only ${ownerName()} can approve ${code}.`),
   });
-  async function approveLevel(g, code) {
+  // The owner can link a level-up to someone who already signs in with their own Tailscale/Google login (members.json),
+  // so they don't make a second account. Only the owner can do this; the guest never names the login.
+  async function memberFor(who) {
+    const raw = JSON.parse(await readFile(join(dataDir, "members.json"), "utf8").catch(() => "{}")), w = String(who).trim().toLowerCase();
+    const hit = Object.entries(raw).find(([k, v]) => k !== "_owner" && (k.toLowerCase() === w || String(v?.name ?? "").toLowerCase() === w));
+    return hit ? { login: hit[0].toLowerCase(), name: hit[1].name ?? hit[0] } : null;
+  }
+  async function approveLevel(g, code, link = null) {
     if (g.upgrade?.status !== "pending" || (code && g.upgrade.id !== code)) return `No pending request ${code ?? ""}.`.replace(" .", ".");
+    if (link) {
+      const m = await memberFor(link); if (!m) return `No member "${link}" in the member list.`;
+      if (db.guests.some((x) => x !== g && x.account?.linked === m.login)) return `${m.name} is already linked to another guest.`;
+      g.account = { linked: m.login, at: new Date(now()).toISOString() }; g.level = "member"; g.upgrade.status = "done";
+      await mkdir(workspaceOf(g), { recursive: true, mode: 0o700 }); await save();
+      return `${ownerName()} approved. ${g.name} is now a member using ${m.name}'s existing login. No new account needed.`;
+    }
     g.upgrade.status = "approved"; g.upgrade.approvedAt = new Date(now()).toISOString(); await save();
     return `${ownerName()} approved. ${g.name}, create your account to finish. You keep this chat and your number.`;
   }
@@ -116,8 +130,16 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer" });
         return res.end(await readFile(join(here, "door", "index.html"), "utf8"));
       }
-      if (req.method === "GET" && p === "/door/people-chat.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }); return res.end(await readFile(join(here, "../public/people-chat.mjs"), "utf8")); }
-      if (req.method === "GET" && p === "/door/pc.css") { const css = (await readFile(join(here, "../public/style.css"), "utf8")).split("\n").filter((l) => /^\.pc[-{ ,.:\[]/.test(l)).join("\n"); res.writeHead(200, { "content-type": "text/css", "cache-control": "no-store" }); return res.end(css); }
+      // These public renderers contain no account data. Keep an exact allowlist so the guest port
+      // cannot become a general filesystem or owner-module proxy through an import path.
+      if (req.method === "GET" && ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
+        res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+        return res.end(await readFile(join(here, "../public", p.slice("/door/".length)), "utf8"));
+      }
+      if (req.method === "GET" && p === "/door/pc.css") {
+        res.writeHead(200, { "content-type": "text/css", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+        return res.end(await readFile(join(here, "../public/style.css"), "utf8"));
+      }
       if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? meOf(g) : { in: false }), true; }
       if (p === "/door/api/account" && req.method === "POST") {
         const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
@@ -168,7 +190,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const b = await readBody(req), code = String(b.code ?? "").replace(/\D/g, "");
         const g = code.length === 4 ? db.guests.find((x) => x.code === code) : null;
         if (!g) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "That number isn't let in." }); }
-        if (g.account) { // members: number + password
+        if (g.account && !g.account.linked) { // members: number + password (linked members use their own existing login instead)
           if (!b.password) return json(res, 200, { needPassword: true });
           const [salt, stored] = g.account.pass.split(":"), got = await scrypt(String(b.password).slice(0, 200), salt, 64);
           if (!same(stored, got.toString("hex"))) { fails.push(now()); hits.failAll.push(now()); hits.failDay.push(now()); return json(res, 401, { error: "Wrong password." }); }
@@ -185,7 +207,9 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (p.startsWith("/door/api/chat/")) {
         const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
         req.url = "/local/people/" + p.slice("/door/api/chat/".length);
-        if (await room(g).handle(req, res, "guest")) return;
+        // Bind temporary room grants to this verified browser sign-in, never to a body field or
+        // to every future device that knows the guest's number. The raw cookie stays in the door.
+        if (await room(g).handle(req, res, "guest", { sessionId: sha(cookieKey(req)) })) return;
       }
       return json(res, 404, { error: "Not found." });
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); }
@@ -206,9 +230,9 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         levelUps: db.guests.filter((g) => g.upgrade?.status === "pending").map((g) => ({ id: g.id, name: g.name, code: g.upgrade.id })) }), true;
       if (p === "/local/door/level" && req.method === "POST") {
         const b = await readBody(req), g = db.guests.find((x) => x.id === b.id); if (!g) return json(res, 404, { error: "No such guest." }), true;
-        const out = await approveLevel(g, null); await room(g).post("system", out, { kind: "level" }).catch(() => {}); return json(res, 200, { ok: true, message: out }), true;
+        const out = await approveLevel(g, null, b.link ? String(b.link).slice(0, 200) : null); await room(g).post("system", out, { kind: "level" }).catch(() => {}); return json(res, 200, { ok: true, message: out }), true;
       }
-      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys, role, level, account }) => ({ id, name, code, joinedAt, devices: keys.length, role: role ?? "guest", level: level ?? "guest", account: account?.user ?? null })) }), true;
+      if (p === "/local/door/guests" && req.method === "GET") return json(res, 200, { guests: db.guests.map(({ id, name, code, joinedAt, keys, role, level, account }) => ({ id, name, code, joinedAt, devices: keys.length, role: role ?? "guest", level: level ?? "guest", account: account?.user ?? (account?.linked ? `linked:${account.linked}` : null) })) }), true;
       if (p === "/local/door/role" && req.method === "POST") {
         const b = await readBody(req), g = db.guests.find((x) => x.id === b.id || x.code === String(b.code ?? ""));
         if (!g) return json(res, 404, { error: "No such guest." }), true;

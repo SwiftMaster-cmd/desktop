@@ -155,7 +155,8 @@ const orchestration = createOrchestrationTools({ ...env, DATA_DIR: dataDir }, { 
 process.once('exit', () => orchestration.close());
 const { createCodexChatBridge } = await import("./codex-chat-bridge.mjs");
 const { REPLY_FORMAT } = await import("./local-tools.mjs");
-const codexChat = createCodexChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line." });
+const CODEX_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
+const codexChat = createCodexChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: CODEX_REPLY_FORMAT });
 process.once("exit", () => codexChat.close());
 const { createTogetherBridge } = await import("./together-bridge.mjs");
 const together = createTogetherBridge({ ...env, DATA_DIR: dataDir }, { repoPath: resolve(here, "..") });
@@ -205,7 +206,9 @@ const peopleNames = {};
 // @ai / @claude / @codex in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
-const roomAgents = createRoomAgents({ sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
+const roomAgents = createRoomAgents({ dataDir, agentLaunches, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
+  claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN,
+  sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });

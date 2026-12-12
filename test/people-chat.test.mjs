@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPeopleChat, approvalCode } from "../local-host/people-chat.mjs";
@@ -25,13 +25,16 @@ test("two people chat live; an approval runs as the person who wrote it; @ai ans
     const got = []; const sr = await fetch(base + "/local/people/stream", { headers: { "x-who": "owner" } }); const rd = sr.body.getReader();
     (async () => { const dec = new TextDecoder(); for (;;) { const { value, done } = await rd.read(); if (done) break; got.push(dec.decode(value)); } })().catch(() => {});
     await fetch(base + "/local/people/send", { method: "POST", headers: h("gabe"), body: JSON.stringify({ text: "hey, I approve T-abc123" }) });
-    await fetch(base + "/local/people/send", { method: "POST", headers: h("owner"), body: JSON.stringify({ text: "@ai did it go through?" }) });
+    await fetch(base + "/local/people/send", { method: "POST", headers: h("owner"), body: JSON.stringify({ text: "@ai did it go through?", visibility: "owner" }) }); // the owner's private lane
     await new Promise((ok) => setTimeout(ok, 150));
     assert.deepEqual(approvals, [["approve T-abc123", "gabe"]]);
     assert.match(asked[0].transcript, /Gabe: hey, I approve/);
     const hist = await (await fetch(base + "/local/people/history", { headers: h("gabe") })).json();
     assert.equal(hist.me, "gabe");
-    assert.deepEqual(hist.messages.map((m) => m.from), ["gabe", "system", "owner", "ai"]);
+    assert.deepEqual(hist.messages.map((m) => m.from), ["gabe", "system"], "owner agent work is private");
+    const ownerHist = await (await fetch(base + "/local/people/history", { headers: h("owner") })).json();
+    assert.deepEqual(ownerHist.messages.map((m) => m.from), ["gabe", "system", "owner", "ai"]);
+    assert.equal(ownerHist.messages.at(-1).visibility, "owner");
     assert.match(hist.messages[1].text, /Gabe approved T-ABC123\. Done/);
     assert.equal(hist.presence.owner.online, true);
     assert.ok(got.join("").includes('"type":"message"'), "live stream delivered messages");
@@ -39,4 +42,150 @@ test("two people chat live; an approval runs as the person who wrote it; @ai ans
     assert.ok(readFileSync(join(dataDir, "people-chat", "room.jsonl"), "utf8").split("\n").filter(Boolean).length === 4);
     rd.cancel().catch(() => {});
   } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+const waitFor = async (check) => { for (let n = 0; n < 100; n++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 10)); } throw new Error("Timed out waiting for room state"); };
+async function fixture({ agent, maxAgentPerHour } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), "pc-private-"));
+  const chat = createPeopleChat({ dataDir, names: { owner: "Boss", guest: "Ana", member: "Gabe" }, agents: { claude: agent ?? (async () => "answer") }, maxAgentPerHour,
+    askerFor: (who) => ({ role: who === "owner" ? "owner" : who === "member" ? "member" : "guest", name: who === "owner" ? "Boss" : "Ana", ...(who === "member" ? { book: "gabe" } : {}) }) });
+  const srv = http.createServer(async (req, res) => { if (!(await chat.handle(req, res, req.headers["x-who"]))) { res.writeHead(404); res.end(); } });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const call = (who, path, body) => fetch(base + "/local/people/" + path, { method: body ? "POST" : "GET", headers: { "x-who": who, origin: base, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { chat, call, history: async (who) => (await call(who, "history")).json(), close: () => { srv.closeAllConnections(); srv.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+}
+
+// Owner AI turns are shared with the room by default (owner's decision, 2026-12-12); the private lane
+// (visibility "owner") is what these privacy tests cover.
+test("owner requests, progress, errors and complete Kit replies never reach guest/member history, SSE, presence or agent context", async () => {
+  let release; const held = new Promise((r) => { release = r; }), asked = [], chunks = [];
+  const longReply = "private-result-" + "x".repeat(5000) + "\n```view\n<script>kit.note('complete');</script>\n```";
+  const t = await fixture({ agent: async (ctx) => { asked.push(ctx); if (ctx.asker.role === "owner") { await ctx.onProgress({ status: "working", provider: "claude" }); await held; return longReply; } return "Public answer"; } });
+  let reader;
+  try {
+    const stream = await t.call("guest", "stream"); reader = stream.body.getReader();
+    (async () => { const decoder = new TextDecoder(); for (;;) { const { value, done } = await reader.read(); if (done) return; chunks.push(decoder.decode(value)); } })().catch(() => {});
+    await t.call("owner", "send", { text: "@claude private-question-918", visibility: "owner" });
+    await waitFor(() => asked.length === 1);
+    const guestDuring = await t.history("guest"), ownerDuring = await t.history("owner");
+    assert.equal(guestDuring.running ?? null, null, "a private run is invisible to guests");
+    assert.equal(guestDuring.presence.claude, undefined, "private typing stays private");
+    assert.equal(ownerDuring.running.provider, "claude");
+    assert.equal(asked[0].ownerOnly, true);
+    assert.equal(guestDuring.messages.length, 0);
+    release();
+    const ownReply = await waitFor(async () => (await t.history("owner")).messages.find((m) => m.from === "claude" && m.kind === "ai"));
+    assert.equal(ownReply.visibility, "owner"); assert.equal(ownReply.text, longReply, "rich reply is not cut off at 4000 characters");
+    await t.call("guest", "send", { text: "@claude public question", role: "owner", visibility: "owner" });
+    await waitFor(async () => (await t.history("guest")).messages.some((m) => m.text === "Public answer"));
+    assert.equal(asked[1].asker.role, "guest");
+    assert.equal(asked[1].ownerOnly, false);
+    assert.doesNotMatch(asked[1].transcript, /private-question|private-result|Claude is working/);
+    for (const who of ["guest", "member"]) {
+      const h = await t.history(who);
+      assert.ok(h.messages.every((m) => m.visibility !== "owner"));
+      assert.doesNotMatch(JSON.stringify(h), /private-question|private-result/);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.doesNotMatch(chunks.join(""), /private-question|private-result|"visibility":"owner"/);
+    assert.ok(chunks.join("").includes("Public answer"));
+  } finally { release(); await reader?.cancel().catch(() => {}); t.close(); }
+});
+
+test("room turns are serialized with receipt-time context; guest sticky controls cannot replace or stop the owner's agent", async () => {
+  const asked = []; let release; const held = new Promise((r) => { release = r; });
+  const t = await fixture({ agent: async (ctx) => { asked.push(ctx); if (asked.length === 1) await held; return `answer ${asked.length}`; } });
+  try {
+    await t.call("owner", "send", { text: "@claude! first-owner" });
+    await waitFor(() => asked.length === 1);
+    await t.call("owner", "send", { text: "second-owner" });
+    await t.call("guest", "send", { text: "@claude!!" });
+    await t.call("guest", "send", { text: "later-guest-context" });
+    await t.call("owner", "send", { text: "third-owner" });
+    assert.equal(asked.length, 1, "second native session cannot start while first is active");
+    release();
+    await waitFor(async () => (await t.history("owner")).messages.filter((m) => m.kind === "ai").length === 3);
+    assert.deepEqual(asked.map((c) => c.question), ["first-owner", "second-owner", "third-owner"]);
+    assert.ok(asked.every((c) => c.asker.role === "owner"));
+    assert.doesNotMatch(asked[1].transcript, /later-guest-context|third-owner|answer 1/, "queued turn keeps the accepted context, not later messages");
+    await t.call("owner", "send", { text: "@claude!!" });
+    await t.call("owner", "send", { text: "Shared human message" });
+    assert.ok((await t.history("guest")).messages.some((m) => m.text === "Shared human message"));
+  } finally { release(); t.close(); }
+});
+
+test("a guest cannot exhaust owner reply quota or stop owner work; owner stop has a stale-turn check", async () => {
+  let began = false;
+  const t = await fixture({ maxAgentPerHour: 1, agent: async (ctx) => {
+    if (ctx.asker.role !== "owner") return "public reply";
+    began = true;
+    await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+    throw new Error("private-runtime-error");
+  } });
+  try {
+    await t.call("guest", "send", { text: "@claude hello" });
+    await waitFor(async () => (await t.history("guest")).messages.some((m) => m.text === "public reply"));
+    await t.call("owner", "send", { text: "@claude work", visibility: "owner" });
+    await waitFor(() => began);
+    const { running } = await t.history("owner");
+    assert.equal((await t.call("guest", "stop", { id: running.id })).status, 403);
+    assert.equal((await t.call("owner", "stop", { id: "old-turn" })).status, 409);
+    assert.equal((await t.call("owner", "stop", { id: running.id })).status, 200);
+    await waitFor(async () => (await t.history("owner")).messages.some((m) => m.text === "(Claude stopped.)"));
+    assert.equal((await t.history("owner")).running, null);
+    assert.doesNotMatch(JSON.stringify(await t.history("guest")), /stopped|private-runtime-error/);
+  } finally { t.close(); }
+});
+
+test("view store is scoped to private bot messages and the room; guests, spoofed sources and stale versions are refused", async () => {
+  const t = await fixture(), other = await fixture();
+  try {
+    await t.call("owner", "send", { text: "@claude make a view", visibility: "owner" });
+    const source = await waitFor(async () => (await t.history("owner")).messages.find((m) => m.kind === "ai"));
+    const endpoint = `view-store?message=${source.id}&ns=game`;
+    assert.equal((await t.call("guest", endpoint)).status, 403);
+    assert.equal((await t.call("member", endpoint, { ns: "game", op: "set", key: "best", value: 9 })).status, 403);
+    assert.equal((await other.call("owner", endpoint)).status, 403, "message from another room is not a valid capability");
+    const human = (await t.history("owner")).messages.find((m) => m.from === "owner");
+    assert.equal((await t.call("owner", `view-store?message=${human.id}&ns=game`)).status, 403);
+    assert.deepEqual(await (await t.call("owner", endpoint)).json(), { data: {}, version: 0 });
+    const set = await t.call("owner", endpoint, { ns: "game", op: "set", key: "best", value: 9, version: 0 });
+    assert.deepEqual(await set.json(), { data: { best: 9 }, version: 1 });
+    assert.equal((await t.call("owner", endpoint, { ns: "game", op: "set", key: "best", value: 1, version: 0 })).status, 409);
+    assert.equal((await t.call("owner", endpoint, { ns: "game", op: "set", key: "__proto__", value: {}, version: 1 })).status, 400);
+    assert.equal((await t.call("owner", endpoint, { ns: "game", op: "set", key: "best", value: 99 })).status, 409, "writes require the version from a fresh read");
+    const concurrent = await Promise.all([1, 2].map((value) => t.call("owner", endpoint, { ns: "game", op: "append", key: "scores", value, version: 1 })));
+    assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409], "one concurrent stale writer is refused");
+    const latest = await (await t.call("owner", endpoint)).json();
+    assert.equal(latest.data.best, 9); assert.equal(latest.data.scores.length, 1);
+  } finally { t.close(); other.close(); }
+});
+
+test("prompts keep whole recent messages within 64k bytes and omit operational progress", async () => {
+  let asked;
+  const t = await fixture({ agent: async (ctx) => { asked = ctx; return "done"; } });
+  try {
+    await t.chat.post("claude", "omitted-large-kit-" + "x".repeat(90_000), { visibility: "owner", kind: "ai" });
+    await t.chat.post("claude", "operational-progress-only", { visibility: "owner", kind: "agent-progress" });
+    for (let n = 0; n < 20; n++) await t.chat.post("owner", `prior-${n}:` + "я".repeat(3000), { visibility: "owner" });
+    await t.call("owner", "send", { text: "@claude current-question", visibility: "owner" });
+    await waitFor(() => asked);
+    assert.equal(asked.question, "current-question");
+    assert.ok(Buffer.byteLength(asked.transcript, "utf8") <= 64_000);
+    assert.match(asked.transcript, /prior-19:/);
+    assert.doesNotMatch(asked.transcript, /operational-progress-only|omitted-large-kit|current-question/);
+    assert.ok(asked.transcript.split("\n").every((line) => /^Boss: prior-\d+:я+$/.test(line)), "whole messages, no broken rich documents");
+  } finally { t.close(); }
+});
+
+test("by default the owner's AI turns are shared with the room; only the private lane hides them", async () => {
+  const t = await fixture();
+  try {
+    await t.call("owner", "send", { text: "@claude shared-question" });
+    await waitFor(async () => (await t.history("guest")).messages.some((m) => m.from === "claude" && m.kind === "ai"));
+    const guest = await t.history("guest");
+    assert.ok(guest.messages.some((m) => m.text === "@claude shared-question"));
+    assert.equal(guest.ownerAgentRepliesPrivate, false);
+  } finally { t.close(); }
 });

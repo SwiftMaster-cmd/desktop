@@ -45,6 +45,6 @@ The widget uses the ESV API at `https://api.esv.org/v3/passage/text/`, not Bible
 
 ## Connection state and boundaries
 
-The shared launcher provides this guide on every normal Desktop owner Claude/Codex chat turn, including resumed conversations, regardless of the working folder. Standalone CLI sessions and separate planning/automation providers do not use this launcher. The guide contains no passwords, keys, tokens or private records.
+The shared launcher provides this guide on every normal Desktop owner Claude/Codex chat turn, including resumed conversations and owner-directed agent turns in People rooms, regardless of the working folder. People rooms keep separate ongoing owner sessions per room, provider and audience; guests never resume them using owner tools. Standalone CLI sessions and separate planning/automation providers do not use this launcher. The guide contains no passwords, keys, tokens or private records. See `docs/people-agents.md` for room collaboration and rendering boundaries.
 
 MCP configuration and source catalogs describe available interfaces. Actual tool results establish access; provider timestamps establish freshness. A provider-specific expired login still needs the normal private authorization flow. A missing native MCP tool does not establish that an independently configured local Desktop service is missing. If a required local request is denied or a sandbox prohibits it, report the exact limitation and use the supported authorization path.

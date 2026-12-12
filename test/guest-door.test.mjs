@@ -1,24 +1,142 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGuestDoor } from "../local-host/guest-door.mjs";
 import { createPeopleChat } from "../local-host/people-chat.mjs";
 
 async function setup() {
-  const dataDir = await mkdtemp(join(tmpdir(), "door-")), asked = [];
+  const dataDir = await mkdtemp(join(tmpdir(), "door-")), asked = [], calls = [];
+  const answer = async (c) => { calls.push(c); asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : "hi"; };
   const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss",
-    createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: async (c) => { asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : "hi"; } }, ...hooks }) });
+    createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: answer, codex: answer }, ...hooks }) });
   const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
   await new Promise((ok) => pub.listen(0, "127.0.0.1", ok)); await new Promise((ok) => own.listen(0, "127.0.0.1", ok));
   const P = `http://127.0.0.1:${pub.address().port}`, O = `http://127.0.0.1:${own.address().port}`;
   const call = (base, path, { body, cookie, method, origin = base, ip = "1.1.1.1" } = {}) => fetch(base + path, { method: method ?? (body ? "POST" : "GET"),
     headers: { "content-type": "application/json", origin, "cf-connecting-ip": ip, ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  return { dataDir, P, O, call, asked, close: async () => { pub.closeAllConnections(); own.closeAllConnections(); pub.close(); own.close(); await rm(dataDir, { recursive: true, force: true }); } };
+  return { dataDir, P, O, call, asked, calls, close: async () => { pub.closeAllConnections(); own.closeAllConnections(); pub.close(); own.close(); await rm(dataDir, { recursive: true, force: true }); } };
 }
 const cookieOf = (r) => r.headers.get("set-cookie").split(";")[0];
+
+test("guest rich-rendering assets are public through an exact allowlist, without exposing owner modules", async () => {
+  const t = await setup();
+  try {
+    for (const name of ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"]) {
+      const r = await t.call(t.P, `/door/${name}`);
+      assert.equal(r.status, 200, name);
+      assert.match(r.headers.get("content-type"), /javascript/);
+      assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+    }
+    assert.match(await (await t.call(t.P, "/door/pc.css")).text(), /\.ct-view/);
+    for (const path of ["/door/claude-terminal.mjs", "/door/local-tools.mjs", "/door/agent-sessions.json", "/door/api/chat/view-store?ns=private"]) {
+      assert.ok([401, 404].includes((await t.call(t.P, path)).status), path);
+    }
+  } finally { await t.close(); }
+});
+
+test("explicit private owner agent requests and answers stay private through the actual guest door routes", async () => {
+  const t = await setup();
+  try {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Ana" } }));
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    const question = "@claude owner connection check private fixture";
+    await t.call(t.O, `/local/people/send?room=${g.id}`, { body: { text: question, visibility: "owner" } });
+    let owner, ownReply;
+    for (let i = 0; i < 30; i++) {
+      owner = await (await t.call(t.O, `/local/people/history?room=${g.id}`)).json();
+      ownReply = owner.messages.find((m) => m.from === "claude" && m.kind === "ai");
+      if (ownReply) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(ownReply?.visibility, "owner");
+    assert.equal(owner.messages.find((m) => m.text === question)?.visibility, "owner");
+    const guest = await (await t.call(t.P, "/door/api/chat/history", { cookie })).json();
+    assert.ok(!guest.messages.some((m) => m.text === question || m.id === ownReply.id));
+    assert.ok(!guest.messages.some((m) => m.visibility === "owner"));
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@claude public fixture", role: "owner", visibility: "owner" } });
+    for (let i = 0; i < 20 && t.asked.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(t.asked.at(-1).role, "guest", "request-body role cannot select owner tools");
+    const blocked = await t.call(t.P, `/door/api/chat/view-store?message=${ownReply.id}&ns=test`, { cookie });
+    assert.equal(blocked.status, 403, "even a known private message ID cannot open owner storage");
+  } finally { await t.close(); }
+});
+
+test("owner-directed full-tool work is shared by default, while guests cannot select the owner's tools", async () => {
+  const t = await setup();
+  try {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Ana" } }));
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    const question = "@claude build this with Ana";
+    await t.call(t.O, `/local/people/send?room=${g.id}`, { body: { text: question } });
+    let shared;
+    for (let i = 0; i < 30; i++) {
+      shared = await (await t.call(t.P, "/door/api/chat/history", { cookie })).json();
+      if (shared.messages.some((m) => m.from === "claude" && m.kind === "ai")) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(t.asked[0].role, "owner", "owner-directed work gets owner tools");
+    assert.ok(shared.messages.some((m) => m.text === question), "guest sees owner request");
+    assert.ok(shared.messages.some((m) => m.from === "claude" && m.kind === "ai"), "guest sees owner agent answer");
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@claude follow up", role: "owner" } });
+    for (let i = 0; i < 20 && t.asked.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(t.asked.at(-1).role, "guest", "being in the shared conversation never grants owner tools");
+  } finally { await t.close(); }
+});
+
+test("guest ideas require owner approval, with once and device-bound session grants through the real door", async () => {
+  const t = await setup();
+  const poll = async (read, check) => {
+    for (let i = 0; i < 60; i++) { const value = await read(); if (check(value)) return value; await new Promise((r) => setTimeout(r, 10)); }
+    assert.fail("expected approval state was not reached");
+  };
+  try {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Ana" } }));
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    const history = () => t.call(t.O, `/local/people/history?room=${g.id}`).then((r) => r.json());
+    const propose = (text, guestCookie = cookie) => t.call(t.P, "/door/api/chat/send", { cookie: guestCookie, body: { text } });
+    const act = (item, action, asGuest = false) => t.call(asGuest ? t.P : t.O, asGuest ? "/door/api/chat/permission" : `/local/people/permission?room=${g.id}`, { cookie, body: { id: item.id, version: item.version, action } });
+    await propose("@codex first idea");
+    let h = await poll(history, (v) => v.permissions?.pending?.some((p) => p.question.includes("first idea")));
+    let request = h.permissions.pending.find((p) => p.question.includes("first idea"));
+    assert.equal(t.calls.length, 0, "guest cannot invoke full agent before approval");
+    assert.equal((await act(request, "once", true)).status, 403);
+    assert.equal((await act(request, "once")).status, 200);
+    await poll(async () => t.calls, (v) => v.length === 1);
+    assert.equal(t.calls[0].asker.role, "owner");
+    assert.match(t.calls[0].question, /first idea/);
+    assert.equal(t.calls[0].ownerOnly, false);
+    assert.equal(t.calls[0].delegation?.approvedBy, "owner");
+    assert.equal((await act(request, "once")).status, 409, "duplicate approval cannot repeat a task");
+    await propose("@codex second idea");
+    h = await poll(history, (v) => v.permissions?.pending?.some((p) => p.question.includes("second idea")));
+    request = h.permissions.pending.find((p) => p.question.includes("second idea"));
+    assert.equal((await act(request, "session")).status, 200);
+    h = await poll(history, (v) => v.permissions?.grants?.length === 1 && t.calls.length === 2);
+    const grant = h.permissions.grants[0];
+    await propose("@codex third idea");
+    await poll(async () => t.calls, (v) => v.length === 3);
+    const otherCookie = cookieOf(await t.call(t.P, "/door/api/login", { body: { code: k.code }, ip: "2.2.2.2" }));
+    await propose("@codex new device idea", otherCookie);
+    await poll(history, (v) => v.permissions?.pending?.some((p) => p.question.includes("new device idea")));
+    assert.equal(t.calls.length, 3, "a new login does not inherit this device's grant");
+    assert.equal((await act(grant, "revoke")).status, 200);
+    await propose("@codex after revoke idea");
+    await poll(history, (v) => v.permissions?.pending?.some((p) => p.question.includes("after revoke idea")));
+    assert.equal(t.calls.length, 3);
+    const guest = await (await t.call(t.P, "/door/api/chat/history", { cookie })).json();
+    assert.ok(guest.messages.some((m) => m.from === "codex" && m.kind === "ai"), "approved results stay visible to the guest");
+    assert.doesNotMatch(JSON.stringify(guest.permissions), /sessionId|principal|cookie|token/i);
+  } finally { await t.close(); }
+});
 
 test("visitor gets a number, owner lets it in, visitor names themselves and chats privately with the owner", async () => {
   const t = await setup();
@@ -145,5 +263,26 @@ test("level up: a guest asks an agent, only the owner approves, the guest must m
     assert.deepEqual(await (await t.call(t.P, "/door/api/login", { body: { code: k.code }, ip: "3.3.3.3" })).json(), { needPassword: true });
     assert.equal((await t.call(t.P, "/door/api/login", { body: { code: k.code, password: "nope" }, ip: "3.3.3.3" })).status, 401);
     assert.equal((await t.call(t.P, "/door/api/login", { body: { code: k.code, password: "0123456789" }, ip: "3.3.3.4" })).status, 200);
+  } finally { await t.close(); }
+});
+
+test("level up linked to an existing member login: no new account, member tools, and only the owner can link", async () => {
+  const t = await setup(); const wait = () => new Promise((r) => setTimeout(r, 40));
+  try {
+    await writeFile(join(t.dataDir, "members.json"), JSON.stringify({ "gabe@example.com": { name: "Gabe" }, _owner: {} }));
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Gabe" } }));
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "level up" } }); await wait();
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    assert.equal((await t.call(t.P, "/local/door/level", { cookie, body: { id: g.id, link: "gabe" } })).status, 404, "not reachable from the public door");
+    assert.match((await (await t.call(t.O, "/local/door/level", { body: { id: g.id, link: "nobody" } })).json()).message, /No member/);
+    const out = await (await t.call(t.O, "/local/door/level", { body: { id: g.id, link: "Gabe" } })).json();
+    assert.match(out.message, /existing login/);
+    const me = await (await t.call(t.P, "/door/api/me", { cookie })).json();
+    assert.equal(me.level, "member"); assert.equal(me.needsAccount, false);
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@claude hi" } }); await wait();
+    assert.equal(t.asked.at(-1).role, "member");
+    assert.equal((await t.call(t.P, "/door/api/login", { body: { code: k.code }, ip: "4.4.4.4" })).status, 200, "number signs in, no password prompt");
   } finally { await t.close(); }
 });
