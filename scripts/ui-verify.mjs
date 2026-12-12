@@ -31,6 +31,8 @@ const hiddenReply = (markup) => `<div id="kit-history" style="display:none">${bu
 const SCEN = {
   ...Object.fromEntries(['claude', 'codex', 'together'].map(provider => [`chat-recovery-${provider}`, `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`])),
   'chat-recovery-claude-unaccepted': `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`,
+  'chat-switcher-open': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
+  'chat-switcher-pick': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
   "kit-history-hidden": hiddenReply(historyReply),
   "kit-board-hidden": hiddenReply(boardReply),
   "kit-board-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);${CL}`,
@@ -103,6 +105,25 @@ const probe = `(${function () {
     if (!document.querySelector('.ct-log')?.textContent.includes('Recovered reply from the laptop.')) bad.push('saved answer was not recovered');
     if (!document.querySelector('.ct-conn')?.hidden) bad.push('retry bar remained after successful recovery');
     if (document.querySelector('.ct-compose')?.classList.contains('ct-working')) bad.push('composer remained working after recovery');
+  }
+  if (document.body.dataset.scenario.startsWith('chat-switcher-')) { // six assistants fold behind one button at the start of the message box
+    const r = window.__switcher;
+    if (!r) bad.push('fixture did not run'); else {
+      bad.push(...r.errors.map((e) => 'error: ' + e));
+      if (!r.inCompose) bad.push('switcher is not inside the message box');
+      if (!r.closedHidden) bad.push('assistants visible before tapping the switcher');
+      if (document.querySelector('.ct-dock .ct-bead')) bad.push('assistant bar still in the dock');
+      if (document.body.dataset.scenario === 'chat-switcher-open') {
+        if (!r.openShown || r.beads !== 6) bad.push(`switcher did not open six assistants (${r.beads})`);
+        const p = document.querySelector('.ct-switch-pop').getBoundingClientRect(), c = document.querySelector('.ct-compose').getBoundingClientRect();
+        if (p.left < 0 || p.right > innerWidth + 1) bad.push('assistant bar spills off screen');
+        if (p.bottom > c.top + 2) bad.push('assistant bar covers the message box');
+      } else {
+        if (r.afterHidden !== true) bad.push('picking an assistant did not close the bar');
+        if (r.afterId !== 'people') bad.push('switcher did not show the picked assistant');
+        if (!r.peopleSeat) bad.push('switcher did not move into the People message box');
+      }
+    }
   }
   if (document.body.dataset.scenario === "kit-error-render") {
     const events = window.__renderEvents || [], d = document.querySelector("iframe[data-kit]")?.contentDocument;
@@ -239,7 +260,7 @@ const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();
@@ -248,6 +269,7 @@ const server = http.createServer((req, res) => {
   if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, Number(u.searchParams.get("ms")) || 1800);
   if (u.pathname === "/report") { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { reports.set(new URLSearchParams(u.searchParams.get("n")).get("k"), JSON.parse(b)); res.end("ok"); }); return; }
   if (u.pathname === "/page") { const n = u.searchParams.get("s"); res.writeHead(200, { "content-type": "text/html" }); return void res.end(page(n, SCEN[n])); }
+  if (u.pathname === '/chat-switcher-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-switcher-fixture.mjs'))); }
   if (u.pathname === '/chat-recovery-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-recovery-fixture.mjs'))); }
   const f = path.join(pub, path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ""));
   fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); return void res.end(); } res.writeHead(200, { "content-type": f.endsWith(".css") ? "text/css" : f.endsWith(".mjs") ? "text/javascript" : "application/octet-stream" }); res.end(d); });

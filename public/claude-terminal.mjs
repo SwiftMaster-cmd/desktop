@@ -1156,7 +1156,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     for (let k = 0; k < 5; k++) meter.append(el('i'));
     ctx.append(what, meter, time);
     b.append(ico, el('span', 'ct-bead-light'), ctx);
-    b.onclick = () => go(id); beads.set(id, { b, what, meter, time }); seg.append(b);
+    b.onclick = () => { go(id); setPick(false); }; beads.set(id, { b, what, meter, time }); seg.append(b);
   }
   // Pager: full arrows if you page back often (or you're not on the latest exchange), otherwise a quiet count.
   const pg = el('div', 'ct-island-pager'), pgPrev = el('button', 'ct-pg-btn', '‹'), pgLabel = el('button', 'ct-pg-label'), pgNext = el('button', 'ct-pg-btn', '›');
@@ -1171,7 +1171,25 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   menu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>';
   menu.append(badge); badge.hidden = true;
   menu.onclick = (e) => { e.stopPropagation(); router.current?.ui.openPanel?.(serverTasks); };
-  island.append(seg, pg, menu);
+  // The six assistants live behind one button beside the message box (the current one's symbol);
+  // tapping it opens them in a small floating bar just above, and picking one closes it again.
+  const pick = el('button', 'ct-switch-btn'), pop = el('div', 'ct-switch-pop');
+  pick.type = 'button'; pick.setAttribute('aria-haspopup', 'true'); pick.setAttribute('aria-expanded', 'false');
+  pop.hidden = true; pop.append(seg);
+  const placePop = () => { const r = pick.getBoundingClientRect(); pop.style.bottom = `${Math.max(8, innerHeight - r.top + 8)}px`; pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`; };
+  const setPick = (open) => { pop.hidden = !open; pick.setAttribute('aria-expanded', String(open)); pick.classList.toggle('on', open); if (open) placePop(); };
+  pick.onclick = (e) => { e.preventDefault(); e.stopPropagation(); setPick(pop.hidden); };
+  document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target) && !pick.contains(e.target)) setPick(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { setPick(false); pick.focus(); } });
+  addEventListener('resize', () => { if (!pop.hidden) placePop(); });
+  // Put the button at the start of whichever message box is showing; with no box (Terminal) it waits in the dock.
+  const seatPick = () => {
+    const surface = [...surfaces.children].find((x) => !x.hidden);
+    const row = surface?.querySelector('.ct-compose-row, .pc-compose');
+    const home = row && row.offsetParent !== null ? row : island;
+    if (pick.parentNode !== home) home.prepend(pick);
+  };
+  island.append(pg, menu);
   // One glass capsule, fixed-width cells, one pill. Position is a single number (--p = fractional cell index), so
   // there is nothing to measure: tap/paint set it to an integer and the CSS spring glides; dragging sets it
   // continuously from your finger with the transition off, and release snaps to the nearest cell.
@@ -1193,12 +1211,12 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     seg.classList.remove('is-dragging'); near(null);
     const eat = (c) => { c.stopPropagation(); c.preventDefault(); }; seg.addEventListener('click', eat, true); setTimeout(() => seg.removeEventListener('click', eat, true), 320);
     const target = cancel ? null : ids[Math.round(fracAt(e.clientX))];
-    if (target) go(target); paint();
+    if (target) { go(target); setPick(false); } paint();
   };
   seg.addEventListener('pointerup', (e) => finish(e, false)); seg.addEventListener('pointercancel', (e) => finish(e, true));
   dock.append(status, island);
   const surfaces = el('div', 'ct-chat-surfaces');
-  root.replaceChildren(surfaces, dock);
+  root.replaceChildren(surfaces, dock, pop);
   // Swipe in from the left edge opens conversations, new chat and settings.
   { let x0 = null, y0 = 0, done = false;
     const edge = Math.max(24, Math.round(innerWidth * 0.06));
@@ -1257,6 +1275,12 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       b.title = `${DOCK.find((d) => d[0] === id)[1]}${st.working ? ' · ' + (st.label || 'working') : st.error ? ' · last reply had a problem' : ''}`;
     }
     island.classList.toggle('is-busy', busy > 0);
+    const curLabel = DOCK.find((d) => d[0] === active)?.[1] ?? 'Claude';
+    if (pick.dataset.id !== active) { pick.dataset.id = active; pick.className = `ct-switch-btn ct-v-${active}${pop.hidden ? '' : ' on'}`; pick.innerHTML = `<span class="ct-bead-ico">${dockIcon(active)}</span><span class="ct-bead-light"></span>`; }
+    const othersBusy = DOCK.some(([id]) => id !== active && beads.get(id).b.classList.contains('is-working'));
+    pick.classList.toggle('is-working', othersBusy || beads.get(active)?.b.classList.contains('is-working'));
+    pick.setAttribute('aria-label', `${curLabel} · switch assistant`); pick.title = pick.getAttribute('aria-label');
+    seatPick();
     if (status.textContent !== line) status.textContent = line; status.classList.toggle('is-on', !!line);
     // Adaptive pager.
     const info = cur === 'terminal' ? null : router.current?.ui.pagerInfo?.();

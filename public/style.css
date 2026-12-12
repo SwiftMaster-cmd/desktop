@@ -5251,3 +5251,20 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-room{flex:none;font:inherit;font-size:13px;padding:6px 12px;border-radius:16px;border:1px solid var(--line,rgba(255,255,255,.14));background:transparent;color:var(--muted)}
 .pc-room[aria-current="true"]{color:var(--text);border-color:rgba(255,255,255,.4)}
 .pc-knock{color:var(--text);background:var(--tile,#1c1c1e)}
+/* Assistant switcher: one round button at the start of the message box; the six assistants open in a floating bar above it */
+.ct-switch-btn{position:relative;flex:none;display:grid;place-items:center;width:38px;height:38px;margin:0 .1rem 0 0;padding:0;border:0;border-radius:50%;background:#ffffff0f;color:var(--voice,var(--text));cursor:pointer;transition:background-color .2s,transform .25s cubic-bezier(.22,1.12,.36,1)}
+.ct-switch-btn:hover,.ct-switch-btn.on{background:#ffffff1f}
+.ct-switch-btn:active{transform:scale(.9)}
+.ct-switch-btn:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--muted) 50%,transparent)}
+.ct-switch-btn .ct-bead-ico{display:grid;place-items:center}
+.ct-switch-btn svg{width:20px;height:20px}
+.ct-switch-btn .ct-bead-light{top:4px;left:auto;right:4px}
+.ct-switch-btn.is-working .ct-bead-light{opacity:1;background:var(--muted)}
+.pc-compose .ct-switch-btn{width:40px;height:40px}
+@media (pointer:coarse){.ct-island:not(:has(> .ct-switch-btn)){display:none}}
+.ct-switch-pop{position:fixed;z-index:60;padding:2px;border-radius:999px;background:#1c1c1ef2;-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);box-shadow:inset 0 0 0 1px #ffffff14,0 10px 30px #0008;animation:ct-switch-in .28s cubic-bezier(.22,1.12,.36,1)}
+.ct-switch-pop[hidden]{display:none}
+.ct-switch-pop .ct-seg{--cell:clamp(44px,calc((100vw - 40px) / var(--n,6)),58px)}
+@keyframes ct-switch-in{from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ct-switch-pop{animation:none}}
+.ct-compose.ct-typing:not(.ct-tools-open) .ct-switch-btn{width:0;margin:0;opacity:0;transform:scale(.4);overflow:hidden}
