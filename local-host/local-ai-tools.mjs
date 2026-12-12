@@ -1,7 +1,8 @@
 // Tools for the owner's Local AI (a small model on the shared GPU PC). Every tool runs HERE on the laptop; only its
 // text result travels to the model. Reading is free; the one write tool hands a task to the overnight queue, where
 // Claude/Codex build it through the staged flow with tests — so the small model can ask for anything but break nothing.
-// Never exposed: the Vault, secrets, shell, deleting, money movement, trades. Members never get tools.
+// Never exposed: the Vault, secrets, shell, deleting, money transfers. Trading only through the guarded CLIs:
+// Webull PAPER (fake money) and Alpaca buys (real money, owner's guard: approved symbols, caps, cash, approval). No sells on Alpaca. Members never get tools.
 import { spawn } from "node:child_process";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
@@ -35,8 +36,17 @@ export const TOOL_DEFS = [
   { name: "recent_changes", description: "Recent changes (commits) to the Desktop app's code.", parameters: { type: "object", properties: { count: { type: "integer", description: "How many, 1-30" } } } },
   { name: "search_code", description: "Search the Desktop app's source code for text. Returns matching lines with file paths.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "read_code", description: "Read part of one Desktop app source file (path relative to the repo, as returned by search_code).", parameters: { type: "object", properties: { path: { type: "string" }, start: { type: "integer" }, count: { type: "integer" } }, required: ["path"] } },
+  { name: "webull_paper_status", description: "The owner's Webull PAPER trading account (fake money): value, cash, positions, profit/loss.", parameters: { type: "object", properties: {} } },
+  { name: "stock_quote", description: "Latest price and today's change for a US stock or ETF symbol.", parameters: { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] } },
+  { name: "webull_paper_buy", description: "Buy a US stock/ETF in the Webull PAPER account (fake money) for a dollar amount. Market hours only; cash account; max $5000 per order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" } }, required: ["symbol", "usd"] } },
+  { name: "webull_paper_sell", description: "Sell shares in the Webull PAPER account (fake money). quantity is a number or \"all\".", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { type: "string" } }, required: ["symbol", "quantity"] } },
+  { name: "alpaca_buy", description: "Ask to buy in the owner's REAL Alpaca account (real money) for a dollar amount. A guard enforces the owner's approved symbols (VTI/VOO), caps ($50 order/day, $100 week), settled cash and market hours, and refuses everything until the owner approves the rules. Only use when the owner explicitly asks to buy real shares.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" } }, required: ["symbol", "usd"] } },
   { name: "queue_for_overnight", description: "Ask the overnight builders (Claude/Codex) to change or fix something in the Desktop app. They build and test it tonight. Use this for ANY change instead of trying to change things yourself. Describe the problem and what the owner wants, in plain words.", parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } },
 ].map((f) => ({ type: "function", function: f }));
+
+// Trading helpers: symbols are validated before they reach a command line; results come back as parsed JSON or the error text.
+const sym = (s) => { const v = String(s ?? "").trim().toUpperCase(); if (!/^[A-Z]{1,5}(\.[A-Z])?$/.test(v)) throw new Error(`"${s}" isn't a stock symbol.`); return v; };
+const parsed = (r) => { if (r.code !== 0) throw new Error(clip(r.err || r.out, 400)); try { return JSON.parse(r.out); } catch { return clip(r.out, 2000); } };
 
 export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fetchImpl = fetch, runImpl = run, maxQueuedPerDay = 3 } = {}) {
   const get = async (path) => { const r = await fetchImpl(base + path, { signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
@@ -82,6 +92,11 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
       const s = Math.max(1, Number(start) || 1), n = Math.max(1, Math.min(200, Number(count) || 120));
       return `${r} lines ${s}-${Math.min(all.length, s + n - 1)} of ${all.length}\n` + all.slice(s - 1, s - 1 + n).map((l, i) => `${s + i}: ${l.slice(0, 300)}`).join("\n");
     },
+    async webull_paper_status() { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["status"])); },
+    async stock_quote({ symbol } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["quote", sym(symbol)])); },
+    async webull_paper_buy({ symbol, usd } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["buy", sym(symbol), String(Number(usd))])); },
+    async webull_paper_sell({ symbol, quantity } = {}) { const q = String(quantity).trim().toLowerCase() === "all" ? "all" : String(Number(quantity)); return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["sell", sym(symbol), q])); },
+    async alpaca_buy({ symbol, usd } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/alpaca"), ["buy", sym(symbol), String(Number(usd))])); },
     async queue_for_overnight({ task } = {}) {
       const t = String(task ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
       if (t.length < 15) throw new Error("Describe the change in a sentence or two.");

@@ -70,3 +70,14 @@ test("the owner's Local chat runs tools on the laptop; members never get tools",
     assert.equal(ran.length, 1);
   } finally { srv.close(); ai.close(); }
 });
+
+test("trading tools validate symbols, call only the guarded CLIs, and never sell on Alpaca", async () => {
+  const calls = [];
+  const t = createLocalAiTools({ dataDir: mkdtempSync(join(tmpdir(), "lat-")), runImpl: async (cmd, args) => { calls.push([cmd.split("/").pop(), ...args]); return { code: 0, out: JSON.stringify({ ok: true }), err: "" }; } });
+  await t.call("webull_paper_buy", { symbol: "vti", usd: 100 });
+  await t.call("webull_paper_sell", { symbol: "VTI", quantity: "all" });
+  await t.call("alpaca_buy", { symbol: "VOO", usd: 20 });
+  assert.match(await t.call("webull_paper_buy", { symbol: "VTI; rm -rf /", usd: 1 }), /isn't a stock symbol/);
+  assert.deepEqual(calls, [["webull", "buy", "VTI", "100"], ["webull", "sell", "VTI", "all"], ["alpaca", "buy", "VOO", "20"]]);
+  assert.ok(!t.names.some((n) => /alpaca_sell/.test(n)));
+});
