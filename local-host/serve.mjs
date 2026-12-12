@@ -209,6 +209,13 @@ const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, 
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
+// Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare
+// tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
+const { createGuestDoor } = await import("./guest-door.mjs");
+const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner",
+  createRoom: (g) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name } }) });
+const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
+createServer((req, res) => door.publicHandle(req, res)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
 const bootBuild = await completedBuild(resolve(here,'../dist'));
 const worker = (await import(pathToFileURL(workerPath).href)).default;
@@ -233,6 +240,7 @@ const server = createServer(async (req, res) => {
     const member = await memberSpace.memberOf(req);
     if (member) { if (await memberSpace.handle(req, res, member)) return; }
     else if (coop.wall(req, res)) return; // guests never get past this line except into /coop
+    else if ((req.url.startsWith("/local/door") || /^\/local\/people[^?]*\?(.*&)?room=/.test(req.url)) && (await refreshPeopleNames(), await door.ownerHandle(req, res))) return; // guests from the public door
     else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){

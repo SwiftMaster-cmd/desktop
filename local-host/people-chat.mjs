@@ -4,15 +4,15 @@
 // person (identity = their login) and the room gets a system message with the outcome. "@ai …" asks the Local model,
 // which sees the recent conversation and answers in the room. The AI never approves anything.
 import { readFile, appendFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 20_000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(t-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, now = () => Date.now() }) {
-  const dir = join(dataDir, "people-chat"), file = join(dir, "room.jsonl");
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, now = () => Date.now() }) {
+  const file = roomFile ?? join(dataDir, "people-chat", "room.jsonl"), dir = dirname(file); // guest threads pass their own file
   const presence = new Map(); // who -> { at, typing }
   const listeners = new Set();
   let cache = null;
@@ -76,5 +76,5 @@ export function createPeopleChat({ dataDir, names = { owner: "Owner", gabe: "Gab
       return json(res, 404, { error: "Not found." }), true;
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); return true; }
   }
-  return { handle, post, messages };
+  return { handle, post, messages, names };
 }

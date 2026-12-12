@@ -5247,3 +5247,7 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-input:focus{outline:none;border-color:rgba(255,255,255,.35)}
 .pc-send{width:40px;height:40px;border-radius:50%;border:0;background:var(--text);color:var(--canvas,#000);font-size:18px;flex:none}
 .pc-send:disabled{opacity:.5}
+.pc-rooms{display:flex;gap:6px;overflow-x:auto;padding:10px 12px 0;scrollbar-width:none}
+.pc-room{flex:none;font:inherit;font-size:13px;padding:6px 12px;border-radius:16px;border:1px solid var(--line,rgba(255,255,255,.14));background:transparent;color:var(--muted)}
+.pc-room[aria-current="true"]{color:var(--text);border-color:rgba(255,255,255,.4)}
+.pc-knock{color:var(--text);background:var(--tile,#1c1c1e)}
