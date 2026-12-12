@@ -78,6 +78,6 @@ test("trading tools validate symbols, call only the guarded CLIs, and never sell
   await t.call("webull_paper_sell", { symbol: "VTI", quantity: "all" });
   await t.call("alpaca_buy", { symbol: "VOO", usd: 20 });
   assert.match(await t.call("webull_paper_buy", { symbol: "VTI; rm -rf /", usd: 1 }), /isn't a stock symbol/);
-  assert.deepEqual(calls, [["webull", "buy", "VTI", "100"], ["webull", "sell", "VTI", "all"], ["alpaca", "buy", "VOO", "20"]]);
+  assert.deepEqual(calls, [["webull", "buy", "VTI", "100", "--book", "owner"], ["webull", "sell", "VTI", "all", "--book", "owner"], ["alpaca", "buy", "VOO", "20"]]);
   assert.ok(!t.names.some((n) => /alpaca_sell/.test(n)));
 });

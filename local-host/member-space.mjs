@@ -9,7 +9,7 @@ import { readFile, writeFile, mkdir, rename, rm, appendFile, stat } from "node:f
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { TOOL_GUIDE } from "./local-ai-tools.mjs";
+import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
@@ -54,7 +54,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const login = loginOf(req);
     if (!login || !viaProxy(req) || (ownerLogin && login === ownerLogin.toLowerCase())) return null;
     const m = (await load())[login];
-    return m ? { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b"), system: typeof m.system === "string" ? m.system.slice(0, 4000) : "" } : null;
+    return m ? { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b"), book: typeof m.book === "string" && /^[a-z]{2,20}$/.test(m.book) && m.book !== "owner" ? m.book : null, system: typeof m.system === "string" ? m.system.slice(0, 4000) : "" } : null;
   }
 
   const dir = (m, ...p) => join(dataDir, "members", m.slug, ...p);
@@ -138,6 +138,20 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const { prompt, sessionId: given } = await readBody(req);
     const text = String(prompt ?? "").trim().slice(0, 20_000);
     if (!text) return json(res, 400, { error: "Type a message first." });
+    // Typed book commands (approve T-xxxxxx, my book) are answered here, never by the model; identity = this login.
+    const who = m.login === "owner" ? "owner" : m.book;
+    if (who) {
+      const answer = await bookCommand(text, who);
+      if (answer) {
+        const sid = UUID.test(given ?? "") ? given : randomUUID();
+        res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+        for (const ev of [{ type: "local_run", runId: randomUUID() }, { type: "system", session_id: sid }, { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: answer } } }, { type: "result", result: answer, duration_ms: 0 }]) res.write(JSON.stringify(ev) + "\n");
+        const f = dir(m, "chats", sid + ".json"), c = await readJson(f, { messages: [] }), now = new Date().toISOString();
+        c.messages.push({ role: "user", text, at: now }, { role: "assistant", text: answer, at: now }); await writeJson(f, c);
+        await updateSessions(m, (saved) => [{ id: sid, title: saved.find((x) => x.id === sid)?.title ?? text.slice(0, 60), custom: false, updatedAt: now }, ...saved.filter((x) => x.id !== sid)].slice(0, 100));
+        return res.end();
+      }
+    }
     if (!m.ollama) return json(res, 503, { error: "Your AI isn't set up yet." });
     const sessionId = UUID.test(given ?? "") ? given : randomUUID(), runId = randomUUID();
     const chatFile = dir(m, "chats", sessionId + ".json");
@@ -156,12 +170,13 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     let answer = "", error = null, firstAt = null, done = null; const steps = [];
     try {
       const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-20).map(({ role, text }) => ({ role, content: text }));
-      if (m.tools && localTools) {
+      const tools = m.tools && localTools ? localTools : m.book ? bookTools(m.book) : null;
+      if (tools) {
         // Owner only: up to 6 rounds of tool calls, each tool run here on the laptop; the final answer is sent as text.
         const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() }, ...history, { role: "user", content: text }];
         for (let round = 0; round < 6; round++) {
           const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
-            body: JSON.stringify({ model: m.model, stream: false, think: false, tools: localTools.defs, messages: msgs }) });
+            body: JSON.stringify({ model: m.model, stream: false, think: false, tools: tools.defs, messages: msgs }) });
           if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
           const d = await r.json(); if (d.error) throw new Error(String(d.error));
           const calls = round < 5 ? d.message?.tool_calls ?? [] : [];
@@ -175,7 +190,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
           for (const c of calls) {
             const id = randomUUID(), name = String(c.function?.name ?? ""), input = c.function?.arguments ?? {};
             send({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
-            const result = await localTools.call(name, input);
+            const result = await tools.call(name, input);
             send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: result.startsWith("Tool error") }] } });
             steps.push({ role: "tool", name, input, ok: !result.startsWith("Tool error") }); live.steps = steps;
             msgs.push({ role: "tool", content: result, tool_name: name });

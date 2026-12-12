@@ -36,7 +36,7 @@ export const TOOL_DEFS = [
   { name: "recent_changes", description: "Recent changes (commits) to the Desktop app's code.", parameters: { type: "object", properties: { count: { type: "integer", description: "How many, 1-30" } } } },
   { name: "search_code", description: "Search the Desktop app's source code for text. Returns matching lines with file paths.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "read_code", description: "Read part of one Desktop app source file (path relative to the repo, as returned by search_code).", parameters: { type: "object", properties: { path: { type: "string" }, start: { type: "integer" }, count: { type: "integer" } }, required: ["path"] } },
-  { name: "webull_paper_status", description: "The owner's Webull PAPER trading account (fake money): value, cash, positions, profit/loss.", parameters: { type: "object", properties: {} } },
+  { name: "webull_paper_status", description: "The owner's book in the shared Webull PAPER account (fake money): cash, positions, profit/loss, rules, pending money transfers.", parameters: { type: "object", properties: {} } },
   { name: "stock_quote", description: "Latest price and today's change for a US stock or ETF symbol.", parameters: { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] } },
   { name: "webull_paper_buy", description: "Buy a US stock/ETF in the Webull PAPER account (fake money) for a dollar amount. Market hours only; cash account; max $5000 per order.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" } }, required: ["symbol", "usd"] } },
   { name: "webull_paper_sell", description: "Sell shares in the Webull PAPER account (fake money). quantity is a number or \"all\".", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { type: "string" } }, required: ["symbol", "quantity"] } },
@@ -92,10 +92,10 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
       const s = Math.max(1, Number(start) || 1), n = Math.max(1, Math.min(200, Number(count) || 120));
       return `${r} lines ${s}-${Math.min(all.length, s + n - 1)} of ${all.length}\n` + all.slice(s - 1, s - 1 + n).map((l, i) => `${s + i}: ${l.slice(0, 300)}`).join("\n");
     },
-    async webull_paper_status() { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["status"])); },
+    async webull_paper_status() { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["book", "status", "owner"])); },
     async stock_quote({ symbol } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["quote", sym(symbol)])); },
-    async webull_paper_buy({ symbol, usd } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["buy", sym(symbol), String(Number(usd))])); },
-    async webull_paper_sell({ symbol, quantity } = {}) { const q = String(quantity).trim().toLowerCase() === "all" ? "all" : String(Number(quantity)); return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["sell", sym(symbol), q])); },
+    async webull_paper_buy({ symbol, usd } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["buy", sym(symbol), String(Number(usd)), "--book", "owner"])); },
+    async webull_paper_sell({ symbol, quantity } = {}) { const q = String(quantity).trim().toLowerCase() === "all" ? "all" : String(Number(quantity)); return parsed(await runImpl(join(HOME, ".local/bin/webull"), ["sell", sym(symbol), q, "--book", "owner"])); },
     async alpaca_buy({ symbol, usd } = {}) { return parsed(await runImpl(join(HOME, ".local/bin/alpaca"), ["buy", sym(symbol), String(Number(usd))])); },
     async queue_for_overnight({ task } = {}) {
       const t = String(task ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
@@ -118,6 +118,43 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
     catch (e) { return "Tool error: " + clip(e.message, 300); }
   }
   return { defs: TOOL_DEFS, call, names: Object.keys(tools) };
+}
+
+/** A member's tools: only their own book in the shared Webull PAPER account. Money transfers can be REQUESTED here but
+ *  only approved by each person typing "approve T-xxxxxx" themselves (never by an AI). */
+export function bookTools(book, { runImpl = run } = {}) {
+  if (!/^[a-z]{2,20}$/.test(book) || book === "owner") throw new Error("bad book");
+  const W = join(HOME, ".local/bin/webull");
+  const defs = [
+    { name: "my_book", description: "Your book in the shared Webull PAPER account (fake money): cash, positions, profit/loss, your rules, pending transfers.", parameters: { type: "object", properties: {} } },
+    { name: "stock_quote", description: "Latest price for a US stock or ETF.", parameters: { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] } },
+    { name: "buy", description: "Buy a stock/ETF for a dollar amount from YOUR book (paper). Market hours only.", parameters: { type: "object", properties: { symbol: { type: "string" }, usd: { type: "number" } }, required: ["symbol", "usd"] } },
+    { name: "sell", description: "Sell shares from YOUR book (paper). quantity = number or 'all'.", parameters: { type: "object", properties: { symbol: { type: "string" }, quantity: { type: "string" } }, required: ["symbol", "quantity"] } },
+    { name: "request_money_move", description: "Ask to add (+) or remove (-) money from YOUR book. Both people must then type 'approve <code>' within 10 minutes.", parameters: { type: "object", properties: { amount: { type: "number" }, note: { type: "string" } }, required: ["amount"] } },
+  ].map((f) => ({ type: "function", function: f }));
+  const fns = {
+    my_book: async () => parsed(await runImpl(W, ["book", "status", book])),
+    stock_quote: async ({ symbol } = {}) => parsed(await runImpl(W, ["quote", sym(symbol)])),
+    buy: async ({ symbol, usd } = {}) => parsed(await runImpl(W, ["buy", sym(symbol), String(Number(usd)), "--book", book])),
+    sell: async ({ symbol, quantity } = {}) => parsed(await runImpl(W, ["sell", sym(symbol), String(quantity).trim().toLowerCase() === "all" ? "all" : String(Number(quantity)), "--book", book])),
+    request_money_move: async ({ amount, note = "" } = {}) => parsed(await runImpl(W, ["book", "transfer", book, String(Number(amount)), "--by", book, "--note", String(note).slice(0, 100)])),
+  };
+  return { defs, names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; try { const o = await fn(typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}); return clip(typeof o === "string" ? o : JSON.stringify(o)); } catch (e) { return "Tool error: " + clip(e.message, 300); } } };
+}
+
+/** Typed (not AI) commands every chat understands: "approve T-xxxxxx", "my book" / "books". Identity comes from the login. */
+export async function bookCommand(text, who, { runImpl = run } = {}) {
+  const W = join(HOME, ".local/bin/webull"), t = String(text).trim();
+  const m = t.match(/^approve\s+(t-?[0-9a-f]{6})$/i);
+  if (m) {
+    const r = await runImpl(W, ["book", "approve", m[1], "--by", who]);
+    if (r.code !== 0) return `Couldn't approve: ${clip(r.err || r.out, 200)}`;
+    const x = JSON.parse(r.out);
+    if (x.status === "done") return `Done: ${x.id} approved by both. $${Math.abs(x.amount)} ${x.amount > 0 ? "added to" : "removed from"} ${x.book}'s book.`;
+    return `You approved ${x.id}. Waiting for: ${["owner", "gabe"].filter((p) => !x.approvals[p]).join(", ")} (expires in ${Math.max(0, Math.round((x.expires - Date.now()) / 60e3))} min).`;
+  }
+  if (/^(my book|books|book status)$/i.test(t)) { const r = await runImpl(W, ["book", "status", who === "owner" ? "all" : who]); return r.code ? clip(r.err, 200) : "```json\n" + clip(r.out, 3000) + "\n```"; }
+  return null;
 }
 
 export const TOOL_GUIDE = `You can look things up with tools. Tools run on the owner's laptop and only read data, except queue_for_overnight. Use a tool whenever the answer depends on the owner's real data or the app's code; don't guess numbers. For ANY request to change, fix or build something in the app, call queue_for_overnight with a clear description — never claim you changed anything yourself. Keep replies short, in Markdown.`;
