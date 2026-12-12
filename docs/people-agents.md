@@ -1,6 +1,6 @@
 # Agents in People chat
 
-The owner can use `@codex` or `@claude` in a member or guest room with the installed owner's tools and connections. `@codex!` or `@claude!` keeps that agent responding to the owner's subsequent messages; `@codex!!` or `@claude!!` ends that mode. Ordinary messages outside the owner's agent mode remain shared with the other person.
+The owner can use `@codex` or `@claude` in a member or guest room with the installed owner's tools and connections. Shared `@codex!`, `@claude!` or `@ai!` lets everyone address that agent without tagging, at their own access level. Codex requests from a participant without an active grant wait for the owner's once or session approval; an approved session covers subsequent untagged requests from that participant. The owner's `@codex!!` or `@claude!!` ends that shared mode. Private owner sticky agents do not follow other participants' messages.
 
 ## Shared owner work
 

@@ -16,7 +16,7 @@ test("tags: @x once, @x! stays, @x!! stops; plain words and emails are not tags"
   assert.equal(agentTag("mail me @ai.com"), null);
 });
 
-test("a room: once answers once; owner sticky is private and independent from guest messages; !! stops it", async () => {
+test("a room: once answers once; shared sticky Codex still needs guest approval; !! stops it", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "room-")), asked = [];
   const fake = (id) => async (c) => { asked.push({ id, q: c.question, asker: c.asker }); return `${id} says hi`; };
   const room = createPeopleChat({ dataDir, file: join(dataDir, "g.jsonl"), names: { owner: "Boss", guest: "Ana" }, agents: { ai: fake("ai"), claude: fake("claude"), codex: fake("codex") },
@@ -33,7 +33,7 @@ test("a room: once answers once; owner sticky is private and independent from gu
     await send("guest", "thanks"); assert.equal(asked.length, 1, "once means once");
     await send("owner", "@codex! check the build"); assert.equal(asked.at(-1).id, "codex"); assert.equal(asked.at(-1).asker.role, "owner");
     const ownerAsked = asked.length;
-    await send("guest", "and what about tests?"); assert.equal(asked.length, ownerAsked, "a guest cannot use the private owner's sticky agent");
+    await send("guest", "and what about tests?"); assert.equal(asked.length, ownerAsked, "a guest's inherited Codex request needs owner approval");
     await send("owner", "and what about tests?"); assert.equal(asked.at(-1).id, "codex"); assert.equal(asked.at(-1).asker.role, "owner");
     await send("owner", "@ai!!"); const n = asked.length;
     await send("guest", "still there?"); assert.equal(asked.length, n, "stopped");

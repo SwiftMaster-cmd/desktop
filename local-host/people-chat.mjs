@@ -92,9 +92,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     await loadState();
     const asker = structuredClone(askerFor(who)), tag = agentTag(text), ownerDirected = who === "owner" && asker.role === "owner";
     const stickyKey = ownerDirected ? "ownerSticky" : "sticky";
-    // When the owner keeps an agent in a shared conversation (@claude!), members and guests can talk to it too,
+    // When the owner keeps an agent in a shared conversation (@claude! / @codex!), members and guests can talk to it too,
     // each at their own access level. A guest's own @x!! can't switch off the owner's agent.
-    const followsOwner = !ownerDirected && state.ownerSticky && state.ownerSticky !== "codex" && state.ownerStickyShared !== false ? state.ownerSticky : null; // Codex serves the owner only
+    const followsOwner = !ownerDirected && state.ownerSticky && state.ownerStickyShared !== false ? state.ownerSticky : null;
     const id = tag?.mode === "stop" ? null : tag?.id ?? state[stickyKey] ?? followsOwner ?? null;
     const visibility = ownerDirected && options.visibility === "owner" ? "owner" : undefined;
     const plan = { who, principal: principalFor(who, auth), asker, ownerDirected, tag, id, question: tag ? tag.rest : text, visibility, announcements: [] };

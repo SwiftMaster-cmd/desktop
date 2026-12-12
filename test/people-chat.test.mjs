@@ -45,9 +45,9 @@ test("two people chat live; an approval runs as the person who wrote it; @ai ans
 });
 
 const waitFor = async (check) => { for (let n = 0; n < 100; n++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 10)); } throw new Error("Timed out waiting for room state"); };
-async function fixture({ agent, maxAgentPerHour } = {}) {
+async function fixture({ agent, agents, maxAgentPerHour } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "pc-private-"));
-  const chat = createPeopleChat({ dataDir, names: { owner: "Boss", guest: "Ana", member: "Gabe" }, agents: { claude: agent ?? (async () => "answer") }, maxAgentPerHour,
+  const chat = createPeopleChat({ dataDir, names: { owner: "Boss", guest: "Ana", member: "Gabe" }, agents: agents ?? { claude: agent ?? (async () => "answer") }, maxAgentPerHour,
     askerFor: (who) => ({ role: who === "owner" ? "owner" : who === "member" ? "member" : "guest", name: who === "owner" ? "Boss" : "Ana", ...(who === "member" ? { book: "gabe" } : {}) }) });
   const srv = http.createServer(async (req, res) => { if (!(await chat.handle(req, res, req.headers["x-who"]))) { res.writeHead(404); res.end(); } });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -205,5 +205,58 @@ test("members talk to the owner's @claude! without tagging it; not while the own
     await t.call("member", "send", { text: "hello?" });
     await new Promise((r) => setTimeout(r, 60));
     assert.deepEqual(asked.map((c) => c.question), ["hi all", "what's VTI at?", "secret"], "no reply to members after stop, or while private");
+  } finally { t.close(); }
+});
+
+for (const speaker of ["member", "guest"]) test(`${speaker} joins shared @codex! without tagging, with once/session approvals and revocation`, async () => {
+  const asked = [];
+  const t = await fixture({ agents: { codex: async (ctx) => { asked.push(ctx); return "Shared Codex answer"; } } });
+  const pending = async (question) => (await t.history("owner")).permissions.pending.find((p) => p.question === question);
+  const approve = (item, action) => t.call("owner", "permission", { id: item.id, version: item.version, action });
+  try {
+    await t.call("owner", "send", { text: "@codex! build together" });
+    await waitFor(() => asked.length === 1);
+    await t.call(speaker, "send", { text: "first idea" });
+    await waitFor(() => pending("first idea"));
+    const first = await pending("first idea");
+    assert.equal(first.agent, "codex"); assert.equal(first.requester, speaker);
+    assert.equal(asked.length, 1, "an unapproved participant never enters the owner runtime");
+    assert.equal((await t.call(speaker, "permission", { id: first.id, version: first.version, action: "session" })).status, 403);
+    assert.equal((await approve(first, "once")).status, 200);
+    await waitFor(() => asked.length === 2);
+    assert.equal(asked[1].delegation.kind, "once"); assert.equal(asked[1].delegation.requester, speaker);
+    assert.match(asked[1].question, /first idea/); assert.equal(asked[1].ownerOnly, false);
+    assert.ok((await t.history(speaker)).messages.some((m) => m.from === "codex" && m.text === "Shared Codex answer"));
+
+    await t.call(speaker, "send", { text: "second idea" });
+    await waitFor(() => pending("second idea"));
+    assert.equal(asked.length, 2, "once approval does not cover the next message");
+    assert.equal((await approve(await pending("second idea"), "session")).status, 200);
+    await waitFor(() => asked.length === 3);
+    const grant = (await t.history("owner")).permissions.grants[0];
+    await t.call(speaker, "send", { text: "continue that idea" });
+    await waitFor(() => asked.length === 4);
+    assert.equal(asked[3].delegation.kind, "session"); assert.equal(asked[3].delegation.grantId, grant.id);
+    const other = speaker === "member" ? "guest" : "member";
+    await t.call(other, "send", { text: "someone else's idea" });
+    await waitFor(() => pending("someone else's idea"));
+    assert.equal(asked.length, 4, "another participant never inherits the grant");
+    assert.equal((await approve(grant, "revoke")).status, 200);
+    await t.call(speaker, "send", { text: "idea after revocation" });
+    await waitFor(() => pending("idea after revocation"));
+    assert.equal(asked.length, 4, "revocation restores approval before execution");
+
+    await t.call("guest", "send", { text: "@codex!!" });
+    await t.call(speaker, "send", { text: "owner agent still here" });
+    await waitFor(() => pending("owner agent still here"));
+    await t.call("owner", "send", { text: "@codex!!" });
+    const count = (await t.history("owner")).permissions.pending.length;
+    await t.call(speaker, "send", { text: "after owner stopped" });
+    await t.call("owner", "send", { text: "@codex! private work", visibility: "owner" });
+    await waitFor(() => asked.length === 5);
+    await t.call(speaker, "send", { text: "private followup" });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal((await t.history("owner")).permissions.pending.length, count, "stopped and private agents do not follow public messages");
+    assert.equal(asked.length, 5);
   } finally { t.close(); }
 });
