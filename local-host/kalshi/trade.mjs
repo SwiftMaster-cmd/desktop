@@ -15,6 +15,7 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null, exitMode: 'risk',
   maxLongshotUSD: null, maxTossupUSD: null, maxFavoriteUSD: null, // stake per market by the odds you buy at: <35¢, 35–65¢, >65¢ (null = no cap)
   maxLongshotPct: null, maxTossupPct: null, maxFavoritePct: null, // same, as % of account value (cash + positions) at order time
+  preReview: ['longshot'], // tiers where a second, independent Claude must research and agree before a buy is sent
   stopReview: ['longshot'], // tiers where a stop-loss hit asks Claude (hold a winner in a losing position, sell a loser) instead of selling blind
   requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
   maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
@@ -27,7 +28,7 @@ const chicagoDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/C
 function weekStart(ms) { const day = chicagoDay(ms), d = new Date(day + 'T12:00:00Z'), dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
 export const estimateFee = (count, price, rate) => Math.ceil(rate * count * price * (1 - price) * 100 - 1e-9) / 100; // Kalshi general fee schedule, rounded up to the cent
 
-export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now() } = {}) {
+export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now(), reviewer = null } = {}) {
   const ruleDir = path.join(home, '.local/share/kalshi-bot'), stateDir = path.join(home, '.local/state/kalshi-bot');
   const RULES = path.join(ruleDir, 'rules.json'), STOP = path.join(stateDir, 'STOP'), LOG = path.join(stateDir, 'trades.jsonl'), LOCK = path.join(stateDir, '.order.lock');
   const ensure = () => {
@@ -152,6 +153,20 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
     const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
+    const tierNow = oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
+    if (action === 'buy' && preTiers.includes(tierNow)) {
+      if (!confirm) warn.push(`${tierNow}: on --confirm an independent Claude reviews this bet first and must agree`);
+      else {
+        let rv; try { rv = reviewer ? await reviewer({ market, outcome, price, prob: Number(prob), thesis, tier: tierNow }) : { ok: false, note: 'no reviewer available' }; } catch (e) { rv = { ok: false, note: String(e?.message ?? e) }; }
+        summary.review = rv;
+        const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
+        if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
+        else if (rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
+        else if (R.minEdgePct != null && rEdge < R.minEdgePct) why.push(`second opinion agrees but its ${Math.round(rv.prob * 100)}% gives only ${rEdge} pts edge (min ${R.minEdgePct})`);
+        if (why.length) { log({ ...entry, dry: true, blocked: why, review: rv }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
+        entry.review = rv;
+      }
+    }
     if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
     return withLock(async () => {
       if (action === 'sell') { const now2 = (await book(access.reader, access.subaccount, false)).held.get(ticker) ?? 0, have = outcome === 'yes' ? Math.max(now2, 0) : Math.max(-now2, 0); if (have < count) return { ok: false, sent: false, blocked: [`another sale just ran; you now hold ${have} ${outcome.toUpperCase()}`], ...summary }; }
@@ -181,13 +196,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));

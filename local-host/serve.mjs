@@ -225,7 +225,7 @@ memberSpace.startTracking();
 { // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; wakes the owner's Local AI on events.
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
-  createKalshiLive({ connection: kc, trader: createKalshiTrader({ connection: kc }), dataDir, push: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), wake: (p) => memberSpace.ownerWake(p),
+  createKalshiLive({ connection: kc, trader: createKalshiTrader({ connection: kc, reviewer: async (a) => (await import('./kalshi/claude-watch.mjs')).reviewBet(a) }), dataDir, push: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => { const { claudeWatch } = await import('./kalshi/claude-watch.mjs'); return claudeWatch(p, { post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) }); } }).start();
 }
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare

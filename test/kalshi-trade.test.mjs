@@ -8,7 +8,7 @@ import { createKalshiTrader, estimateFee } from '../local-host/kalshi/trade.mjs'
 import { KalshiTradeClient } from '../local-host/kalshi/writer.mjs';
 
 const NOW = Date.parse('2026-12-16T18:00:00Z');
-function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market = {}, rules = {}, book = null, resting = [] } = {}) {
+function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market = {}, rules = {}, book = null, resting = [], reviewer = null } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kalshi-trade-'));
   fs.mkdirSync(path.join(home, '.local/share/kalshi-bot'), { recursive: true });
   fs.writeFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), JSON.stringify({ approved, mode: 'live', maxOrderUSD: 10, maxDayUSD: 15, maxWeekUSD: 20, maxContracts: 100, feeRate: 0.07, ...rules }));
@@ -22,7 +22,7 @@ function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market 
   const strict = p => { const u = new URL(p, 'https://x'); for (const [k, v] of u.searchParams) if (!['subaccount', 'limit', 'cursor'].includes(k) || (k === 'limit' && +v > 100)) throw new Error('reader would refuse ' + p); };
   const reader = { read: async p => (strict(p), 0) || p.startsWith('/portfolio/orders') ? { orders: resting } : ({ market_positions: book ?? (held ? [{ ticker: 'KX-T', position_fp: String(held) }] : []) }) };
   const connection = { tradeAccess: async () => ({ mode: 'live', subaccount: 0, balanceUSD: balance, portfolioValueUSD: portfolio, reader, writer }) };
-  return { trader: createKalshiTrader({ connection, home, now: () => NOW }), sent, canceled, home };
+  return { trader: createKalshiTrader({ connection, home, now: () => NOW, reviewer }), sent, canceled, home };
 }
 const buy = (t, o = {}) => t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.6, ...o });
 
@@ -190,4 +190,20 @@ test('judgment gate: buys need your own prob + a real why, a minimum edge, and a
   const sell = setup({ rules, held: 3 }).trader;
   assert.equal((await sell.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 1, price: 0.5, owner: true })).ok, true, 'sells never need a thesis');
   assert.deepEqual(trader.set({ key: 'categories', value: 'Sports, Economics', owner: true }).to, ['Sports', 'Economics']);
+});
+
+test('pre-bet review: risky buys need an independent second opinion that also clears the edge; others skip it', async () => {
+  const why = 'Underdog at home, starting QB back from injury, won last 3 head-to-head; line overreacting';
+  const seen = []; let answer = { ok: true, verdict: 'PASS', prob: 0.2, note: 'injury report says QB is out' };
+  const s = setup({ rules: { minEdgePct: 5, preReview: ['longshot'] }, reviewer: async a => { seen.push(a); return answer; } });
+  const lb = o => buy(s.trader, { price: 0.25, count: 4, prob: 0.4, why, ...o });
+  const p = await lb(); assert.equal(p.ok, true); assert.equal(seen.length, 0, 'preview does not spend a review'); assert.match(p.warnings.join(), /independent Claude reviews/);
+  assert.match((await lb({ confirm: true })).blocked.join(), /second opinion says PASS at 20%: injury report/);
+  assert.equal(seen[0].tier, 'longshot'); assert.match(seen[0].thesis, /Underdog/);
+  answer = { ok: true, verdict: 'BUY', prob: 0.28, note: 'close' };
+  assert.match((await lb({ confirm: true })).blocked.join(), /only 1\.\d pts edge/);
+  answer = { ok: true, verdict: 'BUY', prob: 0.38, note: 'agree' };
+  const ok = await lb({ confirm: true }); assert.equal(ok.sent, true); assert.equal(ok.review.verdict, 'BUY');
+  answer = { ok: false, note: 'timeout' }; assert.match((await lb({ confirm: true })).blocked.join(), /review failed \(timeout\)/);
+  const n = seen.length; assert.equal((await buy(s.trader, { price: 0.5, count: 2, prob: 0.6, why, confirm: true })).sent, true); assert.equal(seen.length, n, 'toss-ups skip review');
 });

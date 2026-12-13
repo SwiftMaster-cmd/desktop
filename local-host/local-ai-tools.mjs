@@ -115,7 +115,7 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
     async kalshi_live() { const o = readLive(dataDir ?? "", { maxAgeMs: 120_000 }); return o ? o.digest + (o.events?.length ? "\nEvents: " + o.events.slice(-10).map((e) => e.at.slice(11, 19) + " " + e.text).join(" | ") : "") : "Kalshi live watch is idle: no positions, resting orders, recent orders or watched markets."; },
     async kalshi_watch({ ticker, minutes = 120 } = {}) { if (!dataDir) throw new Error("No data folder."); return watchTicker(dataDir, ktick(ticker), minutes); },
     async kalshi_market({ ticker } = {}) { return parsed(await runImpl(KALSHI, ["market", ktick(ticker)])); },
-    async kalshi_buy(a = {}) { return parsed(await runImpl(KALSHI, kOrder("buy", a))); },
+    async kalshi_buy(a = {}) { return parsed(await runImpl(KALSHI, kOrder("buy", a), { timeout: 150_000 })); }, // risky buys wait for a second-opinion review
     async kalshi_sell(a = {}) { if (a.rest) throw new Error("Sells are immediate-or-cancel only."); return parsed(await runImpl(KALSHI, kOrder("sell", a))); },
     async kalshi_cancel({ orderId, ticker } = {}) { if (!/^[A-Za-z0-9-]{1,64}$/.test(String(orderId ?? ""))) throw new Error("Invalid order id."); return parsed(await runImpl(KALSHI, ["cancel", orderId, ktick(ticker), "--by=local-ai"])); },
     async kalshi_rules() { return parsed(await runImpl(KALSHI, ["rules"])); },

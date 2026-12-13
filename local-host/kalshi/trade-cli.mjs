@@ -14,7 +14,7 @@ import { createKalshiTrader } from './trade.mjs';
 import { runCli as runRead } from './cli.mjs';
 
 export async function runCli(argv = process.argv.slice(2), { connection = createKalshiConnection(), trader, stdout = console.log } = {}) {
-  trader ??= createKalshiTrader({ connection });
+  trader ??= createKalshiTrader({ connection, reviewer: async (a) => (await import('./claude-watch.mjs')).reviewBet(a) });
   const flags = new Map(), pos = [];
   for (const a of argv) { const m = /^--([a-z]+)(?:=([\s\S]*))?$/.exec(a); if (m) flags.set(m[1], m[2] ?? true); else pos.push(a); }
   const allowed = ['mode', 'by', 'confirm', 'owner', 'rest', 'prob', 'why'];
