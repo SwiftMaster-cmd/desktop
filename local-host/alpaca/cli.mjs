@@ -44,7 +44,9 @@ export async function runCli(args = process.argv.slice(2), { runtimeFactory = cr
     if (sub === 'rules') return out(await books.setRules({ book: a2, by: flag('by'), rules: JSON.parse(flag('rules-json') ?? 'null') }));
     if (sub === 'auto') { const a = JSON.parse(flag('auto-json') ?? 'null') ?? {}; return out(await books.setAuto({ book: a2, by: flag('by'), enabled: a.enabled, rules: a.rules })); }
     if (sub === 'auto-run') return out(await books.autoRun({ dryRun }));
-    throw new Error('Use alpaca book status [who]|transfer WHO AMOUNT --by WHO [--note text]|approve P-ID --by WHO|rules WHO --by WHO --rules-json=JSON|auto WHO --by WHO --auto-json=JSON|auto-run [--dry]|enable --paper');
+    if (sub === 'note') return out(await books.note({ book: a2, by: flag('by') === 'agent' ? 'agent' : flag('by') === a2 ? a2 : 'agent', text: flag('text') }));
+    if (sub === 'agent-run') { const { runAgents } = await import('./agent-runner.mjs'); return out(await runAgents({ books })); }
+    throw new Error('Use alpaca book status [who]|transfer WHO AMOUNT --by WHO [--note text]|approve P-ID --by WHO|rules WHO --by WHO --rules-json=JSON|auto WHO --by WHO --auto-json=JSON|auto-run [--dry]|note WHO --text T|agent-run|enable --paper');
   }
   if ((command === 'buy' || command === 'sell') && bookName) {
     if (runtime.mode !== 'paper') throw new Error('Books exist only in the paper account; add --paper.');

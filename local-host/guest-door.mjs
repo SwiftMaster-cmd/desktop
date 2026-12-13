@@ -293,5 +293,12 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       return json(res, 404, { error: "Not found." }), true;
     } catch (e) { return json(res, e.status ?? 500, { error: e.message }), true; }
   }
-  return { publicHandle, publicUpgrade, ownerHandle, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
+  // Trading news for a paper book goes to the chat thread of the member who verified as that book (Google login).
+  async function postForBook(book, text) {
+    await ready;
+    let n = 0;
+    for (const g of db.guests) if ((await bookOf(g)) === book) { await room(g).post("system", text, { kind: "trading" }); n++; }
+    return n;
+  }
+  return { publicHandle, publicUpgrade, ownerHandle, postForBook, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
 }

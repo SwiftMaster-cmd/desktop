@@ -43,7 +43,15 @@ export function checkAuto(rules) {
   const ids = new Set();
   return rules.map((r, i) => {
     const kind = r?.kind, symbol = String(r?.symbol ?? '').trim().toUpperCase();
-    if (!['daily', 'dip', 'takeProfit', 'stopLoss', 'cycle'].includes(kind)) fail(`Rule ${i + 1}: kind must be daily, dip, takeProfit, stopLoss or cycle.`);
+    if (!['daily', 'dip', 'takeProfit', 'stopLoss', 'cycle', 'agent'].includes(kind)) fail(`Rule ${i + 1}: kind must be daily, dip, takeProfit, stopLoss, cycle or agent.`);
+    if (kind === 'agent') {
+      // The AI manager: the person's own strategy in plain words; the agent decides trades inside the book on a schedule.
+      const plan = String(r.plan ?? '').replace(/\s+/g, ' ').trim(), every = r.everyMinutes ?? 60;
+      if (plan.length < 10 || plan.length > 600) fail(`Rule ${i + 1}: describe the plan in 10-600 characters.`);
+      if (!Number.isInteger(every) || every < 15 || every > 240) fail(`Rule ${i + 1}: everyMinutes is 15-240.`);
+      if (ids.has('agent')) fail('Only one AI manager per book.'); ids.add('agent');
+      return { id: 'agent', kind, plan, everyMinutes: every };
+    }
     if (!SYMBOL.test(symbol)) fail(`Rule ${i + 1}: choose a valid symbol.`);
     const id = String(r.id ?? `${kind}-${symbol}`).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || `rule${i + 1}`;
     if (ids.has(id)) fail(`Two rules share the id "${id}".`); ids.add(id);
@@ -72,6 +80,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
   const blank = () => ({ schema: 1, version: 0, books: Object.fromEntries(PARTIES.map((p) => [p, { cash: 0, positions: {}, rules: { ...DEFAULT_RULES }, spent: {} }])), orders: {}, transfers: [] });
   const load = async () => { try { return JSON.parse(await readFile(file, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return blank(); throw e; } };
   const save = async (db) => { db.version++; const tmp = `${file}.${process.pid}.tmp`; await writeFile(tmp, JSON.stringify(db, null, 1), { mode: 0o600 }); await rename(tmp, file); };
+  const outbox = (book, text) => writeFile(join(stateDir, 'notify.jsonl'), JSON.stringify({ at: new Date(now()).toISOString(), book, text: String(text).slice(0, 1500) }) + '\n', { flag: 'a', mode: 0o600 });
   const audit = (e) => writeFile(auditFile, JSON.stringify({ at: new Date(now()).toISOString(), ...e }) + '\n', { flag: 'a', mode: 0o600 });
   async function locked(fn) {
     for (let i = 0; ; i++) {
@@ -125,7 +134,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
         const reserved = Object.values(db.orders).filter((o) => o.book === name && o.state === 'open' && o.side === 'buy').reduce((s, o) => s + o.reservedCents, 0);
         const added = db.transfers.filter((t) => t.book === name && t.status === 'done').reduce((s, t) => s + cents(t.amount), 0);
         const total = value + reserved;
-        books[name] = { cash: b.cash, ...(reserved ? { pendingBuys: usd(reserved) } : {}), positions, total: usd(total), moneyAdded: usd(added), gain: usd(total - added), rules: b.rules, auto: b.auto ?? { enabled: false, rules: [] },
+        books[name] = { cash: b.cash, ...(reserved ? { pendingBuys: usd(reserved) } : {}), positions, total: usd(total), journal: (b.journal ?? []).slice(-10), moneyAdded: usd(added), gain: usd(total - added), rules: b.rules, auto: b.auto ?? { enabled: false, rules: [] },
           spentToday: usd(b.spent?.day?.key === dayKey(now()) ? b.spent.day.cents : 0), spentThisWeek: usd(b.spent?.week?.key === weekKey(now()) ? b.spent.week.cents : 0) };
       }
       const pending = live(db).filter((t) => list.includes(t.book)).map(view);
@@ -229,7 +238,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
     const list = checkAuto(rules ?? []);
     return locked(async (db) => {
       const old = db.books[book].auto?.rules ?? [], at = now();
-      const kept = list.map((r) => { const prev = old.find((o) => o.id === r.id && o.kind === r.kind && o.symbol === r.symbol); return { ...r, setAt: prev?.setAt ?? at, ...(prev?.refPrice ? { refPrice: prev.refPrice } : {}), ...(prev?.last ? { last: prev.last } : {}), ...(prev?.cycle ? { cycle: prev.cycle } : {}) }; });
+      const kept = list.map((r) => { const prev = old.find((o) => o.id === r.id && o.kind === r.kind && o.symbol === r.symbol); return { ...r, setAt: prev?.setAt ?? at, ...(prev?.refPrice ? { refPrice: prev.refPrice } : {}), ...(prev?.last ? { last: prev.last } : {}), ...(prev?.cycle ? { cycle: prev.cycle } : {}), ...(prev?.lastRunAt ? { lastRunAt: prev.lastRunAt } : {}) }; });
       db.books[book].auto = { enabled, rules: kept };
       await save(db); await audit({ type: 'auto', book, by, enabled, rules: list });
       return { ok: true, book, auto: db.books[book].auto };
@@ -251,6 +260,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
     for (const [book, b] of Object.entries(snapshot)) {
       if (!b.auto?.enabled) continue;
       for (const r of b.auto.rules) {
+        if (r.kind === 'agent') continue; // the AI manager runs from agent-run
         if (r.kind !== 'cycle' && r.last?.day === today && r.last.state !== 'waiting') continue; // one order per rule per day
         const p = b.positions[r.symbol], avg = p?.qty > 0 ? p.costCents / 100 / p.qty : null;
         let order = null, note = null, cyc = null;
@@ -298,6 +308,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
         if (cyc && res.ok && !dryRun) { cyc.todayTrades++; if (order.side === 'sell') cyc.pendingSell = `book-${book}-${rid}`; }
         if (cyc && !res.ok) delete cyc.entryCents;
         if (!dryRun) await mark(book, r.id, { day: today, state, ...(res.reasons ? { note: res.reasons.join(' ').slice(0, 200) } : {}) }, cyc);
+        if (!dryRun && (state === 'ordered' || r.last?.state !== 'blocked')) await journalNote({ book, by: 'rule', text: state === 'ordered' ? `Auto rule ${r.id}: ${order.side === 'buy' ? `bought $${order.usd} of` : 'sold all'} ${r.symbol}.` : `Auto rule ${r.id} couldn't ${order.side} ${r.symbol}: ${(res.reasons ?? []).join(' ').slice(0, 160)}` });
       }
     }
     if (ran.length && !dryRun) await audit({ type: 'auto-run', ran });
@@ -306,8 +317,31 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
   const mark = (book, id, last, cycle = null) => locked(async (db) => { const r = db.books[book].auto?.rules?.find((x) => x.id === id); if (r) { r.last = { ...last, at: new Date(now()).toISOString() }; if (cycle) r.cycle = cycle; await save(db); } });
   const setRef = (book, id, px) => locked(async (db) => { const r = db.books[book].auto?.rules?.find((x) => x.id === id); if (r && !r.refPrice) { r.refPrice = Math.round(px * 100) / 100; await save(db); } });
 
+  /** A line in the book's journal (what happened and why), also sent to the person's chat. */
+  async function journalNote({ book, by = 'agent', text } = {}) {
+    party(book);
+    const t = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 600); if (!t) fail('Write something for the journal.');
+    await locked(async (db) => { const b = db.books[book]; b.journal = [...(b.journal ?? []), { at: new Date(now()).toISOString(), by, text: t }].slice(-50); await save(db); });
+    await outbox(book, t);
+    return { ok: true };
+  }
+  /** Which AI managers should look at their book now (a session is open and their interval has passed). Marks them started. */
+  async function agentDue() {
+    let clock; try { clock = await broker.clock(); } catch { return []; }
+    const session = sessionOf(clock, now()); if (!session) return [];
+    return locked(async (db) => {
+      const due = [];
+      for (const [book, b] of Object.entries(db.books)) {
+        const r = b.auto?.enabled ? b.auto.rules.find((x) => x.kind === 'agent') : null;
+        if (!r || (r.lastRunAt && now() - Date.parse(r.lastRunAt) < r.everyMinutes * 60e3 - 60e3)) continue;
+        r.lastRunAt = new Date(now()).toISOString(); due.push({ book, plan: r.plan, everyMinutes: r.everyMinutes, session });
+      }
+      if (due.length) await save(db);
+      return due;
+    });
+  }
   return {
-    status, transfer, approve, setRules, setAuto, autoRun,
+    status, transfer, approve, setRules, setAuto, autoRun, note: journalNote, agentDue,
     buy: (a) => trade({ ...a, side: 'buy' }),
     sell: (a) => trade({ ...a, side: 'sell' }),
   };

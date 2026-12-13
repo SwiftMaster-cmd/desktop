@@ -219,6 +219,12 @@ const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, ...hooks }) });
+// Paper-book trading news (auto rules, AI manager) -> each person's chat: Gabe's door thread; the owner's private lane.
+{
+  const { deliverTradingNews } = await import("./trading-news.mjs");
+  const tick = () => deliverTradingNews({ dataDir, post: async (book, text) => book === "owner" ? (await peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), 1) : door.postForBook(book, text) }).catch((e) => console.error("trading news:", e.message));
+  setInterval(tick, 20e3).unref(); tick();
+}
 const doorPort = Number(env.DOOR_PORT ?? process.env.DOOR_PORT ?? 3010);
 createServer((req, res) => door.publicHandle(req, res)).on("upgrade", (req, socket, head) => door.publicUpgrade(req, socket, head)).listen(doorPort, "127.0.0.1", () => console.log(`guest door on http://127.0.0.1:${doorPort}`)).on("error", (e) => console.error("guest door:", e.message));
 const { completedBuild, startAutoRefresh } = await import('./auto-refresh.mjs');
