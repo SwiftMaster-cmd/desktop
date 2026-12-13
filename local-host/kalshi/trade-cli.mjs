@@ -17,7 +17,7 @@ export async function runCli(argv = process.argv.slice(2), { connection = create
   trader ??= createKalshiTrader({ connection, reviewer: async (a) => (await import('./claude-watch.mjs')).reviewBet(a) });
   const flags = new Map(), pos = [];
   for (const a of argv) { const m = /^--([a-z]+)(?:=([\s\S]*))?$/.exec(a); if (m) flags.set(m[1], m[2] ?? true); else pos.push(a); }
-  const allowed = ['mode', 'by', 'confirm', 'owner', 'rest', 'prob', 'why'];
+  const allowed = ['mode', 'by', 'confirm', 'owner', 'rest', 'prob', 'why', 'legs'];
   for (const k of flags.keys()) if (!allowed.includes(k)) throw new Error('Unknown flag --' + k);
   const mode = flags.get('mode'); if (mode !== undefined && !['live', 'demo'].includes(mode)) throw new Error('--mode=live|demo');
   const by = typeof flags.get('by') === 'string' ? flags.get('by').slice(0, 20) : 'agent', [cmd, ...rest] = pos;
@@ -26,7 +26,7 @@ export async function runCli(argv = process.argv.slice(2), { connection = create
   if (cmd === 'market' && rest.length === 1) return out(await trader.market({ ticker: rest[0], mode }));
   if ((cmd === 'buy' || cmd === 'sell') && rest.length === 4) {
     const [ticker, outcome, count, price] = rest;
-    return out(await trader.order({ action: cmd, outcome: outcome.toLowerCase(), ticker, count, price, mode, by, confirm: flags.get('confirm') === true, owner: flags.get('owner') === true, rest: flags.get('rest') === true, prob: typeof flags.get('prob') === 'string' ? flags.get('prob') : null, why: typeof flags.get('why') === 'string' ? flags.get('why') : null }));
+    return out(await trader.order({ action: cmd, outcome: outcome.toLowerCase(), ticker, count, price, mode, by, confirm: flags.get('confirm') === true, owner: flags.get('owner') === true, rest: flags.get('rest') === true, prob: typeof flags.get('prob') === 'string' ? flags.get('prob') : null, why: typeof flags.get('why') === 'string' ? flags.get('why') : null, legs: typeof flags.get('legs') === 'string' ? flags.get('legs') : null }));
   }
   if (cmd === 'cancel' && rest.length === 2) return out(await trader.cancel({ orderId: rest[0], ticker: rest[1], mode, by }));
   if (cmd === 'rules' && !rest.length) return out(trader.status());

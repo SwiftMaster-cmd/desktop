@@ -30,7 +30,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const writeOut = o => { fs.mkdirSync(dataDir, { recursive: true }); const tmp = OUT + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(tmp, OUT); };
   const watched = () => { const w = readJson(WATCH, {}), t = now(); return Object.keys(w).filter(k => Number(w[k]) > t); };
-  const recentOrder = () => { try { const lines = fs.readFileSync(TRADES, 'utf8').trim().split('\n').slice(-20); return lines.some(l => { try { const e = JSON.parse(l); return !e.dry && now() - Date.parse(e.at) < L.recentOrderMs; } catch { return false; } }); } catch { return false; } };
+  const recentOrder = () => { try { const lines = fs.readFileSync(TRADES, 'utf8').trim().split('\n').slice(-20); return lines.some(l => { try { const e = JSON.parse(l); return e.type === 'order' && !e.dry && (e.accepted || e.uncertain) && now() - Date.parse(e.at) < L.recentOrderMs; } catch { return false; } }); } catch { return false; } };
   async function getAccess() { if (!access || now() - accessAt > L.accessTtlMs) { access = await connection.tradeAccess(mode); accessAt = now(); if (access.balanceUSD != null) { balanceVal = access.balanceUSD; balanceAt = now(); } } return access; }
   const list = async (a, name, limit) => { const d = await a.reader.read(`/portfolio/${name}?` + new URLSearchParams({ subaccount: String(a.subaccount), limit: String(limit) })); return d[name === 'positions' ? 'market_positions' : name] ?? []; };
 

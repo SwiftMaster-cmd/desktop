@@ -164,3 +164,11 @@ test('longshot stop hit: Claude reviews (with the original reason) instead of a 
   s.clock.t += 61_000; await s.live.tick(); assert.ok(!calls.at(-1).reason.startsWith('STOP-LOSS'), 'no re-review within 10 min');
   R.stopReview = null; s.clock.t += 61_000; await s.live.tick(); assert.equal(orders.at(-1).by, 'auto-stop-loss', 'review off = auto-sell');
 });
+
+test('rule changes and previews never make the watch think something is in play', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'klh-')); fs.mkdirSync(path.join(home, '.local/state/kalshi-bot'), { recursive: true });
+  const at = new Date(Date.parse('2026-12-16T18:00:00Z') - 60_000).toISOString();
+  fs.writeFileSync(path.join(home, '.local/state/kalshi-bot/trades.jsonl'), [{ at, type: 'rules', key: 'x' }, { at, type: 'order', dry: true }, { at, type: 'order', dry: false, accepted: false }].map(JSON.stringify).join('\n'));
+  const calls = []; const t = setup({ home, watch: async p => calls.push(p) });
+  await t.live.tick(); assert.equal(readLive(t.dataDir), null); assert.equal(calls.length, 0);
+});

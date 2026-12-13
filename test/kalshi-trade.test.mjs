@@ -15,6 +15,7 @@ function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market 
   const sent = [], canceled = [];
   const writer = {
     event: async () => ({ event: { category: 'Sports' } }),
+    markets: async ts => ({ markets: ts.map(t => ({ ticker: t, yes_ask_dollars: { L1: '0.6000', L2: '0.5000', L3: '0.8000' }[t] ?? '0' })) }),
     market: async ticker => ({ market: { ticker, event_ticker: 'KXEV', status: 'active', market_type: 'binary', yes_ask_dollars: '0.6000', no_ask_dollars: '0.4100', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }], ...market } }),
     createOrder: async body => { sent.push(body); return { order_id: 'ord-1', fill_count: body.count, remaining_count: '0.00', average_fill_price: body.price, ts_ms: NOW }; },
     cancelOrder: async (id, o) => { canceled.push([id, o]); return { order_id: id, reduced_by: '3.00' }; },
@@ -206,4 +207,22 @@ test('pre-bet review: risky buys need an independent second opinion that also cl
   const ok = await lb({ confirm: true }); assert.equal(ok.sent, true); assert.equal(ok.review.verdict, 'BUY');
   answer = { ok: false, note: 'timeout' }; assert.match((await lb({ confirm: true })).blocked.join(), /review failed \(timeout\)/);
   const n = seen.length; assert.equal((await buy(s.trader, { price: 0.5, count: 2, prob: 0.6, why, confirm: true })).sent, true); assert.equal(seen.length, n, 'toss-ups skip review');
+});
+
+test('parlays: valued by their legs — your leg chances multiplied, every leg a good bet, no big premium over the legs', async () => {
+  const legs = [{ market_ticker: 'L1', side: 'yes' }, { market_ticker: 'L2', side: 'yes' }, { market_ticker: 'L3', side: 'yes' }]; // legs multiply to 24¢
+  const why = 'Three spreads: home favorites with rested starters, each with a clear matchup edge from recent form';
+  const rules = { minEdgePct: 5, requireThesis: true, maxParlayPct: 3, maxLongshotPct: 1, preReview: ['parlay'] };
+  const mk = (price, extra = {}) => setup({ rules, balance: 100, market: { mve_selected_legs: legs, price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0010' }], ...extra } });
+  const b = (t, o) => t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 10, why, ...o });
+  assert.match((await b(mk().trader, { price: 0.25, prob: 0.4 })).blocked.join(), /needs --legs with your chance for each of its 3 legs/);
+  const weak = await b(mk().trader, { price: 0.25, legs: '0.7,0.45,0.9' });
+  assert.match(weak.blocked.join(), /leg 2 \(L2\): your 45% is below its own price 50¢/);
+  const pricey = await b(mk().trader, { price: 0.3, legs: '0.75,0.6,0.9' });
+  assert.match(pricey.blocked.join(), /costs 25% more than its legs multiplied \(24\.0¢\)/);
+  const good = await b(mk().trader, { price: 0.24, legs: '0.75,0.6,0.9' }); // own 40.5% vs 24¢
+  assert.equal(good.ok, true, good.blocked?.join()); assert.equal(good.parlay.ownProb, 0.405); assert.ok(good.edgePts > 15);
+  assert.match(good.warnings.join(), /parlay: on --confirm an independent Claude/);
+  assert.match((await b(mk().trader, { price: 0.24, count: 20, legs: '0.75,0.6,0.9' })).blocked.join(), /parlay cap \$3\.00 \(3% of \$100\.00 account\)/, 'parlays use their own cap, not the 1% longshot cap');
+  assert.match((await b(mk(0.24, { allowed_leg_misses: 1 }).trader, { price: 0.24, legs: '0.75,0.6,0.9' })).blocked.join(), /allow missed legs/);
 });

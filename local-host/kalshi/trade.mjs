@@ -15,7 +15,8 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null, exitMode: 'risk',
   maxLongshotUSD: null, maxTossupUSD: null, maxFavoriteUSD: null, // stake per market by the odds you buy at: <35¢, 35–65¢, >65¢ (null = no cap)
   maxLongshotPct: null, maxTossupPct: null, maxFavoritePct: null, // same, as % of account value (cash + positions) at order time
-  preReview: ['longshot'], // tiers where a second, independent Claude must research and agree before a buy is sent
+  maxParlayPct: null, parlayMaxPremiumPct: 10, // parlays (multi-leg combos): own stake cap; block if priced more than this % above the legs' own prices multiplied
+  preReview: ['longshot', 'parlay'], // tiers where a second, independent Claude must research and agree before a buy is sent
   stopReview: ['longshot'], // tiers where a stop-loss hit asks Claude (hold a winner in a losing position, sell a loser) instead of selling blind
   requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
   maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
@@ -84,7 +85,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   };
 
   // action buy|sell, outcome yes|no, price = price of the chosen outcome in dollars (0-1).
-  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null }) {
+  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null, legs: legProbs = null }) {
     const R = rules(); mode ??= R.mode; const why = [], warn = [];
     if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
     count = Number(count); price = Number(price);
@@ -106,7 +107,28 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (market.status !== 'active') why.push(`market is ${market.status ?? 'not active'}`);
     if (market.market_type && market.market_type !== 'binary') why.push('only yes/no (binary) markets are supported');
     if (!onTick(market, yesPrice)) why.push(`price ${fixed4(price)} is not on this market's price grid`);
-    let category = null, edge = null;
+    let category = null, edge = null, parlay = null;
+    const legList = Array.isArray(market.mve_selected_legs) ? market.mve_selected_legs.filter(l => l && typeof l.market_ticker === 'string') : [];
+    if (action === 'buy' && legList.length) {
+      // Parlay: value comes from the legs. Your chance = your leg chances multiplied (all must hit); the price must not be a big premium over the legs' own prices.
+      parlay = { legs: legList.map(l => ({ ticker: l.market_ticker, side: l.side === 'no' ? 'no' : 'yes' })) };
+      if (outcome !== 'yes') why.push('parlays: buy YES (all legs hit) only');
+      if (num(market.allowed_leg_misses) > 0) why.push('parlays that allow missed legs are not supported yet');
+      const own = typeof legProbs === 'string' ? legProbs.split(',').map(Number) : Array.isArray(legProbs) ? legProbs.map(Number) : null;
+      if (!own || own.length !== parlay.legs.length || own.some(x => !(x > 0 && x < 1))) why.push(`parlay needs --legs with your chance for each of its ${parlay.legs.length} legs, in order (e.g. --legs=0.7,0.65,...)`);
+      else { parlay.ownLegs = own; parlay.ownProb = Math.round(own.reduce((a, b) => a * b, 1) * 10000) / 10000; prob = parlay.ownProb; }
+      try {
+        const got = new Map(); for (let i = 0; i < parlay.legs.length; i += 20) for (const m of (await access.writer.markets(parlay.legs.slice(i, i + 20).map(l => l.ticker))).markets ?? []) got.set(m.ticker, m);
+        parlay.legPrices = parlay.legs.map(l => { const m = got.get(l.ticker); return m ? num(m[l.side + '_ask_dollars']) : null; });
+        if (parlay.legPrices.some(x => !(x > 0))) why.push('a parlay leg has no live price; cannot value it');
+        else {
+          parlay.legsImplied = Math.round(parlay.legPrices.reduce((a, b) => a * b, 1) * 10000) / 10000;
+          const premium = Math.round((price / parlay.legsImplied - 1) * 1000) / 10; parlay.premiumPct = premium;
+          if (R.parlayMaxPremiumPct != null && premium > R.parlayMaxPremiumPct) why.push(`parlay costs ${premium}% more than its legs multiplied (${(parlay.legsImplied * 100).toFixed(1)}¢); max ${R.parlayMaxPremiumPct}%`);
+          own?.forEach((x, i) => { if (own.length === parlay.legs.length && x < parlay.legPrices[i]) why.push(`leg ${i + 1} (${parlay.legs[i].ticker}): your ${Math.round(x * 100)}% is below its own price ${Math.round(parlay.legPrices[i] * 100)}¢ — a parlay only adds value when every leg is a good bet`); });
+        }
+      } catch { why.push('parlay legs unreadable; cannot value it'); }
+    }
     if (action === 'buy') {
       const pr = prob === null || prob === undefined || prob === '' ? null : Number(prob), allIn = price + fee / count;
       if (R.requireThesis) {
@@ -126,7 +148,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {
       const s = spent(mode);
-      const tier = oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
+      const tier = parlay ? 'parlay' : oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
       const value = access.balanceUSD != null && access.portfolioValueUSD != null ? access.balanceUSD + access.portfolioValueUSD : null;
       if (tierPct != null && value === null) why.push('account value unreadable, so the ' + tier + ' % cap cannot be checked');
       const caps = [R['max' + T + 'USD'], tierPct != null && value !== null ? Math.floor(value * tierPct) / 100 : null].filter(c => c != null), tierCap = caps.length ? Math.min(...caps) : null;
@@ -150,14 +172,14 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const tif = rest ? 'good_till_canceled' : 'immediate_or_cancel';
     const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
     const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
-      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
+      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, parlay, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
     const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
-    const tierNow = oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
+    const tierNow = parlay ? 'parlay' : oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
     if (action === 'buy' && preTiers.includes(tierNow)) {
       if (!confirm) warn.push(`${tierNow}: on --confirm an independent Claude reviews this bet first and must agree`);
       else {
-        let rv; try { rv = reviewer ? await reviewer({ market, outcome, price, prob: Number(prob), thesis, tier: tierNow }) : { ok: false, note: 'no reviewer available' }; } catch (e) { rv = { ok: false, note: String(e?.message ?? e) }; }
+        let rv; try { rv = reviewer ? await reviewer({ market, outcome, price, prob: Number(prob), thesis, tier: tierNow, parlay }) : { ok: false, note: 'no reviewer available' }; } catch (e) { rv = { ok: false, note: String(e?.message ?? e) }; }
         summary.review = rv;
         const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
         if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
@@ -196,13 +218,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
