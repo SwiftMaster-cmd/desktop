@@ -14,7 +14,7 @@ const qty = r => num(r.remaining_count_fp) ?? num(r.remaining_count) ?? num(r.co
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : String(t ?? '');
 export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 25, digestChars: 900, events: 20,
-  wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 60_000, watchBeatMs: 60_000, watchPerHour: 60, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
+  wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 60_000, watchBeatMs: 60_000, watchPerHour: 60, reviewEveryMs: 600_000, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
 export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null,
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {
@@ -23,6 +23,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   let access = null, accessAt = 0, balanceAt = 0, balanceVal = null, timer = null, stopped = true, backoff = 0, primed = false;
   let prev = { fills: new Set(), resting: new Map(), positions: new Map(), markets: new Map(), balance: null }, reported = new Map(), closeWarned = new Set();
   const exiting = new Map(); // ticker -> ms of the last auto-exit attempt
+  const reviewed = new Map(); let forceWatch = null; // stop-loss reviews: ticker -> ms; the next watch run's forced reason
   const watchPending = []; let watchBusy = false, lastWatch = 0, watchTimes = [];
   const events = [], pending = []; let wakeBusy = false, lastWake = 0, wakeTimes = [], lastDigest = '', lastActive = false;
 
@@ -108,6 +109,16 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const stopAt = risk ? avg - room * sl / 100 : avg * (1 - sl / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const why = sl > 0 && bid <= stopAt + 1e-9 ? 'stop-loss' : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit' : null;
       if (!why) continue;
+      // Risky tiers: a stop hit asks Claude to judge instead of selling blind — hold a winner in a losing position, sell a loser.
+      const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite', reviewTiers = R.stopReview === undefined ? ['longshot'] : Array.isArray(R.stopReview) ? R.stopReview : [];
+      if (why === 'stop-loss' && watch && reviewTiers.includes(tierOf)) {
+        if (t - (reviewed.get(tk) ?? 0) < L.reviewEveryMs) continue;
+        reviewed.set(tk, t);
+        const thesis = thesisFor(tk);
+        add('high', `Stop hit on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — Claude reviewing, not auto-selling`, t);
+        forceWatch = `STOP-LOSS REVIEW for ${tk}: you hold ${count} ${side.toUpperCase()} at avg ${cents(avg)}, bid now ${cents(bid)} (past the ${sl}% stop). ${thesis ? 'Original reason: "' + thesis + '". ' : ''}Re-research it now (score, game state, news). If the facts still say this side wins (a winner in a losing position), HOLD. If they now say it loses, SELL all ${count} at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=claude). Say which and why`;
+        continue;
+      }
       exiting.set(tk, t);
       try {
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: bid, mode, confirm: true, owner: true, by: 'auto-' + why });
@@ -115,6 +126,8 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       } catch (e) { add('high', `Auto ${why} failed on ${short(tk)}: ${String(e?.message ?? e)}`, t); }
     }
   }
+
+  const thesisFor = tk => { try { const l = fs.readFileSync(TRADES, 'utf8').trim().split('\n').reverse(); for (const x of l) { try { const e = JSON.parse(x); if (e.ticker === tk && e.action === 'buy' && e.accepted && e.thesis) return String(e.thesis).slice(0, 300); } catch {} } } catch {} return null; };
 
   async function maybeWake() {
     if (wakeBusy || !pending.length) return;
@@ -130,10 +143,11 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function maybeWatch(active) {
     if (!watch || watchBusy || !active) return;
     const t = now(); watchTimes = watchTimes.filter(x => t - x < 3600_000);
-    const due = watchPending.length ? t - lastWatch >= L.watchGapMs : t - lastWatch >= L.watchBeatMs;
-    if (!due || watchTimes.length >= L.watchPerHour) return;
-    const batch = watchPending.splice(0, watchPending.length); watchBusy = true; lastWatch = t; watchTimes.push(t);
-    try { await watch({ digest: lastDigest, events: batch, reason: batch.length ? 'account events' : 'routine check while a market is in play' }); }
+    const due = forceWatch || (watchPending.length ? t - lastWatch >= L.watchGapMs : t - lastWatch >= L.watchBeatMs);
+    if (!due || (!forceWatch && watchTimes.length >= L.watchPerHour)) return;
+    const batch = watchPending.splice(0, watchPending.length), reason = forceWatch ?? (batch.length ? 'account events' : 'routine check while a market is in play'); forceWatch = null;
+    watchBusy = true; lastWatch = t; watchTimes.push(t);
+    try { await watch({ digest: lastDigest, events: batch, reason }); }
     catch { /* a failed watch never stops the poller */ }
     finally { watchBusy = false; }
   }

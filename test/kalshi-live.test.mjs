@@ -150,3 +150,17 @@ test('Claude watch prompt + report: only the kalshi CLI, ACTED always posted, HE
   await claudeWatch({ digest: 'd', events: [{ text: 'x' }], reason: 'r' }, { run: async () => ({ code: 1, out: '', err: 'boom' }), post: async t => posts.push(t) });
   assert.match(posts[1], /couldn't finish: boom/);
 });
+
+test('longshot stop hit: Claude reviews (with the original reason) instead of a blind sell; others still auto-sell', async () => {
+  const orders = [], calls = []; const R = { approved: true, stopLossPct: 35, takeProfitPct: 60 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader, watch: async p => { calls.push(p); } });
+  s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '2.0000' }]; // 20¢ longshot
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.1500', yes_ask_dollars: '0.1700' }; await s.live.tick(); calls.length = 0;
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.1200' }; s.clock.t += 61_000; await s.live.tick(); // stop = 20 - 35% of 20 = 13¢
+  assert.equal(orders.length, 0, 'no blind sell on a longshot');
+  assert.match(s.pushes.at(-1), /Stop hit on KX-A \(longshot\).*Claude reviewing/);
+  assert.equal(calls.length, 1); assert.match(calls[0].reason, /STOP-LOSS REVIEW for KX-A.*winner in a losing position.*HOLD.*SELL all 10/s);
+  s.clock.t += 61_000; await s.live.tick(); assert.ok(!calls.at(-1).reason.startsWith('STOP-LOSS'), 'no re-review within 10 min');
+  R.stopReview = null; s.clock.t += 61_000; await s.live.tick(); assert.equal(orders.at(-1).by, 'auto-stop-loss', 'review off = auto-sell');
+});
