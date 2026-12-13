@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Kalshi hunter: on a schedule, a headless Claude (kalshi CLI + web research only) scans today's game markets and places
+// Kalshi hunter: every 15 min (change-gated), a headless Claude (kalshi CLI + web research only) scans today's game markets and places
 // bets ONLY where its research shows a real edge. Every order still passes the guard (thesis, edge, % caps, second opinion).
 // The candidate list comes from Kalshi's public market data (no account access). Its one-line report goes to the owner's chat.
 import { fileURLToPath } from 'node:url';
@@ -39,25 +39,40 @@ export function huntPrompt({ list, rules }) {
   ].join('\n');
 }
 
-// In-service schedule: every `everyH` hours between 10:00 and 23:00 Chicago time; last run is kept in dataDir so reloads don't double-hunt.
-export function startHuntSchedule({ dataDir, post, everyH = 2, rulesFn, fs, path, now = () => Date.now() }) {
+// In-service schedule: a cheap code check every `everyMin` minutes (10:00-23:00 Chicago). The model only runs when the board
+// changed since the last hunt (new markets, or an ask moved >= moveCents), plus a forced look every `maxGapH` hours; capped per day.
+export function boardKey(list) { return new Map(list.map(l => { const [t, , px] = l.split(' | '); return [t, Number((/\/(\d+)¢/.exec(px) ?? [])[1])]; })); }
+export function changed(prev, next, moveCents = 3) {
+  if (!prev) return true;
+  for (const [t, a] of next) { const b = prev.get(t); if (b === undefined || Math.abs(a - b) >= moveCents) return true; }
+  return false;
+}
+export function startHuntSchedule({ dataDir, post, everyMin = 15, maxGapH = 2, perDay = 24, moveCents = 3, rulesFn, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
   const file = path.join(dataDir, 'kalshi-hunt.json'); let busy = false;
+  const day = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(t);
   const tick = async () => {
     if (busy) return; const t = now(), hr = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' }).format(t));
-    let last = 0; try { last = JSON.parse(fs.readFileSync(file, 'utf8')).at ?? 0; } catch {}
-    if (hr < 10 || hr >= 23 || t - last < everyH * 3600_000) return;
+    if (hr < 10 || hr >= 23) return;
+    let st = {}; try { st = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+    const today = day(t), count = st.day === today ? st.count ?? 0 : 0;
+    if (count >= perDay) return;
     let rules; try { rules = rulesFn(); } catch { return; } if (rules.stopped || !rules.approved) return;
-    busy = true; fs.writeFileSync(file, JSON.stringify({ at: t }), { mode: 0o600 });
-    try { await hunt({ rules, post }); } catch {} finally { busy = false; }
+    busy = true;
+    try {
+      const list = await candidates({ fetchImpl, now: t }), key = boardKey(list), prev = st.board ? new Map(st.board) : null;
+      if (!list.length || (!changed(prev, key, moveCents) && t - (st.at ?? 0) < maxGapH * 3600_000)) return;
+      fs.writeFileSync(file, JSON.stringify({ at: t, day: today, count: count + 1, board: [...key] }), { mode: 0o600 });
+      await hunt({ rules, post, fetchImpl, list, ...(run ? { run } : {}) });
+    } catch {} finally { busy = false; }
   };
-  const iv = setInterval(tick, 10 * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
+  const iv = setInterval(tick, everyMin * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
   return { tick, stop: () => clearInterval(iv) };
 }
 
-export async function hunt({ run = runWatch, rules, post = async () => {}, fetchImpl = fetch } = {}) {
-  const list = await candidates({ fetchImpl });
+export async function hunt({ run = runWatch, rules, post = async () => {}, fetchImpl = fetch, list = null } = {}) {
+  list ??= await candidates({ fetchImpl });
   if (!list.length) return { ok: true, line: 'PASS: no open game markets soon' };
-  const r = await run({ prompt: huntPrompt({ list, rules }), model: 'sonnet', timeoutMs: 540_000 });
+  const r = await run({ prompt: huntPrompt({ list, rules }), model: 'sonnet', timeoutMs: 420_000 });
   const line = (r.out.split('\n').reverse().find(l => /^(BET|PASS):/.test(l.trim())) ?? '').trim();
   await post(r.code === 0 && line ? `🎯 Kalshi hunt — ${line.slice(0, 260)}` : `🎯 Kalshi hunt couldn't finish: ${(r.err || r.out || 'no answer').replace(/\s+/g, ' ').slice(0, 140)}`);
   return { ok: r.code === 0 && !!line, line };

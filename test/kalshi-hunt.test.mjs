@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidates, huntPrompt, hunt } from '../local-host/kalshi/hunt.mjs';
+import { candidates, huntPrompt, hunt, startHuntSchedule } from '../local-host/kalshi/hunt.mjs';
 
 const NOW = Date.parse('2026-12-13T21:00:00Z');
 const mk = (ticker, bid, ask, hoursOut) => ({ ticker, yes_sub_title: ticker.slice(-3), yes_bid_dollars: String(bid), yes_ask_dollars: String(ask), volume_24h_fp: '1000', expected_expiration_time: new Date(NOW + hoursOut * 3600_000).toISOString() });
@@ -17,4 +17,17 @@ test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', 
   assert.equal(r.ok, true); assert.equal(runs[0].model, 'sonnet'); assert.match(runs[0].prompt, /write your own probability before weighing the price/); assert.match(runs[0].prompt, /Never force a bet/);
   assert.match(posts[0], /Kalshi hunt — PASS: lines look efficient/);
   assert.match(huntPrompt({ list: [], rules: {} }), /\(none\)/);
+});
+
+test('schedule: code checks every 15 min; Claude runs only when the board changed (or 2h passed), capped per day', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, ask = 0.42; const runs = [];
+  const fx = async u => ({ json: async () => ({ markets: u.includes('KXNFLGAME') ? [mk('G-SOON', ask - 0.02, ask, 3)] : [] }) });
+  const sch = startHuntSchedule({ dataDir, fs, path, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, perDay: 3, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
+  sch.stop();
+  await sch.tick(); assert.equal(runs.length, 1, 'first look');
+  t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 1, 'nothing moved: no model run');
+  ask = 0.46; t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 2, '4¢ move: hunt');
+  t += 2 * 3600_000; await sch.tick(); assert.equal(runs.length, 3, '2h forced look');
+  ask = 0.6; t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 3, 'daily cap');
 });
