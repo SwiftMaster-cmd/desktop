@@ -1,5 +1,5 @@
 // Guarded Kalshi trading: every order passes guard() against owner-approved rules before it is signed.
-// Rules:  ~/.local/share/kalshi-bot/rules.json  (approved=false until the owner agrees to the numbers in chat)
+// Rules:  ~/.local/share/kalshi-bot/rules.json  (approved=false until the owner agrees to the numbers in chat; a null cap = no cap, owner's choice)
 // Stop:   ~/.local/state/kalshi-bot/STOP        (present = no new orders; cancels still work)
 // Log:    ~/.local/state/kalshi-bot/trades.jsonl
 // Buys preview by default; --confirm sends. Sells (reduce-only) and resting orders are owner-only. No funding, withdrawals or key changes exist.
@@ -74,7 +74,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'sell' && !owner) why.push('selling is owner-only (--owner when the owner asks for this sale)');
     if (rest && !owner) why.push('resting (good-till-canceled) orders are owner-only');
     if (rest && action === 'sell') why.push('sells are immediate-or-cancel only');
-    if (count > R.maxContracts) why.push(`${count} contracts is over the ${R.maxContracts}-contract cap`);
+    if (R.maxContracts != null && count > R.maxContracts) why.push(`${count} contracts is over the ${R.maxContracts}-contract cap`);
     const yesPrice = outcome === 'yes' ? price : 1 - price, side = (action === 'buy') === (outcome === 'yes') ? 'bid' : 'ask';
     const fee = estimateFee(count, price, R.feeRate), maxCost = action === 'buy' ? count * price + fee : 0;
     const access = await connection.tradeAccess(mode), market = (await access.writer.market(ticker)).market;
@@ -87,9 +87,9 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {
       const s = spent(mode);
-      if (maxCost > R.maxOrderUSD) why.push(`${usd(maxCost)} is over the per-order cap ${usd(R.maxOrderUSD)}`);
-      if (s.day + maxCost > R.maxDayUSD) why.push(`would make today ${usd(s.day + maxCost)}, over the daily cap ${usd(R.maxDayUSD)}`);
-      if (s.week + maxCost > R.maxWeekUSD) why.push(`would make this week ${usd(s.week + maxCost)}, over the weekly cap ${usd(R.maxWeekUSD)}`);
+      if (R.maxOrderUSD != null && maxCost > R.maxOrderUSD) why.push(`${usd(maxCost)} is over the per-order cap ${usd(R.maxOrderUSD)}`);
+      if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD) why.push(`would make today ${usd(s.day + maxCost)}, over the daily cap ${usd(R.maxDayUSD)}`);
+      if (R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) why.push(`would make this week ${usd(s.week + maxCost)}, over the weekly cap ${usd(R.maxWeekUSD)}`);
       if (access.balanceUSD === null || access.balanceUSD < maxCost) why.push(`cash ${access.balanceUSD === null ? 'unreadable' : usd(access.balanceUSD)} is below the worst-case cost ${usd(maxCost)}`);
     }
     const ask = num(outcome === 'yes' ? market.yes_ask_dollars : market.no_ask_dollars), bid = num(outcome === 'yes' ? market.yes_bid_dollars : market.no_bid_dollars);
@@ -102,7 +102,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
     return withLock(async () => {
-      if (action === 'buy') { const s = spent(mode); if (s.day + maxCost > R.maxDayUSD || s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
+      if (action === 'buy') { const s = spent(mode); if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD || R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
       try {
         const r = await access.writer.createOrder(body), filled = num(r.fill_count) ?? 0, remaining = num(r.remaining_count) ?? 0, avg = num(r.average_fill_price), avgFee = num(r.average_fee_paid);
         const filledCost = action === 'buy' ? (filled * (avg !== null ? (outcome === 'yes' ? avg : 1 - avg) : price) + (avgFee !== null ? avgFee * filled : estimateFee(filled, price, R.feeRate))) : 0;

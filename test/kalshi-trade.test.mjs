@@ -113,3 +113,9 @@ test('writer rejects anything outside the order schema before signing', async ()
     await assert.rejects(c.createOrder(bad), /Unsupported/);
   await assert.rejects(c.market('../portfolio/balance'), /Invalid/);
 });
+
+test('null caps mean no cap (owner choice); cash check still applies', async () => {
+  const { trader } = setup({ balance: 1000, rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxContracts: null } });
+  assert.equal((await buy(trader, { count: 900, price: 0.6, confirm: true })).sent, true);
+  assert.match((await buy(setup({ balance: 1, rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxContracts: null } }).trader, { count: 900 })).blocked.join(), /below the worst-case cost/);
+});
