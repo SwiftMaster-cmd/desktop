@@ -218,3 +218,18 @@ test('kernel lock survives contenders and releases automatically when its holder
   const [code] = await secondEnded;
   assert.equal(code, 0); assert.equal(await contents(), 'first\nsecond\n');
 });
+
+test('paper night trading: extended-hours limit orders before a trading day only; live and unopted rules stay market-hours', async t => {
+  const f = await fixture(t), iso = ms => new Date(ms).toISOString();
+  f.broker.clock = async () => ({ is_open: false, timestamp: iso(AT), next_open: iso(AT + 10 * 3600e3), next_close: iso(AT + 16 * 3600e3) });
+  f.broker.quote = async () => ({ quote: { ap: 101, bp: 99 } });
+  assert.match((await f.engine.submit(buy('night-off', 20))).reasons.join(' '), /closed/, 'night trading needs the paper opt-in');
+  f.rules.extendedHours = true;
+  const r = await f.engine.submit(buy('night-1', 20));
+  assert.equal(r.ok, true);
+  assert.deepEqual({ ...f.calls[0], client_order_id: 'x' }, { symbol: 'VTI', side: 'buy', type: 'limit', time_in_force: 'day', extended_hours: true, limit_price: '101.00', client_order_id: 'x', qty: '0.198019' });
+  f.broker.clock = async () => ({ is_open: false, timestamp: iso(AT), next_open: iso(AT + 60 * 3600e3), next_close: iso(AT + 66 * 3600e3) });
+  assert.match((await f.engine.submit(buy('weekend', 5))).reasons.join(' '), /No trading session/, 'no orders on weekends or before holidays');
+  f.rules.mode = 'live'; f.broker.mode = 'live';
+  await assert.rejects(f.engine.submit(buy('live-night', 5)), /paper-only/);
+});

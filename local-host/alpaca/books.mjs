@@ -6,6 +6,7 @@
 import { mkdir, readFile, writeFile, rename, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { sessionOf } from './engine.mjs';
 
 export const PARTIES = ['owner', 'gabe'];
 export const DEFAULT_RULES = Object.freeze({ allowedSymbols: null, maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, allowSales: true });
@@ -229,7 +230,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
 
   async function autoRun({ dryRun = false } = {}) {
     let clock; try { clock = await broker.clock(); } catch { return { ok: false, reason: 'Market clock unavailable.' }; }
-    if (!clock?.is_open) return { ok: true, skipped: 'Market is closed.', ran: [] };
+    if (!sessionOf(clock, now())) return { ok: true, skipped: 'Market is closed.', ran: [] };
     const today = dayKey(now()), weekday = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][chicago(now()).getDay()];
     const snapshot = await locked(async (db) => { await settle(db); return JSON.parse(JSON.stringify(db.books)); });
     const prices = {}, price = async (sym) => {

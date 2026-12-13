@@ -51,7 +51,7 @@ export function createPartnerPolicy({ home = homedir(), botDir = join(home, '.lo
     // market, equity, cash and share safeguards without applying the owner's manual spending caps.
     return { mode: 'paper', approved: policy?.enabled === true, scope: 'partner-books', accountId: policy?.accountId ?? null,
       allowedSymbols: [symbol], buy: { minOrderUSD: 1, maxOrderUSD: 1e12, maxDayUSD: 1e12, maxWeekUSD: 1e12 },
-      sell: { allowed: true }, marketHoursOnly: true, noMargin: true, noShorting: true, noOptions: true,
+      sell: { allowed: true }, marketHoursOnly: true, extendedHours: true, noMargin: true, noShorting: true, noOptions: true,
       partnerVersion: policy?.version ?? 'missing' };
   }
   return { read, enable, executionRules, file };

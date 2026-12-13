@@ -11,10 +11,17 @@ const symbolOf = value => { if (typeof value !== 'string' || !SYMBOL.test(value)
 const finiteDecimal = value => DECIMAL.test(String(value)) && Number.isFinite(Number(value)) && Number(value) > 0;
 const timestamp = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d(?:T[^\s]+)?$/.test(value) && Number.isFinite(Date.parse(value));
 
-function checkedPayload(payload) {
-  const allowed = ['symbol', 'side', 'type', 'time_in_force', 'client_order_id', 'notional', 'qty'];
+function checkedPayload(payload, mode = 'live') {
+  // PAPER only: extended-hours (pre-market, after-hours, overnight) day LIMIT orders by share quantity.
+  // The live account stays limited to day market orders.
+  const night = mode === 'paper' && payload?.type === 'limit';
+  const allowed = ['symbol', 'side', 'type', 'time_in_force', 'client_order_id', 'notional', 'qty', ...(night ? ['limit_price', 'extended_hours'] : [])];
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(k => !allowed.includes(k))) invalid('Unsupported order payload.');
   symbolOf(payload.symbol);
+  if (night) {
+    if (!['buy', 'sell'].includes(payload.side) || payload.time_in_force !== 'day' || payload.extended_hours !== true || !finiteDecimal(payload.limit_price) || payload.notional !== undefined || !finiteDecimal(payload.qty) || !CLIENT_ID.test(String(payload.client_order_id))) invalid('Paper night orders must be identified day extended-hours limit orders by share quantity.');
+    return payload;
+  }
   if (!['buy', 'sell'].includes(payload.side) || payload.type !== 'market' || payload.time_in_force !== 'day' || !CLIENT_ID.test(String(payload.client_order_id))) invalid('Only identified day market equity orders are supported.');
   if ((payload.notional !== undefined) === (payload.qty !== undefined) || !finiteDecimal(payload.notional ?? payload.qty)) invalid('Provide exactly one positive finite order amount or quantity.');
   if (payload.side === 'sell' && payload.notional !== undefined) invalid('Sales require a share quantity.');
@@ -71,7 +78,7 @@ export class AlpacaClient {
     const origin = new URL(this.baseUrl).origin;
     if (target.origin === origin && target.pathname.startsWith('/v2/')) {
       if (method === 'GET' && body === undefined) checkedPath(target.pathname + target.search);
-      else if (method === 'POST' && target.pathname === '/v2/orders' && !target.search) checkedPayload(body);
+      else if (method === 'POST' && target.pathname === '/v2/orders' && !target.search) checkedPayload(body, this.mode);
       else invalid('Unsupported broker operation.');
     } else if (!(method === 'GET' && body === undefined && target.origin === 'https://data.alpaca.markets' && /^\/v2\/stocks\/[A-Z][A-Z0-9.-]{0,11}\/quotes\/latest$/.test(target.pathname) && target.search === '?feed=iex')) invalid('Unsupported broker destination.');
     let r;
@@ -102,7 +109,7 @@ export class AlpacaClient {
     catch (e) { if (e instanceof AlpacaError && e.status === 404) return null; throw e; }
   }
   submitOrder(payload) {
-    return this.request(this.baseUrl + '/orders', 'POST', checkedPayload(payload));
+    return this.request(this.baseUrl + '/orders', 'POST', checkedPayload(payload, this.mode));
   }
   quote(symbol) { return this.request('https://data.alpaca.markets/v2/stocks/' + symbolOf(symbol) + '/quotes/latest?feed=iex'); }
 }

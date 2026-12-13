@@ -60,3 +60,16 @@ test('provider and transport errors are sanitized; only actual404 means absent o
   const timeout = new AlpacaClient({ ...credentials, mode: 'paper', fetchImpl: async () => { throw new Error(credentials.secretKey); } });
   await assert.rejects(timeout.account(), error => error.code === 'uncertain-request' && !error.message.includes(credentials.secretKey));
 });
+
+test('the broker guard accepts night limit orders only in paper mode', async () => {
+  const { AlpacaClient } = await import('../local-host/alpaca/client.mjs');
+  const sent = [], fetchImpl = async (url, o) => { sent.push(JSON.parse(o.body)); return { ok: true, json: async () => ({}) }; };
+  const night = { symbol: 'VTI', side: 'buy', type: 'limit', time_in_force: 'day', extended_hours: true, limit_price: '101.00', client_order_id: 'desktop-abc', qty: '0.5' };
+  const paper = new AlpacaClient({ mode: 'paper', keyId: 'PKTESTKEY1', secretKey: 'secretsecret', fetchImpl });
+  await paper.submitOrder(night); assert.equal(sent.length, 1);
+  await assert.rejects(async () => paper.submitOrder({ ...night, notional: '20', qty: undefined }), /Unsupported|night orders/);
+  await assert.rejects(async () => paper.submitOrder({ ...night, extended_hours: false }), /night orders/);
+  const live = new AlpacaClient({ mode: 'live', keyId: 'AKTESTKEY1', secretKey: 'secretsecret', fetchImpl });
+  await assert.rejects(async () => live.submitOrder(night), /Unsupported order payload/);
+  assert.equal(sent.length, 1);
+});

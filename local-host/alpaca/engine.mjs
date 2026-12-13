@@ -25,6 +25,7 @@ export function validateRules(value) {
   const b = r.buy;
   if (!b || !['minOrderUSD', 'maxOrderUSD', 'maxDayUSD', 'maxWeekUSD'].every(k => centAmount(b[k])) || !(+b.minOrderUSD <= +b.maxOrderUSD && +b.maxOrderUSD <= +b.maxDayUSD && +b.maxDayUSD <= +b.maxWeekUSD)) fail('Buy limits must be positive cent amounts in increasing order.');
   if (!r.sell || typeof r.sell.allowed !== 'boolean' || typeof r.marketHoursOnly !== 'boolean') fail('Selling and market-hours rules must be explicit booleans.');
+  if (r.extendedHours !== undefined && (typeof r.extendedHours !== 'boolean' || r.extendedHours && r.mode !== 'paper')) fail('Night trading is a paper-only boolean.');
   if (r.noMargin !== true || r.noShorting !== true || r.noOptions !== true) fail('This engine requires cash-only, long-only equity rules.');
   if (r.core !== undefined && !r.allowedSymbols.includes(r.core)) fail('The protected core symbol must be allowed.');
   if (r.payday && (!centAmount(r.payday.amountUSD) || !r.allowedSymbols.includes(r.payday.symbol))) fail('Payday amount and symbol are invalid.');
@@ -62,6 +63,15 @@ function clockProblem(clock, at, requireOpen) {
   if (requireOpen && (!clock.is_open || at >= close)) return 'The market is closed or closed during preflight.';
   return null;
 }
+
+/** Outside regular hours: 'extended' on nights before a trading day (after-hours, overnight, pre-market: the next
+ *  open is at most 17.5 hours away), otherwise null. Regular hours: 'regular'. */
+export function sessionOf(clock, at) {
+  if (clock?.is_open === true) return 'regular';
+  const next = Date.parse(clock?.next_open);
+  return Number.isFinite(next) && next > at && next - at <= 17.5 * 3600e3 ? 'extended' : null;
+}
+const easternHour = at => Number(new Date(at).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
 
 function checkedOrder(order, expectedId) {
   if (!order || typeof order.id !== 'string' || !order.id || !ORDER_STATES.has(order.status) || typeof order.client_order_id !== 'string' || expectedId && order.client_order_id !== expectedId || !['buy', 'sell'].includes(order.side) || !SYMBOL.test(order.symbol ?? '')) fail('Broker order identity or status could not be verified.');
@@ -210,8 +220,10 @@ export async function createEngine({ broker, loadRules, stateDir, now = () => Da
       const [clock, asset, positions, spent] = await Promise.all([broker.clock(), broker.asset(symbol), broker.positions(), budget(s)]);
       if (a.status !== 'ACTIVE' || a.trading_blocked !== false || a.account_blocked !== false || a.trade_suspended_by_user === true) reasons.push('The account is inactive or trading is blocked.');
       if (a.currency !== 'USD') reasons.push('This engine requires a USD cash equity account.');
-      const initialClockProblem = clockProblem(clock, now(), r.marketHoursOnly);
+      const nightOk = r.mode === 'paper' && r.extendedHours === true, extended = nightOk && clock?.is_open === false;
+      const initialClockProblem = clockProblem(clock, now(), r.marketHoursOnly && !nightOk) ?? (extended && !sessionOf(clock, now()) ? 'No trading session right now (nights are open only before a trading day).' : null);
       if (initialClockProblem) reasons.push(initialClockProblem);
+      if (extended && asset?.overnight_tradable === false && (easternHour(now()) >= 20 || easternHour(now()) < 4)) reasons.push('This stock does not trade overnight.');
       if (!asset || asset.symbol !== symbol || asset.class !== 'us_equity' || asset.status !== 'active' || asset.tradable !== true) reasons.push('The asset is not an active tradable US equity.');
       let qty;
       if (!Array.isArray(positions)) fail('Broker positions are malformed.');
@@ -238,8 +250,21 @@ export async function createEngine({ broker, loadRules, stateDir, now = () => Da
         if (Number.isFinite(qty) && !Number.isInteger(qty) && asset?.fractionable !== true) reasons.push('The asset does not support fractional shares.');
       }
       const clientOrderId = 'desktop-' + hash({ mode: r.mode, account: s.accountId, requestId }).slice(0, 40);
-      const payload = { symbol, side, type: 'market', time_in_force: 'day', client_order_id: clientOrderId,
+      let payload = { symbol, side, type: 'market', time_in_force: 'day', client_order_id: clientOrderId,
         ...(side === 'buy' ? { notional: Number(input.usd).toFixed(2) } : { qty: Number(qty).toFixed(9).replace(/\.?0+$/, '') }) };
+      if (extended && !reasons.length) {
+        // Night orders are limit orders: 1% through the latest quote midpoint, so they fill near the price or not at all.
+        let mid = null;
+        try { const q = (await broker.quote(symbol))?.quote ?? {}, ap = Number(q.ap), bp = Number(q.bp); mid = ap > 0 && bp > 0 ? (ap + bp) / 2 : ap > 0 ? ap : bp > 0 ? bp : null; } catch { /* below */ }
+        if (!mid) reasons.push('No price is available for a night order.');
+        else {
+          const limit = Math.round(mid * (side === 'buy' ? 1.01 : 0.99) * 100) / 100;
+          const shares = side === 'buy' ? Math.floor(Number(input.usd) / limit * 1e6) / 1e6 : qty;
+          if (!(shares > 0)) reasons.push('The amount is too small for one night order.');
+          else if (!Number.isInteger(shares) && asset?.fractionable !== true) reasons.push('The asset does not support fractional shares.');
+          payload = { symbol, side, type: 'limit', time_in_force: 'day', extended_hours: true, limit_price: limit.toFixed(2), client_order_id: clientOrderId, qty: Number(shares).toFixed(9).replace(/\.?0+$/, '') };
+        }
+      }
       if (reasons.length) return { ok: false, state: 'blocked', reasons, spent };
       const authorize = async () => {
         if (!input.beforeSubmit) return [];
@@ -262,7 +287,7 @@ export async function createEngine({ broker, loadRules, stateDir, now = () => Da
       const finalAuthorizationReasons = await authorize();
       if (finalAuthorizationReasons.length) { i.state = 'rejected'; i.failure = 'Final automation authorization was denied.'; await save(s); return { ok: false, state: 'blocked', reasons: finalAuthorizationReasons, clientOrderId }; }
       const stopRequested = await exists(stopped), policyChanged = hash(await rules()) !== snapshot;
-      const finalClockProblem = clockProblem(finalClock, now(), r.marketHoursOnly);
+      const finalClockProblem = clockProblem(finalClock, now(), r.marketHoursOnly && !extended) ?? (extended && !sessionOf(finalClock, now()) ? 'The night session closed during preflight.' : null);
       if (stopRequested || policyChanged || finalClockProblem) { i.state = 'rejected'; i.failure = finalClockProblem ?? 'Local stop or rules change before submission.'; await save(s); return { ok: false, state: 'blocked', reasons: [i.failure], clientOrderId }; }
       try {
         i.order = checkedOrder(await broker.submitOrder(payload), clientOrderId);
