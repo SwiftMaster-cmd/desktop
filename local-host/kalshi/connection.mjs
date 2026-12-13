@@ -113,7 +113,7 @@ export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, no
     validateMode(mode); const d = await load(mode); if (!d) fail('Connect Kalshi privately before trading.', 409);
     const v = await verified(d); if (v.permissions.providerReadOnly) fail('This Kalshi key is read-only; trading needs a key with write permission.', 403);
     await fresh(mode, d);
-    return { mode, subaccount: v.subaccount, balanceUSD: v.account.balanceUSD, reader: v.c, writer: new KalshiTradeClient({ mode, keyId: d.keyId, privateKeyPem: d.privateKeyPem, fetchImpl, now }) };
+    return { mode, subaccount: v.subaccount, balanceUSD: v.account.balanceUSD, portfolioValueUSD: v.account.portfolioValueUSD, reader: v.c, writer: new KalshiTradeClient({ mode, keyId: d.keyId, privateKeyPem: d.privateKeyPem, fetchImpl, now }) };
   }
   return { status, save, snapshot, tradeAccess };
 }

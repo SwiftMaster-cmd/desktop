@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxOrderUSD: 10, maxDayUSD: 25, maxWeekUSD: 100, maxContracts: 100, feeRate: 0.07,
   agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null, exitMode: 'risk',
   maxLongshotUSD: null, maxTossupUSD: null, maxFavoriteUSD: null, // stake per market by the odds you buy at: <35¢, 35–65¢, >65¢ (null = no cap)
+  maxLongshotPct: null, maxTossupPct: null, maxFavoritePct: null, // same, as % of account value (cash + positions) at order time
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 export const oddsTier = p => p < 0.35 ? 'longshot' : p <= 0.65 ? 'tossup' : 'favorite';
@@ -94,8 +95,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {
       const s = spent(mode);
-      const tier = oddsTier(price), tierCap = R['max' + tier[0].toUpperCase() + tier.slice(1) + 'USD'], sameSide = outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0), stake = maxCost + sameSide * price;
-      if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}`);
+      const tier = oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
+      const value = access.balanceUSD != null && access.portfolioValueUSD != null ? access.balanceUSD + access.portfolioValueUSD : null;
+      if (tierPct != null && value === null) why.push('account value unreadable, so the ' + tier + ' % cap cannot be checked');
+      const caps = [R['max' + T + 'USD'], tierPct != null && value !== null ? Math.floor(value * tierPct) / 100 : null].filter(c => c != null), tierCap = caps.length ? Math.min(...caps) : null;
+      const capNote = tierPct != null && value !== null ? ` (${tierPct}% of ${usd(value)} account)` : '';
+      const sameSide = outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0), stake = maxCost + sameSide * price;
+      if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}${capNote}`);
       if (R.maxOrderUSD != null && maxCost > R.maxOrderUSD) why.push(`${usd(maxCost)} is over the per-order cap ${usd(R.maxOrderUSD)}`);
       if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD) why.push(`would make today ${usd(s.day + maxCost)}, over the daily cap ${usd(R.maxDayUSD)}`);
       if (R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) why.push(`would make this week ${usd(s.week + maxCost)}, over the weekly cap ${usd(R.maxWeekUSD)}`);
@@ -137,13 +143,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
