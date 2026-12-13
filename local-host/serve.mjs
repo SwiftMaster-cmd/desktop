@@ -172,6 +172,8 @@ const { createAlpacaTools } = await import('./alpaca-tools.mjs');
 const alpacaTools = createAlpacaTools(env);
 const { createWebullTools } = await import('./webull-tools.mjs');
 const webullTools = createWebullTools(env);
+const { createKalshiTools } = await import('./kalshi-tools.mjs');
+const kalshiTools = createKalshiTools(env);
 const { createPhotos } = await import("./photos.mjs");
 const photos = createPhotos({ ...env, DATA_DIR: dataDir });
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
@@ -284,6 +286,7 @@ const server = createServer(async (req, res) => {
     if (await health(req, res)) return;
     if (await alpacaTools(req, res)) return;
     if (await webullTools(req, res)) return;
+    if (await kalshiTools(req, res)) return;
     if (await photos(req, res)) return;
     if (await together(req, res)) return;
     if (await codexChat(req, res)) return;

@@ -27,6 +27,8 @@ function run(cmd, args, { cwd = REPO, timeout = 20_000 } = {}) {
 }
 
 export const TOOL_DEFS = [
+  { name: "kalshi_status", description: "Read whether the owner's private Kalshi account connection is available, fresh and verified read-only. Does not trade, fund, cancel or change settings.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
+  { name: "kalshi_account", description: "Read the owner's Kalshi account balance, positions and bounded historical activity for accounting. Read-only; no betting recommendations or trade execution. Check coverage and timestamps before treating results as complete or current.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
   { name: "health_today", description: "Last night's sleep (score, hours, stages, HRV) and today's ring data for the owner.", parameters: { type: "object", properties: {} } },
   { name: "week_overview", description: "The owner's last 7 days: sleep minutes and score, steps, resting heart rate, calories, recovery, plus logged spending totals.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_status", description: "The owner's Alpaca stock account: cash, value, positions, rules and this week's spending caps. Read-only.", parameters: { type: "object", properties: {} } },
@@ -80,9 +82,15 @@ const paperResult = (result) => {
 };
 
 export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fetchImpl = fetch, runImpl = run, maxQueuedPerDay = 3 } = {}) {
-  const get = async (path) => { const r = await fetchImpl(base + path, { signal: AbortSignal.timeout(10_000) }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
+  const get = async (path, timeout = 10_000) => { const r = await fetchImpl(base + path, { signal: AbortSignal.timeout(timeout) }); if (!r.ok) throw new Error(`${path} answered ${r.status}`); return r.json(); };
+  const kalshiMode = (args = {}) => {
+    if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some(k => k !== "mode") || args.mode !== undefined && !["live", "demo"].includes(args.mode)) throw new Error("Choose live or demo for the read-only Kalshi account.");
+    return args.mode ?? "live";
+  };
   const day = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
   const tools = {
+    async kalshi_status(args = {}) { return get("/local/kalshi/api/status?mode=" + kalshiMode(args), 60_000); },
+    async kalshi_account(args = {}) { return get("/local/kalshi/api/snapshot?mode=" + kalshiMode(args), 60_000); },
     async health_today() {
       const d = await get("/local/health/api/summary"), s = d.sleep ?? {};
       return { date: d.date, sleep: { score: s.score, asleepMin: s.asleepMin, inBedMin: s.inBedMin, stages: s.stages, hrv: s.hrv, tosses: s.toss, start: s.start && new Date(s.start * 1000).toISOString(), end: s.end && new Date(s.end * 1000).toISOString() }, ring: d.ring };
