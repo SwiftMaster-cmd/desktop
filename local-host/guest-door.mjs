@@ -19,6 +19,8 @@ import { randomBytes, randomInt, createHash, timingSafeEqual, scrypt as scryptCb
 import { promisify } from "node:util";
 const scrypt = promisify(scryptCb);
 import { firebaseConfig } from "../firebase.config.mjs";
+import { loadVapid, sendPush } from "./web-push.mjs";
+import { validSubscription } from "./notify.mjs";
 /** Verifies a Firebase ID token from the door's Google button (Identity Toolkit lookup) → { uid, email } of a Google user. */
 export async function verifyGoogleToken(idToken, { fetchImpl = fetch } = {}) {
   const bad = () => Object.assign(new Error("Sign in with Google again."), { status: 401 });
@@ -41,7 +43,7 @@ const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "he
 const cookieKey = (req) => /(?:^|;\s*)door=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie ?? ""))?.[1] ?? null;
 const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null }) {
   // bookCommand(text, book): typed "approve T-xxxxxx" for paper-book money moves. Identity comes from the door login:
   // the owner signs as "owner"; a guest only as the book of the member they verified as (members.json, by Google email).
   // app: { port, login: () => owner Tailscale login, host: () => owner Tailscale hostname } for owner-role devices.
@@ -147,6 +149,39 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   }
 
   /** Everything the public tunnel can reach. Nothing else exists on this port. */
+  // Guest push notifications: each guest's own phones, stored with the guest. Same laptop VAPID key as the owner's alerts.
+  let vapidP = null; const vapid = () => (vapidP ??= loadVapid(vapidFile ?? join(dataDir, "notify", "vapid.json")));
+  const lastSeen = new Map(); // guest id -> last time their chat was open and visible
+  async function pushGuest(g, msg) {
+    if (!g.push?.length || msg.from === "guest" || msg.kind === "agent-progress" || msg.visibility === "owner") return 0;
+    if (now() - (lastSeen.get(g.id) ?? 0) < 30e3) return 0; // they're looking at it
+    const who = msg.from === "owner" ? ownerName() : msg.from === "system" ? (msg.kind === "trading" ? "Paper trading" : "Chat") : (msg.name ?? msg.from);
+    const body = String(msg.text ?? "").replace(/```[\s\S]*?```/g, "[view]").replace(/\s+/g, " ").trim().slice(0, 180) || "New message";
+    let sent = 0, gone = [];
+    for (const sub of g.push) {
+      try { const r = await pushImpl(sub, { title: who, body, tag: "door-chat" }, { vapid: await vapid(), subject: "https://example.com" }); if (r.ok) sent++; if (r.gone) gone.push(sub.endpoint); } catch {}
+    }
+    if (gone.length) { g.push = g.push.filter((x) => !gone.includes(x.endpoint)); await save(); }
+    return sent;
+  }
+  async function pushRoute(req, res, p, g) {
+    if (!g) return json(res, 401, { error: "Sign in first." });
+    if (p === "/door/api/push/key" && req.method === "GET") return json(res, 200, { key: (await vapid()).publicKey });
+    if (req.method !== "POST") return json(res, 405, { error: "POST only." });
+    const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
+    try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }); } catch { return json(res, 403, { error: "Cross-site request rejected." }); }
+    const b = await readBody(req);
+    if (p === "/door/api/push/seen") { lastSeen.set(g.id, now()); return json(res, 200, { ok: true }); }
+    if (p === "/door/api/push/check") return json(res, 200, { on: !!g.push?.some((x) => x.endpoint === b.endpoint) });
+    if (p === "/door/api/push/unsubscribe") { g.push = (g.push ?? []).filter((x) => x.endpoint !== b.endpoint); await save(); return json(res, 200, { ok: true }); }
+    if (p === "/door/api/push/subscribe") {
+      const sub = b.subscription;
+      if (!validSubscription(sub)) return json(res, 400, { error: "That isn't a supported push subscription." });
+      g.push = [...(g.push ?? []).filter((x) => x.endpoint !== sub.endpoint), { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, at: new Date(now()).toISOString() }].slice(-5);
+      await save(); return json(res, 200, { ok: true });
+    }
+    return json(res, 404, { error: "Not found." });
+  }
   async function publicHandle(req, res) {
     await ready; sweep();
     const url = new URL(req.url, "http://x"), p = url.pathname;
@@ -159,6 +194,12 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       // These public renderers contain no account data. Keep an exact allowlist so the guest port
       // cannot become a general filesystem or owner-module proxy through an import path.
       if (req.method === "GET" && p === "/door/google.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "door", "google.mjs"), "utf8")); }
+      if (req.method === "GET" && p === "/door/sw.js") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "door", "sw.js"), "utf8")); }
+      if (req.method === "GET" && p === "/door/bell.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "door", "bell.mjs"), "utf8")); }
+      if (req.method === "GET" && p === "/door/icon-192.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(await readFile(join(here, "../public/app-icon-v2-192.png"))); }
+      if (req.method === "GET" && p === "/door/icon-180.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(await readFile(join(here, "../public/app-icon-v2-180.png"))); }
+      if (req.method === "GET" && p === "/door/manifest.webmanifest") return json(res, 200, { id: "/", name: `Chat with ${ownerName()}`, short_name: "Chat", start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [{ src: "/door/icon-192.png", sizes: "192x192", type: "image/png" }] });
+      if (p.startsWith("/door/api/push/")) return pushRoute(req, res, p, guestFor(req));
       if (req.method === "GET" && p === "/door/firebase-config.json") return json(res, 200, firebaseConfig); // public app id, not a credential
       if (req.method === "GET" && ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
         res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" });
@@ -300,5 +341,6 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     for (const g of db.guests) if ((await bookOf(g)) === book) { await room(g).post("system", text, { kind: "trading" }); n++; }
     return n;
   }
-  return { publicHandle, publicUpgrade, ownerHandle, postForBook, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
+  const pushFor = (id) => (msg) => { const g = db.guests.find((x) => x.id === id); if (g) pushGuest(g, msg).catch(() => {}); };
+  return { publicHandle, publicUpgrade, ownerHandle, postForBook, pushFor, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
 }

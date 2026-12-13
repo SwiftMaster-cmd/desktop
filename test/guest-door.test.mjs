@@ -346,3 +346,39 @@ test("paper-book approvals in a door room: owner signs as owner, a Google member
     assert.match(hist, /Only members with a paper book/); assert.match(hist, /ok as gabe/);
   } finally { await t.close(); }
 });
+
+test("guest notifications: the bell's subscription is stored per guest; owner replies push unless the guest is looking", async () => {
+  const pushes = [];
+  const pushImpl = async (sub, payload) => { pushes.push([sub.endpoint, payload.title, payload.body]); return { ok: true, status: 201 }; };
+  const dataDir = await mkdtemp(join(tmpdir(), "door-push-"));
+  let door; door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss", pushImpl, vapidFile: join(dataDir, "vapid.json"),
+    createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, onMessage: door.pushFor(g.id), ...hooks }) });
+  const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
+  await new Promise((ok) => pub.listen(0, "127.0.0.1", ok)); await new Promise((ok) => own.listen(0, "127.0.0.1", ok));
+  const P = `http://127.0.0.1:${pub.address().port}`, O = `http://127.0.0.1:${own.address().port}`;
+  const call = (base, path, { body, cookie, origin = base } = {}) => fetch(base + path, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", origin, "cf-connecting-ip": "1.1.1.1", ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const wait = () => new Promise((r) => setTimeout(r, 60));
+  try {
+    assert.equal((await call(P, "/door/api/push/key")).status, 401, "signed-in guests only");
+    const k = await (await call(P, "/door/api/knock", { body: {} })).json();
+    await call(O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await call(P, "/door/api/join", { body: { ticket: k.ticket, name: "Gabe" } }));
+    assert.match((await (await call(P, "/door/api/push/key", { cookie })).json()).key, /^[A-Za-z0-9_-]{80,}$/);
+    const sub = { endpoint: "https://web.push.apple.com/abc", keys: { p256dh: "B".repeat(87), auth: "a".repeat(22) } };
+    assert.equal((await call(P, "/door/api/push/subscribe", { cookie, body: { subscription: sub }, origin: "https://evil.example" })).status, 403);
+    assert.equal((await call(P, "/door/api/push/subscribe", { cookie, body: { subscription: { ...sub, endpoint: "https://192.168.1.5/x" } } })).status, 400);
+    assert.equal((await (await call(P, "/door/api/push/subscribe", { cookie, body: { subscription: sub } })).json()).ok, true);
+    assert.equal((await (await call(P, "/door/api/push/check", { cookie, body: { endpoint: sub.endpoint } })).json()).on, true);
+    const { guests: [g] } = await (await call(O, "/local/door/guests")).json();
+    await call(O, `/local/people/send?room=${g.id}`, { body: { text: "your $100 is in" } }); await wait();
+    assert.deepEqual(pushes, [[sub.endpoint, "Boss", "your $100 is in"]]);
+    await call(P, "/door/api/chat/send", { cookie, body: { text: "thanks" } }); await wait();
+    assert.equal(pushes.length, 1, "the guest's own messages never ping them");
+    await call(P, "/door/api/push/seen", { cookie, body: {} });
+    await call(O, `/local/people/send?room=${g.id}`, { body: { text: "while looking" } }); await wait();
+    assert.equal(pushes.length, 1, "no ping while the chat is open");
+    const html = await (await call(P, "/")).text();
+    assert.match(html, /manifest\.webmanifest/); assert.match(html, /bell\.mjs/);
+    assert.equal((await call(P, "/door/sw.js")).status, 200);
+  } finally { pub.closeAllConnections(); own.closeAllConnections(); pub.close(); own.close(); await rm(dataDir, { recursive: true, force: true }); }
+});

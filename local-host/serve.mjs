@@ -225,7 +225,7 @@ memberSpace.startTracking();
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, onMessage: peoplePush(g.id, () => g.name), ...hooks }) });
+  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
 // Paper-book trading news (auto rules, AI manager) -> each person's chat: Gabe's door thread; the owner's private lane.
 {
   const { deliverTradingNews } = await import("./trading-news.mjs");
