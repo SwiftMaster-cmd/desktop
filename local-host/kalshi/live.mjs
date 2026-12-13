@@ -13,7 +13,7 @@ const cents = n => n === null ? '?' : Math.round(n * 100) + '¢';
 const qty = r => num(r.remaining_count_fp) ?? num(r.remaining_count) ?? num(r.count_fp) ?? num(r.count) ?? 0;
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : String(t ?? '');
-export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 6, digestChars: 900, events: 20,
+export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 25, digestChars: 900, events: 20,
   wakeGapMs: 45_000, wakesPerHour: 30, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
 export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null,

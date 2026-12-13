@@ -15,6 +15,7 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null, exitMode: 'risk',
   maxLongshotUSD: null, maxTossupUSD: null, maxFavoriteUSD: null, // stake per market by the odds you buy at: <35¢, 35–65¢, >65¢ (null = no cap)
   maxLongshotPct: null, maxTossupPct: null, maxFavoritePct: null, // same, as % of account value (cash + positions) at order time
+  maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 export const oddsTier = p => p < 0.35 ? 'longshot' : p <= 0.65 ? 'tossup' : 'favorite';
@@ -50,16 +51,24 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const release = () => { fs.closeSync(fd); try { fs.unlinkSync(LOCK); } catch {} };
     return Promise.resolve().then(fn).finally(release);
   }
-  async function positionFor(reader, subaccount, ticker) {
-    let cursor = '';
-    for (let page = 0; page < 5; page++) {
+  // Whole book: signed size per market (+ YES / - NO) and cost basis; resting buys only when a portfolio-wide rule needs them.
+  async function book(reader, subaccount, withResting) {
+    const held = new Map(); let exposure = 0, cursor = '';
+    for (let page = 0; ; page++) {
+      if (page === 5) throw new Error('Too many positions to verify; no order sent.');
       const q = new URLSearchParams({ subaccount: String(subaccount), limit: '100' }); if (cursor) q.set('cursor', cursor);
       const data = await reader.read('/portfolio/positions?' + q), list = data.market_positions;
       if (!Array.isArray(list)) throw new Error('Kalshi positions were unreadable; no order sent.');
-      const row = list.find(p => p.ticker === ticker); if (row) { const v = num(row.position_fp) ?? num(row.position); if (v === null) throw new Error('Position size unreadable; no order sent.'); return v; }
-      cursor = data.cursor || ''; if (!cursor) return 0;
+      for (const row of list) { const v = num(row.position_fp) ?? num(row.position); if (v === null) throw new Error('Position size unreadable; no order sent.'); if (v) { held.set(row.ticker, v); exposure += Math.abs(num(row.market_exposure_dollars) ?? 0); } }
+      cursor = data.cursor || ''; if (!cursor) break;
     }
-    throw new Error('Too many positions to verify this market; no order sent.');
+    const resting = new Map();
+    if (withResting) {
+      const data = await reader.read('/portfolio/orders?' + new URLSearchParams({ subaccount: String(subaccount), status: 'resting', limit: '200' })), list = data.orders;
+      if (!Array.isArray(list)) throw new Error('Kalshi resting orders were unreadable; no order sent.');
+      for (const o of list) { if (o.status && o.status !== 'resting') continue; const n = num(o.remaining_count_fp) ?? num(o.remaining_count) ?? 0, pr = num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars) ?? 0; resting.set(o.ticker, (resting.get(o.ticker) ?? 0) + (o.action === 'sell' ? 0 : n * pr)); }
+    }
+    return { held, exposure, resting };
   }
   const onTick = (m, yesPrice) => {
     const ranges = Array.isArray(m.price_ranges) ? m.price_ranges : [];
@@ -90,7 +99,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (market.status !== 'active') why.push(`market is ${market.status ?? 'not active'}`);
     if (market.market_type && market.market_type !== 'binary') why.push('only yes/no (binary) markets are supported');
     if (!onTick(market, yesPrice)) why.push(`price ${fixed4(price)} is not on this market's price grid`);
-    const held = await positionFor(access.reader, access.subaccount, ticker); // + = YES contracts, - = NO contracts
+    const wide = action === 'buy' && (R.maxOpenMarkets != null || R.maxTotalPct != null);
+    const B = await book(access.reader, access.subaccount, wide), held = B.held.get(ticker) ?? 0; // + = YES contracts, - = NO contracts
     if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {
@@ -102,6 +112,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       const capNote = tierPct != null && value !== null ? ` (${tierPct}% of ${usd(value)} account)` : '';
       const sameSide = outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0), stake = maxCost + sameSide * price;
       if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}${capNote}`);
+      const open = new Set([...B.held.keys(), ...B.resting.keys()]);
+      if (R.maxOpenMarkets != null && !open.has(ticker) && open.size >= R.maxOpenMarkets) why.push(`already in ${open.size} markets; the limit is ${R.maxOpenMarkets} at once`);
+      if (R.maxTotalPct != null) {
+        const restingCost = [...B.resting.values()].reduce((a, b) => a + b, 0), total = B.exposure + restingCost + maxCost, lim = value === null ? null : Math.floor(value * R.maxTotalPct) / 100;
+        if (lim === null) why.push('account value unreadable, so the total cap cannot be checked');
+        else if (total > lim) why.push(`all bets together would be ${usd(total)}, over ${R.maxTotalPct}% of the ${usd(value)} account (${usd(lim)})`);
+      }
       if (R.maxOrderUSD != null && maxCost > R.maxOrderUSD) why.push(`${usd(maxCost)} is over the per-order cap ${usd(R.maxOrderUSD)}`);
       if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD) why.push(`would make today ${usd(s.day + maxCost)}, over the daily cap ${usd(R.maxDayUSD)}`);
       if (R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) why.push(`would make this week ${usd(s.week + maxCost)}, over the weekly cap ${usd(R.maxWeekUSD)}`);
@@ -143,13 +160,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));

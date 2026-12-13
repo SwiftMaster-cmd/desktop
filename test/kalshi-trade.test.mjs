@@ -8,7 +8,7 @@ import { createKalshiTrader, estimateFee } from '../local-host/kalshi/trade.mjs'
 import { KalshiTradeClient } from '../local-host/kalshi/writer.mjs';
 
 const NOW = Date.parse('2026-12-16T18:00:00Z');
-function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market = {}, rules = {} } = {}) {
+function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market = {}, rules = {}, book = null, resting = [] } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kalshi-trade-'));
   fs.mkdirSync(path.join(home, '.local/share/kalshi-bot'), { recursive: true });
   fs.writeFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), JSON.stringify({ approved, mode: 'live', maxOrderUSD: 10, maxDayUSD: 15, maxWeekUSD: 20, maxContracts: 100, feeRate: 0.07, ...rules }));
@@ -18,7 +18,7 @@ function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market 
     createOrder: async body => { sent.push(body); return { order_id: 'ord-1', fill_count: body.count, remaining_count: '0.00', average_fill_price: body.price, ts_ms: NOW }; },
     cancelOrder: async (id, o) => { canceled.push([id, o]); return { order_id: id, reduced_by: '3.00' }; },
   };
-  const reader = { read: async () => ({ market_positions: held ? [{ ticker: 'KX-T', position_fp: String(held) }] : [] }) };
+  const reader = { read: async p => p.startsWith('/portfolio/orders') ? { orders: resting } : ({ market_positions: book ?? (held ? [{ ticker: 'KX-T', position_fp: String(held) }] : []) }) };
   const connection = { tradeAccess: async () => ({ mode: 'live', subaccount: 0, balanceUSD: balance, portfolioValueUSD: portfolio, reader, writer }) };
   return { trader: createKalshiTrader({ connection, home, now: () => NOW }), sent, canceled, home };
 }
@@ -159,4 +159,18 @@ test('tier caps as % of account value (cash + positions); the tighter of % and $
   assert.match((await buy(both, { price: 0.8, count: 4 })).blocked.join(), /favorite cap \$3\.00/);
   const grown = setup({ rules, balance: 500, portfolio: 500 }).trader; // $1000 account -> $40 toss-up
   assert.equal((await buy(grown, { price: 0.5, count: 70 })).ok, true);
+});
+
+test('how many markets at once, and all bets together as % of account', async () => {
+  const pos = (t, n, cost) => ({ ticker: t, position_fp: String(n), market_exposure_dollars: String(cost) });
+  const rules = { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxOpenMarkets: 2, maxTotalPct: 20 };
+  const two = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-A', 5, 2), pos('KX-B', 5, 2)] }).trader;
+  assert.match((await buy(two, { count: 1 })).blocked.join(), /already in 2 markets; the limit is 2/);
+  const addOn = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-T', 5, 2), pos('KX-B', 5, 2)] }).trader;
+  assert.equal((await buy(addOn, { count: 1 })).ok, true, 'adding to a market you are already in is fine');
+  const rest = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-A', 5, 2)], resting: [{ ticker: 'KX-C', action: 'buy', side: 'yes', remaining_count_fp: '10', yes_price_dollars: '0.5' }] }).trader;
+  assert.match((await buy(rest, { count: 1 })).blocked.join(), /already in 2 markets/, 'resting orders count as being in');
+  const total = setup({ rules: { ...rules, maxOpenMarkets: null }, balance: 90, portfolio: 10, book: [pos('KX-A', 30, 15)] }).trader;
+  assert.match((await buy(total, { count: 9 })).blocked.join(), /all bets together would be \$20\.5\d, over 20% of the \$100\.00 account \(\$20\.00\)/);
+  assert.equal((await buy(total, { count: 8 })).ok, true);
 });
