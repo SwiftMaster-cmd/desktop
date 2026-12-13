@@ -9,7 +9,7 @@ import { approvalCode } from "../local-host/people-chat.mjs";
 
 async function setup() {
   const dir = await mkdtemp(join(tmpdir(), "alpaca-books-")), orders = new Map(), submits = [];
-  let t = Date.parse("2026-12-14T16:00:00Z");
+  let t = Date.parse("2026-12-14T16:00:00Z"); // a Monday, 10am Central
   const broker = {
     async orderByClientId(id) { return orders.get(id) ?? null; },
     async positions() { return [{ symbol: "VTI", current_price: "110" }]; },
@@ -23,7 +23,7 @@ async function setup() {
     return { ok: true, state: "submitted", clientOrderId: id, requestId: input.requestId };
   } };
   const books = await createPaperBooks({ broker, engine, stateDir: dir, now: () => t });
-  return { books, submits, orders, advance: (ms) => { t += ms; }, close: () => rm(dir, { recursive: true, force: true }) };
+  return { books, broker, submits, orders, advance: (ms) => { t += ms; }, close: () => rm(dir, { recursive: true, force: true }) };
 }
 
 test("money in or out of a book needs both typed approvals within 10 minutes; nothing moves on one", async () => {
@@ -77,4 +77,39 @@ test("typed approve P-xxxxxx reaches Alpaca books as the signed-in person; rooms
   assert.match(out, /Waiting for: owner/);
   assert.equal(approvalCode("I approve p-0a1b2c"), "p-0a1b2c");
   assert.equal(approvalCode("approve T-abc123"), "T-abc123");
+});
+
+test("auto trading: each person sets only their own rules; daily, dip and take-profit run once a day inside the book", async () => {
+  const s = await setup();
+  let open = true, px = 100;
+  try {
+    const p = await s.books.transfer({ book: "gabe", amount: 100, by: "gabe" }); await s.books.approve({ id: p.id, by: "owner" });
+    await assert.rejects(s.books.setAuto({ book: "gabe", by: "owner", enabled: true, rules: [] }), /Only gabe can change/);
+    await assert.rejects(s.books.setAuto({ book: "gabe", by: "gabe", enabled: true, rules: [{ kind: "yolo", symbol: "VTI" }] }), /kind must be/);
+    await s.books.setAuto({ book: "gabe", by: "gabe", enabled: true, rules: [
+      { kind: "daily", symbol: "vti", usd: 10, days: ["mon"] },
+      { kind: "dip", symbol: "VTI", usd: 20, dropPct: 5 },
+      { kind: "takeProfit", symbol: "VTI", gainPct: 8 },
+    ] });
+    s.broker.clock = async () => ({ is_open: open });
+    s.broker.quote = async () => ({ quote: { ap: px, bp: px } });
+    open = false;
+    assert.equal((await s.books.autoRun()).skipped, "Market is closed.");
+    open = true;
+    let r = await s.books.autoRun(); // Monday: daily buys $10 at $100; avg cost 100 -> dip waits for $95; takeProfit waits for $108
+    assert.deepEqual(r.ran.map((x) => [x.rule, x.state]), [["daily-vti", "ordered"], ["dip-vti", "waiting"], ["takeprofit-vti", "waiting"]]);
+    r = await s.books.autoRun();
+    assert.ok(!r.ran.some((x) => x.rule === "daily-vti"), "daily runs once a day");
+    px = 94; r = await s.books.autoRun();
+    assert.equal(r.ran.find((x) => x.rule === "dip-vti").state, "ordered");
+    let st = (await s.books.status("gabe")).books.gabe;
+    assert.equal(st.cash, 70); assert.equal(st.auto.enabled, true);
+    px = 120; r = await s.books.autoRun();
+    assert.equal(r.ran.find((x) => x.rule === "takeprofit-vti").state, "ordered");
+    st = (await s.books.status("gabe")).books.gabe;
+    assert.deepEqual(st.positions, []); assert.ok(st.cash > 100, "gains land in Gabe's own book");
+    assert.equal((await s.books.status("owner")).books.owner.cash, 0);
+    await s.books.setAuto({ book: "gabe", by: "gabe", enabled: false, rules: [] });
+    s.advance(24 * 3600e3); assert.deepEqual((await s.books.autoRun()).ran, []);
+  } finally { await s.close(); }
 });

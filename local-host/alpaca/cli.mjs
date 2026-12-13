@@ -42,7 +42,9 @@ export async function runCli(args = process.argv.slice(2), { runtimeFactory = cr
     if (sub === 'transfer') return out(await books.transfer({ book: a2, amount: Number(a3), by: flag('by'), note: flag('note') ?? '', requestId: idFlag?.slice('--request-id='.length) }));
     if (sub === 'approve') return out(await books.approve({ id: a2, by: flag('by') }));
     if (sub === 'rules') return out(await books.setRules({ book: a2, by: flag('by'), rules: JSON.parse(flag('rules-json') ?? 'null') }));
-    throw new Error('Use alpaca book status [who]|transfer WHO AMOUNT --by WHO [--note text]|approve P-ID --by WHO|rules WHO --by WHO --rules-json=JSON|enable --paper');
+    if (sub === 'auto') { const a = JSON.parse(flag('auto-json') ?? 'null') ?? {}; return out(await books.setAuto({ book: a2, by: flag('by'), enabled: a.enabled, rules: a.rules })); }
+    if (sub === 'auto-run') return out(await books.autoRun({ dryRun }));
+    throw new Error('Use alpaca book status [who]|transfer WHO AMOUNT --by WHO [--note text]|approve P-ID --by WHO|rules WHO --by WHO --rules-json=JSON|auto WHO --by WHO --auto-json=JSON|auto-run [--dry]|enable --paper');
   }
   if ((command === 'buy' || command === 'sell') && bookName) {
     if (runtime.mode !== 'paper') throw new Error('Books exist only in the paper account; add --paper.');

@@ -32,6 +32,30 @@ export function checkRules(input) {
   return { allowedSymbols: symbols, maxOrderUSD: cap(r.maxOrderUSD, 'maxOrderUSD'), maxDayUSD: cap(r.maxDayUSD, 'maxDayUSD'), maxWeekUSD: cap(r.maxWeekUSD, 'maxWeekUSD'), allowSales: r.allowSales ?? true };
 }
 
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+/** Auto rules: daily {symbol, usd, days?} · dip {symbol, usd, dropPct} (buy when the price is dropPct% under the book's
+ *  average cost, or under the price when the rule was set) · takeProfit {symbol, gainPct} (sell all when up gainPct%). */
+export function checkAuto(rules) {
+  if (!Array.isArray(rules) || rules.length > 5) fail('Up to 5 auto rules.');
+  const ids = new Set();
+  return rules.map((r, i) => {
+    const kind = r?.kind, symbol = String(r?.symbol ?? '').trim().toUpperCase();
+    if (!['daily', 'dip', 'takeProfit'].includes(kind)) fail(`Rule ${i + 1}: kind must be daily, dip or takeProfit.`);
+    if (!SYMBOL.test(symbol)) fail(`Rule ${i + 1}: choose a valid symbol.`);
+    const id = String(r.id ?? `${kind}-${symbol}`).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || `rule${i + 1}`;
+    if (ids.has(id)) fail(`Two rules share the id "${id}".`); ids.add(id);
+    const money = (v) => (pos(v) && v >= 1 && Math.abs(cents(v) - v * 100) < 1e-6 ? v : fail(`Rule ${i + 1}: usd must be at least $1.`));
+    const pct = (v, name) => (pos(v) && v <= 90 ? v : fail(`Rule ${i + 1}: ${name} must be between 0 and 90.`));
+    if (kind === 'daily') {
+      const days = r.days ?? WEEKDAYS;
+      if (!Array.isArray(days) || !days.length || days.some((d) => !WEEKDAYS.includes(String(d).toLowerCase()))) fail(`Rule ${i + 1}: days are mon-fri.`);
+      return { id, kind, symbol, usd: money(r.usd), days: [...new Set(days.map((d) => String(d).toLowerCase()))] };
+    }
+    if (kind === 'dip') return { id, kind, symbol, usd: money(r.usd), dropPct: pct(r.dropPct, 'dropPct') };
+    return { id, kind, symbol, gainPct: pct(r.gainPct, 'gainPct') };
+  });
+}
+
 export async function createPaperBooks({ broker, engine, stateDir, now = () => Date.now() } = {}) {
   if (!broker || !engine || typeof stateDir !== 'string') fail('Broker, engine and state directory are required.');
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
@@ -92,7 +116,7 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
         const reserved = Object.values(db.orders).filter((o) => o.book === name && o.state === 'open' && o.side === 'buy').reduce((s, o) => s + o.reservedCents, 0);
         const added = db.transfers.filter((t) => t.book === name && t.status === 'done').reduce((s, t) => s + cents(t.amount), 0);
         const total = value + reserved;
-        books[name] = { cash: b.cash, ...(reserved ? { pendingBuys: usd(reserved) } : {}), positions, total: usd(total), moneyAdded: usd(added), gain: usd(total - added), rules: b.rules,
+        books[name] = { cash: b.cash, ...(reserved ? { pendingBuys: usd(reserved) } : {}), positions, total: usd(total), moneyAdded: usd(added), gain: usd(total - added), rules: b.rules, auto: b.auto ?? { enabled: false, rules: [] },
           spentToday: usd(b.spent?.day?.key === dayKey(now()) ? b.spent.day.cents : 0), spentThisWeek: usd(b.spent?.week?.key === weekKey(now()) ? b.spent.week.cents : 0) };
       }
       const pending = live(db).filter((t) => list.includes(t.book)).map(view);
@@ -187,8 +211,72 @@ export async function createPaperBooks({ broker, engine, stateDir, now = () => D
       return { ...res, book, bookOrder: db.orders[rid] };
     });
   }
+  // Auto trading: each person sets rules for their own book only. Every rule runs inside the book's cash, holdings and
+  // limits, through the same trade() path as a manual order. At most one order per rule per trading day.
+  async function setAuto({ book, by, enabled, rules } = {}) {
+    party(book); party(by, 'person');
+    if (book !== by) fail(`Only ${book} can change ${book}'s auto trading.`);
+    if (typeof enabled !== 'boolean') fail('Say whether auto trading is on (true) or off (false).');
+    const list = checkAuto(rules ?? []);
+    return locked(async (db) => {
+      const old = db.books[book].auto?.rules ?? [], at = now();
+      const kept = list.map((r) => { const prev = old.find((o) => o.id === r.id && o.kind === r.kind && o.symbol === r.symbol); return { ...r, setAt: prev?.setAt ?? at, ...(prev?.refPrice ? { refPrice: prev.refPrice } : {}), ...(prev?.last ? { last: prev.last } : {}) }; });
+      db.books[book].auto = { enabled, rules: kept };
+      await save(db); await audit({ type: 'auto', book, by, enabled, rules: list });
+      return { ok: true, book, auto: db.books[book].auto };
+    });
+  }
+
+  async function autoRun({ dryRun = false } = {}) {
+    let clock; try { clock = await broker.clock(); } catch { return { ok: false, reason: 'Market clock unavailable.' }; }
+    if (!clock?.is_open) return { ok: true, skipped: 'Market is closed.', ran: [] };
+    const today = dayKey(now()), weekday = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][chicago(now()).getDay()];
+    const snapshot = await locked(async (db) => { await settle(db); return JSON.parse(JSON.stringify(db.books)); });
+    const prices = {}, price = async (sym) => {
+      if (sym in prices) return prices[sym];
+      try { const q = (await broker.quote(sym))?.quote ?? {}, ap = Number(q.ap), bp = Number(q.bp); prices[sym] = ap > 0 && bp > 0 ? (ap + bp) / 2 : ap > 0 ? ap : bp > 0 ? bp : null; }
+      catch { prices[sym] = null; }
+      return prices[sym];
+    };
+    const ran = [];
+    for (const [book, b] of Object.entries(snapshot)) {
+      if (!b.auto?.enabled) continue;
+      for (const r of b.auto.rules) {
+        if (r.last?.day === today && r.last.state !== 'waiting') continue; // one order per rule per day
+        const p = b.positions[r.symbol], avg = p?.qty > 0 ? p.costCents / 100 / p.qty : null;
+        let order = null, note = null;
+        if (r.kind === 'daily') { if (r.days.includes(weekday)) order = { side: 'buy', usd: r.usd }; else note = 'not a chosen day'; }
+        else {
+          const px = await price(r.symbol);
+          if (!px) { note = 'no price'; }
+          else if (r.kind === 'dip') {
+            const ref = avg ?? r.refPrice ?? null;
+            if (!ref) { await setRef(book, r.id, px); note = `reference set at $${px.toFixed(2)}`; }
+            else if (px <= ref * (1 - r.dropPct / 100)) order = { side: 'buy', usd: r.usd };
+            else note = `waiting for $${(ref * (1 - r.dropPct / 100)).toFixed(2)}`;
+          } else if (r.kind === 'takeProfit') {
+            if (!avg) note = `holds no ${r.symbol}`;
+            else if (px >= avg * (1 + r.gainPct / 100)) order = { side: 'sell', qty: 'all' };
+            else note = `waiting for $${(avg * (1 + r.gainPct / 100)).toFixed(2)}`;
+          }
+        }
+        if (!order) { ran.push({ book, rule: r.id, kind: r.kind, symbol: r.symbol, state: 'waiting', note }); if (!dryRun) await mark(book, r.id, { day: today, state: 'waiting', note }); continue; }
+        let res;
+        try { res = await trade({ book, side: order.side, symbol: r.symbol, ...(order.side === 'buy' ? { usd: order.usd } : { qty: order.qty }), requestId: `auto-${r.id}-${today}`, dryRun }); }
+        catch (e) { res = { ok: false, state: 'error', reasons: [String(e.message).slice(0, 200)] }; }
+        const state = res.ok ? (dryRun ? 'dry-run' : 'ordered') : 'blocked';
+        ran.push({ book, rule: r.id, kind: r.kind, symbol: r.symbol, side: order.side, ...(order.usd ? { usd: order.usd } : {}), state, ...(res.reasons ? { reasons: res.reasons } : {}) });
+        if (!dryRun) await mark(book, r.id, { day: today, state, ...(res.reasons ? { note: res.reasons.join(' ').slice(0, 200) } : {}) });
+      }
+    }
+    if (ran.length && !dryRun) await audit({ type: 'auto-run', ran });
+    return { ok: true, ran };
+  }
+  const mark = (book, id, last) => locked(async (db) => { const r = db.books[book].auto?.rules?.find((x) => x.id === id); if (r) { r.last = { ...last, at: new Date(now()).toISOString() }; await save(db); } });
+  const setRef = (book, id, px) => locked(async (db) => { const r = db.books[book].auto?.rules?.find((x) => x.id === id); if (r && !r.refPrice) { r.refPrice = Math.round(px * 100) / 100; await save(db); } });
+
   return {
-    status, transfer, approve, setRules,
+    status, transfer, approve, setRules, setAuto, autoRun,
     buy: (a) => trade({ ...a, side: 'buy' }),
     sell: (a) => trade({ ...a, side: 'sell' }),
   };
