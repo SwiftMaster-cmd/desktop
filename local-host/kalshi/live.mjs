@@ -14,15 +14,16 @@ const qty = r => num(r.remaining_count_fp) ?? num(r.remaining_count) ?? num(r.co
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : String(t ?? '');
 export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 25, digestChars: 900, events: 20,
-  wakeGapMs: 45_000, wakesPerHour: 30, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
+  wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 120_000, watchBeatMs: 600_000, watchPerHour: 10, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
-export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null,
+export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null,
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {
   const L = { ...LIVE_LIMITS, ...limits };
   const OUT = path.join(dataDir, 'kalshi-live.json'), WATCH = path.join(dataDir, 'kalshi-watch.json'), TRADES = path.join(home, '.local/state/kalshi-bot/trades.jsonl');
   let access = null, accessAt = 0, balanceAt = 0, balanceVal = null, timer = null, stopped = true, backoff = 0, primed = false;
   let prev = { fills: new Set(), resting: new Map(), positions: new Map(), markets: new Map(), balance: null }, reported = new Map(), closeWarned = new Set();
   const exiting = new Map(); // ticker -> ms of the last auto-exit attempt
+  const watchPending = []; let watchBusy = false, lastWatch = 0, watchTimes = [];
   const events = [], pending = []; let wakeBusy = false, lastWake = 0, wakeTimes = [], lastDigest = '', lastActive = false;
 
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -32,7 +33,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function getAccess() { if (!access || now() - accessAt > L.accessTtlMs) { access = await connection.tradeAccess(mode); accessAt = now(); if (access.balanceUSD != null) { balanceVal = access.balanceUSD; balanceAt = now(); } } return access; }
   const list = async (a, name, limit) => { const d = await a.reader.read(`/portfolio/${name}?` + new URLSearchParams({ subaccount: String(a.subaccount), limit: String(limit) })); return d[name === 'positions' ? 'market_positions' : name] ?? []; };
 
-  function add(sev, text, t = now()) { const e = { at: new Date(t).toISOString(), sev, text: text.slice(0, 160) }; events.push(e); if (events.length > L.events) events.shift(); if (sev !== 'low') { pending.push(e); if (pending.length > 20) pending.shift(); } return e; }
+  function add(sev, text, t = now()) { const e = { at: new Date(t).toISOString(), sev, text: text.slice(0, 160) }; events.push(e); if (events.length > L.events) events.shift(); if (sev !== 'low') { pending.push(e); if (pending.length > 20) pending.shift(); if (watch) { watchPending.push(e); if (watchPending.length > 20) watchPending.shift(); } } return e; }
 
   async function sample(full) {
     const a = await getAccess(), [orders, positions] = await Promise.all([list(a, 'orders', 100), list(a, 'positions', 100)]);
@@ -125,6 +126,18 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     finally { wakeBusy = false; }
   }
 
+  // Claude on watch: wakes on events (gap watchGapMs) and on a heartbeat while in play, independent of the Local AI.
+  async function maybeWatch(active) {
+    if (!watch || watchBusy || !active) return;
+    const t = now(); watchTimes = watchTimes.filter(x => t - x < 3600_000);
+    const due = watchPending.length ? t - lastWatch >= L.watchGapMs : t - lastWatch >= L.watchBeatMs;
+    if (!due || watchTimes.length >= L.watchPerHour) return;
+    const batch = watchPending.splice(0, watchPending.length); watchBusy = true; lastWatch = t; watchTimes.push(t);
+    try { await watch({ digest: lastDigest, events: batch, reason: batch.length ? 'account events' : 'routine check while a market is in play' }); }
+    catch { /* a failed watch never stops the poller */ }
+    finally { watchBusy = false; }
+  }
+
   async function tick() {
     let next = L.idleMs;
     try {
@@ -133,7 +146,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
         lastDigest = digest(s);
         writeOut({ at: new Date(now()).toISOString(), active: s.active, mode, digest: lastDigest, events: events.slice(-L.events), limits: { pollMs: L.activeMs, wakeGapMs: L.wakeGapMs, wakesPerHour: L.wakesPerHour } });
         const highs = pending.filter(e => e.sev === 'high' && !e.pushed); for (const e of highs) { e.pushed = true; push(`🎯 Kalshi: ${e.text}`).catch?.(() => {}); }
-        maybeWake();
+        maybeWake(); maybeWatch(s.active);
       }
       lastActive = s.active; next = s.active ? L.activeMs : L.idleMs; backoff = 0;
     } catch (e) {

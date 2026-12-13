@@ -126,3 +126,27 @@ test('ownerWake with rules.wakeActs=true gets buy/sell/cancel tools and an act p
   assert.deepEqual(bodies[0].tools.map(t => t.function.name).sort(), ['kalshi_buy', 'kalshi_cancel', 'kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_sell', 'kalshi_stop']);
   assert.match(bodies[0].messages[0].content, /authority to act/);
 });
+
+test('Claude watch: wakes on events and on a heartbeat while in play, gapped and capped, independent of the Local AI', async () => {
+  const calls = []; const s = setup({ watch: async p => { calls.push(p); }, wake: async () => null, limits: { watchGapMs: 120_000, watchBeatMs: 600_000, watchPerHour: 3 } });
+  s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.0000' }];
+  await s.live.tick(); assert.equal(calls.length, 1, 'first in-play tick is a routine check'); assert.match(calls[0].reason, /routine/);
+  s.st.fills = [{ fill_id: 'f1', ticker: 'KX-A', side: 'yes', action: 'buy', count_fp: '1', yes_price_dollars: '0.4' }];
+  s.clock.t += 3000; await s.live.tick(); assert.equal(calls.length, 1, 'event waits for the 2-min gap');
+  s.clock.t += 120_000; await s.live.tick(); assert.equal(calls.length, 2); assert.match(calls[1].events[0].text, /Filled/);
+  s.clock.t += 300_000; await s.live.tick(); assert.equal(calls.length, 2, 'no heartbeat before 10 min');
+  s.clock.t += 300_000; await s.live.tick(); assert.equal(calls.length, 3);
+  s.clock.t += 600_000; await s.live.tick(); assert.equal(calls.length, 3, 'hourly cap');
+});
+
+test('Claude watch prompt + report: only the kalshi CLI, ACTED always posted, HELD only with events', async () => {
+  const { watchPrompt, claudeWatch } = await import('../local-host/kalshi/claude-watch.mjs');
+  assert.match(watchPrompt({ digest: 'd', events: [], reason: 'r' }), /kalshi rules/);
+  const posts = [];
+  await claudeWatch({ digest: 'd', events: [], reason: 'r' }, { run: async () => ({ code: 0, out: 'x\nHELD: fine' }), post: async t => posts.push(t) });
+  assert.equal(posts.length, 0);
+  await claudeWatch({ digest: 'd', events: [], reason: 'r' }, { run: async () => ({ code: 0, out: 'ACTED: sold 3 YES KX-A' }), post: async t => posts.push(t) });
+  assert.match(posts[0], /Claude on watch — ACTED: sold 3/);
+  await claudeWatch({ digest: 'd', events: [{ text: 'x' }], reason: 'r' }, { run: async () => ({ code: 1, out: '', err: 'boom' }), post: async t => posts.push(t) });
+  assert.match(posts[1], /couldn't finish: boom/);
+});

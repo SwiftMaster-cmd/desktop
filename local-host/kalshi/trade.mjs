@@ -134,6 +134,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
     return withLock(async () => {
+      if (action === 'sell') { const now2 = (await book(access.reader, access.subaccount, false)).held.get(ticker) ?? 0, have = outcome === 'yes' ? Math.max(now2, 0) : Math.max(-now2, 0); if (have < count) return { ok: false, sent: false, blocked: [`another sale just ran; you now hold ${have} ${outcome.toUpperCase()}`], ...summary }; }
       if (action === 'buy') { const s = spent(mode); if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD || R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
       try {
         const r = await access.writer.createOrder(body), filled = num(r.fill_count) ?? 0, remaining = num(r.remaining_count) ?? 0, avg = num(r.average_fill_price), avgFee = num(r.average_fee_paid);
