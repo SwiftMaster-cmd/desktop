@@ -35,7 +35,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const vapid = () => (vapidP ??= loadVapid(join(dir, "vapid.json")));
   const blank = () => ({ schema: 1, devices: [], reminders: {}, jobs: {}, attempts: [] });
   // What to be told about. Work alerts cover Claude/Codex chats (from the shared task list) and Together rounds.
-  const PREFS = { reminders: true, shifts: true, nudges: true, workStart: true, workDone: true, workFailed: true, together: true };
+  const PREFS = { reminders: true, shifts: true, nudges: true, workStart: true, workDone: true, workFailed: true, together: true, people: true };
   const prefsOf = (s) => ({ ...PREFS, ...(s.prefs ?? {}) });
   const load = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return v?.schema === 1 ? v : blank(); } catch { return blank(); } };
   const save = async (state) => { await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${owner}.tmp`; await writeFile(tmp, JSON.stringify(state), { mode: 0o600 }); await rename(tmp, file); };
@@ -57,9 +57,11 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const seen = new Map(), ACTIVE_MS = 30000;
   const presence = ({ endpoint, visible, sessionId, chat }) => { if (typeof endpoint === "string" && endpoint) { if (visible === false) seen.delete(endpoint); else seen.set(endpoint, { at: now(), sessionId: clip(sessionId, 64), chat: clip(chat, 24) }); } return { ok: true }; };
   const matchingPresence = (d, event) => {
-    if (!["workStart", "workDone", "workFailed", "together"].includes(event.pref)) return null;
+    if (!["workStart", "workDone", "workFailed", "together", "people"].includes(event.pref)) return null;
     let u; try { u = new URL(event.payload.url, "http://localhost"); } catch { return null; }
     const sessionId = u.searchParams.get("session"), chat = u.searchParams.get("chat"), p = seen.get(d.endpoint);
+    // People: you're already looking at the People chat on this device, so no ping.
+    if (event.pref === "people") return p?.chat === "people" && now() - p.at < ACTIVE_MS ? p : null;
     return sessionId && p?.sessionId === sessionId && p.chat === chat && now() - p.at < ACTIVE_MS ? p : null;
   };
   const unsubscribe = ({ endpoint }) => tx((s) => { const before = s.devices.length; s.devices = s.devices.filter((d) => d.endpoint !== endpoint); return { removed: before - s.devices.length }; });

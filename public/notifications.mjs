@@ -79,7 +79,7 @@ export function notificationControl({ toast } = {}) {
   const master = sw("Notifications", "Alerts on this device, even when the app is closed");
   const note = document.createElement("p"); note.className = "notify-note"; note.hidden = true;
   const prefs = document.createElement("div"); prefs.className = "notify-prefs"; prefs.hidden = true;
-  const PREF_LABELS = [["workDone", "Replies", "When Claude or Codex answers"], ["workFailed", "Problems", "Stops and errors"], ["workStart", "Started", "Long runs only"], ["together", "Together", "When it's your turn"], ["reminders", "Reminders", "When one is due"]];
+  const PREF_LABELS = [["workDone", "Replies", "When Claude or Codex answers"], ["workFailed", "Problems", "Stops and errors"], ["workStart", "Started", "Long runs only"], ["together", "Together", "When it's your turn"], ["people", "People", "Messages from Gabe and guests"], ["reminders", "Reminders", "When one is due"]];
   const toggles = new Map();
   for (const [k, label, sub] of PREF_LABELS) {
     const r = sw(label, sub); toggles.set(k, r.c); prefs.append(r.row);

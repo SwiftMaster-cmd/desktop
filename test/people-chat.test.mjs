@@ -260,3 +260,14 @@ for (const speaker of ["member", "guest"]) test(`${speaker} joins shared @codex!
     assert.equal(asked.length, 5);
   } finally { t.close(); }
 });
+
+test("every posted message reaches onMessage (the owner's push hook), including system trading news", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises"), { tmpdir } = await import("node:os"), { join } = await import("node:path");
+  const { createPeopleChat } = await import("../local-host/people-chat.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "pc-push-")), seen = [];
+  try {
+    const chat = createPeopleChat({ dataDir: dir, onMessage: (m) => seen.push([m.from, m.kind ?? null, m.text]) });
+    await chat.post("gabe", "yo"); await chat.post("system", "📈 bought $5 SPY", { kind: "trading" });
+    assert.deepEqual(seen, [["gabe", null, "yo"], ["system", "trading", "📈 bought $5 SPY"]]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

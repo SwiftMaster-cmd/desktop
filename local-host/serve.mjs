@@ -209,7 +209,14 @@ const { bookTools } = await import("./local-ai-tools.mjs");
 const roomAgents = createRoomAgents({ dataDir, agentLaunches, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
   claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN,
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
-const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents });
+// Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
+const peoplePush = (roomId, roomName) => (msg) => {
+  if (msg.from === "owner" || msg.kind === "agent-progress") return;
+  const who = msg.from === "system" ? (msg.kind === "trading" ? "Paper trading" : roomName()) : `${msg.name ?? msg.from}${roomId ? ` · ${roomName()}` : ""}`;
+  const body = String(msg.text ?? "").replace(/```[\s\S]*?```/g, "[view]").replace(/\s+/g, " ").trim().slice(0, 180) || "New message";
+  notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title: who, body, tag: `people-${roomId ?? "main"}`, url: `/?view=claude&chat=people` }).catch(() => {});
+};
+const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents, onMessage: peoplePush(null, () => "Members") });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
@@ -218,7 +225,7 @@ memberSpace.startTracking();
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, ...hooks }) });
+  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, onMessage: peoplePush(g.id, () => g.name), ...hooks }) });
 // Paper-book trading news (auto rules, AI manager) -> each person's chat: Gabe's door thread; the owner's private lane.
 {
   const { deliverTradingNews } = await import("./trading-news.mjs");

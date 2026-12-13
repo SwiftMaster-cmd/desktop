@@ -18,7 +18,7 @@ export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const OWNER_APPROVAL_MARK = "[[OWNER_APPROVAL_REQUIRED]]";
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, now = () => Date.now() }) {
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, onMessage = null, now = () => Date.now() }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
@@ -70,7 +70,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
       const msg = { id: randomUUID(), from, name: names[from] ?? from, text: String(text).slice(0, BOTS.has(from) ? 100_000 : 4000), at: new Date(now()).toISOString(), ...extra };
       const list = await messages(); await mkdir(dir, { recursive: true, mode: 0o700 });
       await appendFile(file, JSON.stringify(msg) + "\n", { mode: 0o600 });
-      list.push(msg); broadcast({ type: "message", message: msg }); return msg;
+      list.push(msg); broadcast({ type: "message", message: msg });
+      try { onMessage?.(msg); } catch {} // e.g. a push to the owner's phone
+      return msg;
     });
     posts = job.catch(() => {}); return job;
   }
