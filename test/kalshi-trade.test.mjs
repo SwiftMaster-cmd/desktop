@@ -14,11 +14,13 @@ function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market 
   fs.writeFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), JSON.stringify({ approved, mode: 'live', maxOrderUSD: 10, maxDayUSD: 15, maxWeekUSD: 20, maxContracts: 100, feeRate: 0.07, ...rules }));
   const sent = [], canceled = [];
   const writer = {
-    market: async ticker => ({ market: { ticker, status: 'active', market_type: 'binary', yes_ask_dollars: '0.6000', no_ask_dollars: '0.4100', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }], ...market } }),
+    event: async () => ({ event: { category: 'Sports' } }),
+    market: async ticker => ({ market: { ticker, event_ticker: 'KXEV', status: 'active', market_type: 'binary', yes_ask_dollars: '0.6000', no_ask_dollars: '0.4100', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }], ...market } }),
     createOrder: async body => { sent.push(body); return { order_id: 'ord-1', fill_count: body.count, remaining_count: '0.00', average_fill_price: body.price, ts_ms: NOW }; },
     cancelOrder: async (id, o) => { canceled.push([id, o]); return { order_id: id, reduced_by: '3.00' }; },
   };
-  const reader = { read: async p => p.startsWith('/portfolio/orders') ? { orders: resting } : ({ market_positions: book ?? (held ? [{ ticker: 'KX-T', position_fp: String(held) }] : []) }) };
+  const strict = p => { const u = new URL(p, 'https://x'); for (const [k, v] of u.searchParams) if (!['subaccount', 'limit', 'cursor'].includes(k) || (k === 'limit' && +v > 100)) throw new Error('reader would refuse ' + p); };
+  const reader = { read: async p => (strict(p), 0) || p.startsWith('/portfolio/orders') ? { orders: resting } : ({ market_positions: book ?? (held ? [{ ticker: 'KX-T', position_fp: String(held) }] : []) }) };
   const connection = { tradeAccess: async () => ({ mode: 'live', subaccount: 0, balanceUSD: balance, portfolioValueUSD: portfolio, reader, writer }) };
   return { trader: createKalshiTrader({ connection, home, now: () => NOW }), sent, canceled, home };
 }
@@ -168,9 +170,24 @@ test('how many markets at once, and all bets together as % of account', async ()
   assert.match((await buy(two, { count: 1 })).blocked.join(), /already in 2 markets; the limit is 2/);
   const addOn = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-T', 5, 2), pos('KX-B', 5, 2)] }).trader;
   assert.equal((await buy(addOn, { count: 1 })).ok, true, 'adding to a market you are already in is fine');
-  const rest = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-A', 5, 2)], resting: [{ ticker: 'KX-C', action: 'buy', side: 'yes', remaining_count_fp: '10', yes_price_dollars: '0.5' }] }).trader;
+  const rest = setup({ rules, balance: 90, portfolio: 10, book: [pos('KX-A', 5, 2)], resting: [{ status: 'resting', ticker: 'KX-C', action: 'buy', side: 'yes', remaining_count_fp: '10', yes_price_dollars: '0.5' }] }).trader;
   assert.match((await buy(rest, { count: 1 })).blocked.join(), /already in 2 markets/, 'resting orders count as being in');
   const total = setup({ rules: { ...rules, maxOpenMarkets: null }, balance: 90, portfolio: 10, book: [pos('KX-A', 30, 15)] }).trader;
   assert.match((await buy(total, { count: 9 })).blocked.join(), /all bets together would be \$20\.5\d, over 20% of the \$100\.00 account \(\$20\.00\)/);
   assert.equal((await buy(total, { count: 8 })).ok, true);
+});
+
+test('judgment gate: buys need your own prob + a real why, a minimum edge, and an allowed category', async () => {
+  const rules = { requireThesis: true, minEdgePct: 5, categories: ['Sports'] };
+  const { trader } = setup({ rules });
+  assert.match((await buy(trader)).blocked.join(), /needs --prob.*needs --why/s);
+  const why = 'Chiefs at home, 9-2 last 11, opponent missing starting QB; line moved our way';
+  assert.match((await buy(trader, { prob: 0.62, why })).blocked.join(), /edge 0\.2 pts .* under the 5-pt minimum/);
+  const ok = await buy(trader, { prob: 0.7, why });
+  assert.equal(ok.ok, true); assert.equal(ok.edgePts, 8.2); assert.equal(ok.category, 'Sports'); assert.match(ok.thesis, /Chiefs/);
+  const pol = setup({ rules: { ...rules, categories: ['Politics'] } }).trader;
+  assert.match((await buy(pol, { prob: 0.9, why })).blocked.join(), /Sports is not an allowed category \(Politics\)/);
+  const sell = setup({ rules, held: 3 }).trader;
+  assert.equal((await sell.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 1, price: 0.5, owner: true })).ok, true, 'sells never need a thesis');
+  assert.deepEqual(trader.set({ key: 'categories', value: 'Sports, Economics', owner: true }).to, ['Sports', 'Economics']);
 });

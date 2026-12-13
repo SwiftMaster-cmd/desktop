@@ -15,6 +15,7 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null, exitMode: 'risk',
   maxLongshotUSD: null, maxTossupUSD: null, maxFavoriteUSD: null, // stake per market by the odds you buy at: <35¢, 35–65¢, >65¢ (null = no cap)
   maxLongshotPct: null, maxTossupPct: null, maxFavoritePct: null, // same, as % of account value (cash + positions) at order time
+  requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
   maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
@@ -64,9 +65,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     const resting = new Map();
     if (withResting) {
-      const data = await reader.read('/portfolio/orders?' + new URLSearchParams({ subaccount: String(subaccount), status: 'resting', limit: '200' })), list = data.orders;
-      if (!Array.isArray(list)) throw new Error('Kalshi resting orders were unreadable; no order sent.');
-      for (const o of list) { if (o.status && o.status !== 'resting') continue; const n = num(o.remaining_count_fp) ?? num(o.remaining_count) ?? 0, pr = num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars) ?? 0; resting.set(o.ticker, (resting.get(o.ticker) ?? 0) + (o.action === 'sell' ? 0 : n * pr)); }
+      let oc = '', list = [];
+      for (let page = 0; page < 5; page++) { // the account reader allows only subaccount/limit(≤100)/cursor, so filter resting here
+        const q = new URLSearchParams({ subaccount: String(subaccount), limit: '100' }); if (oc) q.set('cursor', oc);
+        const data = await reader.read('/portfolio/orders?' + q); if (!Array.isArray(data.orders)) throw new Error('Kalshi resting orders were unreadable; no order sent.');
+        list.push(...data.orders); oc = data.cursor || ''; if (!oc) break;
+      }
+      for (const o of list) { if (o.status !== 'resting') continue; const n = num(o.remaining_count_fp) ?? num(o.remaining_count) ?? 0, pr = num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars) ?? 0; resting.set(o.ticker, (resting.get(o.ticker) ?? 0) + (o.action === 'sell' ? 0 : n * pr)); }
     }
     return { held, exposure, resting };
   }
@@ -77,7 +82,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   };
 
   // action buy|sell, outcome yes|no, price = price of the chosen outcome in dollars (0-1).
-  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent' }) {
+  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null }) {
     const R = rules(); mode ??= R.mode; const why = [], warn = [];
     if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
     count = Number(count); price = Number(price);
@@ -99,6 +104,20 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (market.status !== 'active') why.push(`market is ${market.status ?? 'not active'}`);
     if (market.market_type && market.market_type !== 'binary') why.push('only yes/no (binary) markets are supported');
     if (!onTick(market, yesPrice)) why.push(`price ${fixed4(price)} is not on this market's price grid`);
+    let category = null, edge = null;
+    if (action === 'buy') {
+      const pr = prob === null || prob === undefined || prob === '' ? null : Number(prob), allIn = price + fee / count;
+      if (R.requireThesis) {
+        if (!(pr > 0 && pr < 1)) why.push('needs --prob: your own chance this side wins (0-1), from research, not the market price');
+        if (typeof thesis !== 'string' || thesis.trim().length < 40) why.push('needs --why: who/what this is, recent form or history, and why the market is wrong (40+ characters)');
+      }
+      if (pr > 0 && pr < 1) { edge = Math.round((pr - allIn) * 1000) / 10; if (R.minEdgePct != null && edge < R.minEdgePct) why.push(`edge ${edge} pts (your ${Math.round(pr * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in) is under the ${R.minEdgePct}-pt minimum`); }
+      if (Array.isArray(R.categories) && R.categories.length) {
+        try { category = (await access.writer.event(market.event_ticker)).event?.category ?? null; } catch { category = null; }
+        if (!category) why.push('market category unreadable; categories rule cannot be checked');
+        else if (!R.categories.some(c => c.toLowerCase() === category.toLowerCase())) why.push(`${category} is not an allowed category (${R.categories.join(', ')})`);
+      }
+    }
     const wide = action === 'buy' && (R.maxOpenMarkets != null || R.maxTotalPct != null);
     const B = await book(access.reader, access.subaccount, wide), held = B.held.get(ticker) ?? 0; // + = YES contracts, - = NO contracts
     if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
@@ -129,7 +148,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const tif = rest ? 'good_till_canceled' : 'immediate_or_cancel';
     const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
     const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
-      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
+      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
     const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
@@ -161,18 +180,19 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
     let v = String(value).toLowerCase();
-    if (Array.isArray(kind)) { if (!kind.includes(v)) throw new Error(key + ' takes ' + kind.join(' or ') + '.'); }
+    if (kind === 'list') { v = ['null', 'off', 'none', 'any'].includes(v) ? null : String(value).split(',').map(x => x.trim()).filter(Boolean); if (v && (!v.length || v.some(x => x.length > 40))) throw new Error(key + ' takes a comma list or any.'); }
+    else if (Array.isArray(kind)) { if (!kind.includes(v)) throw new Error(key + ' takes ' + kind.join(' or ') + '.'); }
     else if (kind === 'bool') { if (!['true', 'false'].includes(v)) throw new Error(key + ' takes true or false.'); v = v === 'true'; }
     else if (['null', 'off', 'none'].includes(v)) v = null;
     else { v = Number(v); if (!Number.isFinite(v) || v <= 0 || (kind === 'pct' && v >= 100)) throw new Error(key + ' takes a positive number' + (kind === 'pct' ? ' under 100' : '') + ' or null.'); }

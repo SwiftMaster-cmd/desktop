@@ -45,7 +45,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     // Balance has its own 1-per-second bucket at Kalshi: read it at most every 15s (and never right after the access check).
     if (now() - balanceAt >= L.balanceMs) { const bal = await a.reader.read('/portfolio/balance?subaccount=' + a.subaccount); balanceVal = num(bal.balance_dollars) ?? (Number.isSafeInteger(bal.balance) ? bal.balance / 100 : balanceVal); balanceAt = now(); }
     const tickers = [...new Set([...held.keys(), ...[...resting.values()].map(o => o.ticker), ...watched()])].slice(0, L.maxMarkets), markets = new Map();
-    if (tickers.length) for (const m of (await a.writer.markets(tickers)).markets ?? []) if (m?.ticker) markets.set(m.ticker, m); // one request for all
+    for (let i = 0; i < tickers.length; i += 20) for (const m of (await a.writer.markets(tickers.slice(i, i + 20))).markets ?? []) if (m?.ticker) markets.set(m.ticker, m); // ≤20 per request
     return { active, resting, held, fills, balance: balanceVal, markets };
   }
 

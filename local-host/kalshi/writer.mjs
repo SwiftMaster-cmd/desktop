@@ -35,6 +35,7 @@ export class KalshiTradeClient {
     return data;
   }
   async market(ticker) { if (typeof ticker !== 'string' || !TICKER.test(ticker)) bad('Invalid market ticker.'); return this.#send('GET', '/markets/' + ticker); }
+  async event(eventTicker) { if (typeof eventTicker !== 'string' || !TICKER.test(eventTicker)) bad('Invalid event ticker.'); return this.#send('GET', '/events/' + eventTicker, '?with_nested_markets=false'); }
   async markets(tickers) {
     if (!Array.isArray(tickers) || !tickers.length || tickers.length > 20 || tickers.some(t => typeof t !== 'string' || !TICKER.test(t))) bad('Invalid market tickers.');
     return this.#send('GET', '/markets', '?' + new URLSearchParams({ tickers: tickers.join(',') }));
