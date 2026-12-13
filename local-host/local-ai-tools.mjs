@@ -2,7 +2,8 @@
 // text result travels to the model. Reading is free; the one write tool hands a task to the overnight queue, where
 // Claude/Codex build it through the staged flow with tests — so the small model can ask for anything but break nothing.
 // Never exposed: the Vault, secrets, shell, deleting, money transfers. Trading only through the guarded CLIs:
-// Webull/Alpaca PAPER (fake money) and Alpaca buys (real money, owner's guard: approved symbols, caps, cash, approval). No live Alpaca sells. Members never get owner tools.
+// Webull/Alpaca PAPER (fake money), Alpaca buys (real money, owner's guard) and Kalshi orders (real money, owner granted full access 2026-12-13;
+// ~/.local/bin/kalshi guard: cash, preview unless confirm, stop switch). No live Alpaca sells. Members never get owner tools.
 import { spawn } from "node:child_process";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
@@ -29,6 +30,12 @@ function run(cmd, args, { cwd = REPO, timeout = 20_000 } = {}) {
 export const TOOL_DEFS = [
   { name: "kalshi_status", description: "Read whether the owner's private Kalshi account connection is available, fresh and verified read-only. Does not trade, fund, cancel or change settings.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
   { name: "kalshi_account", description: "Read the owner's Kalshi account balance, positions and bounded historical activity for accounting. Read-only; no betting recommendations or trade execution. Check coverage and timestamps before treating results as complete or current.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
+  { name: "kalshi_market", description: "Read one Kalshi market by ticker: title, status, YES/NO bid and ask in dollars, close time, price grid. Uses the owner's connection.", parameters: { type: "object", properties: { ticker: { type: "string" } }, required: ["ticker"] } },
+  { name: "kalshi_buy", description: "Buy YES or NO contracts in the owner's REAL Kalshi account (real money). price = that side's price in dollars (0-1, e.g. 0.42); it is a limit price. Without confirm=true this only previews (cost, fee, checks). The guard refuses if cash is short, the market isn't active or the price is off-grid. rest=true leaves an unfilled remainder resting (good-till-canceled); otherwise unfilled contracts are canceled. Preview first and tell the owner the cost before confirming.", parameters: { type: "object", properties: { ticker: { type: "string" }, outcome: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" }, rest: { type: "boolean" } }, required: ["ticker", "outcome", "count", "price"] } },
+  { name: "kalshi_sell", description: "Sell YES or NO contracts the owner holds in REAL Kalshi (reduce-only, immediate-or-cancel). price = minimum price per contract in dollars. Without confirm=true this only previews.", parameters: { type: "object", properties: { ticker: { type: "string" }, outcome: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" } }, required: ["ticker", "outcome", "count", "price"] } },
+  { name: "kalshi_cancel", description: "Cancel a resting Kalshi order by order id and market ticker.", parameters: { type: "object", properties: { orderId: { type: "string" }, ticker: { type: "string" } }, required: ["orderId", "ticker"] } },
+  { name: "kalshi_rules", description: "Kalshi trading guard status: approved, stopped, caps (null = none), today's and this week's spend, recent orders.", parameters: { type: "object", properties: {} } },
+  { name: "kalshi_stop", description: "Stop all new Kalshi orders immediately (stop=true) or resume (stop=false). Cancels still work while stopped.", parameters: { type: "object", properties: { stop: { type: "boolean" } }, required: ["stop"] } },
   { name: "health_today", description: "Last night's sleep (score, hours, stages, HRV) and today's ring data for the owner.", parameters: { type: "object", properties: {} } },
   { name: "week_overview", description: "The owner's last 7 days: sleep minutes and score, steps, resting heart rate, calories, recovery, plus logged spending totals.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_status", description: "The owner's Alpaca stock account: cash, value, positions, rules and this week's spending caps. Read-only.", parameters: { type: "object", properties: {} } },
@@ -52,6 +59,18 @@ export const TOOL_DEFS = [
   { name: "queue_for_overnight", description: "Ask the overnight builders (Claude/Codex) to change or fix something in the Desktop app. They build and test it tonight. Use this for ANY change instead of trying to change things yourself. Describe the problem and what the owner wants, in plain words.", parameters: { type: "object", properties: { task: { type: "string" } }, required: ["task"] } },
 ].map((f) => ({ type: "function", function: f }));
 
+const KALSHI = join(homedir(), ".local/bin/kalshi");
+const ktick = (t) => { const v = String(t ?? "").trim(); if (!/^[A-Z0-9][A-Z0-9._-]{0,99}$/i.test(v)) throw new Error(`"${t}" isn't a Kalshi ticker.`); return v; };
+const kOrder = (action, { ticker, outcome, count, price, confirm, rest, ...extra } = {}) => {
+  if (Object.keys(extra).length) throw new Error("Unexpected order fields: " + Object.keys(extra).join(", "));
+  if (!["yes", "no"].includes(outcome)) throw new Error("outcome must be yes or no.");
+  const n = Number(count), p = Number(price);
+  if (!Number.isFinite(n) || n <= 0) throw new Error("count must be a positive number of contracts.");
+  if (!Number.isFinite(p) || p <= 0 || p >= 1) throw new Error("price is dollars between 0 and 1.");
+  if (confirm !== undefined && typeof confirm !== "boolean" || rest !== undefined && typeof rest !== "boolean") throw new Error("confirm/rest must be true or false.");
+  // The owner granted their own Local AI full Kalshi access, so it acts with owner authority (sells, resting orders).
+  return [action, ktick(ticker), outcome, String(n), String(p), "--owner", "--by=local-ai", ...(rest ? ["--rest"] : []), ...(confirm ? ["--confirm"] : [])];
+};
 // Trading helpers: symbols are validated before they reach a command line; results come back as parsed JSON or the error text.
 const sym = (s) => { const v = String(s ?? "").trim().toUpperCase(); if (!/^[A-Z]{1,5}(\.[A-Z])?$/.test(v)) throw new Error(`"${s}" isn't a stock symbol.`); return v; };
 const parsed = (r) => { if (r.code !== 0) throw new Error(clip(r.err || r.out, 400)); try { return JSON.parse(r.out); } catch { return clip(r.out, 2000); } };
@@ -90,6 +109,12 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
   const day = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
   const tools = {
     async kalshi_status(args = {}) { return get("/local/kalshi/api/status?mode=" + kalshiMode(args), 60_000); },
+    async kalshi_market({ ticker } = {}) { return parsed(await runImpl(KALSHI, ["market", ktick(ticker)])); },
+    async kalshi_buy(a = {}) { return parsed(await runImpl(KALSHI, kOrder("buy", a))); },
+    async kalshi_sell(a = {}) { if (a.rest) throw new Error("Sells are immediate-or-cancel only."); return parsed(await runImpl(KALSHI, kOrder("sell", a))); },
+    async kalshi_cancel({ orderId, ticker } = {}) { if (!/^[A-Za-z0-9-]{1,64}$/.test(String(orderId ?? ""))) throw new Error("Invalid order id."); return parsed(await runImpl(KALSHI, ["cancel", orderId, ktick(ticker), "--by=local-ai"])); },
+    async kalshi_rules() { return parsed(await runImpl(KALSHI, ["rules"])); },
+    async kalshi_stop({ stop } = {}) { if (typeof stop !== "boolean") throw new Error("stop must be true or false."); return parsed(await runImpl(KALSHI, [stop ? "stop" : "resume"])); },
     async kalshi_account(args = {}) { return get("/local/kalshi/api/snapshot?mode=" + kalshiMode(args), 60_000); },
     async health_today() {
       const d = await get("/local/health/api/summary"), s = d.sleep ?? {};
