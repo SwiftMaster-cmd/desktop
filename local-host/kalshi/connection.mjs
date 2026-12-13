@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { KalshiReadClient, KalshiReadError, validateMode } from './client.mjs';
+import { KalshiTradeClient } from './writer.mjs';
 
 const fail = (message, status = 409) => { throw new KalshiReadError(message, status); };
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -107,5 +108,12 @@ export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, no
     result.historyNotice = 'Recent unarchived primary/key-scoped account data only; not a complete lifetime history. Exposure is cost basis; reported realized P/L can exclude fees. Balance and portfolio value are shown as reported; no combined total is inferred.';
     return result;
   }
-  return { status, save, snapshot };
+  // Guarded trading only (trade.mjs). Never exposed over HTTP or to Local AI/members. Requires the key's provider write scope.
+  async function tradeAccess(mode = 'live') {
+    validateMode(mode); const d = await load(mode); if (!d) fail('Connect Kalshi privately before trading.', 409);
+    const v = await verified(d); if (v.permissions.providerReadOnly) fail('This Kalshi key is read-only; trading needs a key with write permission.', 403);
+    await fresh(mode, d);
+    return { mode, subaccount: v.subaccount, balanceUSD: v.account.balanceUSD, reader: v.c, writer: new KalshiTradeClient({ mode, keyId: d.keyId, privateKeyPem: d.privateKeyPem, fetchImpl, now }) };
+  }
+  return { status, save, snapshot, tradeAccess };
 }

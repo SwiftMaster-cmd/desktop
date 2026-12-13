@@ -1,0 +1,137 @@
+// Guarded Kalshi trading: every order passes guard() against owner-approved rules before it is signed.
+// Rules:  ~/.local/share/kalshi-bot/rules.json  (approved=false until the owner agrees to the numbers in chat)
+// Stop:   ~/.local/state/kalshi-bot/STOP        (present = no new orders; cancels still work)
+// Log:    ~/.local/state/kalshi-bot/trades.jsonl
+// Buys preview by default; --confirm sends. Sells (reduce-only) and resting orders are owner-only. No funding, withdrawals or key changes exist.
+import fs from 'node:fs';
+import path from 'node:path';
+import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+
+export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxOrderUSD: 10, maxDayUSD: 25, maxWeekUSD: 100, maxContracts: 100, feeRate: 0.07,
+  note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
+const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
+const fixed4 = n => (Math.round(n * 10000) / 10000).toFixed(4);
+const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
+const chicagoDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+function weekStart(ms) { const day = chicagoDay(ms), d = new Date(day + 'T12:00:00Z'), dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
+export const estimateFee = (count, price, rate) => Math.ceil(rate * count * price * (1 - price) * 100 - 1e-9) / 100; // Kalshi general fee schedule, rounded up to the cent
+
+export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now() } = {}) {
+  const ruleDir = path.join(home, '.local/share/kalshi-bot'), stateDir = path.join(home, '.local/state/kalshi-bot');
+  const RULES = path.join(ruleDir, 'rules.json'), STOP = path.join(stateDir, 'STOP'), LOG = path.join(stateDir, 'trades.jsonl'), LOCK = path.join(stateDir, '.order.lock');
+  const ensure = () => {
+    fs.mkdirSync(ruleDir, { recursive: true, mode: 0o700 }); fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(RULES)) fs.writeFileSync(RULES, JSON.stringify(DEFAULT_RULES, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+  };
+  const rules = () => { ensure(); const r = JSON.parse(fs.readFileSync(RULES, 'utf8')); return { ...DEFAULT_RULES, ...r, approved: r.approved === true }; };
+  const entries = () => { try { return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+  const log = e => { ensure(); fs.appendFileSync(LOG, JSON.stringify({ at: new Date(now()).toISOString(), ...e }) + '\n', { mode: 0o600 }); };
+  function spent(mode) {
+    const t = now(), day = chicagoDay(t), week = weekStart(t); let d = 0, w = 0;
+    for (const e of entries()) {
+      if (e.type !== 'order' || e.dry || e.mode !== mode || e.action !== 'buy' || !e.at || !(e.accepted || e.uncertain)) continue;
+      const ms = Date.parse(e.at), cost = Number(e.countedUSD ?? e.maxCostUSD) || 0;
+      if (chicagoDay(ms) === day) d += cost; if (weekStart(ms) >= week && ms <= t) w += cost;
+    }
+    return { day: d, week: w };
+  }
+  function withLock(fn) {
+    ensure(); let fd;
+    try { fd = fs.openSync(LOCK, 'wx', 0o600); }
+    catch { const age = now() - fs.statSync(LOCK).mtimeMs; if (age < 60_000) throw new Error('Another Kalshi order is in progress. Try again in a minute.'); fs.unlinkSync(LOCK); fd = fs.openSync(LOCK, 'wx', 0o600); }
+    const release = () => { fs.closeSync(fd); try { fs.unlinkSync(LOCK); } catch {} };
+    return Promise.resolve().then(fn).finally(release);
+  }
+  async function positionFor(reader, subaccount, ticker) {
+    let cursor = '';
+    for (let page = 0; page < 5; page++) {
+      const q = new URLSearchParams({ subaccount: String(subaccount), limit: '100' }); if (cursor) q.set('cursor', cursor);
+      const data = await reader.read('/portfolio/positions?' + q), list = data.market_positions;
+      if (!Array.isArray(list)) throw new Error('Kalshi positions were unreadable; no order sent.');
+      const row = list.find(p => p.ticker === ticker); if (row) { const v = num(row.position_fp) ?? num(row.position); if (v === null) throw new Error('Position size unreadable; no order sent.'); return v; }
+      cursor = data.cursor || ''; if (!cursor) return 0;
+    }
+    throw new Error('Too many positions to verify this market; no order sent.');
+  }
+  const onTick = (m, yesPrice) => {
+    const ranges = Array.isArray(m.price_ranges) ? m.price_ranges : [];
+    if (!ranges.length) return Math.abs(yesPrice * 100 - Math.round(yesPrice * 100)) < 1e-6;
+    return ranges.some(r => { const s = num(r.start), e = num(r.end), st = num(r.step); if (s === null || e === null || !st) return false; if (yesPrice < s - 1e-9 || yesPrice > e + 1e-9) return false; const k = (yesPrice - s) / st; return Math.abs(k - Math.round(k)) < 1e-6; });
+  };
+
+  // action buy|sell, outcome yes|no, price = price of the chosen outcome in dollars (0-1).
+  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent' }) {
+    const R = rules(); mode ??= R.mode; const why = [], warn = [];
+    if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
+    count = Number(count); price = Number(price);
+    if (!/^[A-Z0-9][A-Z0-9._-]{0,99}$/i.test(ticker ?? '')) throw new Error('Invalid market ticker.');
+    if (!Number.isFinite(count) || count <= 0 || Math.round(count * 100) !== count * 100) throw new Error('Count must be a positive number of contracts (up to 2 decimals).');
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) throw new Error('Price is the ' + outcome.toUpperCase() + ' price in dollars, between 0 and 1 (e.g. 0.42).');
+    if (!R.approved) why.push('trading rules are not approved by the owner yet');
+    if (fs.existsSync(STOP)) why.push('trading is stopped (kalshi resume to undo)');
+    if (mode !== R.mode) why.push(`rules are for ${R.mode} mode, not ${mode}`);
+    if (action === 'sell' && !owner) why.push('selling is owner-only (--owner when the owner asks for this sale)');
+    if (rest && !owner) why.push('resting (good-till-canceled) orders are owner-only');
+    if (rest && action === 'sell') why.push('sells are immediate-or-cancel only');
+    if (count > R.maxContracts) why.push(`${count} contracts is over the ${R.maxContracts}-contract cap`);
+    const yesPrice = outcome === 'yes' ? price : 1 - price, side = (action === 'buy') === (outcome === 'yes') ? 'bid' : 'ask';
+    const fee = estimateFee(count, price, R.feeRate), maxCost = action === 'buy' ? count * price + fee : 0;
+    const access = await connection.tradeAccess(mode), market = (await access.writer.market(ticker)).market;
+    if (!market || typeof market !== 'object') throw new Error('Market unreadable; no order sent.');
+    if (market.status !== 'active') why.push(`market is ${market.status ?? 'not active'}`);
+    if (market.market_type && market.market_type !== 'binary') why.push('only yes/no (binary) markets are supported');
+    if (!onTick(market, yesPrice)) why.push(`price ${fixed4(price)} is not on this market's price grid`);
+    const held = await positionFor(access.reader, access.subaccount, ticker); // + = YES contracts, - = NO contracts
+    if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
+    if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
+    if (action === 'buy') {
+      const s = spent(mode);
+      if (maxCost > R.maxOrderUSD) why.push(`${usd(maxCost)} is over the per-order cap ${usd(R.maxOrderUSD)}`);
+      if (s.day + maxCost > R.maxDayUSD) why.push(`would make today ${usd(s.day + maxCost)}, over the daily cap ${usd(R.maxDayUSD)}`);
+      if (s.week + maxCost > R.maxWeekUSD) why.push(`would make this week ${usd(s.week + maxCost)}, over the weekly cap ${usd(R.maxWeekUSD)}`);
+      if (access.balanceUSD === null || access.balanceUSD < maxCost) why.push(`cash ${access.balanceUSD === null ? 'unreadable' : usd(access.balanceUSD)} is below the worst-case cost ${usd(maxCost)}`);
+    }
+    const ask = num(outcome === 'yes' ? market.yes_ask_dollars : market.no_ask_dollars), bid = num(outcome === 'yes' ? market.yes_bid_dollars : market.no_bid_dollars);
+    if (action === 'buy' && !rest && ask !== null && price < ask) warn.push(`limit ${fixed4(price)} is below the ask ${fixed4(ask)}; an immediate order will likely not fill`);
+    const tif = rest ? 'good_till_canceled' : 'immediate_or_cancel';
+    const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
+    const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
+      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
+    const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
+    if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
+    if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
+    return withLock(async () => {
+      if (action === 'buy') { const s = spent(mode); if (s.day + maxCost > R.maxDayUSD || s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
+      try {
+        const r = await access.writer.createOrder(body), filled = num(r.fill_count) ?? 0, remaining = num(r.remaining_count) ?? 0, avg = num(r.average_fill_price), avgFee = num(r.average_fee_paid);
+        const filledCost = action === 'buy' ? (filled * (avg !== null ? (outcome === 'yes' ? avg : 1 - avg) : price) + (avgFee !== null ? avgFee * filled : estimateFee(filled, price, R.feeRate))) : 0;
+        const counted = action === 'buy' ? (rest ? Math.max(maxCost, filledCost) : filledCost) : 0;
+        log({ ...entry, dry: false, accepted: true, orderId: r.order_id, fillCount: filled, remainingCount: remaining, avgYesFillPrice: avg, avgFeePaid: avgFee, countedUSD: Math.round(counted * 100) / 100 });
+        return { ok: true, sent: true, orderId: r.order_id, filled, resting: rest ? remaining : 0, canceledUnfilled: rest ? 0 : Math.max(count - filled, 0), avgYesFillPrice: avg, countedUSD: Math.round(counted * 100) / 100, warnings: warn, ...summary };
+      } catch (e) {
+        log({ ...entry, dry: false, accepted: false, uncertain: !!e.uncertain, maxCostUSD: summary.maxCostUSD, error: e.message });
+        throw new Error(e.uncertain ? e.message + ' Counted against caps until checked.' : e.message);
+      }
+    });
+  }
+  async function cancel({ orderId, ticker, mode, by = 'agent' }) {
+    const R = rules(); mode ??= R.mode; const access = await connection.tradeAccess(mode);
+    const r = await access.writer.cancelOrder(orderId, { ticker, subaccount: access.subaccount });
+    log({ type: 'cancel', by, mode, orderId, ticker, reducedBy: num(r.reduced_by) });
+    return { ok: true, orderId: r.order_id, canceledContracts: num(r.reduced_by) };
+  }
+  async function market({ ticker, mode }) {
+    const R = rules(); mode ??= R.mode; const m = (await (await connection.tradeAccess(mode)).writer.market(ticker)).market ?? {};
+    const pick = ['ticker', 'event_ticker', 'title', 'subtitle', 'yes_sub_title', 'no_sub_title', 'status', 'market_type', 'yes_bid_dollars', 'yes_ask_dollars', 'no_bid_dollars', 'no_ask_dollars', 'last_price_dollars', 'volume_24h_fp', 'open_interest_fp', 'close_time', 'result', 'can_close_early', 'price_ranges', 'rules_primary'];
+    return Object.fromEntries(pick.filter(k => m[k] !== undefined).map(k => [k, m[k]]));
+  }
+  function status() {
+    const R = rules(), s = spent(R.mode);
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), caps: { perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+      spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
+  }
+  const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
+  const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
+  return { order, cancel, market, status, stop, resume, rules };
+}

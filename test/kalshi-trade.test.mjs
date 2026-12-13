@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateKeyPairSync, randomUUID, verify } from 'node:crypto';
+import { createKalshiTrader, estimateFee } from '../local-host/kalshi/trade.mjs';
+import { KalshiTradeClient } from '../local-host/kalshi/writer.mjs';
+
+const NOW = Date.parse('2026-12-16T18:00:00Z');
+function setup({ approved = true, held = 0, balance = 50, market = {}, rules = {} } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kalshi-trade-'));
+  fs.mkdirSync(path.join(home, '.local/share/kalshi-bot'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), JSON.stringify({ approved, mode: 'live', maxOrderUSD: 10, maxDayUSD: 15, maxWeekUSD: 20, maxContracts: 100, feeRate: 0.07, ...rules }));
+  const sent = [], canceled = [];
+  const writer = {
+    market: async ticker => ({ market: { ticker, status: 'active', market_type: 'binary', yes_ask_dollars: '0.6000', no_ask_dollars: '0.4100', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }], ...market } }),
+    createOrder: async body => { sent.push(body); return { order_id: 'ord-1', fill_count: body.count, remaining_count: '0.00', average_fill_price: body.price, ts_ms: NOW }; },
+    cancelOrder: async (id, o) => { canceled.push([id, o]); return { order_id: id, reduced_by: '3.00' }; },
+  };
+  const reader = { read: async () => ({ market_positions: held ? [{ ticker: 'KX-T', position_fp: String(held) }] : [] }) };
+  const connection = { tradeAccess: async () => ({ mode: 'live', subaccount: 0, balanceUSD: balance, reader, writer }) };
+  return { trader: createKalshiTrader({ connection, home, now: () => NOW }), sent, canceled, home };
+}
+const buy = (t, o = {}) => t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.6, ...o });
+
+test('fresh install writes unapproved default rules and blocks every order', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kalshi-trade-'));
+  const conn = { tradeAccess: async () => ({ subaccount: 0, balanceUSD: 100, reader: { read: async () => ({ market_positions: [] }) }, writer: { market: async () => ({ market: { status: 'active' } }), createOrder: async () => assert.fail('must not send') } }) };
+  const t = createKalshiTrader({ connection: conn, home, now: () => NOW });
+  const r = await buy(t, { confirm: true });
+  assert.equal(r.sent, false); assert.match(r.blocked.join(), /not approved/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), 'utf8')).approved, false);
+});
+
+test('preview never sends; --confirm sends the exact guarded body', async () => {
+  const { trader, sent } = setup();
+  const p = await buy(trader);
+  assert.equal(p.preview, true); assert.equal(sent.length, 0);
+  const r = await buy(trader, { confirm: true });
+  assert.equal(r.sent, true); assert.equal(sent.length, 1);
+  assert.deepEqual({ ...sent[0], client_order_id: 'x' }, { ticker: 'KX-T', side: 'bid', count: '5.00', price: '0.6000', time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'x', subaccount: 0 });
+});
+
+test('buying NO sends a YES-side ask at 1 - price', async () => {
+  const { trader, sent } = setup();
+  await trader.order({ action: 'buy', outcome: 'no', ticker: 'KX-T', count: 2, price: 0.41, confirm: true });
+  assert.equal(sent[0].side, 'ask'); assert.equal(sent[0].price, '0.5900');
+});
+
+test('caps: per order, day and week count worst-case cost including fee', async () => {
+  const { trader } = setup();
+  assert.equal(estimateFee(5, 0.6, 0.07), 0.09);
+  assert.match((await buy(trader, { count: 20 })).blocked.join(), /per-order cap/);
+  assert.equal((await buy(trader, { count: 15, confirm: true })).sent, true); // 9.00 + fee
+  assert.match((await buy(trader, { count: 15 })).blocked.join(), /daily cap/);
+});
+
+test('cash below worst-case cost blocks', async () => {
+  const { trader } = setup({ balance: 0.01 });
+  assert.match((await buy(trader)).blocked.join(), /below the worst-case cost/);
+});
+
+test('buying the opposite side of a held position is refused instead of silently closing it', async () => {
+  const { trader, sent } = setup({ held: 3 });
+  const r = await trader.order({ action: 'buy', outcome: 'no', ticker: 'KX-T', count: 1, price: 0.41, confirm: true });
+  assert.equal(r.sent, false); assert.match(r.blocked.join(), /sell first/); assert.equal(sent.length, 0);
+});
+
+test('sells are owner-only, reduce-only, immediate-or-cancel and capped by holdings', async () => {
+  const { trader, sent } = setup({ held: 3 });
+  assert.match((await trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 2, price: 0.5, confirm: true })).blocked.join(), /owner-only/);
+  assert.match((await trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.5, owner: true, confirm: true })).blocked.join(), /cannot sell 5/);
+  assert.match((await trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 2, price: 0.5, owner: true, rest: true, confirm: true })).blocked.join(), /immediate-or-cancel/);
+  const ok = await trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 2, price: 0.5, owner: true, confirm: true });
+  assert.equal(ok.sent, true); assert.equal(sent[0].side, 'ask'); assert.equal(sent[0].reduce_only, true); assert.equal(sent[0].time_in_force, 'immediate_or_cancel');
+});
+
+test('resting orders need owner; inactive markets and off-grid prices block', async () => {
+  assert.match((await buy(setup().trader, { rest: true })).blocked.join(), /owner-only/);
+  assert.match((await buy(setup({ market: { status: 'closed' } }).trader)).blocked.join(), /market is closed/);
+  assert.match((await buy(setup().trader, { price: 0.605 })).blocked.join(), /price grid/);
+});
+
+test('stop switch blocks new orders but cancel still works', async () => {
+  const { trader, canceled } = setup();
+  trader.stop();
+  assert.match((await buy(trader, { confirm: true })).blocked.join(), /stopped/);
+  assert.equal((await trader.cancel({ orderId: 'ord-1', ticker: 'KX-T' })).canceledContracts, 3);
+  assert.deepEqual(canceled[0], ['ord-1', { ticker: 'KX-T', subaccount: 0 }]);
+  trader.resume(); assert.equal((await buy(trader, { confirm: true })).sent, true);
+});
+
+test('writer signs timestamp + METHOD + full path for create and cancel, query excluded', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519'), keyId = randomUUID(), calls = [];
+  const c = new KalshiTradeClient({ mode: 'demo', keyId, privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), now: () => NOW,
+    fetchImpl: async (url, req) => { calls.push({ url, ...req }); return Response.json({ order_id: 'o1', reduced_by: '1.00', fill_count: '0', remaining_count: '0', ts_ms: 1 }, { status: req.method === 'POST' ? 201 : 200 }); } });
+  await c.createOrder({ ticker: 'KX-T', side: 'bid', count: '1.00', price: '0.5000', time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-1', subaccount: 0 });
+  await c.cancelOrder('o1', { ticker: 'KX-T' });
+  assert.equal(calls[0].url, 'https://external-api.demo.kalshi.co/trade-api/v2/portfolio/events/orders');
+  assert.equal(calls[1].url, 'https://external-api.demo.kalshi.co/trade-api/v2/portfolio/events/orders/o1?subaccount=0&market_ticker=KX-T');
+  for (const [call, method, p] of [[calls[0], 'POST', '/trade-api/v2/portfolio/events/orders'], [calls[1], 'DELETE', '/trade-api/v2/portfolio/events/orders/o1']]) {
+    const h = new Headers(call.headers); assert.equal(call.method, method); assert.equal(call.redirect, 'error');
+    assert.ok(verify(null, Buffer.from(h.get('KALSHI-ACCESS-TIMESTAMP') + method + p), publicKey, Buffer.from(h.get('KALSHI-ACCESS-SIGNATURE'), 'base64')));
+  }
+});
+
+test('writer rejects anything outside the order schema before signing', async () => {
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const c = new KalshiTradeClient({ mode: 'live', keyId: randomUUID(), privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), fetchImpl: async () => assert.fail('sent') });
+  const good = { ticker: 'KX-T', side: 'bid', count: '1.00', price: '0.5000', time_in_force: 'immediate_or_cancel', self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-1', subaccount: 0 };
+  for (const bad of [{ ...good, side: 'buy' }, { ...good, price: '1.0000' }, { ...good, count: '-1' }, { ...good, transfer: 1 }, { ...good, reduce_only: true, time_in_force: 'good_till_canceled' }, { ...good, ticker: '../withdraw' }])
+    await assert.rejects(c.createOrder(bad), /Unsupported/);
+  await assert.rejects(c.market('../portfolio/balance'), /Invalid/);
+});

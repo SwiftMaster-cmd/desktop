@@ -1,6 +1,6 @@
-# Kalshi account reader
+# Kalshi account reader and guarded trading
 
-The private owner page is `/local/kalshi`. This connection aggregates the owner's account data only. It cannot create, change or cancel orders, move money, manage keys, or enable trading. There is no live-order switch and no member/guest Kalshi tool.
+The private owner page is `/local/kalshi`. The HTTP routes and `kalshi-read` aggregate the owner's account data only. Orders exist only in the guarded `kalshi` CLI (see **Guarded trading** below); nothing here moves money, manages keys or gives members/guests a Kalshi tool.
 
 ## Connect privately
 
@@ -36,3 +36,20 @@ Every read includes observation/coverage information. Missing and failed reading
 Dollar strings and legacy integer-cent fields retain their documented units. Position exposure is cost basis, not necessarily current market value; reported realized P/L can exclude fees. Funding, gross payouts, returning principal and transfers are not automatically called profit. This reader does not calculate a guaranteed return or recommend wagers.
 
 Primary references: [API environments](https://docs.kalshi.com/getting_started/api_environments), [API keys and read-only scopes](https://docs.kalshi.com/getting_started/api_keys), [authentication](https://docs.kalshi.com/getting_started/quick_start_authenticated_requests), [balance](https://docs.kalshi.com/api-reference/portfolio/get-balance), [positions](https://docs.kalshi.com/api-reference/portfolio/get-positions).
+
+## Guarded trading
+
+`~/.local/bin/kalshi` (code `local-host/kalshi/trade-cli.mjs`, guard `trade.mjs`, signer `writer.mjs`) uses Kalshi's V2 order endpoints: `POST /portfolio/events/orders` and `DELETE /portfolio/events/orders/{id}` (the legacy `/portfolio/orders` writes return 410). V2 quotes everything on the YES side: buying NO at q is sent as `side:"ask"` at `1-q`.
+
+```sh
+kalshi market TICKER
+kalshi buy TICKER yes|no COUNT PRICE            # preview only
+kalshi buy TICKER yes|no COUNT PRICE --confirm  # send (immediate-or-cancel limit order)
+kalshi sell TICKER yes|no COUNT PRICE --owner --confirm   # reduce-only, IOC
+kalshi cancel ORDER_ID TICKER
+kalshi rules | stop | resume
+```
+
+The guard blocks an order unless all of these pass: rules `approved:true`; no stop file; rules mode matches; market `active` and binary; price on the market's `price_ranges` grid; worst-case cost (contracts × price + estimated fee at `feeRate`) within per-order, Chicago-day and Monday-week caps; cash ≥ worst-case cost; not buying the opposite side of a held position (that would close it instead); sells only with `--owner`, reduce-only, at most what is held; resting (`--rest`, good-till-canceled) orders only with `--owner`. Accepted and uncertain orders are logged to `~/.local/state/kalshi-bot/trades.jsonl` and count toward caps (filled cost for IOC, full reserved cost for resting). A network failure after sending is reported as uncertain: check open orders before retrying. The fee is an estimate; Kalshi's reported fees are used once filled.
+
+Rules (`~/.local/share/kalshi-bot/rules.json`) ship with `approved:false`. Only the owner approves or changes caps.
