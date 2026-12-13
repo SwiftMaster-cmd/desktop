@@ -137,3 +137,14 @@ test('set changes one rule, owner-only, validated and logged', () => {
   assert.equal(trader.set({ key: 'wakeActs', value: 'true', owner: true }).to, true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), 'utf8')).wakeActs, true);
 });
+
+test('stake caps by odds tier: longshot, toss-up, favorite; held contracts count', async () => {
+  const caps = { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxLongshotUSD: 2, maxTossupUSD: 4, maxFavoriteUSD: 6 };
+  const { trader } = setup({ rules: caps, balance: 100 });
+  assert.match((await buy(trader, { price: 0.2, count: 11 })).blocked.join(), /longshot cap \$2\.00/);
+  assert.equal((await buy(trader, { price: 0.2, count: 9 })).ok, true);
+  assert.match((await buy(trader, { price: 0.5, count: 8 })).blocked.join(), /tossup cap \$4\.00/);
+  assert.equal((await buy(trader, { price: 0.7, count: 8 })).ok, true); // 5.60 + fee
+  const held = setup({ rules: caps, balance: 100, held: 5 }).trader;
+  assert.match((await buy(held, { price: 0.7, count: 4 })).blocked.join(), /incl\. 5 held, favorite at 70¢/);
+});
