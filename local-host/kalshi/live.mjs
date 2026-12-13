@@ -14,7 +14,7 @@ const qty = r => num(r.remaining_count_fp) ?? num(r.remaining_count) ?? num(r.co
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : String(t ?? '');
 export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 25, digestChars: 900, events: 20,
-  wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 120_000, watchBeatMs: 600_000, watchPerHour: 10, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
+  wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 60_000, watchBeatMs: 60_000, watchPerHour: 60, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
 export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null,
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {

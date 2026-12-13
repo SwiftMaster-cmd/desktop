@@ -23,7 +23,7 @@ export function watchPrompt({ digest, events = [], reason }) {
   ].join('\n');
 }
 
-export function runWatch({ prompt, claudeBin = join(homedir(), '.local/bin/claude'), model = 'sonnet', timeoutMs = 240_000 }) {
+export function runWatch({ prompt, claudeBin = join(homedir(), '.local/bin/claude'), model = 'haiku', timeoutMs = 120_000 }) {
   return new Promise(async (resolve) => {
     const dir = await mkdtemp(join(tmpdir(), 'kalshi-watch-'));
     const p = spawn(claudeBin, ['-p', '--model', model, '--tools', 'Bash,WebSearch,WebFetch', '--allowedTools', `Bash(${KALSHI}:*)`, 'WebSearch', 'WebFetch',
