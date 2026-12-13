@@ -49,7 +49,8 @@ export async function createTradingRuntime({ home = homedir(), botDir = join(hom
         const scopedRules = async () => {
           const r = await partnerPolicy.executionRules(input.symbol);
           const account = await broker.account();
-          if (!r.accountId || account.id !== r.accountId) throw new Error('Paper partner policy belongs to a different account.');
+          if (!r.accountId) throw new Error("Trading isn't switched on for the paper books yet. The owner runs once: alpaca book enable --paper");
+          if (account.id !== r.accountId) throw new Error('Paper partner policy belongs to a different account.');
           return r;
         };
         const scoped = await createEngine({ broker, loadRules: scopedRules, stateDir: selectedState, now });

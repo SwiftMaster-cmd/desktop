@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPaperBooks } from "../local-host/alpaca/books.mjs";
+import { createPaperBooks, checkAuto as checkAutoFor } from "../local-host/alpaca/books.mjs";
 import { bookCommand } from "../local-host/local-ai-tools.mjs";
 import { approvalCode } from "../local-host/people-chat.mjs";
 
@@ -23,7 +23,7 @@ async function setup() {
     return { ok: true, state: "submitted", clientOrderId: id, requestId: input.requestId };
   } };
   const books = await createPaperBooks({ broker, engine, stateDir: dir, now: () => t });
-  return { books, broker, submits, orders, advance: (ms) => { t += ms; }, close: () => rm(dir, { recursive: true, force: true }) };
+  return { books, broker, engine, submits, orders, advance: (ms) => { t += ms; }, close: () => rm(dir, { recursive: true, force: true }) };
 }
 
 test("money in or out of a book needs both typed approvals within 10 minutes; nothing moves on one", async () => {
@@ -111,5 +111,30 @@ test("auto trading: each person sets only their own rules; daily, dip and take-p
     assert.equal((await s.books.status("owner")).books.owner.cash, 0);
     await s.books.setAuto({ book: "gabe", by: "gabe", enabled: false, rules: [] });
     s.advance(24 * 3600e3); assert.deepEqual((await s.books.autoRun()).ran, []);
+  } finally { await s.close(); }
+});
+
+test("stop-loss and cycle: sell on a 2% drop, and buy/sell repeatedly at ±2% until the target gain is reached", async () => {
+  const s = await setup();
+  let px = 100; const iso = (ms) => new Date(ms).toISOString();
+  try {
+    const p = await s.books.transfer({ book: "gabe", amount: 100, by: "gabe" }); await s.books.approve({ id: p.id, by: "owner" });
+    s.broker.clock = async () => ({ is_open: true });
+    s.broker.quote = async () => ({ quote: { ap: px, bp: px } });
+    // Fills: buys at $100/share in the fixture; make sells fill at the current price.
+    const engine = s.engine; const orig = engine.submit;
+    engine.submit = async (input) => { const r = await orig(input); if (input.side === "sell") s.orders.set(r.clientOrderId, { status: "filled", filled_qty: String(input.qty), filled_avg_price: String(px) }); return r; };
+    await s.books.setAuto({ book: "gabe", by: "gabe", enabled: true, rules: [{ kind: "cycle", symbol: "SPY", usd: 20, gainPct: 2, lossPct: 2, targetPct: 2 }] });
+    let r = await s.books.autoRun(); assert.equal(r.ran[0].side, "buy");
+    px = 99; r = await s.books.autoRun(); assert.match(r.ran[0].note, /holding/);
+    px = 97.9; r = await s.books.autoRun(); assert.equal(r.ran[0].side, "sell", "stop at -2%");
+    px = 100; r = await s.books.autoRun(); assert.equal(r.ran[0].side, "buy", "buys again after the loss");
+    px = 102.5; r = await s.books.autoRun(); assert.equal(r.ran[0].side, "sell");
+    px = 100; r = await s.books.autoRun(); assert.equal(r.ran[0].side, "buy", "-$0.42 then +$0.50: total +$0.08, under the $0.40 target");
+    px = 103; r = await s.books.autoRun(); assert.equal(r.ran[0].side, "sell");
+    r = await s.books.autoRun(); assert.match(r.ran[0].note, /finished/);
+    const st = (await s.books.status("gabe")).books.gabe;
+    assert.deepEqual(st.positions, []); assert.ok(st.cash > 100.3 && st.cash < 100.8, `cash ${st.cash}`);
+    assert.throws(() => checkAutoFor([{ kind: "stopLoss", symbol: "SPY" }]), /lossPct/);
   } finally { await s.close(); }
 });
