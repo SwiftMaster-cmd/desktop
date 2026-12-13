@@ -757,6 +757,8 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   menu.type = 'button'; menu.setAttribute('aria-label', 'Conversations, new chat and settings');
   menu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg>';
   menu.append(badge); badge.hidden = true;
+  // Android's Back gesture eats the left-edge swipe below, so keep the menu bubble there.
+  if (/Android/i.test(navigator.userAgent)) menu.classList.add('ct-menu-touch');
   menu.onclick = (e) => { e.stopPropagation(); router.current?.ui.openPanel?.(serverTasks); };
   // The six assistants live behind one button beside the message box (the current one's symbol);
   // tapping it opens them in a small floating bar just above, and picking one closes it again.

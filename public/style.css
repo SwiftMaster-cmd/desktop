@@ -4753,7 +4753,8 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-bead.on{background:color-mix(in srgb,var(--text) 16%,var(--surface));box-shadow:none}
 .ct-island-menu{margin-left:0;width:44px}
 .ct-island-pager{margin-left:0}
-@media (pointer:coarse){.ct-island-menu{display:none}}
+@media (pointer:coarse){.ct-island-menu:not(.ct-menu-touch){display:none}}
+/* Android gesture navigation claims left-edge swipes as Back, so the menu bubble stays visible there */
 
 /* Typing hides the bubbles; the exchange pager lives in the side menu */
 .ct-island-pager{display:none!important}
