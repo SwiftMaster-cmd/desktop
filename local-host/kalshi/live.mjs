@@ -101,7 +101,11 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       if (t - (exiting.get(tk) ?? 0) < 60_000) continue;
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
       if (bid === null || bid <= 0 || bid >= 1) continue;
-      const why = sl > 0 && bid <= avg * (1 - sl / 100) ? 'stop-loss' : tp > 0 && bid >= avg * (1 + tp / 100) ? 'take-profit' : null;
+      // flat: % of the price paid. risk (default): stop = lose sl% of the room to the nearer edge (min(avg, 1-avg)), so a 70¢ favorite
+      // gets a tight stop and a 30¢ longshot a proportionate one; take-profit = capture tp% of the remaining upside (1-avg), always reachable.
+      const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
+      const stopAt = risk ? avg - room * sl / 100 : avg * (1 - sl / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
+      const why = sl > 0 && bid <= stopAt + 1e-9 ? 'stop-loss' : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit' : null;
       if (!why) continue;
       exiting.set(tk, t);
       try {

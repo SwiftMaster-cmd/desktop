@@ -39,7 +39,7 @@ export function thinkFilter() {
   };
 }
 
-export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {} } = {}) {
+export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json") } = {}) {
   const file = join(dataDir, "members.json");
   let members = {}, loadedAt = 0;
   async function load() {
@@ -331,7 +331,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
    *  tiny system prompt, the <=900-char digest, last 4 messages, 4 small tools, 3 rounds. Returns "busy" if the owner is mid-chat. */
   const WAKE_TOOLS = ["kalshi_live", "kalshi_market", "kalshi_rules", "kalshi_stop"];
   const ACT_TOOLS = [...WAKE_TOOLS, "kalshi_buy", "kalshi_sell", "kalshi_cancel"];
-  const wakeActs = async () => { try { return JSON.parse(await readFile(join(homedir(), ".local/share/kalshi-bot/rules.json"), "utf8")).wakeActs === true; } catch { return false; } };
+  const wakeActs = async () => { try { return JSON.parse(await readFile(kalshiRules, "utf8")).wakeActs === true; } catch { return false; } };
   async function ownerWake({ digest = "", events = [] } = {}) {
     if (!localTools) return null;
     if ([...activeSessions.keys()].some((k) => k.startsWith("_owner-local"))) return "busy";

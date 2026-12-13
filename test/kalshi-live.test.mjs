@@ -75,7 +75,7 @@ test('ownerWake: tiny prompt for a 4k model, read-only tools, saved in a "Kalshi
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kw-'));
   fs.writeFileSync(path.join(dataDir, 'members.json'), JSON.stringify({ _owner: { ollama: 'http://gpu:11434', model: 'qwen3.5:4b' } }));
   const bodies = [];
-  const space = createMemberSpace({ dataDir, localTools: createLocalAiTools({ dataDir }), fetchImpl: async (url, o) => { bodies.push(JSON.parse(o.body)); return Response.json({ message: { content: 'Your YES filled at 42¢; market closes in 3 days.' } }); } });
+  const space = createMemberSpace({ dataDir, kalshiRules: path.join(dataDir, 'no-rules.json'), localTools: createLocalAiTools({ dataDir }), fetchImpl: async (url, o) => { bodies.push(JSON.parse(o.body)); return Response.json({ message: { content: 'Your YES filled at 42¢; market closes in 3 days.' } }); } });
   const out = await space.ownerWake({ digest: 'Kalshi live 12:00 · cash $10.00 · 1 position', events: [{ text: 'Filled: buy 5 YES KX-A @ 42¢' }] });
   assert.match(out, /filled at 42¢/);
   const b = bodies[0], size = JSON.stringify(b.messages).length + JSON.stringify(b.tools).length;
@@ -88,7 +88,7 @@ test('ownerWake: tiny prompt for a 4k model, read-only tools, saved in a "Kalshi
 });
 
 test('owner stop-loss / take-profit: code sells the whole position at the bid, once per minute', async () => {
-  const orders = []; let R = { approved: true, stopLossPct: 25, takeProfitPct: null };
+  const orders = []; let R = { approved: true, exitMode: 'flat', stopLossPct: 25, takeProfitPct: null };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }]; // avg 50¢
   await s.live.tick(); assert.equal(orders.length, 0, 'first sample only primes');
@@ -98,6 +98,31 @@ test('owner stop-loss / take-profit: code sells the whole position at the bid, o
   assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.35, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
   assert.match(s.pushes.at(-1), /Auto stop-loss: sold 5\/5 YES KX-A @ 35¢/);
   s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 1, 'no repeat within a minute');
-  R = { approved: true, stopLossPct: null, takeProfitPct: 20 }; s.st.market = { ...s.st.market, yes_bid_dollars: '0.6100' }; s.clock.t += 61_000; await s.live.tick();
+  R = { approved: true, exitMode: 'flat', stopLossPct: null, takeProfitPct: 20 }; s.st.market = { ...s.st.market, yes_bid_dollars: '0.6100' }; s.clock.t += 61_000; await s.live.tick();
   assert.equal(orders.at(-1).by, 'auto-take-profit');
+});
+
+test('risk exits scale with the entry price: favorites get tight stops, every take-profit is reachable', async () => {
+  const orders = []; const R = { approved: true, stopLossPct: 35, takeProfitPct: 60 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '7.0000' }]; // 70¢ favorite
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.6000', yes_ask_dollars: '0.6200' }; await s.live.tick();
+  s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 0, '60¢ is above the 59.5¢ stop');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5900' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.at(-1).by, 'auto-stop-loss');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.8800' }; s.clock.t += 61_000; await s.live.tick();
+  assert.equal(orders.at(-1).by, 'auto-take-profit', '70 + 60% of 30 = 88¢');
+});
+
+test('ownerWake with rules.wakeActs=true gets buy/sell/cancel tools and an act prompt', async () => {
+  const { createMemberSpace } = await import('../local-host/member-space.mjs');
+  const { createLocalAiTools } = await import('../local-host/local-ai-tools.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kw-')), rules = path.join(dataDir, 'rules.json');
+  fs.writeFileSync(path.join(dataDir, 'members.json'), JSON.stringify({ _owner: { ollama: 'http://gpu:11434', model: 'qwen3.5:4b' } }));
+  fs.writeFileSync(rules, JSON.stringify({ wakeActs: true }));
+  const bodies = [];
+  const space = createMemberSpace({ dataDir, kalshiRules: rules, localTools: createLocalAiTools({ dataDir }), fetchImpl: async (url, o) => { bodies.push(JSON.parse(o.body)); return Response.json({ message: { content: 'Held; nothing to do.' } }); } });
+  await space.ownerWake({ digest: 'x', events: [{ text: 'KX-A YES 50¢ → 40¢' }] });
+  assert.deepEqual(bodies[0].tools.map(t => t.function.name).sort(), ['kalshi_buy', 'kalshi_cancel', 'kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_sell', 'kalshi_stop']);
+  assert.match(bodies[0].messages[0].content, /authority to act/);
 });
