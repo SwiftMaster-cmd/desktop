@@ -6,6 +6,7 @@
 //   kalshi sell TICKER yes|no COUNT PRICE --owner [--confirm]           reduce-only, immediate-or-cancel
 //   kalshi cancel ORDER_ID TICKER                          cancel a resting order
 //   kalshi rules | stop | resume                           guard status, kill switch
+//   kalshi set KEY VALUE --owner                           change one rule (agentsAct, wakeActs, stopLossPct, takeProfitPct, caps; null = off)
 // Common flags: --mode=live|demo  --by=claude|codex|owner. There is no funding, withdrawal or key command.
 import { fileURLToPath } from 'node:url';
 import { createKalshiConnection } from './connection.mjs';
@@ -29,9 +30,10 @@ export async function runCli(argv = process.argv.slice(2), { connection = create
   }
   if (cmd === 'cancel' && rest.length === 2) return out(await trader.cancel({ orderId: rest[0], ticker: rest[1], mode, by }));
   if (cmd === 'rules' && !rest.length) return out(trader.status());
+  if (cmd === 'set' && rest.length === 2) return out(trader.set({ key: rest[0], value: rest[1], owner: flags.get('owner') === true, by }));
   if (cmd === 'stop' && !rest.length) return out(trader.stop());
   if (cmd === 'resume' && !rest.length) return out(trader.resume());
-  throw new Error('Use kalshi status|account|positions|history|market T|buy T yes|no N PRICE [--confirm]|sell T yes|no N PRICE --owner [--confirm]|cancel ID T|rules|stop|resume');
+  throw new Error('Use kalshi status|account|positions|history|market T|buy T yes|no N PRICE [--confirm]|sell T yes|no N PRICE --owner [--confirm]|cancel ID T|rules|set KEY VALUE --owner|stop|resume');
 }
 export async function main(args) {
   try { await runCli(args); }

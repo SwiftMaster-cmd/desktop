@@ -2,13 +2,17 @@
 // Rules:  ~/.local/share/kalshi-bot/rules.json  (approved=false until the owner agrees to the numbers in chat; a null cap = no cap, owner's choice)
 // Stop:   ~/.local/state/kalshi-bot/STOP        (present = no new orders; cancels still work)
 // Log:    ~/.local/state/kalshi-bot/trades.jsonl
-// Buys preview by default; --confirm sends. Sells (reduce-only) and resting orders are owner-only. No funding, withdrawals or key changes exist.
+// Buys preview by default; --confirm sends. Sells (reduce-only) and resting orders are owner-only unless rules.agentsAct=true. No funding, withdrawals or key changes exist.
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
+// agentsAct: agents (Claude/Codex/Local AI) may sell and leave resting orders on their own, no --owner needed.
+// wakeActs: the live watch's Local AI wake may buy/sell/cancel/stop, not just report.
+// stopLossPct / takeProfitPct: the live watch itself sells a whole position when its bid falls/rises that far from the average cost (null = off).
 export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxOrderUSD: 10, maxDayUSD: 25, maxWeekUSD: 100, maxContracts: 100, feeRate: 0.07,
+  agentsAct: false, wakeActs: false, stopLossPct: null, takeProfitPct: null,
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 const fixed4 = n => (Math.round(n * 10000) / 10000).toFixed(4);
@@ -71,8 +75,9 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (!R.approved) why.push('trading rules are not approved by the owner yet');
     if (fs.existsSync(STOP)) why.push('trading is stopped (kalshi resume to undo)');
     if (mode !== R.mode) why.push(`rules are for ${R.mode} mode, not ${mode}`);
-    if (action === 'sell' && !owner) why.push('selling is owner-only (--owner when the owner asks for this sale)');
-    if (rest && !owner) why.push('resting (good-till-canceled) orders are owner-only');
+    const agentOk = owner || R.agentsAct === true;
+    if (action === 'sell' && !agentOk) why.push('selling is owner-only (rules agentsAct=false; --owner when the owner asks for this sale)');
+    if (rest && !agentOk) why.push('resting (good-till-canceled) orders are owner-only (rules agentsAct=false)');
     if (rest && action === 'sell') why.push('sells are immediate-or-cancel only');
     if (R.maxContracts != null && count > R.maxContracts) why.push(`${count} contracts is over the ${R.maxContracts}-contract cap`);
     const yesPrice = outcome === 'yes' ? price : 1 - price, side = (action === 'buy') === (outcome === 'yes') ? 'bid' : 'ask';
@@ -128,10 +133,24 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), caps: { perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), autonomy: { agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct }, caps: { perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
-  return { order, cancel, market, status, stop, resume, rules };
+  // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
+  const SETTABLE = { agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  function set({ key, value, owner = false, by = 'agent' }) {
+    if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
+    const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
+    let v = String(value).toLowerCase();
+    if (kind === 'bool') { if (!['true', 'false'].includes(v)) throw new Error(key + ' takes true or false.'); v = v === 'true'; }
+    else if (['null', 'off', 'none'].includes(v)) v = null;
+    else { v = Number(v); if (!Number.isFinite(v) || v <= 0 || (kind === 'pct' && v >= 100)) throw new Error(key + ' takes a positive number' + (kind === 'pct' ? ' under 100' : '') + ' or null.'); }
+    ensure(); const raw = JSON.parse(fs.readFileSync(RULES, 'utf8')), old = raw[key]; raw[key] = v;
+    const tmp = RULES + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(tmp, RULES);
+    log({ type: 'rules', by, key, from: old ?? null, to: v });
+    return { key, from: old ?? null, to: v };
+  }
+  return { order, cancel, market, status, stop, resume, rules, set };
 }

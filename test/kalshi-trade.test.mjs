@@ -119,3 +119,21 @@ test('null caps mean no cap (owner choice); cash check still applies', async () 
   assert.equal((await buy(trader, { count: 900, price: 0.6, confirm: true })).sent, true);
   assert.match((await buy(setup({ balance: 1, rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxContracts: null } }).trader, { count: 900 })).blocked.join(), /below the worst-case cost/);
 });
+
+test('rules.agentsAct lets agents sell and rest without --owner', async () => {
+  const { trader, sent } = setup({ held: 3, rules: { agentsAct: true } });
+  const r = await trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 2, price: 0.5, confirm: true });
+  assert.equal(r.sent, true); assert.equal(sent[0].reduce_only, true);
+  assert.equal(trader.status().autonomy.agentsAct, true);
+});
+
+test('set changes one rule, owner-only, validated and logged', () => {
+  const { trader, home } = setup();
+  assert.throws(() => trader.set({ key: 'agentsAct', value: 'true' }), /owner-only/);
+  assert.throws(() => trader.set({ key: 'feeRate', value: '0', owner: true }), /Settable/);
+  assert.throws(() => trader.set({ key: 'stopLossPct', value: '150', owner: true }), /under 100/);
+  assert.deepEqual(trader.set({ key: 'stopLossPct', value: '30', owner: true }), { key: 'stopLossPct', from: null, to: 30 });
+  assert.equal(trader.set({ key: 'stopLossPct', value: 'off', owner: true }).to, null);
+  assert.equal(trader.set({ key: 'wakeActs', value: 'true', owner: true }).to, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), 'utf8')).wakeActs, true);
+});

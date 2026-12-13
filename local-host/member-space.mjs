@@ -8,6 +8,7 @@
 import { readFile, writeFile, mkdir, rename, rm, appendFile, stat } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
 import { readLive } from "./kalshi/live.mjs";
@@ -329,6 +330,8 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
   /** Kalshi live wake: one short headless owner Local AI turn in a dedicated "Kalshi live" chat. Sized for a 4k-context model:
    *  tiny system prompt, the <=900-char digest, last 4 messages, 4 small tools, 3 rounds. Returns "busy" if the owner is mid-chat. */
   const WAKE_TOOLS = ["kalshi_live", "kalshi_market", "kalshi_rules", "kalshi_stop"];
+  const ACT_TOOLS = [...WAKE_TOOLS, "kalshi_buy", "kalshi_sell", "kalshi_cancel"];
+  const wakeActs = async () => { try { return JSON.parse(await readFile(join(homedir(), ".local/share/kalshi-bot/rules.json"), "utf8")).wakeActs === true; } catch { return false; } };
   async function ownerWake({ digest = "", events = [] } = {}) {
     if (!localTools) return null;
     if ([...activeSessions.keys()].some((k) => k.startsWith("_owner-local"))) return "busy";
@@ -339,15 +342,16 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const chatFile = dir(m, "chats", sid + ".json"), convo = await readJson(chatFile, { messages: [] });
     const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-4).map(({ role, text }) => ({ role, content: String(text).slice(0, 600) }));
     const what = events.map((e) => "- " + e.text).join("\n").slice(0, 700);
-    const system = "You are the owner's Kalshi co-pilot watching their live account. Reply in 1-3 short sentences: what changed, what it means for them, and any risk (closing soon, moving against them, cash). Do not place, sell or cancel orders here; if action looks needed, say so plainly and the owner decides in chat. Use a tool only if the digest lacks something. Never invent prices.";
-    const defs = localTools.defs.filter((d) => WAKE_TOOLS.includes(d.function.name)), msgs = [{ role: "system", content: system }, ...history, { role: "user", content: `Kalshi update:\n${what}\n\nNow:\n${digest}` }];
+    const acts = await wakeActs(), tools = acts ? ACT_TOOLS : WAKE_TOOLS;
+    const system = acts ? "You are the owner's Kalshi co-pilot with authority to act in their live account (owner rules: wakeActs). In 1-3 short sentences say what changed and what you did. Act only when the update clearly calls for it (protect a position moving against them, cancel a stale resting order, take a clear profit before close); otherwise do nothing. To trade, call kalshi_buy/kalshi_sell with confirm=true at a real bid/ask from the digest or kalshi_market. Use kalshi_stop if things look wrong. Never invent prices." : "You are the owner's Kalshi co-pilot watching their live account. Reply in 1-3 short sentences: what changed, what it means for them, and any risk (closing soon, moving against them, cash). Do not place, sell or cancel orders here; if action looks needed, say so plainly and the owner decides in chat. Use a tool only if the digest lacks something. Never invent prices.";
+    const defs = localTools.defs.filter((d) => tools.includes(d.function.name)), msgs = [{ role: "system", content: system }, ...history, { role: "user", content: `Kalshi update:\n${what}\n\nNow:\n${digest}` }];
     const ctrl = new AbortController(), key = runKey(m, sid); runs.set(key, ctrl); busy(+1);
     const timeout = setTimeout(() => ctrl.abort(), 90_000); let answer = "";
     try {
-      for (let round = 0; round < 3 && !answer; round++) {
+      for (let round = 0, max = acts ? 5 : 3; round < max && !answer; round++) {
         const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal, body: JSON.stringify({ model: m.model, stream: false, think: false, tools: defs, messages: msgs, options: { num_predict: 160 } }) });
         if (!r.ok) return null; const d = await r.json(); if (d.error) return null;
-        const calls = round < 2 ? (d.message?.tool_calls ?? []).filter((c) => WAKE_TOOLS.includes(c.function?.name)) : [];
+        const calls = round < max - 1 ? (d.message?.tool_calls ?? []).filter((c) => tools.includes(c.function?.name)) : [];
         if (!calls.length) { answer = thinkFilter()(d.message?.content ?? "", true).trim(); break; }
         msgs.push({ role: "assistant", content: d.message?.content ?? "", tool_calls: calls });
         for (const c of calls) msgs.push({ role: "tool", content: (await localTools.call(c.function.name, c.function.arguments ?? {})).slice(0, 1200), tool_name: c.function.name });

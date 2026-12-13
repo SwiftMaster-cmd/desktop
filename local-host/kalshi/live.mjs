@@ -16,12 +16,13 @@ const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : 
 export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 6, digestChars: 900, events: 20,
   wakeGapMs: 45_000, wakesPerHour: 30, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
-export function createKalshiLive({ connection, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null,
+export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null,
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {
   const L = { ...LIVE_LIMITS, ...limits };
   const OUT = path.join(dataDir, 'kalshi-live.json'), WATCH = path.join(dataDir, 'kalshi-watch.json'), TRADES = path.join(home, '.local/state/kalshi-bot/trades.jsonl');
   let access = null, accessAt = 0, balanceAt = 0, balanceVal = null, timer = null, stopped = true, backoff = 0, primed = false;
   let prev = { fills: new Set(), resting: new Map(), positions: new Map(), markets: new Map(), balance: null }, reported = new Map(), closeWarned = new Set();
+  const exiting = new Map(); // ticker -> ms of the last auto-exit attempt
   const events = [], pending = []; let wakeBusy = false, lastWake = 0, wakeTimes = [], lastDigest = '', lastActive = false;
 
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -88,6 +89,28 @@ export function createKalshiLive({ connection, dataDir, mode = 'live', home = ho
     return out.length > L.digestChars ? out.slice(0, L.digestChars - 1) + '…' : out;
   }
 
+  // Owner-set exits (rules.stopLossPct / takeProfitPct): plain code sells the whole position at the current bid, no model involved.
+  async function autoExits(s) {
+    if (!trader || !s.held.size) return;
+    let R; try { R = trader.rules(); } catch { return; }
+    const sl = num(R.stopLossPct), tp = num(R.takeProfitPct); if (!R.approved || (!(sl > 0) && !(tp > 0))) return;
+    const t = now();
+    for (const [tk, p] of s.held) {
+      const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
+      if (!m || m.status !== 'active' || !n || !Number.isFinite(cost) || cost <= 0) continue;
+      if (t - (exiting.get(tk) ?? 0) < 60_000) continue;
+      const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
+      if (bid === null || bid <= 0 || bid >= 1) continue;
+      const why = sl > 0 && bid <= avg * (1 - sl / 100) ? 'stop-loss' : tp > 0 && bid >= avg * (1 + tp / 100) ? 'take-profit' : null;
+      if (!why) continue;
+      exiting.set(tk, t);
+      try {
+        const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: bid, mode, confirm: true, owner: true, by: 'auto-' + why });
+        add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${short(tk)} @ ${cents(bid)} (avg ${cents(avg)})` : `Auto ${why} blocked on ${short(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
+      } catch (e) { add('high', `Auto ${why} failed on ${short(tk)}: ${String(e?.message ?? e)}`, t); }
+    }
+  }
+
   async function maybeWake() {
     if (wakeBusy || !pending.length) return;
     const t = now(); wakeTimes = wakeTimes.filter(x => t - x < 3600_000);
@@ -101,7 +124,7 @@ export function createKalshiLive({ connection, dataDir, mode = 'live', home = ho
   async function tick() {
     let next = L.idleMs;
     try {
-      const s = await sample(!primed); diff(s);
+      const s = await sample(!primed); diff(s); if (primed) await autoExits(s);
       if (s.active || lastActive) {
         lastDigest = digest(s);
         writeOut({ at: new Date(now()).toISOString(), active: s.active, mode, digest: lastDigest, events: events.slice(-L.events), limits: { pollMs: L.activeMs, wakeGapMs: L.wakeGapMs, wakesPerHour: L.wakesPerHour } });
