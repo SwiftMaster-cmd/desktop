@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createKalshiLive, readLive, watchTicker } from '../local-host/kalshi/live.mjs';
+
+function fake() {
+  const st = { orders: [], positions: [], fills: [], balance: '10.0000', market: { status: 'active', yes_bid_dollars: '0.4000', yes_ask_dollars: '0.4200', no_bid_dollars: '0.5800', no_ask_dollars: '0.6000', close_time: '2026-12-20T00:00:00Z' }, reads: 0, fail: null };
+  const reader = { read: async p => { st.reads++; if (st.fail) { const e = new Error('x'); e.status = st.fail; throw e; }
+    if (p.startsWith('/portfolio/orders')) return { orders: st.orders }; if (p.startsWith('/portfolio/positions')) return { market_positions: st.positions };
+    if (p.startsWith('/portfolio/fills')) return { fills: st.fills }; if (p.startsWith('/portfolio/balance')) return { balance_dollars: st.balance }; throw new Error(p); } };
+  const writer = { markets: async ts => { st.reads++; return { markets: ts.map(t => ({ ticker: t, ...st.market })) }; } };
+  return { st, connection: { tradeAccess: async () => ({ subaccount: 0, balanceUSD: 10, reader, writer }) } };
+}
+function setup(opts = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kl-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'klh-'));
+  const f = fake(), clock = { t: Date.parse('2026-12-16T18:00:00Z') }, pushes = [], wakes = [], timers = [];
+  const live = createKalshiLive({ connection: f.connection, dataDir, home, now: () => clock.t, push: async x => pushes.push(x), wake: async p => { wakes.push(p); return opts.wakeResult ?? 'ok'; }, setTimer: (fn, ms) => (timers.push(ms), 0), ...opts });
+  return { ...f, live, dataDir, clock, pushes, wakes, timers };
+}
+
+test('idle account: cheap 60s checks, no digest, no wake', async () => {
+  const s = setup(); await s.live.tick(); s.timers.length = 0; s.st.reads = 0;
+  await s.live.tick();
+  assert.equal(s.st.reads, 2, 'only orders + positions while idle');
+  assert.equal(readLive(s.dataDir), null); assert.equal(s.wakes.length, 0);
+});
+
+test('position in play: 3s polling, compact digest, fill pushes and wakes the model once', async () => {
+  const s = setup(); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.1000' }];
+  await s.live.tick();
+  const d = readLive(s.dataDir, { now: s.clock.t }); assert.ok(d); assert.match(d.digest, /KX-A YES 5 cost \$2\.10 now 40¢\/42¢/);
+  assert.ok(d.digest.length <= 900); assert.equal(s.wakes.length, 0, 'first sample only primes');
+  s.st.fills = [{ fill_id: 'f1', ticker: 'KX-A', side: 'yes', action: 'buy', count_fp: '5.00', yes_price_dollars: '0.4200', order_id: 'o1' }];
+  s.clock.t += 3000; const next = await s.live.tick();
+  assert.equal(s.pushes.length, 1); assert.match(s.pushes[0], /Filled: buy 5 YES KX-A @ 42¢/);
+  assert.equal(s.wakes.length, 1); assert.match(s.wakes[0].events[0].text, /Filled/);
+  assert.equal(next, 3000);
+});
+
+test('wakes are coalesced, gapped and capped; busy model retries later', async () => {
+  const s = setup({ wakeResult: 'busy' }); s.st.positions = [{ ticker: 'KX-A', position_fp: '-3' }];
+  await s.live.tick();
+  s.st.market = { ...s.st.market, no_bid_dollars: '0.7000', no_ask_dollars: '0.7200' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(s.wakes.length, 1); assert.match(s.wakes[0].events[0].text, /NO 59¢ → 71¢/);
+  s.clock.t += 3000; await s.live.tick(); assert.equal(s.wakes.length, 1, 'gap respected');
+  s.clock.t += 42_000; await s.live.tick(); assert.equal(s.wakes.length, 2, 'busy batch retried');
+});
+
+test('small moves are noted in the digest without waking; closing soon is high', async () => {
+  const s = setup(); s.st.positions = [{ ticker: 'KX-A', position_fp: '2' }]; await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.4300', yes_ask_dollars: '0.4500' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(s.wakes.length, 0); assert.match(readLive(s.dataDir, { now: s.clock.t }).digest, /41¢ → 44¢/);
+  s.st.market = { ...s.st.market, close_time: new Date(s.clock.t + 10 * 60_000).toISOString() }; s.clock.t += 3000; await s.live.tick();
+  assert.match(s.pushes.at(-1), /closes in 10 min/); assert.equal(s.wakes.length, 1);
+});
+
+test('rate limits back off instead of hammering', async () => {
+  const s = setup(); s.st.fail = 429;
+  assert.deepEqual([await s.live.tick(), await s.live.tick()], [10_000, 20_000]);
+});
+
+test('watch list: bounded, expiring, validated', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'klw-')), t = Date.now();
+  for (let i = 0; i < 6; i++) watchTicker(dir, 'KX-' + i, 10, t);
+  assert.throws(() => watchTicker(dir, 'KX-7', 10, t), /6 markets/);
+  assert.throws(() => watchTicker(dir, '../x', 10, t), /Invalid/);
+  assert.equal(Object.keys(watchTicker(dir, 'KX-7', 10, t + 11 * 60_000).watching).length, 1, 'expired entries drop');
+});
+
+test('ownerWake: tiny prompt for a 4k model, read-only tools, saved in a "Kalshi live" chat, busy when owner is chatting', async () => {
+  const { createMemberSpace } = await import('../local-host/member-space.mjs');
+  const { createLocalAiTools } = await import('../local-host/local-ai-tools.mjs');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kw-'));
+  fs.writeFileSync(path.join(dataDir, 'members.json'), JSON.stringify({ _owner: { ollama: 'http://gpu:11434', model: 'qwen3.5:4b' } }));
+  const bodies = [];
+  const space = createMemberSpace({ dataDir, localTools: createLocalAiTools({ dataDir }), fetchImpl: async (url, o) => { bodies.push(JSON.parse(o.body)); return Response.json({ message: { content: 'Your YES filled at 42¢; market closes in 3 days.' } }); } });
+  const out = await space.ownerWake({ digest: 'Kalshi live 12:00 · cash $10.00 · 1 position', events: [{ text: 'Filled: buy 5 YES KX-A @ 42¢' }] });
+  assert.match(out, /filled at 42¢/);
+  const b = bodies[0], size = JSON.stringify(b.messages).length + JSON.stringify(b.tools).length;
+  assert.ok(size < 4500, 'prompt stays far under a 4k-token window: ' + size);
+  assert.deepEqual(b.tools.map(t => t.function.name).sort(), ['kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_stop']);
+  assert.ok(!b.tools.some(t => /buy|sell|cancel/.test(t.function.name)));
+  const sid = JSON.parse(fs.readFileSync(path.join(dataDir, 'kalshi-live-session.json'))).id;
+  const sessions = JSON.parse(fs.readFileSync(path.join(dataDir, 'members/_owner-local/sessions.json')));
+  assert.equal(sessions[0].id, sid); assert.equal(sessions[0].title, 'Kalshi live');
+});

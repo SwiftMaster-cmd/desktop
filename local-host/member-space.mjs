@@ -10,6 +10,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
+import { readLive } from "./kalshi/live.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
@@ -173,7 +174,9 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
       const tools = m.tools && localTools ? localTools : m.book ? bookTools(m.book) : null;
       if (tools) {
         // Owner only: up to 6 rounds of tool calls, each tool run here on the laptop; the final answer is sent as text.
-        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() }, ...history, { role: "user", content: text }];
+        // While Kalshi is in play the owner's model sees the live digest (<=900 chars) without spending a tool call.
+        const kl = m.slug === "_owner-local" ? readLive(dataDir) : null;
+        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() + (kl ? `\n\nKalshi live (auto-updated, ${Math.round((Date.now() - Date.parse(kl.at)) / 1000)}s old):\n${kl.digest}` : "") }, ...history, { role: "user", content: text }];
         for (let round = 0; round < 6; round++) {
           const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
             body: JSON.stringify({ model: m.model, stream: false, think: false, tools: tools.defs, messages: msgs }) });
@@ -323,5 +326,40 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     return handle(req, res, me);
   }
 
-  return { memberOf, handle, ownerHandle, load, stats, probe, startTracking };
+  /** Kalshi live wake: one short headless owner Local AI turn in a dedicated "Kalshi live" chat. Sized for a 4k-context model:
+   *  tiny system prompt, the <=900-char digest, last 4 messages, 4 small tools, 3 rounds. Returns "busy" if the owner is mid-chat. */
+  const WAKE_TOOLS = ["kalshi_live", "kalshi_market", "kalshi_rules", "kalshi_stop"];
+  async function ownerWake({ digest = "", events = [] } = {}) {
+    if (!localTools) return null;
+    if ([...activeSessions.keys()].some((k) => k.startsWith("_owner-local"))) return "busy";
+    const o = (await load())["_owner"] ?? {}; if (!o.ollama) return null;
+    const m = { slug: "_owner-local", login: "owner", ollama: String(o.ollama).replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b") };
+    const idFile = join(dataDir, "kalshi-live-session.json"); let sid = (await readJson(idFile, {})).id;
+    if (!UUID.test(sid ?? "")) { sid = randomUUID(); await writeJson(idFile, { id: sid }); }
+    const chatFile = dir(m, "chats", sid + ".json"), convo = await readJson(chatFile, { messages: [] });
+    const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-4).map(({ role, text }) => ({ role, content: String(text).slice(0, 600) }));
+    const what = events.map((e) => "- " + e.text).join("\n").slice(0, 700);
+    const system = "You are the owner's Kalshi co-pilot watching their live account. Reply in 1-3 short sentences: what changed, what it means for them, and any risk (closing soon, moving against them, cash). Do not place, sell or cancel orders here; if action looks needed, say so plainly and the owner decides in chat. Use a tool only if the digest lacks something. Never invent prices.";
+    const defs = localTools.defs.filter((d) => WAKE_TOOLS.includes(d.function.name)), msgs = [{ role: "system", content: system }, ...history, { role: "user", content: `Kalshi update:\n${what}\n\nNow:\n${digest}` }];
+    const ctrl = new AbortController(), key = runKey(m, sid); runs.set(key, ctrl); busy(+1);
+    const timeout = setTimeout(() => ctrl.abort(), 90_000); let answer = "";
+    try {
+      for (let round = 0; round < 3 && !answer; round++) {
+        const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal, body: JSON.stringify({ model: m.model, stream: false, think: false, tools: defs, messages: msgs, options: { num_predict: 160 } }) });
+        if (!r.ok) return null; const d = await r.json(); if (d.error) return null;
+        const calls = round < 2 ? (d.message?.tool_calls ?? []).filter((c) => WAKE_TOOLS.includes(c.function?.name)) : [];
+        if (!calls.length) { answer = thinkFilter()(d.message?.content ?? "", true).trim(); break; }
+        msgs.push({ role: "assistant", content: d.message?.content ?? "", tool_calls: calls });
+        for (const c of calls) msgs.push({ role: "tool", content: (await localTools.call(c.function.name, c.function.arguments ?? {})).slice(0, 1200), tool_name: c.function.name });
+      }
+    } catch { return null; }
+    finally { clearTimeout(timeout); runs.delete(key); busy(-1); }
+    const now = new Date().toISOString();
+    convo.messages.push({ role: "user", text: "Kalshi update:\n" + what, at: now }, ...(answer ? [{ role: "assistant", text: answer, at: now }] : []));
+    convo.messages = convo.messages.slice(-200); await writeJson(chatFile, convo);
+    await updateSessions(m, (saved) => [{ id: sid, title: "Kalshi live", custom: true, updatedAt: now }, ...saved.filter((s) => s.id !== sid)].slice(0, 100));
+    return answer || null;
+  }
+
+  return { memberOf, handle, ownerHandle, load, stats, probe, startTracking, ownerWake };
 }

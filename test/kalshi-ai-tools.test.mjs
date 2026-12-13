@@ -10,7 +10,7 @@ test('owner Kalshi tools only issue fixed account GET reads, with no member or w
   assert.ok(calls.every(x => x.options.body === undefined));
   for (const args of [{ mode: 'other' }, { mode: 'live', method: 'POST' }, { path: '/portfolio/orders' }, { mode: 'demo&action=buy' }]) assert.match(await t.call('kalshi_account', args), /^Tool error:/);
   assert.equal(calls.length, 2);
-  assert.deepEqual(t.names.filter(n => n.startsWith('kalshi_')).sort(), ['kalshi_account', 'kalshi_buy', 'kalshi_cancel', 'kalshi_market', 'kalshi_rules', 'kalshi_sell', 'kalshi_status', 'kalshi_stop']);
+  assert.deepEqual(t.names.filter(n => n.startsWith('kalshi_')).sort(), ['kalshi_account', 'kalshi_buy', 'kalshi_cancel', 'kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_sell', 'kalshi_status', 'kalshi_stop', 'kalshi_watch']);
   assert.ok(!bookTools('gabe').names.some(n => n.startsWith('kalshi_')));
 });
 

@@ -222,6 +222,10 @@ const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, 
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
+{ // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; wakes the owner's Local AI on events.
+  const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
+  createKalshiLive({ connection: createKalshiConnection(), dataDir, push: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), wake: (p) => memberSpace.ownerWake(p) }).start();
+}
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare
 // tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
 const { createGuestDoor } = await import("./guest-door.mjs");

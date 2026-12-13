@@ -9,6 +9,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { readLive, watchTicker } from "./kalshi/live.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = homedir();
@@ -30,6 +31,8 @@ function run(cmd, args, { cwd = REPO, timeout = 20_000 } = {}) {
 export const TOOL_DEFS = [
   { name: "kalshi_status", description: "Read whether the owner's private Kalshi account connection is available, fresh and verified read-only. Does not trade, fund, cancel or change settings.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
   { name: "kalshi_account", description: "Read the owner's Kalshi account balance, positions and bounded historical activity for accounting. Read-only; no betting recommendations or trade execution. Check coverage and timestamps before treating results as complete or current.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["live", "demo"] } }, additionalProperties: false } },
+  { name: "kalshi_live", description: "What is happening in the owner's Kalshi account right now (updated every 3 seconds while anything is in play): cash, positions with live bid/ask, resting orders and the latest events (fills, cancels, price moves, closing soon).", parameters: { type: "object", properties: {} } },
+  { name: "kalshi_watch", description: "Watch a Kalshi market live for some minutes (0 = stop watching), so its price moves show up in kalshi_live. Up to 6 markets.", parameters: { type: "object", properties: { ticker: { type: "string" }, minutes: { type: "number" } }, required: ["ticker"] } },
   { name: "kalshi_market", description: "Read one Kalshi market by ticker: title, status, YES/NO bid and ask in dollars, close time, price grid. Uses the owner's connection.", parameters: { type: "object", properties: { ticker: { type: "string" } }, required: ["ticker"] } },
   { name: "kalshi_buy", description: "Buy YES or NO contracts in the owner's REAL Kalshi account (real money). price = that side's price in dollars (0-1, e.g. 0.42); it is a limit price. Without confirm=true this only previews (cost, fee, checks). The guard refuses if cash is short, the market isn't active or the price is off-grid. rest=true leaves an unfilled remainder resting (good-till-canceled); otherwise unfilled contracts are canceled. Preview first and tell the owner the cost before confirming.", parameters: { type: "object", properties: { ticker: { type: "string" }, outcome: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" }, rest: { type: "boolean" } }, required: ["ticker", "outcome", "count", "price"] } },
   { name: "kalshi_sell", description: "Sell YES or NO contracts the owner holds in REAL Kalshi (reduce-only, immediate-or-cancel). price = minimum price per contract in dollars. Without confirm=true this only previews.", parameters: { type: "object", properties: { ticker: { type: "string" }, outcome: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" } }, required: ["ticker", "outcome", "count", "price"] } },
@@ -109,6 +112,8 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
   const day = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
   const tools = {
     async kalshi_status(args = {}) { return get("/local/kalshi/api/status?mode=" + kalshiMode(args), 60_000); },
+    async kalshi_live() { const o = readLive(dataDir ?? "", { maxAgeMs: 120_000 }); return o ? o.digest + (o.events?.length ? "\nEvents: " + o.events.slice(-10).map((e) => e.at.slice(11, 19) + " " + e.text).join(" | ") : "") : "Kalshi live watch is idle: no positions, resting orders, recent orders or watched markets."; },
+    async kalshi_watch({ ticker, minutes = 120 } = {}) { if (!dataDir) throw new Error("No data folder."); return watchTicker(dataDir, ktick(ticker), minutes); },
     async kalshi_market({ ticker } = {}) { return parsed(await runImpl(KALSHI, ["market", ktick(ticker)])); },
     async kalshi_buy(a = {}) { return parsed(await runImpl(KALSHI, kOrder("buy", a))); },
     async kalshi_sell(a = {}) { if (a.rest) throw new Error("Sells are immediate-or-cancel only."); return parsed(await runImpl(KALSHI, kOrder("sell", a))); },
