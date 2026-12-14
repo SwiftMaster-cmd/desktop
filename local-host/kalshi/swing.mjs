@@ -22,6 +22,8 @@ export const SWING_DEFAULTS = Object.freeze({
   patternMs: 6 * 60_000, upCents: 3, minUps: 2, // each market must already have bounced up ≥3¢ at least twice in the last 6 min (owner: look for ups)
   idealLo: 0.25, idealHi: 0.30,      // owner: 25-30¢ is the ideal entry; ranked first
   btc: { minUps: 3, minRangeCents: 8, sizeFrac: 0.5 }, // owner: Bitcoin moves slower — stricter pattern, half size
+  cutLossPct: 40, lateMs: 5 * 60_000, lateCutPct: 20, // protector (owner): past -40% a side rarely comes back — cut; inside the last 5 min cut at -20%
+  sameWayMax: 2,                     // owner: crypto moves together — at most 2 swings betting the same way (up = YES, down = NO)
   maxOpen: 6, buysPerStep: 2, cooldownMs: 5_000, perTradePct: 20, minTradeFrac: 0.5, // real size per swing; skip anything under half of that
 });
 // Count completed up-swings: rises of ≥ step from a low, each separated by a fall of ≥ step.
@@ -81,6 +83,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         let why = null;
         if (net >= O.minNetCents) why = fromPeak >= O.trailCents ? 'up, turning' : inTop ? 'up, top of swing' : left <= O.exitBeforeCloseMs ? 'up, closing' : null;
         else if (left <= O.exitBeforeCloseMs) why = bid >= O.salvageMinBid ? 'closing' : null; // under ~3¢ there is nothing to save: let it settle
+        else if (bid <= pos.entry * (1 - O.cutLossPct / 100) || (left <= O.lateMs && bid <= pos.entry * (1 - O.lateCutPct / 100))) why = left <= O.lateMs && bid > pos.entry * (1 - O.cutLossPct / 100) ? 'protector: down late, no time to recover' : 'protector: too far down to come back';
         else { // losing with time left: hold while it keeps bouncing; sell only if the pattern died
           const recent = h.filter(x => t - x.t <= O.deadMs), rm = mids(recent, pos.side);
           let bounced = false, low = Infinity; for (const v of rm) { low = Math.min(low, v); if (c(v - low) >= O.bounceCents) { bounced = true; break; } }
@@ -116,6 +119,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     for (const k of cands) {
       if (bought >= O.buysPerStep || Object.keys(st.open).length >= O.maxOpen) break;
       if (st.open[k.m.ticker]) continue;
+      const way = k.side === 'yes' ? 'up' : 'down';
+      if (Object.values(st.open).filter(p => (p.side === 'yes' ? 'up' : 'down') === way).length >= O.sameWayMax) continue; // coins move together
       const R2 = trader.rules(); let dep; try { dep = await trader.deployed(); } catch { break; }
       const per = dep.valueUSD * (Number(R2.swingTradePct) || O.perTradePct) / 100 * (k.btc ? O.btc.sizeFrac : 1), room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break; // no crumb trades

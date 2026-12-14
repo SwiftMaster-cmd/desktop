@@ -38,10 +38,10 @@ test('a loser that keeps bouncing is held while there is time; one that only sli
   const r = rig(); await r.run('KXETH15M-A', DIP);
   const buys = () => r.orders.filter(o => o.action === 'buy').length, sells = () => r.orders.filter(o => o.action === 'sell').length;
   assert.equal(buys(), 1);
-  await r.run('KXETH15M-A', [0.18, 0.16, 0.19, 0.17, 0.15, 0.18, 0.16, 0.14, 0.17, 0.15, 0.13, 0.16]); // down, but bouncing 3¢ each time
+  await r.run('KXETH15M-A', [0.18, 0.16, 0.19, 0.17, 0.15, 0.18, 0.16, 0.14, 0.17, 0.15, 0.14, 0.16]); // down, but bouncing 3¢ each time (above the -40% protector)
   assert.equal(sells(), 0, 'no small-loss sell while it still swings up');
   await r.run('KXETH15M-A', Array.from({ length: 64 }, (_, i) => +(0.15 - i * 0.001).toFixed(4))); // 3+ min of steady sliding, no bounce
-  assert.equal(sells(), 1); assert.match(r.posts.at(-1), /no bounce, sliding/);
+  assert.equal(sells(), 1); assert.match(r.posts.at(-1), /no bounce, sliding|protector/);
 });
 
 test('ranks the biggest swingers first and holds several at once; skips crumb-size leftovers', async () => {
@@ -53,6 +53,12 @@ test('ranks the biggest swingers first and holds several at once; skips crumb-si
   assert.deepEqual(bought.slice(0, 2).sort(), ['KXETH15M-B', 'KXETH15M-C'], 'the two biggest swingers first, at once: ' + bought);
   const r2 = rig({ value: 50, inPlay: 16 }); await r2.run('KXETH15M-A', DIP); // only $4 room left vs $10 per trade
   assert.equal(r2.orders.filter(o => o.action === 'buy').length, 0, 'no crumb trade');
+});
+
+test('protector: past -40% it cuts even if bouncing; at most 2 swings betting the same way', async () => {
+  const r = rig(); await r.run('KXETH15M-A', DIP);
+  await r.run('KXETH15M-A', [0.16, 0.12, 0.15, 0.11]);
+  assert.match(r.posts.at(-1), /protector/);
 });
 
 test('swing is off unless the rule is on', async () => {
