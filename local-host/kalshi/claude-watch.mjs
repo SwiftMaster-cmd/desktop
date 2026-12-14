@@ -27,7 +27,7 @@ export function watchPrompt({ digest, events = [], reason }) {
 export function runWatch({ prompt, claudeBin = join(homedir(), '.local/bin/claude'), model = 'haiku', timeoutMs = 120_000 }) {
   return new Promise(async (resolve) => {
     const dir = await mkdtemp(join(tmpdir(), 'kalshi-watch-'));
-    const p = spawn(claudeBin, ['-p', '--model', model, '--tools', 'Bash,WebSearch,WebFetch', '--allowedTools', `Bash(${KALSHI}:*)`, 'WebSearch', 'WebFetch',
+    const p = spawn(claudeBin, ['-p', '--model', model, '--tools', 'Bash,WebSearch,WebFetch', '--allowedTools', `Bash(${KALSHI}:*)`, 'Bash(~/.local/bin/kalshi:*)', 'Bash(kalshi:*)', 'WebSearch', 'WebFetch',
       '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', '', '--output-format', 'text', '--no-session-persistence'], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => p.kill('SIGTERM'), timeoutMs);
