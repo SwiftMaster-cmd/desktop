@@ -23,7 +23,7 @@ export const SWING_DEFAULTS = Object.freeze({
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 const c = x => Math.round(x * 100);
 
-export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl = fetch, now = () => Date.now(), opts = {},
+export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl = fetch, now = () => Date.now(), opts = {}, sleep = ms => new Promise(r => setTimeout(r, ms)),
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } } = {}) {
   const O = { ...SWING_DEFAULTS, ...opts }, FILE = path.join(dataDir, 'kalshi-swing.json');
   const hist = new Map(); // ticker -> [{t, yb, ya, nb, na, close}]
@@ -61,7 +61,7 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
         const why = gain <= -O.stopCents ? 'stop' : left <= O.exitBeforeCloseMs ? 'close-soon' : gain >= O.takeCents ? 'take' : gain >= O.armCents && fromPeak >= O.trailCents ? 'trail' : null;
         if (!why || bid <= 0) continue;
         try {
-          const r = await trader.order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: bid, confirm: true, owner: true, by: 'swing' });
+          let r; for (let i = 0; i < 3; i++) { try { r = await trader.order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: bid, confirm: true, owner: true, by: 'swing' }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; await sleep(1200); } }
           if (r.sent) {
             const sold = Number(r.filled ?? 0), pnl = Math.round(sold * (bid - pos.entry) * 100) / 100;
             st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pnl) * 100) / 100;
@@ -84,7 +84,8 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
         const name = m.ticker.split('-')[0].replace(/^KX/, '');
         const whyTxt = `Crypto swing ${name}: ${side.toUpperCase()} mid ${c(mid)}c near the low of its ${Math.round(O.windowMs / 60000)}-min range ${c(lo)}-${c(hi)}c (${range}c swing), turned up ${c(mid - recentLo)}c; ${Math.round(left / 60000)} min left`;
         try {
-          const r = await trader.order({ action: 'buy', outcome: side, ticker: m.ticker, count, price: ask, confirm: true, owner: true, by: 'swing', prob: Math.min(0.99, ask + 0.02), why: whyTxt });
+          // Kalshi allows ~1 balance read per second and deployed() just used it: wait, and retry rate-limited orders.
+          let r; for (let i = 0; i < 3; i++) { await sleep(1200); try { r = await trader.order({ action: 'buy', outcome: side, ticker: m.ticker, count, price: ask, confirm: true, owner: true, by: 'swing', prob: Math.min(0.99, ask + 0.02), why: whyTxt }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; } }
           if (r.sent && Number(r.filled) > 0) { st.open[m.ticker] = { side, count: Number(r.filled), entry: ask, peak: side === 'yes' ? s.yb : s.nb, at: t }; await post(`🎢 Swing buy: ${r.filled} ${side.toUpperCase()} ${name} @ ${c(ask)}¢ — low of a ${range}¢ swing`); }
           else st.cooldown[m.ticker] = t;
         } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[m.ticker] = t - O.cooldownMs + 10_000; } // retry in 10s (e.g. Kalshi rate limit)
