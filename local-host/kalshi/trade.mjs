@@ -39,7 +39,7 @@ const chicagoDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/C
 function weekStart(ms) { const day = chicagoDay(ms), d = new Date(day + 'T12:00:00Z'), dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
 export const estimateFee = (count, price, rate) => Math.ceil(rate * count * price * (1 - price) * 100 - 1e-9) / 100; // Kalshi general fee schedule, rounded up to the cent
 
-export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now(), reviewer = null } = {}) {
+export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now(), reviewer = null, sleepMs = 1100 } = {}) {
   const ruleDir = path.join(home, '.local/share/kalshi-bot'), stateDir = path.join(home, '.local/state/kalshi-bot');
   const RULES = path.join(ruleDir, 'rules.json'), STOP = path.join(stateDir, 'STOP'), LOG = path.join(stateDir, 'trades.jsonl'), LOCK = path.join(stateDir, '.order.lock');
   const ensure = () => {
@@ -218,12 +218,14 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       if (action === 'buy' && Number.isSafeInteger(market.exchange_index) && access.writer.shardBalances) {
         try {
           const shard = market.exchange_index, need = Math.ceil((maxCost + 0.02) * 100) / 100;
-          let bal = await access.writer.shardBalances(access.subaccount), have = bal.get(shard) ?? 0;
+          const readBal = async () => { for (let i = 0; ; i++) { try { return await access.writer.shardBalances(access.subaccount); } catch (e) { if (e.status !== 429 || i >= 4) throw e; await new Promise(r => setTimeout(r, 1200)); } } }; // balance reads: ~1/s at Kalshi
+          await new Promise(r => setTimeout(r, sleepMs));
+          let bal = await readBal(), have = bal.get(shard) ?? 0;
           if (have < need) {
             const donors = [...bal.entries()].filter(([i, v]) => i !== shard && v > 0).sort((a, b) => b[1] - a[1]);
             let short = Math.round((need - have) * 100) / 100;
             for (const [from, v] of donors) { if (short <= 0) break; const amt = Math.min(v, short); await access.writer.moveBetweenShards({ fromShard: from, toShard: shard, usd: amt, subaccount: access.subaccount, id: randomUUID() }); log({ type: 'shard-transfer', by, from, to: shard, usd: amt, ticker }); short = Math.round((short - amt) * 100) / 100; }
-            for (let i = 0; i < 8 && have < need; i++) { await new Promise(r => setTimeout(r, 1200)); try { bal = await access.writer.shardBalances(access.subaccount); have = bal.get(shard) ?? 0; } catch {} } // transfers are async; balance reads allow ~1/s
+            for (let i = 0; i < 8 && have < need; i++) { await new Promise(r => setTimeout(r, sleepMs)); try { bal = await readBal(); have = bal.get(shard) ?? 0; } catch {} } // transfers are async; balance reads allow ~1/s
           }
         } catch (e) { log({ type: 'shard-transfer', by, ticker, error: String(e?.message ?? e).slice(0, 200) }); }
       }

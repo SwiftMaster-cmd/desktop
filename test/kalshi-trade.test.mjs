@@ -30,7 +30,7 @@ const buy = (t, o = {}) => t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-
 test('fresh install writes unapproved default rules and blocks every order', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'kalshi-trade-'));
   const conn = { tradeAccess: async () => ({ subaccount: 0, balanceUSD: 100, reader: { read: async () => ({ market_positions: [] }) }, writer: { market: async () => ({ market: { status: 'active' } }), createOrder: async () => assert.fail('must not send') } }) };
-  const t = createKalshiTrader({ connection: conn, home, now: () => NOW });
+  const t = createKalshiTrader({ connection: conn, home, now: () => NOW, sleepMs: 0 });
   const r = await buy(t, { confirm: true });
   assert.equal(r.sent, false); assert.match(r.blocked.join(), /not approved/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.local/share/kalshi-bot/rules.json'), 'utf8')).approved, false);
@@ -274,7 +274,7 @@ test('exchange shards: a buy on a shard with no cash first moves the owner cash 
       shardBalances: async () => new Map(bal), moveBetweenShards: async m => { moves.push(m); bal.set(m.fromShard, bal.get(m.fromShard) - m.usd); bal.set(m.toShard, (bal.get(m.toShard) ?? 0) + m.usd); return { transfer_id: 't1' }; },
       createOrder: async body => { sent.push(body); return { order_id: 'o', fill_count: body.count, remaining_count: '0' }; } } }) };
   const { createKalshiTrader } = await import('../local-host/kalshi/trade.mjs');
-  const t = createKalshiTrader({ connection: conn, home, now: () => NOW });
+  const t = createKalshiTrader({ connection: conn, home, now: () => NOW, sleepMs: 0 });
   const r = await t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.6, confirm: true });
   assert.equal(r.sent, true); assert.equal(moves.length, 1); assert.equal(moves[0].fromShard, 3); assert.equal(moves[0].toShard, 0); assert.ok(moves[0].usd >= 3.09 && moves[0].usd < 3.2, String(moves[0].usd));
 });
