@@ -8,7 +8,7 @@ import { createSwing } from '../local-host/kalshi/swing.mjs';
 test('swing: buys near the low after it turns up, trails the rise, sells before it gives back; stop cuts losers', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')); let t = Date.parse('2026-12-14T05:00:00Z'), yes = 0.5; const orders = [], posts = [];
   const close = new Date(t + 14 * 60_000).toISOString();
-  const fetchImpl = async url => ({ json: async () => url.includes('series_ticker=KXBTC15M') ? { markets: [{ ticker: 'KXBTC15M-X-15' }] } : url.includes('series_ticker') ? { markets: [] }
+  const fetchImpl = async url => ({ json: async () => url.includes('series_ticker=KXBTC15M') ? { markets: [{ ticker: 'KXBTC15M-X-15', yes_ask_dollars: '0.5000', close_time: close }] } : url.includes('series_ticker') ? { markets: [] }
     : { markets: [{ ticker: 'KXBTC15M-X-15', status: 'active', close_time: close, yes_bid_dollars: (yes - 0.005).toFixed(4), yes_ask_dollars: (yes + 0.005).toFixed(4), no_bid_dollars: (1 - yes - 0.005).toFixed(4), no_ask_dollars: (1 - yes + 0.005).toFixed(4) }] } });
   const trader = { rules: () => ({ swing: true, maxTotalPct: 40 }), deployed: async () => ({ valueUSD: 10, inPlayUSD: 0 }),
     order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
