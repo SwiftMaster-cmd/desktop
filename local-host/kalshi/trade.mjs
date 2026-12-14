@@ -92,7 +92,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
     count = Number(count); price = Number(price);
     if (!/^[A-Z0-9][A-Z0-9._-]{0,99}$/i.test(ticker ?? '')) throw new Error('Invalid market ticker.');
-    if (!Number.isFinite(count) || count <= 0 || Math.round(count * 100) !== count * 100) throw new Error('Count must be a positive number of contracts (up to 2 decimals).');
+    if (!Number.isFinite(count) || count <= 0 || Math.abs(count * 100 - Math.round(count * 100)) > 1e-6) throw new Error('Count must be a positive number of contracts (up to 2 decimals).');
     if (!Number.isFinite(price) || price <= 0 || price >= 1) throw new Error('Price is the ' + outcome.toUpperCase() + ' price in dollars, between 0 and 1 (e.g. 0.42).');
     if (!R.approved) why.push('trading rules are not approved by the owner yet');
     if (fs.existsSync(STOP)) why.push('trading is stopped (kalshi resume to undo)');
@@ -205,6 +205,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         return { ok: true, sent: true, orderId: r.order_id, filled, resting: rest ? remaining : 0, canceledUnfilled: rest ? 0 : Math.max(count - filled, 0), avgYesFillPrice: avg, countedUSD: Math.round(counted * 100) / 100, warnings: warn, ...summary };
       } catch (e) {
         log({ ...entry, dry: false, accepted: false, uncertain: !!e.uncertain, maxCostUSD: summary.maxCostUSD, error: e.message });
+        if (/insufficient_balance/.test(e.message) && Math.round(count) !== count) throw new Error(e.message + ' This market seems to refuse part-contracts (NBA takes them; NHL/NFL refused): use a whole contract that fits the caps, or pick another market.');
         throw new Error(e.uncertain ? e.message + ' Counted against caps until checked.' : e.message);
       }
     });

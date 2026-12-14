@@ -236,3 +236,9 @@ test('force deploy: second opinion only vetoes clear losers', async () => {
   answer = { ok: true, verdict: 'PASS', prob: 0.1, note: 'starter ruled out' };
   assert.match((await lb()).blocked.join(), /clear loser — its 10%/);
 });
+
+test('part-contract counts like 0.55 are valid (no float rounding false-alarm)', async () => {
+  const { trader } = setup({ rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
+  assert.equal((await buy(trader, { count: 0.55 })).ok, true);
+  assert.equal((await buy(trader, { count: 0.29 })).ok, true);
+});
