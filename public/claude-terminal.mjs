@@ -2604,6 +2604,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // A normal text box under the terminal: native paste, phone keyboard, ↵ runs it.
   const cmdBar = el("form", "ct-cmd");
   const cmd = el("input", "ct-cmd-input"); cmd.type = "text"; cmd.placeholder = "Type or paste a command…"; cmd.setAttribute("aria-label", "Command to send to the terminal");
+  cmd.value = chatPref("cmdDraft") || ""; cmd.addEventListener("input", () => chatPref("cmdDraft", cmd.value));
   cmd.autocapitalize = "off"; cmd.autocomplete = "off"; cmd.spellcheck = false; cmd.setAttribute("autocorrect", "off"); cmd.enterKeyHint = "send";
   const cmdSend = el("button", "ct-cmd-send", "↵"); cmdSend.type = "submit"; cmdSend.setAttribute("aria-label", "Run");
   cmdBar.append(cmd, cmdSend);
@@ -2614,7 +2615,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (!termId) { toast?.("Open a shell first."); return; }
     sendInput(v + "\r");
     if (v.trim()) { cmdHistory.unshift(v); cmdHistory.length = Math.min(cmdHistory.length, 50); }
-    histAt = -1; cmd.value = "";
+    histAt = -1; cmd.value = ""; chatPref("cmdDraft", "");
   };
   cmd.onkeydown = (e) => {
     if (e.key === "ArrowUp" && cmdHistory.length) { e.preventDefault(); histAt = Math.min(histAt + 1, cmdHistory.length - 1); cmd.value = cmdHistory[histAt]; }
@@ -2751,15 +2752,18 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // happens, offer a one-tap reload, and reload on our own when it can't interrupt anything.
   let bootVersion = null, updateReady = false, lastTouch = Date.now();
   const updatePill = el("button", "ct-update", "↻"); updatePill.setAttribute("aria-label", "Reload to update"); updatePill.type = "button"; updatePill.hidden = true;
+  // Typed drafts (chat and terminal) are saved on every keystroke and restored after the reload, so they never block it.
+  // Only a reply still streaming and attached files (which can't survive a reload) hold it back.
   updatePill.onclick = () => {
-    if (isAnyWorking() || hasAnyPendingInput() || !quiet()) return toast?.('Update is ready. Finish the reply or save your draft and attachments first.');
+    if (isAnyWorking() || running) return toast?.('Update is ready. It will apply as soon as the reply finishes.');
+    if (hasAnyPendingInput() || attachments.length) return toast?.('Update is ready. Send or remove the attached file first; files can’t be kept across a reload.');
     location.reload();
   };
   root.append(updatePill);
   // Only real interaction counts (the screen's own scroll adjustments don't).
   for (const ev of ["pointerdown", "keydown", "wheel", "touchstart", "touchmove"]) root.addEventListener(ev, () => (lastTouch = Date.now()), { passive: true, capture: true });
   // Watching a run (poll) is fine to reload — it picks the run back up; a reply streaming to this page isn't.
-  const quiet = () => !running && !input.value.trim() && !attachments.length && !isOpen(panel) && document.activeElement !== cmd && !String(getSelection?.() ?? "").trim();
+  const quiet = () => !running && !attachments.length && !isOpen(panel) && document.activeElement !== cmd && document.activeElement !== input && !String(getSelection?.() ?? "").trim();
   function maybeReload(force) {
     if (!active || !updateReady || isAnyWorking() || hasAnyPendingInput() || !quiet()) return;
     if (document.hidden || force || Date.now() - lastTouch > 20000) location.reload();
@@ -2805,7 +2809,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     },
     hide() { active = false; root.hidden = true; root.style.display = 'none'; handoffUI?.hide(); openPanel(false); presenter++; },
     isWorking() { return !!(running || following); },
-    hasPendingInput() { return !!(input.value.trim() || attachments.length || cmd.value.trim()); },
+    hasPendingInput() { return attachments.length > 0; }, // typed text is saved as a draft and restored after reload
     currentTab() { return tab; },
     pagerInfo() { return { n: turns.length, at: view }; },
     page(d) { if (d === 'latest') showTurn(turns.length - 1, 1); else showTurn(view + d, d); },
