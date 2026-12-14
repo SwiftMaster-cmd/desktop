@@ -264,3 +264,17 @@ test('sport and game grouping: props count toward their sport, one bet per game'
   const r = await trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXNBAREB-26DEC13NOPSAC-JV', count: 1, price: 0.6 });
   assert.match(r.blocked.join(), /already betting this game via KXNBAPTS-26DEC13NOPSAC-ZW/);
 });
+
+test('exchange shards: a buy on a shard with no cash first moves the owner cash there, then sends', async () => {
+  const { trader, sent, home } = setup({ market: { exchange_index: 0 }, rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
+  // patch the fake writer through the connection the trader uses
+  const moves = []; let bal = new Map([[3, 9.5], [0, 0]]);
+  const conn = { tradeAccess: async () => ({ mode: 'live', subaccount: 0, balanceUSD: 9.5, portfolioValueUSD: 0, reader: { read: async p => p.startsWith('/portfolio/orders') ? { orders: [] } : { market_positions: [] } },
+    writer: { market: async t => ({ market: { ticker: t, event_ticker: 'KXEV', status: 'active', market_type: 'binary', exchange_index: 0, yes_ask_dollars: '0.6000', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }] } }),
+      shardBalances: async () => new Map(bal), moveBetweenShards: async m => { moves.push(m); bal.set(m.fromShard, bal.get(m.fromShard) - m.usd); bal.set(m.toShard, (bal.get(m.toShard) ?? 0) + m.usd); return { transfer_id: 't1' }; },
+      createOrder: async body => { sent.push(body); return { order_id: 'o', fill_count: body.count, remaining_count: '0' }; } } }) };
+  const { createKalshiTrader } = await import('../local-host/kalshi/trade.mjs');
+  const t = createKalshiTrader({ connection: conn, home, now: () => NOW });
+  const r = await t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.6, confirm: true });
+  assert.equal(r.sent, true); assert.equal(moves.length, 1); assert.equal(moves[0].fromShard, 3); assert.equal(moves[0].toShard, 0); assert.ok(moves[0].usd >= 3.09 && moves[0].usd < 3.2, String(moves[0].usd));
+});

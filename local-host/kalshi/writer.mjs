@@ -29,7 +29,8 @@ export class KalshiTradeClient {
     let data = null; try { const text = await response.text(); data = text ? JSON.parse(text) : null; } catch {}
     if (!response.ok) {
       const code = typeof data?.error?.code === 'string' ? data.error.code.slice(0, 80) : typeof data?.code === 'string' ? data.code.slice(0, 80) : null;
-      const e = new KalshiReadError(`Kalshi refused the ${method === 'GET' ? 'read' : 'order request'} (${response.status}${code ? ' ' + code : ''}).`, response.status); e.code = code; throw e;
+      const detail = [data?.error?.message, data?.error?.details, data?.message].filter(x => typeof x === 'string' && x).join(' — ').replace(/[\r\n]+/g, ' ').slice(0, 300);
+      const e = new KalshiReadError(`Kalshi refused the ${method === 'GET' ? 'read' : 'order request'} (${response.status}${code ? ' ' + code : ''})${detail ? ': ' + detail : ''}.`, response.status); e.code = code; e.detail = detail; throw e;
     }
     if (!data || typeof data !== 'object') throw new KalshiReadError('Kalshi returned an unreadable response.', 502);
     return data;
@@ -48,6 +49,19 @@ export class KalshiTradeClient {
       || !['immediate_or_cancel', 'good_till_canceled'].includes(tif) || stp !== 'taker_at_cross' || !CLIENT_ID.test(cid ?? '')
       || !Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63 || ro !== undefined && (ro !== true || tif !== 'immediate_or_cancel')) bad();
     return this.#send('POST', '/portfolio/events/orders', '', order);
+  }
+  // Kalshi keeps cash per exchange shard; API orders only spend the balance on their market's shard (the app moves it automatically).
+  async shardBalances(subaccount = 0) {
+    if (!Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63) bad();
+    const d = await this.#send('GET', '/portfolio/balance', '?' + new URLSearchParams({ subaccount: String(subaccount) }));
+    const out = new Map(); for (const b of Array.isArray(d.balance_breakdown) ? d.balance_breakdown : []) { const i = Number(b.exchange_index), c = Number(b.balance); if (Number.isSafeInteger(i) && Number.isFinite(c)) out.set(i, c); } // balance is a dollars string
+    return out; // shard -> dollars
+  }
+  // Move the owner's own cash between shards of the same account (no withdrawal; event_contract -> event_contract, same subaccount).
+  async moveBetweenShards({ fromShard, toShard, usd, subaccount = 0, id }) {
+    const amount = Math.round(Number(usd) * 10000); // centicents
+    if (![fromShard, toShard].every(x => Number.isSafeInteger(x) && x >= 0 && x <= 100) || fromShard === toShard || !(amount > 0) || amount > 100_000_000 || !Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63) bad();
+    return this.#send('POST', '/portfolio/intra_exchange_instance_transfer', '', { source: 'event_contract', destination: 'event_contract', amount, source_exchange_shard: fromShard, destination_exchange_shard: toShard, source_subaccount: subaccount, destination_subaccount: subaccount, ...(id ? { client_transfer_id: id } : {}) });
   }
   async cancelOrder(orderId, { ticker, subaccount = 0 } = {}) {
     if (!ORDER_ID.test(orderId ?? '') || !TICKER.test(ticker ?? '') || !Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63) bad();

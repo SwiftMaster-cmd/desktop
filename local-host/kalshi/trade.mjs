@@ -209,6 +209,19 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     if (!confirm) { log({ ...entry, dry: true }); return { ok: true, sent: false, preview: true, warnings: warn, next: 'Re-run with --confirm to send this exact order.', ...summary }; }
     return withLock(async () => {
+      // Fund the market's exchange shard from the account's other shards if needed (Kalshi's app does this automatically; the API does not).
+      if (action === 'buy' && Number.isSafeInteger(market.exchange_index) && access.writer.shardBalances) {
+        try {
+          const shard = market.exchange_index, need = Math.ceil((maxCost + 0.02) * 100) / 100;
+          let bal = await access.writer.shardBalances(access.subaccount), have = bal.get(shard) ?? 0;
+          if (have < need) {
+            const donors = [...bal.entries()].filter(([i, v]) => i !== shard && v > 0).sort((a, b) => b[1] - a[1]);
+            let short = Math.round((need - have) * 100) / 100;
+            for (const [from, v] of donors) { if (short <= 0) break; const amt = Math.min(v, short); await access.writer.moveBetweenShards({ fromShard: from, toShard: shard, usd: amt, subaccount: access.subaccount, id: randomUUID() }); log({ type: 'shard-transfer', by, from, to: shard, usd: amt, ticker }); short = Math.round((short - amt) * 100) / 100; }
+            for (let i = 0; i < 8 && have < need; i++) { await new Promise(r => setTimeout(r, 1200)); try { bal = await access.writer.shardBalances(access.subaccount); have = bal.get(shard) ?? 0; } catch {} } // transfers are async; balance reads allow ~1/s
+          }
+        } catch (e) { log({ type: 'shard-transfer', by, ticker, error: String(e?.message ?? e).slice(0, 200) }); }
+      }
       if (action === 'sell') { const now2 = (await book(access.reader, access.subaccount, false)).held.get(ticker) ?? 0, have = outcome === 'yes' ? Math.max(now2, 0) : Math.max(-now2, 0); if (have < count) return { ok: false, sent: false, blocked: [`another sale just ran; you now hold ${have} ${outcome.toUpperCase()}`], ...summary }; }
       if (action === 'buy') { const s = spent(mode); if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD || R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
       try {
