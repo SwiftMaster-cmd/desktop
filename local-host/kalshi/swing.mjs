@@ -55,7 +55,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(st), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE);
     const own = swingOwnedFile(home); fs.mkdirSync(path.dirname(own), { recursive: true }); fs.writeFileSync(own + '.tmp', JSON.stringify({ tickers: Object.keys(st.open) }), { mode: 0o600 }); fs.renameSync(own + '.tmp', own);
   };
-  const get = async url => { const r = await fetchImpl('https://api.elections.kalshi.com/trade-api/v2' + url, { signal: AbortSignal.timeout(8_000) }); if (r.ok === false) throw new Error('Market read failed: ' + r.status); return r.json(); };
+  const get = async url => (await fetchImpl('https://api.elections.kalshi.com/trade-api/v2' + url, { signal: AbortSignal.timeout(8_000) })).json();
 
   async function discover() {
     const found = [];
@@ -79,15 +79,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     if (!tickers.length || now() - discoveredAt > O.discoverMs) await discover();
     if (!tickers.length) return 'none';
     const st = load(), t = now();
-    let markets; try { const d = await get(`/markets?tickers=${tickers.join(',')}`); if (!Array.isArray(d?.markets) || d.markets.some(m => !m || typeof m.ticker !== 'string' || !m.ticker)) return 'read-failed'; markets = d.markets; } catch { return 'read-failed'; }
-    // Expired swings no longer use directional/position slots, even when final quotes are missing.
-    // A missing market alone proves nothing; only its previously saved expiry can retire it.
-    const byTicker = new Map(markets.map(m => [m.ticker, m]));
-    for (const [ticker, pos] of Object.entries(st.open)) {
-      const m = byTicker.get(ticker), closeTime = m ? m.close_time : pos.closeTime, close = typeof closeTime === 'string' ? Date.parse(closeTime) : NaN;
-      if (['determined', 'finalized', 'settled'].includes(m?.status) || (Number.isFinite(close) && close <= t)) { delete st.open[ticker]; if (st.lost) delete st.lost[ticker]; hist.delete(ticker); }
-      else if (m && Number.isFinite(close)) pos.closeTime = new Date(close).toISOString();
-    }
+    let markets = []; try { markets = (await get(`/markets?tickers=${tickers.join(',')}`)).markets ?? []; } catch { return 'read-failed'; }
+    // Keep the newer strategy's loss-marker cleanup without retiring local positions.
+    for (const m of markets) if (st.lost && st.open[m.ticker] && (['determined', 'finalized', 'settled'].includes(m.status) || Date.parse(m.close_time ?? '') <= t)) delete st.lost[m.ticker];
     const cands = [];
     // Broad direction: median 4-min YES move across the 15-min coin markets. +1 = coins going up, -1 = down, 0 = mixed.
     const moves = markets.filter(m => /15M-/.test(m.ticker)).map(m => trendOf(hist.get(m.ticker) ?? [], 'yes', t)).filter(x => x !== null).sort((a, b) => a - b);
@@ -153,7 +147,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const whyTxt = `Crypto swing ${name}: ${k.side.toUpperCase()} mid ${c(k.mid)}c near the low of its ${Math.round(O.windowMs / 60000)}-min range ${c(k.lo)}-${c(k.hi)}c (${k.range}c swing, ${Math.round(k.swingPct * 100)}% of price, ${k.ups} ups in ${Math.round(O.patternMs / 60000)} min), turned up ${c(k.mid - k.recentLo)}c; ${Math.round(k.left / 60000)} min left`;
       try {
         let r; for (let i = 0; i < 3; i++) { await sleep(1200); try { r = await trader.order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: k.ask, confirm: true, owner: true, by: 'swing', prob: Math.min(0.99, k.ask + 0.02), why: whyTxt }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; } }
-        if (r.sent && Number(r.filled) > 0) { bought++; st.open[k.m.ticker] = { side: k.side, count: Number(r.filled), entry: k.ask, peak: k.side === 'yes' ? k.s.yb : k.s.nb, at: t2, closeTime: Number.isFinite(k.s.close) ? new Date(k.s.close).toISOString() : null }; save(st); await post(`🎢 Swing buy: ${r.filled} ${k.side.toUpperCase()} ${name} @ ${c(k.ask)}¢ ($${(Number(r.filled) * k.ask).toFixed(2)}) — ${k.range}¢ swing, ${Math.round(k.swingPct * 100)}% of price`); }
+        if (r.sent && Number(r.filled) > 0) { bought++; st.open[k.m.ticker] = { side: k.side, count: Number(r.filled), entry: k.ask, peak: k.side === 'yes' ? k.s.yb : k.s.nb, at: t2 }; save(st); await post(`🎢 Swing buy: ${r.filled} ${k.side.toUpperCase()} ${name} @ ${c(k.ask)}¢ ($${(Number(r.filled) * k.ask).toFixed(2)}) — ${k.range}¢ swing, ${Math.round(k.swingPct * 100)}% of price`); }
         else st.cooldown[k.m.ticker] = t2;
       } catch (e) { st.lastError = { at: new Date(t2).toISOString(), ticker: k.m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[k.m.ticker] = t2 - O.cooldownMs + 10_000; }
     }
