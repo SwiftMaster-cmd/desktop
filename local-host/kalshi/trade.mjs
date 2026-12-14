@@ -19,6 +19,7 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   preReview: ['longshot', 'parlay'], // tiers where a second, independent Claude must research and agree before a buy is sent
   stopReview: ['longshot'], // tiers where a stop-loss hit asks Claude (hold a winner in a losing position, sell a loser) instead of selling blind
   requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
+  swing: false, // crypto swing trader (kalshi/swing.mjs) on/off
   minPrice: null, // no single-market buys priced under this (lottery tickets); parlays exempt
   requireFacts: false, // --why must carry concrete facts: 80+ characters with at least two numbers (records, rankings, stats, score, odds)
   forceDeploy: false, // hunter must fill the deploy target even without an edge (owner choice); stop-loss still cuts losers
@@ -196,7 +197,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     const tierNow = parlay ? 'parlay' : oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
-    if (action === 'buy' && preTiers.includes(tierNow)) {
+    if (action === 'buy' && by !== 'swing' && preTiers.includes(tierNow)) { // swing trades are code-timed in seconds; a minutes-long review would miss them
       if (!confirm) warn.push(`${tierNow}: on --confirm an independent Claude reviews this bet first and must agree`);
       else {
         let rv; try { rv = reviewer ? await reviewer({ market, outcome, price, prob: Number(prob), thesis, tier: tierNow, parlay }) : { ok: false, note: 'no reviewer available' }; } catch (e) { rv = { ok: false, note: String(e?.message ?? e) }; }
@@ -257,13 +258,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { minPrice: R.minPrice, requireFacts: R.requireFacts === true, perSeries: R.maxPerSeries, forceDeploy: R.forceDeploy === true, deployTargetPct: R.deployTargetPct, parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { swing: R.swing === true, minPrice: R.minPrice, requireFacts: R.requireFacts === true, perSeries: R.maxPerSeries, forceDeploy: R.forceDeploy === true, deployTargetPct: R.deployTargetPct, parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { swing: 'bool', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
