@@ -146,6 +146,10 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     const wide = action === 'buy' && (R.maxOpenMarkets != null || R.maxTotalPct != null);
     const B = await book(access.reader, access.subaccount, wide), held = B.held.get(ticker) ?? 0; // + = YES contracts, - = NO contracts
+    if (action === 'buy' && market.event_ticker) { // never bet both sides of one game: another market in the same event already held
+      const ev = String(market.event_ticker), other = [...B.held.keys()].find(t => t !== ticker && t.startsWith(ev + '-'));
+      if (other) why.push(`you already hold ${other} in this same game; buying ${ticker} would bet against yourself`);
+    }
     if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {

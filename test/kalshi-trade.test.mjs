@@ -242,3 +242,9 @@ test('part-contract counts like 0.55 are valid (no float rounding false-alarm)',
   assert.equal((await buy(trader, { count: 0.55 })).ok, true);
   assert.equal((await buy(trader, { count: 0.29 })).ok, true);
 });
+
+test('never bets both sides of one game', async () => {
+  const { trader } = setup({ book: [{ ticker: 'KXEV-MIN', position_fp: '0.9', market_exposure_dollars: '0.6' }], rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
+  const r = await trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXEV-UTA', count: 1, price: 0.6 });
+  assert.match(r.blocked.join(), /already hold KXEV-MIN in this same game/);
+});
