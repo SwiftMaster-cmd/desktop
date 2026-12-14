@@ -13,7 +13,7 @@ export const SWING_DEFAULTS = Object.freeze({
   pollMs: 1_000, discoverMs: 60_000, windowMs: 3 * 60_000,
   minRangeCents: 6, minSwingPct: 30, // a market qualifies if its side swung at least 6¢ and ≥30% of its price in the window
   entryZone: 0.4, turnCents: 1,      // buy in the bottom 40% of the range once it has ticked up off the low
-  minAsk: 0.15, maxAsk: 0.45,        // high-risk cheap sides (owner: no ~50¢ coin flips, no sub-15¢ lottery tickets)
+  minAsk: 0.15, maxAsk: 0.40,        // high-risk cheap sides (owner: careful with ~50¢ coin flips — stay out of them; no sub-15¢ lottery tickets)
   minNetCents: 1,                    // "if it's up, sell": up at least 1¢ per contract after both fees…
   trailCents: 1,                     // …and it ticked down from its peak, or it is in the top 25% of its range
   topZone: 0.25,
