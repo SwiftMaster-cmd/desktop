@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { swingOwned } from './swing.mjs';
 
 // agentsAct: agents (Claude/Codex/Local AI) may sell and leave resting orders on their own, no --owner needed.
 // wakeActs: the live watch's Local AI wake may buy/sell/cancel/stop, not just report.
@@ -110,6 +111,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'sell' && !agentOk) why.push('selling is owner-only (rules agentsAct=false; --owner when the owner asks for this sale)');
     if (rest && !agentOk) why.push('resting (good-till-canceled) orders are owner-only (rules agentsAct=false)');
     if (rest && action === 'sell') why.push('sells are immediate-or-cancel only');
+    // The swing trader times its own exits (sell when up; hold losers while they still bounce). Stop-losses and agents keep off its positions.
+    if (action === 'sell' && !['swing', 'owner'].includes(by) && swingOwned(home).has(ticker)) why.push('the swing trader manages this position (owner can still sell with --by=owner)');
     if (R.maxContracts != null && count > R.maxContracts) why.push(`${count} contracts is over the ${R.maxContracts}-contract cap`);
     const yesPrice = outcome === 'yes' ? price : 1 - price, side = (action === 'buy') === (outcome === 'yes') ? 'bid' : 'ask';
     const fee = estimateFee(count, price, R.feeRate), maxCost = action === 'buy' ? count * price + fee : 0;

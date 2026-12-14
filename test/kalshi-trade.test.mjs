@@ -291,3 +291,12 @@ test('quality bar: price floor, concrete facts in --why, and the reviewer must f
   answer = { ok: true, verdict: 'PASS', prob: 0.31, info: true, note: 'about fair' };
   assert.equal((await b({ price: 0.3, prob: 0.32, why })).sent, true);
 });
+
+test('swing-owned positions: stop-losses and agents cannot sell them; the swing trader and the owner can', async () => {
+  const { trader, home } = setup({ held: 3 });
+  fs.mkdirSync(path.join(home, '.local/state/kalshi-bot'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local/state/kalshi-bot/swing-owned.json'), JSON.stringify({ tickers: ['KX-T'] }));
+  const sell = by => trader.order({ action: 'sell', outcome: 'yes', ticker: 'KX-T', count: 1, price: 0.5, owner: true, by });
+  for (const by of ['auto-stop-loss', 'local-ai', 'claude']) assert.match((await sell(by)).blocked.join(), /swing trader manages/);
+  for (const by of ['swing', 'owner']) assert.ok(!((await sell(by)).blocked ?? []).join().includes('swing trader'));
+});

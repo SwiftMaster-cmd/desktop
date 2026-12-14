@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { swingOwned } from './swing.mjs';
 
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 const money = n => n === null || n === undefined ? '?' : (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
@@ -100,7 +101,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     for (const [tk, p] of s.held) {
       const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
       if (!m || m.status !== 'active' || !n || !Number.isFinite(cost) || cost <= 0) continue;
-      if (t - (exiting.get(tk) ?? 0) < 60_000) continue;
+      if (t - (exiting.get(tk) ?? 0) < 60_000 || swingOwned(home).has(tk)) continue; // swing positions exit on the swing trader's own rules
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
       if (bid === null || bid <= 0 || bid >= 1) continue;
       // flat: % of the price paid. risk (default): stop = lose sl% of the room to the nearer edge (min(avg, 1-avg)), so a 70¢ favorite
