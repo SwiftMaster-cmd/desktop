@@ -174,7 +174,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}${capNote}`);
       const open = new Set([...B.held.keys(), ...B.resting.keys()]);
       const sport = sportOf(ticker), sameSport = [...open].filter(t => sportOf(t) === sport && t !== ticker).length;
-      if (R.maxPerSeries != null && !open.has(ticker) && sameSport >= R.maxPerSeries) why.push(`already ${sameSport} bets in ${sport}; the limit is ${R.maxPerSeries} per sport — pick another sport`);
+      if (R.maxPerSeries != null && by !== 'swing' && !open.has(ticker) && sameSport >= R.maxPerSeries) why.push(`already ${sameSport} bets in ${sport}; the limit is ${R.maxPerSeries} per sport — pick another sport`);
       const game = gameOf(ticker), sameGame = !['CRYPTO', 'FX', 'COMMOD'].includes(sport) && game ? [...B.held.keys()].find(t => t !== ticker && sportOf(t) === sport && gameOf(t) === game) : null;
       if (sameGame) why.push(`already betting this game via ${sameGame}; one bet per game so not everything rides on one result`);
       if (R.maxOpenMarkets != null && !open.has(ticker) && open.size >= R.maxOpenMarkets) why.push(`already in ${open.size} markets; the limit is ${R.maxOpenMarkets} at once`);

@@ -11,11 +11,11 @@ export const SWING_DEFAULTS = Object.freeze({
   minRangeCents: 6,     // only markets that swing at least this much in the window
   entryZone: 0.4,       // buy when the side's mid is in the bottom 25% of its range…
   turnCents: 1,          // …and has ticked up at least this much off its latest low
-  armCents: 7,           // start trailing once up this much from entry (fees are ~3.5¢ round trip at 50¢, so the smallest trailing exit still nets ~+1.5¢)
+  armPct: 25,            // cheap sides (15-40¢) pay more per cent of swing: start trailing once up 25% of entry (min 4¢, covers ~2¢ round-trip fee)
   trailCents: 2,         // sell when it gives back this much from the peak (sell while rising, not at the win)
-  takeCents: 14,         // or sell outright at this gain
-  stopCents: 10,         // protector: sell if down this much
-  minAsk: 0.15, maxAsk: 0.85,
+  takePct: 60,           // or sell outright at +60%
+  stopPct: 30,           // protector: sell if down 30%
+  minAsk: 0.15, maxAsk: 0.40, minSwingPct: 30, maxOpen: 5, // owner: no ~50¢ coin flips — cheap sides that swing ≥30% of their price; several at once
   enterBeforeCloseMs: 2 * 60_000, exitBeforeCloseMs: 90_000,
   cooldownMs: 30_000, perTradePct: 8,
 });
@@ -60,8 +60,8 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
       const h = hist.get(m.ticker), pos = st.open[m.ticker], left = s.close - t;
       if (pos) { // manage an open swing
         const bid = pos.side === 'yes' ? s.yb : s.nb; pos.peak = Math.max(pos.peak ?? bid, bid);
-        const gain = c(bid - pos.entry), fromPeak = c(pos.peak - bid);
-        const why = gain <= -O.stopCents ? 'stop' : left <= O.exitBeforeCloseMs ? 'close-soon' : gain >= O.takeCents ? 'take' : gain >= O.armCents && fromPeak >= O.trailCents ? 'trail' : null;
+        const gain = c(bid - pos.entry), fromPeak = c(pos.peak - bid), e = c(pos.entry);
+        const why = gain <= -Math.max(3, e * O.stopPct / 100) ? 'stop' : left <= O.exitBeforeCloseMs ? 'close-soon' : gain >= Math.max(6, e * O.takePct / 100) ? 'take' : gain >= Math.max(4, e * O.armPct / 100) && fromPeak >= O.trailCents ? 'trail' : null;
         if (!why || bid <= 0) continue;
         try {
           let r; for (let i = 0; i < 3; i++) { try { r = await trader.order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: bid, confirm: true, owner: true, by: 'swing' }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; await sleep(1200); } }
@@ -79,7 +79,7 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
       for (const side of ['yes', 'no']) {
         const ms = mids(h, side), hi = Math.max(...ms), lo = Math.min(...ms), range = c(hi - lo), mid = ms.at(-1);
         const ask = side === 'yes' ? s.ya : s.na, recentLo = Math.min(...ms.slice(-7));
-        if (range < O.minRangeCents || ask < O.minAsk || ask > O.maxAsk) continue;
+        if (range < O.minRangeCents || range < c(ask) * O.minSwingPct / 100 || ask < O.minAsk || ask > O.maxAsk || Object.keys(st.open).length >= O.maxOpen) continue;
         if (!(mid <= lo + (hi - lo) * O.entryZone + 0.005 && c(mid - recentLo) >= O.turnCents)) continue;
         let dep; try { dep = await trader.deployed(); } catch { break; }
         const budget = Math.min(dep.valueUSD * O.perTradePct / 100, dep.valueUSD * (Number(R.maxTotalPct) || 40) / 100 - dep.inPlayUSD);
