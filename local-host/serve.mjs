@@ -227,7 +227,7 @@ memberSpace.startTracking();
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
   createKalshiLive({ connection: kc, trader: createKalshiTrader({ connection: kc, reviewer: async (a) => (await import('./kalshi/claude-watch.mjs')).reviewBet(a) }), dataDir, push: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => { const { claudeWatch } = await import('./kalshi/claude-watch.mjs'); return claudeWatch(p, { post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) }); } }).start();
-  { // Kalshi hunter: checks the board every 15 min 10am-11pm Chicago; Claude researches only when lines moved or new games appeared.
+  { // Kalshi hunter: round the clock, board check every 15 min; Claude hunts when under the deploy target or lines moved (max 48/day).
     const { startHuntSchedule } = await import('./kalshi/hunt.mjs'), fs = await import('node:fs'), path = await import('node:path');
     const tr = createKalshiTrader({ connection: kc });
     startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) });

@@ -64,12 +64,12 @@ export function changed(prev, next, moveCents = 3) {
   for (const [t, a] of next) { const b = prev.get(t); if (b === undefined || Math.abs(a - b) >= moveCents) return true; }
   return false;
 }
-export function startHuntSchedule({ dataDir, post, everyMin = 15, maxGapH = 2, perDay = 24, moveCents = 3, rulesFn, deployedFn = null, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
+export function startHuntSchedule({ dataDir, post, everyMin = 15, maxGapH = 2, perDay = 48, moveCents = 3, rulesFn, deployedFn = null, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
   const file = path.join(dataDir, 'kalshi-hunt.json'); let busy = false;
   const day = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(t);
   const tick = async () => {
     if (busy) return; const t = now(), hr = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' }).format(t));
-    if (hr < 10 || hr >= 23) return;
+    void hr; // round the clock: eSoccer, crypto, FX and overseas sports trade 24/7
     let st = {}; try { st = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
     const today = day(t), count = st.day === today ? st.count ?? 0 : 0;
     if (count >= perDay) return;
