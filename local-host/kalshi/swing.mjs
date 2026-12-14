@@ -68,7 +68,7 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
             await post(`🎢 Swing ${why}: sold ${sold} ${pos.side.toUpperCase()} ${m.ticker.split('-')[0].replace(/^KX/, '')} @ ${c(bid)}¢ (in ${c(pos.entry)}¢, ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} before fees)`);
             if (sold >= pos.count - 0.005) { delete st.open[m.ticker]; st.cooldown[m.ticker] = t; } else pos.count = Math.round((pos.count - sold) * 100) / 100;
           } else if ((r.blocked ?? []).some(b => /cannot sell|you hold 0/.test(b))) delete st.open[m.ticker];
-        } catch { /* try again next tick */ }
+        } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; /* try again next tick */ }
         continue;
       }
       // look for an entry
@@ -87,7 +87,7 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
           const r = await trader.order({ action: 'buy', outcome: side, ticker: m.ticker, count, price: ask, confirm: true, owner: true, by: 'swing', prob: Math.min(0.99, ask + 0.02), why: whyTxt });
           if (r.sent && Number(r.filled) > 0) { st.open[m.ticker] = { side, count: Number(r.filled), entry: ask, peak: side === 'yes' ? s.yb : s.nb, at: t }; await post(`🎢 Swing buy: ${r.filled} ${side.toUpperCase()} ${name} @ ${c(ask)}¢ — low of a ${range}¢ swing`); }
           else st.cooldown[m.ticker] = t;
-        } catch { st.cooldown[m.ticker] = t; }
+        } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[m.ticker] = t - O.cooldownMs + 10_000; } // retry in 10s (e.g. Kalshi rate limit)
         break;
       }
     }
