@@ -57,8 +57,16 @@ test('ranks the biggest swingers first and holds several at once; skips crumb-si
 
 test('protector: past -40% it cuts even if bouncing; at most 2 swings betting the same way', async () => {
   const r = rig(); await r.run('KXETH15M-A', DIP);
-  await r.run('KXETH15M-A', [0.16, 0.12, 0.15, 0.11]);
+  const sells = () => r.orders.filter(o => o.action === 'sell').length;
+  await r.run('KXETH15M-A', [0.16, 0.12, 0.11, 0.12, 0.11, 0.11, 0.2]); // flash dip right after buying: no sell (90s grace, needs a sustained drop)
+  assert.equal(sells(), 0, 'gave it a chance');
+  await r.run('KXETH15M-A', Array.from({ length: 40 }, (_, i) => (i % 2 ? 0.12 : 0.11))); // stays past -40% for 2 min
   assert.match(r.posts.at(-1), /protector/);
+});
+
+test('no buys with under 6 minutes left: no time for a swing to come back', async () => {
+  const r = rig({ closeMin: 6.5 }); await r.run('KXETH15M-A', DIP);
+  assert.equal(r.orders.length, 0);
 });
 
 test('swing is off unless the rule is on', async () => {

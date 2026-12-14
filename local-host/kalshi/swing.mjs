@@ -18,11 +18,11 @@ export const SWING_DEFAULTS = Object.freeze({
   trailCents: 1,                     // …and it ticked down from its peak, or it is in the top 25% of its range
   topZone: 0.25,
   deadMs: 3 * 60_000, bounceCents: 2, // a loser is sold early only if, over 3 min, it never bounced 2¢ off a low and is still at its low
-  enterBeforeCloseMs: 2 * 60_000, exitBeforeCloseMs: 90_000, salvageMinBid: 0.03,
+  enterBeforeCloseMs: 6 * 60_000, exitBeforeCloseMs: 90_000, salvageMinBid: 0.03, // owner: give it a chance — no buys inside the protector's last-5-min window
   patternMs: 6 * 60_000, upCents: 3, minUps: 2, // each market must already have bounced up ≥3¢ at least twice in the last 6 min (owner: look for ups)
   idealLo: 0.25, idealHi: 0.30,      // owner: 25-30¢ is the ideal entry; ranked first
   btc: { minUps: 3, minRangeCents: 8, sizeFrac: 0.5 }, // owner: Bitcoin moves slower — stricter pattern, half size
-  cutLossPct: 40, lateMs: 5 * 60_000, lateCutPct: 20, // protector (owner): past -40% a side rarely comes back — cut; inside the last 5 min cut at -20%
+  cutLossPct: 40, lateMs: 5 * 60_000, lateCutPct: 20, protectGraceMs: 90_000, protectTicks: 5, sellRetryMs: 4_000, // protector waits 90s after a buy and needs 5 checks in a row below the line (no flash-dip sells); // protector (owner): past -40% a side rarely comes back — cut; inside the last 5 min cut at -20%
   sameWayMax: 2,                     // owner: crypto moves together — at most 2 swings betting the same way (up = YES, down = NO)
   maxOpen: 6, buysPerStep: 2, cooldownMs: 5_000, perTradePct: 20, minTradeFrac: 0.5, // real size per swing; skip anything under half of that
 });
@@ -91,21 +91,21 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         let why = null;
         if (net >= O.minNetCents) why = fromPeak >= O.trailCents ? 'up, turning' : inTop ? 'up, top of swing' : left <= O.exitBeforeCloseMs ? 'up, closing' : null;
         else if (left <= O.exitBeforeCloseMs) why = bid >= O.salvageMinBid ? 'closing' : null; // under ~3¢ there is nothing to save: let it settle
-        else if (bid <= pos.entry * (1 - O.cutLossPct / 100) || (left <= O.lateMs && bid <= pos.entry * (1 - O.lateCutPct / 100))) why = left <= O.lateMs && bid > pos.entry * (1 - O.cutLossPct / 100) ? 'protector: down late, no time to recover' : 'protector: too far down to come back';
+        else if ((pos.under = (bid <= pos.entry * (1 - O.cutLossPct / 100) || (left <= O.lateMs && bid <= pos.entry * (1 - O.lateCutPct / 100))) ? (pos.under ?? 0) + 1 : 0) >= O.protectTicks && t - pos.at >= O.protectGraceMs) why = left <= O.lateMs && bid > pos.entry * (1 - O.cutLossPct / 100) ? 'protector: down late, no time to recover' : 'protector: too far down to come back';
         else { // losing with time left: hold while it keeps bouncing; sell only if the pattern died
           const recent = h.filter(x => t - x.t <= O.deadMs), rm = mids(recent, pos.side);
           let bounced = false, low = Infinity; for (const v of rm) { low = Math.min(low, v); if (c(v - low) >= O.bounceCents) { bounced = true; break; } }
           const covered = recent.length && t - recent[0].t >= O.deadMs * 0.9 && t - pos.at >= O.deadMs;
           if (covered && !bounced && c(rm.at(-1) - Math.min(...rm)) <= 0) why = 'no bounce, sliding';
         }
-        if (!why || bid <= 0) continue;
+        if (!why || bid <= 0 || (why !== 'closing' && t < (pos.retryAt ?? 0))) continue; // an unfilled sell waits a few seconds instead of chasing the price down
         try {
           let r; for (let i = 0; i < 3; i++) { try { r = await trader.order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: bid, confirm: true, owner: true, by: 'swing' }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; await sleep(1200); } }
           if (r.sent) {
             const sold = Number(r.filled ?? 0), pnl = Math.round(sold * (bid - pos.entry - fee(pos.entry) - fee(bid)) * 100) / 100;
             if (sold > 0) { st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pnl) * 100) / 100;
               await post(`🎢 Swing sell (${why}): ${sold} ${pos.side.toUpperCase()} ${m.ticker.split('-')[0].replace(/^KX/, '')} @ ${c(bid)}¢ (in ${c(pos.entry)}¢, ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} after fees)`); }
-            if (sold >= pos.count - 0.005) { delete st.open[m.ticker]; st.cooldown[m.ticker] = t; } else pos.count = Math.round((pos.count - sold) * 100) / 100;
+            if (sold >= pos.count - 0.005) { delete st.open[m.ticker]; st.cooldown[m.ticker] = t; } else { if (sold <= 0) pos.retryAt = t + O.sellRetryMs; pos.count = Math.round((pos.count - sold) * 100) / 100; }
           } else if ((r.blocked ?? []).some(b => /cannot sell|you hold 0/.test(b))) delete st.open[m.ticker];
         } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; }
         continue;
