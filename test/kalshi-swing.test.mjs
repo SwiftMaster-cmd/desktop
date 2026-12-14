@@ -15,7 +15,7 @@ test('swing: buys near the low after it turns up, trails the rise, sells before 
   const sw = createSwing({ trader, dataDir, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {} });
   const path_ = [0.5, 0.52, 0.55, 0.5, 0.45, 0.42, 0.4, 0.39, 0.38, 0.38, 0.38, 0.38, 0.385, 0.39, 0.4]; // swing down then turns up
   for (const p of path_) { yes = p; await sw.step(); t += 3000; }
-  const buy = orders.find(o => o.action === 'buy'); assert.ok(buy, 'bought'); assert.equal(buy.outcome, 'yes'); assert.equal(buy.by, 'swing'); assert.match(buy.why, /near the low of its 8-min range/);
+  const buy = orders.find(o => o.action === 'buy'); assert.ok(buy, 'bought'); assert.equal(buy.outcome, 'yes'); assert.equal(buy.by, 'swing'); assert.match(buy.why, /near the low of its 3-min range/);
   for (const p of [0.43, 0.46, 0.49, 0.5, 0.48]) { yes = p; await sw.step(); t += 3000; }
   const sell = orders.find(o => o.action === 'sell'); assert.ok(sell, 'sold into the rise'); assert.ok(sell.price > buy.price + 0.03, `sold ${sell.price} vs bought ${buy.price}`);
   assert.match(posts.at(-1), /Swing trail: sold/);

@@ -5,18 +5,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const SWING_SERIES = ['KXBTC15M', 'KXETH15M', 'KXSOL15M', 'KXXRP15M', 'KXDOGE15M', 'KXHYPE15M', 'KXBNB15M'];
+export const SWING_SERIES = ['KXBTC15M', 'KXETH15M', 'KXSOL15M', 'KXXRP15M', 'KXDOGE15M', 'KXHYPE15M', 'KXBNB15M', 'KXBTCD', 'KXETHD', 'KXSOLD', 'KXXRPD'];
 export const SWING_DEFAULTS = Object.freeze({
-  pollMs: 3_000, discoverMs: 60_000, windowMs: 8 * 60_000,
-  minRangeCents: 10,     // only markets that swing at least this much in the window
-  entryZone: 0.25,       // buy when the side's mid is in the bottom 25% of its range…
+  pollMs: 3_000, discoverMs: 60_000, windowMs: 3 * 60_000,
+  minRangeCents: 6,     // only markets that swing at least this much in the window
+  entryZone: 0.4,       // buy when the side's mid is in the bottom 25% of its range…
   turnCents: 1,          // …and has ticked up at least this much off its latest low
   armCents: 7,           // start trailing once up this much from entry (fees are ~3.5¢ round trip at 50¢, so the smallest trailing exit still nets ~+1.5¢)
   trailCents: 2,         // sell when it gives back this much from the peak (sell while rising, not at the win)
   takeCents: 14,         // or sell outright at this gain
   stopCents: 10,         // protector: sell if down this much
   minAsk: 0.15, maxAsk: 0.85,
-  enterBeforeCloseMs: 3 * 60_000, exitBeforeCloseMs: 90_000,
+  enterBeforeCloseMs: 2 * 60_000, exitBeforeCloseMs: 90_000,
   cooldownMs: 30_000, perTradePct: 8,
 });
 
@@ -34,8 +34,11 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
 
   async function discover() {
     const found = [];
-    for (const s of SWING_SERIES) { try { for (const m of (await get(`/markets?status=open&series_ticker=${s}`)).markets ?? []) found.push(m.ticker); } catch {} }
-    tickers = found; discoveredAt = now();
+    for (const s of SWING_SERIES) { try {
+      const ms = ((await get(`/markets?status=open&series_ticker=${s}`)).markets ?? []).filter(m => { const a = Number(m.yes_ask_dollars); return a >= 0.15 && a <= 0.85 && Date.parse(m.close_time ?? '') - now() > 3 * 60_000; });
+      ms.sort((x, y) => Math.abs(Number(x.yes_ask_dollars) - 0.5) - Math.abs(Number(y.yes_ask_dollars) - 0.5)); for (const m of ms.slice(0, 4)) found.push(m.ticker);
+    } catch {} }
+    tickers = found.slice(0, 40); discoveredAt = now();
   }
   function record(m) {
     const t = now(), close = Date.parse(m.close_time ?? '');
@@ -72,7 +75,7 @@ export function createSwing({ trader, dataDir, post = async () => {}, fetchImpl 
         continue;
       }
       // look for an entry
-      if (left < O.enterBeforeCloseMs || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs || h.length < 10) continue;
+      if (left < O.enterBeforeCloseMs || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs || h.length < 4) continue;
       for (const side of ['yes', 'no']) {
         const ms = mids(h, side), hi = Math.max(...ms), lo = Math.min(...ms), range = c(hi - lo), mid = ms.at(-1);
         const ask = side === 'yes' ? s.ya : s.na, recentLo = Math.min(...ms.slice(-7));
