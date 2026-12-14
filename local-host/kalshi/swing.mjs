@@ -7,7 +7,7 @@ import path from 'node:path';
 
 export const SWING_SERIES = ['KXBTC15M', 'KXETH15M', 'KXSOL15M', 'KXXRP15M', 'KXDOGE15M', 'KXHYPE15M', 'KXBNB15M', 'KXBTCD', 'KXETHD', 'KXSOLD', 'KXXRPD'];
 export const SWING_DEFAULTS = Object.freeze({
-  pollMs: 3_000, discoverMs: 60_000, windowMs: 3 * 60_000,
+  pollMs: 1_000, discoverMs: 60_000, windowMs: 3 * 60_000,
   minRangeCents: 6,     // only markets that swing at least this much in the window
   entryZone: 0.4,       // buy when the side's mid is in the bottom 25% of its range…
   turnCents: 1,          // …and has ticked up at least this much off its latest low
@@ -17,7 +17,7 @@ export const SWING_DEFAULTS = Object.freeze({
   stopPct: 30,           // protector: sell if down 30%
   minAsk: 0.15, maxAsk: 0.40, minSwingPct: 30, maxOpen: 5, // owner: no ~50¢ coin flips — cheap sides that swing ≥30% of their price; several at once
   enterBeforeCloseMs: 2 * 60_000, exitBeforeCloseMs: 90_000,
-  cooldownMs: 30_000, perTradePct: 8,
+  cooldownMs: 5_000, perTradePct: 20, // owner: real dollars per swing (20% of account), all swings + bets ≤ 40%
 });
 
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;

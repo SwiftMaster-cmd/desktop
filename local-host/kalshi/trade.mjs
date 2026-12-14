@@ -168,8 +168,9 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       const tier = parlay ? 'parlay' : oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
       const value = access.balanceUSD != null && access.portfolioValueUSD != null ? access.balanceUSD + access.portfolioValueUSD : null;
       if (tierPct != null && value === null) why.push('account value unreadable, so the ' + tier + ' % cap cannot be checked');
-      const caps = [R['max' + T + 'USD'], tierPct != null && value !== null ? Math.floor(value * tierPct) / 100 : null].filter(c => c != null), tierCap = caps.length ? Math.min(...caps) : null;
-      const capNote = tierPct != null && value !== null ? ` (${tierPct}% of ${usd(value)} account)` : '';
+      const capPct = by === 'swing' && R.swingTradePct != null ? R.swingTradePct : tierPct; // swings size by their own % (owner: 20%)
+      const caps = [by === 'swing' ? null : R['max' + T + 'USD'], capPct != null && value !== null ? Math.floor(value * capPct) / 100 : null].filter(c => c != null), tierCap = caps.length ? Math.min(...caps) : null;
+      const capNote = capPct != null && value !== null ? ` (${capPct}% of ${usd(value)} account)` : '';
       const sameSide = outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0), stake = maxCost + sameSide * price;
       if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}${capNote}`);
       const open = new Set([...B.held.keys(), ...B.resting.keys()]);
@@ -264,7 +265,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { swing: 'bool', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { swingTradePct: 'pct', swing: 'bool', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
