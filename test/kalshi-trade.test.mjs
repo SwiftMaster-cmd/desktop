@@ -254,3 +254,13 @@ test('variety: at most N markets per sport/series', async () => {
   const { trader } = setup({ book: [pos('KX-A'), pos('KX-B')], rules: { maxPerSeries: 2, maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
   assert.match((await buy(trader, { count: 1 })).blocked.join(), /already 2 bets in KX; the limit is 2 per sport/);
 });
+
+test('sport and game grouping: props count toward their sport, one bet per game', async () => {
+  const { sportOf, gameOf } = await import('../local-host/kalshi/trade.mjs');
+  assert.equal(sportOf('KXNBAPTS-26DEC13NOPSAC-X'), 'NBA'); assert.equal(sportOf('KXBTC15M-26DEC132100-00'), 'CRYPTO'); assert.equal(sportOf('KXESOCCERGAME-A-B'), 'ESOCCER');
+  assert.equal(gameOf('KXNBAREB-26DEC13NOPSAC-Y'), '26DEC13NOPSAC');
+  const pos = t => ({ ticker: t, position_fp: '1', market_exposure_dollars: '0.4' });
+  const { trader } = setup({ book: [pos('KXNBAPTS-26DEC13NOPSAC-ZW')], rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
+  const r = await trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXNBAREB-26DEC13NOPSAC-JV', count: 1, price: 0.6 });
+  assert.match(r.blocked.join(), /already betting this game via KXNBAPTS-26DEC13NOPSAC-ZW/);
+});

@@ -25,6 +25,11 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
+// Sport of a market from its series ticker (KXNBAPTS -> NBA, KXBTC15M -> CRYPTO, KXESOCCERGAME -> ESOCCER); game = the shared game code (26DEC13NOPSAC).
+const SPORTS = ['NCAAMB', 'NCAAWB', 'NCAAF', 'NBA', 'WNBA', 'NFL', 'NHL', 'MLB', 'ESOCCER', 'EPL', 'UCL', 'LALIGA', 'SERIEA', 'BUNDESLIGA', 'LIGAMX', 'MLS', 'ATP', 'WTA', 'ITF', 'UFC', 'BOXING', 'VOLLEYBALL', 'DOTA2', 'LOL', 'CS2', 'VALORANT', 'EBASKETBALL', 'EFOOTBALL', 'T20', 'CRICKET'];
+const CRYPTO = /^KX(BTC|ETH|SOL|XRP|BCH|DOGE|LTC|ADA|AVAX|LINK|SHIBA|HYPE|BNB|ZEC|NEAR|CRYPTOLEAD)/, FX = /^KX(EUR|USD|GBP|AUD|JPY|CAD|MXN|CNH)/, COMMOD = /^KX(GOLD|SILVER|WTI|BRENT|NATGAS|COPPER|PLATINUM|PALLADIUM)/;
+export const sportOf = ticker => { const s = String(ticker).split('-')[0]; if (CRYPTO.test(s)) return 'CRYPTO'; if (FX.test(s)) return 'FX'; if (COMMOD.test(s)) return 'COMMOD'; const hit = SPORTS.find(x => s.startsWith('KX' + x)); return hit ?? s; };
+export const gameOf = ticker => String(ticker).split('-')[1] ?? null;
 export const oddsTier = p => p < 0.35 ? 'longshot' : p <= 0.65 ? 'tossup' : 'favorite';
 const fixed4 = n => (Math.round(n * 10000) / 10000).toFixed(4);
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
@@ -163,8 +168,10 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       const sameSide = outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0), stake = maxCost + sameSide * price;
       if (tierCap != null && stake > tierCap) why.push(`${usd(stake)} in this market (${sameSide ? 'incl. ' + sameSide + ' held, ' : ''}${tier} at ${Math.round(price * 100)}¢) is over the ${tier} cap ${usd(tierCap)}${capNote}`);
       const open = new Set([...B.held.keys(), ...B.resting.keys()]);
-      const series = ticker.split('-')[0], sameSeries = [...open].filter(t => t.split('-')[0] === series && t !== ticker).length;
-      if (R.maxPerSeries != null && !open.has(ticker) && sameSeries >= R.maxPerSeries) why.push(`already ${sameSeries} bets in ${series}; the limit is ${R.maxPerSeries} per sport — pick another sport`);
+      const sport = sportOf(ticker), sameSport = [...open].filter(t => sportOf(t) === sport && t !== ticker).length;
+      if (R.maxPerSeries != null && !open.has(ticker) && sameSport >= R.maxPerSeries) why.push(`already ${sameSport} bets in ${sport}; the limit is ${R.maxPerSeries} per sport — pick another sport`);
+      const game = gameOf(ticker), sameGame = !['CRYPTO', 'FX', 'COMMOD'].includes(sport) && game ? [...B.held.keys()].find(t => t !== ticker && sportOf(t) === sport && gameOf(t) === game) : null;
+      if (sameGame) why.push(`already betting this game via ${sameGame}; one bet per game so not everything rides on one result`);
       if (R.maxOpenMarkets != null && !open.has(ticker) && open.size >= R.maxOpenMarkets) why.push(`already in ${open.size} markets; the limit is ${R.maxOpenMarkets} at once`);
       if (R.maxTotalPct != null) {
         const restingCost = [...B.resting.values()].reduce((a, b) => a + b, 0), total = B.exposure + restingCost + maxCost, lim = value === null ? null : Math.floor(value * R.maxTotalPct) / 100;

@@ -4,12 +4,12 @@ import { candidates, huntPrompt, hunt, startHuntSchedule } from '../local-host/k
 
 const NOW = Date.parse('2026-12-13T21:00:00Z');
 const mk = (ticker, bid, ask, hoursOut) => ({ ticker, yes_sub_title: ticker.slice(-3), yes_bid_dollars: String(bid), yes_ask_dollars: String(ask), volume_24h_fp: '1000', expected_expiration_time: new Date(NOW + hoursOut * 3600_000).toISOString() });
-const fetchImpl = async url => ({ json: async () => ({ markets: url.includes('KXNBAGAME') ? [mk('G-SOON', 0.4, 0.42, 3), mk('G-WIDE', 0.3, 0.4, 3), mk('G-LATER', 0.5, 0.51, 50), mk('G-DONE', 0.98, 0.99, 2)] : [] }) });
+const fetchImpl = async url => ({ json: async () => ({ markets: [mk('G-SOON', 0.4, 0.42, 3), mk('G-WIDE', 0.3, 0.4, 3), mk('G-LATER', 0.5, 0.51, 50), mk('G-DONE', 0.98, 0.99, 2)] }) });
 
 test('hunt candidates: soon, priced and tight-spread markets only', async () => {
   const list = await candidates({ fetchImpl, now: NOW, skip: new Set() });
-  assert.equal((await candidates({ fetchImpl, now: NOW, skip: new Set(['KXNBAGAME']) })).length, 0, 'refused series are skipped');
-  assert.equal(list.length, 1); assert.match(list[0], /^\[NBAGAME\] G-SOON \| OON \| YES 40\/42¢/);
+  assert.equal((await candidates({ fetchImpl, now: NOW, skip: new Set(['G']) })).length, 0, 'refused series are skipped');
+  assert.equal(list.length, 1); assert.match(list[0], /^\[G\] G-SOON \| OON \| YES 40\/42¢/);
 });
 
 test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', async () => {
@@ -23,7 +23,7 @@ test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', 
 test('schedule: code checks every 15 min; Claude runs only when the board changed (or 2h passed), capped per day', async () => {
   const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, ask = 0.42; const runs = [];
-  const fx = async u => ({ json: async () => ({ markets: u.includes('KXNBAGAME') ? [mk('G-SOON', ask - 0.02, ask, 3)] : [] }) });
+  const fx = async u => ({ json: async () => ({ markets: [mk('G-SOON', ask - 0.02, ask, 3)] }) });
   const sch = startHuntSchedule({ dataDir, fs, path, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, perDay: 3, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop();
   await sch.tick(); assert.equal(runs.length, 1, 'first look');
@@ -36,7 +36,7 @@ test('schedule: code checks every 15 min; Claude runs only when the board change
 test('deploy target: under it (e.g. after a game settles) the hunter runs even when no line moved, and is told the room', async () => {
   const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, inPlay = 4; const runs = [];
-  const fx = async u => ({ json: async () => ({ markets: u.includes('KXNBAGAME') ? [mk('G-SOON', 0.4, 0.42, 3)] : [] }) });
+  const fx = async u => ({ json: async () => ({ markets: [mk('G-SOON', 0.4, 0.42, 3)] }) });
   const sch = startHuntSchedule({ dataDir, fs, path, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true, caps: { deployTargetPct: 40 } }), deployedFn: async () => ({ valueUSD: 10, inPlayUSD: inPlay }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop();
   await sch.tick(); assert.equal(runs.length, 1);
