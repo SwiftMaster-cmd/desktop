@@ -1,5 +1,5 @@
 // Crypto swing trader (owner's design, 2026-12-13; reworked 2026-12-14 on owner feedback): 15-minute crypto markets swing back and
-// forth. Plain code checks them every second, buys the cheap side (25-30¢ preferred) of the BIGGEST swingers that have already bounced up repeatedly, near the low once they turn up (several
+// forth. Plain code checks them every second, buys the side the market is moving toward (25-30¢ preferred) on a pullback, among the BIGGEST swingers that have already bounced up repeatedly — never against the trend, and switches sides when the market turns once they turn up (several
 // at once, real size, no crumbs), and sells as soon as a position is up after fees and stops rising (or reaches the top of its
 // range). No fixed % targets. Losers are held while there is time and the price keeps bouncing; they are sold only when the
 // pattern dies (no bounce, still sliding) or close is near. Only this trader may sell its positions (trade.mjs guard).
@@ -12,7 +12,10 @@ export const SWING_SERIES = ['KXBTC15M', 'KXETH15M', 'KXSOL15M', 'KXXRP15M', 'KX
 export const SWING_DEFAULTS = Object.freeze({
   pollMs: 1_000, discoverMs: 60_000, windowMs: 3 * 60_000,
   minRangeCents: 6, minSwingPct: 30, // a market qualifies if its side swung at least 6¢ and ≥30% of its price in the window
-  entryZone: 0.4, turnCents: 1,      // buy in the bottom 40% of the range once it has ticked up off the low
+  turnCents: 1,                      // entry: the side has ticked up off its last-few-seconds low…
+  trendMs: 4 * 60_000, trendMinMs: 60_000, trendMinCents: 2, // …it is GAINING over the last 4 min (the market is moving its way; owner: never buy against the market)…
+  pullbackFrac: 0.2, pullbackMinCents: 2, pullbackMs: 90_000, // …and it is buying a pullback from its recent high, not the top
+  broadCents: 2,                      // if most coins' 15-min markets moved ≥2¢ one way, only buy that way (they move together)
   minAsk: 0.15, maxAsk: 0.40,        // high-risk cheap sides (owner: careful with ~50¢ coin flips — stay out of them; no sub-15¢ lottery tickets)
   minNetCents: 1,                    // "if it's up, sell": up at least 1¢ per contract after both fees…
   trailCents: 1,                     // …and it ticked down from its peak, or it is in the top 25% of its range
@@ -30,7 +33,12 @@ export const SWING_DEFAULTS = Object.freeze({
 export function upSwings(ms, stepCents) { let ups = 0, low = Infinity, high = -Infinity, rising = false;
   for (const v of ms) { const x = Math.round(v * 100); if (!rising) { low = Math.min(low, x); if (x - low >= stepCents) { ups++; rising = true; high = x; } } else { high = Math.max(high, x); if (high - x >= stepCents) { rising = false; low = x; } } }
   return ups; }
-const fee = p => 0.07 * p * (1 - p); // Kalshi taker fee per contract (estimate; rounded up per order by Kalshi)
+const fee = p => 0.07 * p * (1 - p);
+// Side's move in ¢ over the trend window (needs ≥ trendMinMs of history), or null.
+function trendOf(h, side, t, O = SWING_DEFAULTS) {
+  const w = h.filter(x => t - x.t <= O.trendMs); if (w.length < 2 || w.at(-1).t - w[0].t < O.trendMinMs) return null;
+  const m = x => side === 'yes' ? (x.yb + x.ya) / 2 : (x.nb + x.na) / 2; return Math.round((m(w.at(-1)) - m(w[0])) * 100);
+} // Kalshi taker fee per contract (estimate; rounded up per order by Kalshi)
 export const swingOwnedFile = (home = homedir()) => path.join(home, '.local/state/kalshi-bot/swing-owned.json');
 export function swingOwned(home = homedir()) { try { return new Set(JSON.parse(fs.readFileSync(swingOwnedFile(home), 'utf8')).tickers ?? []); } catch { return new Set(); } }
 
@@ -61,7 +69,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const t = now(), close = Date.parse(m.close_time ?? '');
     const s = { t, yb: num(m.yes_bid_dollars), ya: num(m.yes_ask_dollars), nb: num(m.no_bid_dollars), na: num(m.no_ask_dollars), close };
     if ([s.yb, s.ya, s.nb, s.na].some(x => x === null)) return null;
-    const h = (hist.get(m.ticker) ?? []).filter(x => t - x.t <= Math.max(O.windowMs, O.patternMs)); h.push(s); hist.set(m.ticker, h); return s;
+    const h = (hist.get(m.ticker) ?? []).filter(x => t - x.t <= Math.max(O.windowMs, O.patternMs, O.trendMs)); h.push(s); hist.set(m.ticker, h); return s;
   }
   // side view of the history: mid of that side
   const mids = (h, side) => h.map(x => side === 'yes' ? (x.yb + x.ya) / 2 : (x.nb + x.na) / 2);
@@ -77,10 +85,13 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const byTicker = new Map(markets.map(m => [m.ticker, m]));
     for (const [ticker, pos] of Object.entries(st.open)) {
       const m = byTicker.get(ticker), closeTime = m ? m.close_time : pos.closeTime, close = typeof closeTime === 'string' ? Date.parse(closeTime) : NaN;
-      if (['determined', 'finalized', 'settled'].includes(m?.status) || (Number.isFinite(close) && close <= t)) { delete st.open[ticker]; hist.delete(ticker); }
+      if (['determined', 'finalized', 'settled'].includes(m?.status) || (Number.isFinite(close) && close <= t)) { delete st.open[ticker]; if (st.lost) delete st.lost[ticker]; hist.delete(ticker); }
       else if (m && Number.isFinite(close)) pos.closeTime = new Date(close).toISOString();
     }
     const cands = [];
+    // Broad direction: median 4-min YES move across the 15-min coin markets. +1 = coins going up, -1 = down, 0 = mixed.
+    const moves = markets.filter(m => /15M-/.test(m.ticker)).map(m => trendOf(hist.get(m.ticker) ?? [], 'yes', t)).filter(x => x !== null).sort((a, b) => a - b);
+    const med = moves.length ? moves[Math.floor(moves.length / 2)] : 0, broad = moves.length >= 2 && med >= O.broadCents ? 1 : moves.length >= 2 && med <= -O.broadCents ? -1 : 0;
     for (const m of markets) {
       const s = record(m); if (!s || m.status !== 'active') continue;
       const h = hist.get(m.ticker), pos = st.open[m.ticker], left = s.close - t;
@@ -105,6 +116,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
             const sold = Number(r.filled ?? 0), pnl = Math.round(sold * (bid - pos.entry - fee(pos.entry) - fee(bid)) * 100) / 100;
             if (sold > 0) { st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pnl) * 100) / 100;
               await post(`🎢 Swing sell (${why}): ${sold} ${pos.side.toUpperCase()} ${m.ticker.split('-')[0].replace(/^KX/, '')} @ ${c(bid)}¢ (in ${c(pos.entry)}¢, ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} after fees)`); }
+            if (sold > 0 && pnl < 0) (st.lost ??= {})[m.ticker] = pos.side;
             if (sold >= pos.count - 0.005) { delete st.open[m.ticker]; st.cooldown[m.ticker] = t; } else { if (sold <= 0) pos.retryAt = t + O.sellRetryMs; pos.count = Math.round((pos.count - sold) * 100) / 100; }
           } else if ((r.blocked ?? []).some(b => /cannot sell|you hold 0/.test(b))) delete st.open[m.ticker];
         } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; }
@@ -117,9 +129,13 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         const ups = upSwings(mids(h, side), O.upCents);
         const ask = side === 'yes' ? s.ya : s.na, recentLo = Math.min(...ms.slice(-7));
         if (range < need.minRangeCents || range < c(ask) * O.minSwingPct / 100 || ask < O.minAsk || ask > O.maxAsk || ups < need.minUps) continue;
-        if (!(mid <= lo + (hi - lo) * O.entryZone + 0.005 && c(mid - recentLo) >= O.turnCents)) continue;
+        if (st.lost?.[m.ticker] === side) continue; // lost on this side here already: only the other side, if the market turns
+        const tr = trendOf(h, side, t); if (tr === null || tr < O.trendMinCents) continue; // must be rising with the market
+        if (broad !== 0 && (side === 'yes' ? 1 : -1) !== broad) continue; // never against where all the coins are going
+        const recentHi = Math.max(...mids(h.filter(x => t - x.t <= O.pullbackMs), side)), pull = c(recentHi - mid);
+        if (pull < Math.max(O.pullbackMinCents, range * O.pullbackFrac) || c(mid - recentLo) < O.turnCents) continue;
         const band = ask >= O.idealLo - 0.005 && ask <= O.idealHi + 0.005 ? 1.5 : ask >= 0.20 && ask <= 0.35 ? 1.2 : 1;
-        cands.push({ m, s, side, ask, range, lo, hi, mid, recentLo, left, ups, btc, swingPct: range / c(ask), score: range / c(ask) * band * Math.min(1.5, 1 + (ups - need.minUps) * 0.15) });
+        cands.push({ m, s, side, ask, range, lo, hi, mid, recentLo, left, ups, btc, tr, pull, swingPct: range / c(ask), score: range / c(ask) * band * Math.min(1.5, 1 + (ups - need.minUps) * 0.15) * (1 + Math.min(tr, 10) / 20) });
       }
     }
     cands.sort((x, y) => y.score - x.score); // big swings, proven ups, 25-30¢ first
