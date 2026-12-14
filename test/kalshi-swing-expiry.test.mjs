@@ -10,7 +10,8 @@ const CURRENT = 'KXETH15M-CURRENT';
 const CLOSE = new Date(START + 15 * 60_000).toISOString();
 const EXPIRED = new Date(START - 15 * 60_000).toISOString();
 const position = extra => ({ side: 'no', count: 1, entry: 0.25, peak: 0.25, at: START - 60_000, ...extra });
-const DIP = [0.30, 0.27, 0.31, 0.27, 0.31, 0.28, 0.30, 0.31, 0.32, 0.28, 0.25, 0.22, 0.21, 0.20, 0.20, 0.20, 0.20, 0.205, 0.21, 0.22];
+// A valid entry setup under trend-following rules: the side is gaining with proven ups, then a pullback that turns up.
+const DIP = [0.13, 0.13, 0.14, 0.13, 0.14, 0.14, 0.18, 0.15, 0.19, 0.16, 0.21, 0.18, 0.24, 0.27, 0.31, 0.29, 0.27, 0.26, 0.26, 0.265, 0.27];
 
 function rig(t, { open = {}, extraMarkets = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swing-expiry-'));
