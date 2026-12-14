@@ -230,7 +230,7 @@ memberSpace.startTracking();
   { // Kalshi hunter: checks the board every 15 min 10am-11pm Chicago; Claude researches only when lines moved or new games appeared.
     const { startHuntSchedule } = await import('./kalshi/hunt.mjs'), fs = await import('node:fs'), path = await import('node:path');
     const tr = createKalshiTrader({ connection: kc });
-    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) });
+    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) });
   }
 }
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare

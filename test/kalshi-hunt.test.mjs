@@ -13,8 +13,8 @@ test('hunt candidates: soon, priced and tight-spread markets only', async () => 
 
 test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', async () => {
   const runs = [], posts = [];
-  const r = await hunt({ fetchImpl: async u => fetchImpl(u), rules: { judgment: { minEdgePct: 5 } }, post: async t => posts.push(t), run: async a => { runs.push(a); return { code: 0, out: 'thinking...\nPASS: lines look efficient' }; } });
-  assert.equal(r.ok, true); assert.equal(runs[0].model, 'sonnet'); assert.match(runs[0].prompt, /write your own probability before weighing the price/); assert.match(runs[0].prompt, /Never force a bet/);
+  const r = await hunt({ now: NOW, fetchImpl: async u => fetchImpl(u), rules: { judgment: { minEdgePct: 5 } }, post: async t => posts.push(t), run: async a => { runs.push(a); return { code: 0, out: 'thinking...\nPASS: lines look efficient' }; } });
+  assert.equal(r.ok, true); assert.equal(runs[0].model, 'sonnet'); assert.match(runs[0].prompt, /write your own probability before weighing the price/); assert.match(runs[0].prompt, /Never bet against your own estimate/);
   assert.match(posts[0], /Kalshi hunt — PASS: lines look efficient/);
   assert.match(huntPrompt({ list: [], rules: {} }), /\(none\)/);
 });
@@ -30,4 +30,16 @@ test('schedule: code checks every 15 min; Claude runs only when the board change
   ask = 0.46; t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 2, '4¢ move: hunt');
   t += 2 * 3600_000; await sch.tick(); assert.equal(runs.length, 3, '2h forced look');
   ask = 0.6; t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 3, 'daily cap');
+});
+
+test('deploy target: under it (e.g. after a game settles) the hunter runs even when no line moved, and is told the room', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, inPlay = 4; const runs = [];
+  const fx = async u => ({ json: async () => ({ markets: u.includes('KXNFLGAME') ? [mk('G-SOON', 0.4, 0.42, 3)] : [] }) });
+  const sch = startHuntSchedule({ dataDir, fs, path, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true, caps: { deployTargetPct: 40 } }), deployedFn: async () => ({ valueUSD: 10, inPlayUSD: inPlay }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
+  sch.stop();
+  await sch.tick(); assert.equal(runs.length, 1);
+  t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 1, 'fully deployed and nothing moved');
+  inPlay = 1; t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 2, 'a game settled: under target, hunt');
+  assert.match(runs[1].prompt, /about 40% in play.*about \$3\.00 to place now/s);
 });
