@@ -248,3 +248,9 @@ test('never bets both sides of one game', async () => {
   const r = await trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXEV-UTA', count: 1, price: 0.6 });
   assert.match(r.blocked.join(), /already hold KXEV-MIN in this same game/);
 });
+
+test('variety: at most N markets per sport/series', async () => {
+  const pos = t => ({ ticker: t, position_fp: '1', market_exposure_dollars: '0.4' });
+  const { trader } = setup({ book: [pos('KX-A'), pos('KX-B')], rules: { maxPerSeries: 2, maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null } });
+  assert.match((await buy(trader, { count: 1 })).blocked.join(), /already 2 bets in KX; the limit is 2 per sport/);
+});

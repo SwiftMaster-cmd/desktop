@@ -9,7 +9,7 @@ const fetchImpl = async url => ({ json: async () => ({ markets: url.includes('KX
 test('hunt candidates: soon, priced and tight-spread markets only', async () => {
   const list = await candidates({ fetchImpl, now: NOW, skip: new Set() });
   assert.equal((await candidates({ fetchImpl, now: NOW, skip: new Set(['KXNBAGAME']) })).length, 0, 'refused series are skipped');
-  assert.equal(list.length, 1); assert.match(list[0], /^G-SOON \| OON \| YES 40\/42¢/);
+  assert.equal(list.length, 1); assert.match(list[0], /^\[NBAGAME\] G-SOON \| OON \| YES 40\/42¢/);
 });
 
 test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', async () => {
