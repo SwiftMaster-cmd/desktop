@@ -5,14 +5,22 @@
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { runWatch } from './claude-watch.mjs';
 
 const KALSHI = join(homedir(), '.local/bin/kalshi');
 export const SERIES = ['KXNFLGAME', 'KXNBAGAME', 'KXNHLGAME', 'KXNCAAFGAME', 'KXNCAAMBGAME', 'KXMLBGAME'];
 
-export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 30 } = {}) {
+// Series Kalshi refused with insufficient_balance in the last 6h (seen on NHL/NFL while NBA fills fine): skip them so hunts don't stall.
+export function refusedSeries({ file = join(homedir(), '.local/state/kalshi-bot/trades.jsonl'), now = Date.now() } = {}) {
+  const out = new Set(); let lines = []; try { lines = readFileSync(file, 'utf8').trim().split('\n').slice(-400); } catch {}
+  for (const l of lines) { try { const e = JSON.parse(l); if (/insufficient_balance/.test(e.error ?? '') && now - Date.parse(e.at) < 6 * 3600_000) out.add(String(e.ticker).split('-')[0]); } catch {} }
+  return out;
+}
+export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 30, skip = refusedSeries({ now }) } = {}) {
   const out = [];
   for (const s of SERIES) {
+    if (skip.has(s)) continue;
     try {
       const d = await (await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?limit=200&status=open&series_ticker=${s}`, { signal: AbortSignal.timeout(10_000) })).json();
       for (const m of d.markets ?? []) {
