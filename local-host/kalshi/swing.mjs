@@ -1,5 +1,5 @@
 // Crypto swing trader (owner's design, 2026-12-13; reworked 2026-12-14 on owner feedback): 15-minute crypto markets swing back and
-// forth. Plain code checks them every second, buys the cheap side of the BIGGEST swingers near the low once they turn up (several
+// forth. Plain code checks them every second, buys the cheap side (25-30¢ preferred) of the BIGGEST swingers that have already bounced up repeatedly, near the low once they turn up (several
 // at once, real size, no crumbs), and sells as soon as a position is up after fees and stops rising (or reaches the top of its
 // range). No fixed % targets. Losers are held while there is time and the price keeps bouncing; they are sold only when the
 // pattern dies (no bounce, still sliding) or close is near. Only this trader may sell its positions (trade.mjs guard).
@@ -19,8 +19,15 @@ export const SWING_DEFAULTS = Object.freeze({
   topZone: 0.25,
   deadMs: 3 * 60_000, bounceCents: 2, // a loser is sold early only if, over 3 min, it never bounced 2¢ off a low and is still at its low
   enterBeforeCloseMs: 2 * 60_000, exitBeforeCloseMs: 90_000, salvageMinBid: 0.03,
+  patternMs: 6 * 60_000, upCents: 3, minUps: 2, // each market must already have bounced up ≥3¢ at least twice in the last 6 min (owner: look for ups)
+  idealLo: 0.25, idealHi: 0.30,      // owner: 25-30¢ is the ideal entry; ranked first
+  btc: { minUps: 3, minRangeCents: 8, sizeFrac: 0.5 }, // owner: Bitcoin moves slower — stricter pattern, half size
   maxOpen: 6, buysPerStep: 2, cooldownMs: 5_000, perTradePct: 20, minTradeFrac: 0.5, // real size per swing; skip anything under half of that
 });
+// Count completed up-swings: rises of ≥ step from a low, each separated by a fall of ≥ step.
+export function upSwings(ms, stepCents) { let ups = 0, low = Infinity, high = -Infinity, rising = false;
+  for (const v of ms) { const x = Math.round(v * 100); if (!rising) { low = Math.min(low, x); if (x - low >= stepCents) { ups++; rising = true; high = x; } } else { high = Math.max(high, x); if (high - x >= stepCents) { rising = false; low = x; } } }
+  return ups; }
 const fee = p => 0.07 * p * (1 - p); // Kalshi taker fee per contract (estimate; rounded up per order by Kalshi)
 export const swingOwnedFile = (home = homedir()) => path.join(home, '.local/state/kalshi-bot/swing-owned.json');
 export function swingOwned(home = homedir()) { try { return new Set(JSON.parse(fs.readFileSync(swingOwnedFile(home), 'utf8')).tickers ?? []); } catch { return new Set(); } }
@@ -52,7 +59,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const t = now(), close = Date.parse(m.close_time ?? '');
     const s = { t, yb: num(m.yes_bid_dollars), ya: num(m.yes_ask_dollars), nb: num(m.no_bid_dollars), na: num(m.no_ask_dollars), close };
     if ([s.yb, s.ya, s.nb, s.na].some(x => x === null)) return null;
-    const h = (hist.get(m.ticker) ?? []).filter(x => t - x.t <= O.windowMs); h.push(s); hist.set(m.ticker, h); return s;
+    const h = (hist.get(m.ticker) ?? []).filter(x => t - x.t <= Math.max(O.windowMs, O.patternMs)); h.push(s); hist.set(m.ticker, h); return s;
   }
   // side view of the history: mid of that side
   const mids = (h, side) => h.map(x => side === 'yes' ? (x.yb + x.ya) / 2 : (x.nb + x.na) / 2);
@@ -93,25 +100,28 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         continue;
       }
       if (left < O.enterBeforeCloseMs || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs || h.length < 4) continue;
+      const btc = /^KXBTC/.test(m.ticker), need = btc ? { ...O, ...O.btc } : O, win = h.filter(x => t - x.t <= O.windowMs);
       for (const side of ['yes', 'no']) {
-        const ms = mids(h, side), hi = Math.max(...ms), lo = Math.min(...ms), range = c(hi - lo), mid = ms.at(-1);
+        const ms = mids(win, side), hi = Math.max(...ms), lo = Math.min(...ms), range = c(hi - lo), mid = ms.at(-1);
+        const ups = upSwings(mids(h, side), O.upCents);
         const ask = side === 'yes' ? s.ya : s.na, recentLo = Math.min(...ms.slice(-7));
-        if (range < O.minRangeCents || range < c(ask) * O.minSwingPct / 100 || ask < O.minAsk || ask > O.maxAsk) continue;
+        if (range < need.minRangeCents || range < c(ask) * O.minSwingPct / 100 || ask < O.minAsk || ask > O.maxAsk || ups < need.minUps) continue;
         if (!(mid <= lo + (hi - lo) * O.entryZone + 0.005 && c(mid - recentLo) >= O.turnCents)) continue;
-        cands.push({ m, s, side, ask, range, lo, hi, mid, recentLo, left, swingPct: range / c(ask) }); // biggest swing per cent of price first
+        const band = ask >= O.idealLo - 0.005 && ask <= O.idealHi + 0.005 ? 1.5 : ask >= 0.20 && ask <= 0.35 ? 1.2 : 1;
+        cands.push({ m, s, side, ask, range, lo, hi, mid, recentLo, left, ups, btc, swingPct: range / c(ask), score: range / c(ask) * band * Math.min(1.5, 1 + (ups - need.minUps) * 0.15) });
       }
     }
-    cands.sort((x, y) => y.swingPct - x.swingPct);
+    cands.sort((x, y) => y.score - x.score); // big swings, proven ups, 25-30¢ first
     let bought = 0;
     for (const k of cands) {
       if (bought >= O.buysPerStep || Object.keys(st.open).length >= O.maxOpen) break;
       if (st.open[k.m.ticker]) continue;
       const R2 = trader.rules(); let dep; try { dep = await trader.deployed(); } catch { break; }
-      const per = dep.valueUSD * (Number(R2.swingTradePct) || O.perTradePct) / 100, room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
+      const per = dep.valueUSD * (Number(R2.swingTradePct) || O.perTradePct) / 100 * (k.btc ? O.btc.sizeFrac : 1), room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break; // no crumb trades
       const count = Math.floor(budget / (k.ask + fee(k.ask) + 0.005) * 100) / 100; if (count < 1) break;
       const name = k.m.ticker.split('-')[0].replace(/^KX/, ''), t2 = now();
-      const whyTxt = `Crypto swing ${name}: ${k.side.toUpperCase()} mid ${c(k.mid)}c near the low of its ${Math.round(O.windowMs / 60000)}-min range ${c(k.lo)}-${c(k.hi)}c (${k.range}c swing, ${Math.round(k.swingPct * 100)}% of price), turned up ${c(k.mid - k.recentLo)}c; ${Math.round(k.left / 60000)} min left`;
+      const whyTxt = `Crypto swing ${name}: ${k.side.toUpperCase()} mid ${c(k.mid)}c near the low of its ${Math.round(O.windowMs / 60000)}-min range ${c(k.lo)}-${c(k.hi)}c (${k.range}c swing, ${Math.round(k.swingPct * 100)}% of price, ${k.ups} ups in ${Math.round(O.patternMs / 60000)} min), turned up ${c(k.mid - k.recentLo)}c; ${Math.round(k.left / 60000)} min left`;
       try {
         let r; for (let i = 0; i < 3; i++) { await sleep(1200); try { r = await trader.order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: k.ask, confirm: true, owner: true, by: 'swing', prob: Math.min(0.99, k.ask + 0.02), why: whyTxt }); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; } }
         if (r.sent && Number(r.filled) > 0) { bought++; st.open[k.m.ticker] = { side: k.side, count: Number(r.filled), entry: k.ask, peak: k.side === 'yes' ? k.s.yb : k.s.nb, at: t2 }; save(st); await post(`🎢 Swing buy: ${r.filled} ${k.side.toUpperCase()} ${name} @ ${c(k.ask)}¢ ($${(Number(r.filled) * k.ask).toFixed(2)}) — ${k.range}¢ swing, ${Math.round(k.swingPct * 100)}% of price`); }
