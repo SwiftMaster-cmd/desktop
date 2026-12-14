@@ -185,6 +185,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         summary.review = rv;
         const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
         if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
+        // Force deploy (owner wants risky bets placed): the second opinion only vetoes clear losers — its own chance 5+ pts under the price.
+        else if (R.forceDeploy === true && rv.prob != null) { if (rv.prob < allIn - 0.05) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`); }
         else if (rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
         else if (R.minEdgePct != null && rEdge < R.minEdgePct) why.push(`second opinion agrees but its ${Math.round(rv.prob * 100)}% gives only ${rEdge} pts edge (min ${R.minEdgePct})`);
         if (why.length) { log({ ...entry, dry: true, blocked: why, review: rv }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }

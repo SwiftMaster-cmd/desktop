@@ -226,3 +226,13 @@ test('parlays: valued by their legs — your leg chances multiplied, every leg a
   assert.match((await b(mk().trader, { price: 0.24, count: 20, legs: '0.75,0.6,0.9' })).blocked.join(), /parlay cap \$3\.00 \(3% of \$100\.00 account\)/, 'parlays use their own cap, not the 1% longshot cap');
   assert.match((await b(mk(0.24, { allowed_leg_misses: 1 }).trader, { price: 0.24, legs: '0.75,0.6,0.9' })).blocked.join(), /allow missed legs/);
 });
+
+test('force deploy: second opinion only vetoes clear losers', async () => {
+  const why = 'Road underdog with healthy starters; public money on the favorite inflating the line';
+  let answer = { ok: true, verdict: 'PASS', prob: 0.24, note: 'coin-flip-ish' };
+  const s = setup({ rules: { forceDeploy: true, preReview: ['longshot'], maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null }, reviewer: async () => answer });
+  const lb = () => buy(s.trader, { price: 0.25, count: 4, prob: 0.3, why, confirm: true });
+  assert.equal((await lb()).sent, true, 'PASS at 24% vs ~27¢ all-in is not a clear loser');
+  answer = { ok: true, verdict: 'PASS', prob: 0.1, note: 'starter ruled out' };
+  assert.match((await lb()).blocked.join(), /clear loser — its 10%/);
+});
