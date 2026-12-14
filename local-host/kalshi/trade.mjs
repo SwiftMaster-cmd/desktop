@@ -19,6 +19,8 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   preReview: ['longshot', 'parlay'], // tiers where a second, independent Claude must research and agree before a buy is sent
   stopReview: ['longshot'], // tiers where a stop-loss hit asks Claude (hold a winner in a losing position, sell a loser) instead of selling blind
   requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
+  minPrice: null, // no single-market buys priced under this (lottery tickets); parlays exempt
+  requireFacts: false, // --why must carry concrete facts: 80+ characters with at least two numbers (records, rankings, stats, score, odds)
   forceDeploy: false, // hunter must fill the deploy target even without an edge (owner choice); stop-loss still cuts losers
   deployTargetPct: null, // the hunter keeps about this much of the account in play (re-hunts whenever below it, e.g. after a game settles)
   maxPerSeries: null, // at most this many markets held at once in one sport/series (variety)
@@ -139,6 +141,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     if (action === 'buy') {
       const pr = prob === null || prob === undefined || prob === '' ? null : Number(prob), allIn = price + fee / count;
+      if (!parlay && R.minPrice != null && price < R.minPrice) why.push(`${Math.round(price * 100)}¢ is under the ${Math.round(R.minPrice * 100)}¢ floor — no lottery tickets`);
+      if (R.requireFacts && (typeof thesis !== 'string' || thesis.trim().length < 80 || (thesis.match(/\d+(?:\.\d+)?/g) ?? []).length < 2)) why.push('--why needs concrete researched facts: 80+ characters with at least two numbers (form, record, ranking, stat rate, score, injury count)');
       if (R.requireThesis) {
         if (!(pr > 0 && pr < 1)) why.push('needs --prob: your own chance this side wins (0-1), from research, not the market price');
         if (typeof thesis !== 'string' || thesis.trim().length < 40) why.push('needs --why: who/what this is, recent form or history, and why the market is wrong (40+ characters)');
@@ -200,7 +204,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
         if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
         // Force deploy (owner wants risky bets placed): the second opinion only vetoes clear losers — its own chance 5+ pts under the price.
-        else if (R.forceDeploy === true && rv.prob != null) { if (rv.prob < allIn - 0.05) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`); }
+        else if (R.forceDeploy === true && rv.info === false) why.push(`second opinion found no solid information on this event: ${rv.note}`);
+        else if (R.forceDeploy === true && rv.prob != null) { if (rv.prob < allIn - 0.03) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`); }
         else if (rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
         else if (R.minEdgePct != null && rEdge < R.minEdgePct) why.push(`second opinion agrees but its ${Math.round(rv.prob * 100)}% gives only ${rEdge} pts edge (min ${R.minEdgePct})`);
         if (why.length) { log({ ...entry, dry: true, blocked: why, review: rv }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
@@ -250,13 +255,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   }
   function status() {
     const R = rules(), s = spent(R.mode);
-    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { perSeries: R.maxPerSeries, forceDeploy: R.forceDeploy === true, deployTargetPct: R.deployTargetPct, parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
+    return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { minPrice: R.minPrice, requireFacts: R.requireFacts === true, perSeries: R.maxPerSeries, forceDeploy: R.forceDeploy === true, deployTargetPct: R.deployTargetPct, parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
       spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));

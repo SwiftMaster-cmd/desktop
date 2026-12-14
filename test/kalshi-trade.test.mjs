@@ -278,3 +278,16 @@ test('exchange shards: a buy on a shard with no cash first moves the owner cash 
   const r = await t.order({ action: 'buy', outcome: 'yes', ticker: 'KX-T', count: 5, price: 0.6, confirm: true });
   assert.equal(r.sent, true); assert.equal(moves.length, 1); assert.equal(moves[0].fromShard, 3); assert.equal(moves[0].toShard, 0); assert.ok(moves[0].usd >= 3.09 && moves[0].usd < 3.2, String(moves[0].usd));
 });
+
+test('quality bar: price floor, concrete facts in --why, and the reviewer must find real info under force deploy', async () => {
+  let answer = { ok: true, verdict: 'PASS', prob: 0.3, info: false, note: 'player not found' };
+  const rules = { forceDeploy: true, minPrice: 0.15, requireFacts: true, requireThesis: true, preReview: ['longshot'], maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null };
+  const s = setup({ rules, reviewer: async () => answer });
+  const b = o => buy(s.trader, { count: 2, confirm: true, ...o });
+  assert.match((await b({ price: 0.07, prob: 0.1, why: 'x'.repeat(90) + ' 1 2' })).blocked.join(), /under the 15¢ floor/);
+  assert.match((await b({ price: 0.3, prob: 0.32, why: 'Underdog with a nice payout and the stop-loss protects us, spread across sports for variety' })).blocked.join(), /needs concrete researched facts/);
+  const why = 'Bucks 7-3 last 10 games, Giannis listed active, trailing by only 4 with 9:12 left in Q3 against a tired road team';
+  assert.match((await b({ price: 0.3, prob: 0.32, why })).blocked.join(), /no solid information/);
+  answer = { ok: true, verdict: 'PASS', prob: 0.31, info: true, note: 'about fair' };
+  assert.equal((await b({ price: 0.3, prob: 0.32, why })).sent, true);
+});
