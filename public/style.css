@@ -5524,3 +5524,14 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-unfolded .pc-bubble{max-height:none!important;-webkit-mask-image:none!important;mask-image:none!important}
 @media (prefers-reduced-motion:reduce){.pc-new,.pc-pop,.pc-sheet,.pc-sheet-emoji{animation:none}}
 .pc-note .pc-rich,.pc-note .pc-bubble{background:none!important;padding:2px 4px}
+
+/* Tidy (owner screenshot 3:34): no box inside the message field, one-line status notes, compact Stop */
+.pc-compose .pc-input,.pc-compose .pc-input:focus,.pc-compose .pc-input:focus-visible{background:transparent!important;border:0!important;box-shadow:none!important;outline:none!important;border-radius:0}
+.pc-note{margin-top:4px}
+.pc-note .pc-bubble{font-size:12.5px!important;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(80vw,520px);cursor:pointer}
+.pc-note .pc-bubble *{font-size:inherit!important;font-weight:inherit!important;display:inline;margin:0}
+.pc-note.pc-open .pc-bubble{white-space:normal}
+.pc-note::after{display:none!important}
+.pc-head{align-items:center}
+.pc-work{font-size:11.5px}
+.pc-stop{font-size:12px;padding:3px 10px;border-radius:999px;border:0;background:color-mix(in srgb,var(--text) 10%,transparent)}

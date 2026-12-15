@@ -329,8 +329,9 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     // Keep the photos in view: system lines are one quiet line (tap to read), "(… couldn't answer)" notes are small,
     // and long agent replies fold to a preview with "More".
     if (m.from === "system") row.addEventListener("click", () => row.classList.toggle("pc-open"));
-    else if (BOTS.includes(m.from) && /^\([\s\S]{0,600}\)$/.test(String(m.text ?? "").trim())) row.classList.add("pc-note");
+    else if (BOTS.includes(m.from) && (/^\([\s\S]{0,600}\)$/.test(String(m.text ?? "").trim()) || /^(Local AI|Claude|Codex) (is working|finished|couldn't finish|stopped)\.$/.test(String(m.text ?? "").trim()))) row.classList.add("pc-note");
     else if (BOTS.includes(m.from)) foldLong(row, b);
+    row.addEventListener("click", () => { if (row.classList.contains("pc-note")) row.classList.toggle("pc-open"); });
     if (m.reply) {
       const quote = el("button", "pc-reply-quote"); quote.type = "button"; quote.setAttribute("aria-label", `View message from ${m.reply.name || "participant"}`);
       quote.append(el("strong", "", m.reply.name || names[m.reply.from] || "Message"), el("span", "", m.reply.text || "GIF"));
