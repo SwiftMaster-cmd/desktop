@@ -5455,3 +5455,72 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-fold[hidden]{display:none}
 .pc-row.pc-swiping .pc-bubble,.pc-row.pc-swiping .pc-gif-message{will-change:transform}
 .pc-row.pc-swiping::before{content:"";width:18px;height:18px;left:4px;opacity:var(--pc-swipe,0);transform:translateY(-50%) scale(calc(.6 + var(--pc-swipe,0) * .4));background:var(--muted);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* Modern pass (owner 2026-12-15: "feels 5 years old"): glass bars, avatars, iMessage-like bubbles, bubbly reactions, motion */
+.pc{--pc-blue:#0a84ff;--pc-blue2:#2b6fff;--pc-them:#232327;--pc-glass:color-mix(in srgb,var(--canvas,#000) 62%,transparent);background:radial-gradient(120% 60% at 50% 0%,color-mix(in srgb,#3b5bff 7%,transparent),transparent 60%),var(--canvas,#000);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.pc-rooms{padding:10px 12px 4px;gap:6px;background:var(--pc-glass);-webkit-backdrop-filter:saturate(1.6) blur(18px);backdrop-filter:saturate(1.6) blur(18px)}
+.pc-room{display:inline-flex;align-items:center;gap:6px;padding:3px 11px 3px 3px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 7%,transparent);color:color-mix(in srgb,var(--text) 72%,transparent);font-size:13px;font-weight:500;transition:background .2s,color .2s,transform .15s}
+.pc-room:active{transform:scale(.95)}
+.pc-room-av{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-size:11px;font-weight:700;color:#fff;background:linear-gradient(135deg,#6e7bff,#b06bff)}
+.pc-room:nth-child(3n+2) .pc-room-av{background:linear-gradient(135deg,#ff8a5b,#ff5f8f)}
+.pc-room:nth-child(3n) .pc-room-av{background:linear-gradient(135deg,#34c3a8,#2b8cff)}
+.pc-room[aria-current="true"]{background:var(--text);color:var(--canvas,#000)}
+.pc-knock{padding:5px 12px}
+.pc-head{background:var(--pc-glass);-webkit-backdrop-filter:saturate(1.6) blur(18px);backdrop-filter:saturate(1.6) blur(18px);border-bottom:.5px solid color-mix(in srgb,var(--text) 10%,transparent);padding:6px 16px 8px}
+.pc-who{font-size:15px;font-weight:650;letter-spacing:-.01em}
+.pc-log{padding:10px 14px 18px;gap:2px}
+.pc-day{font-size:11px;font-weight:500;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--text) 6%,transparent);margin:14px 0 6px}
+/* bubbles */
+.pc-bubble{font-size:16px;line-height:1.32;letter-spacing:-.005em;padding:8px 14px;border-radius:20px}
+.pc-me .pc-bubble{background:linear-gradient(180deg,var(--pc-blue),var(--pc-blue2));background-attachment:fixed;color:#fff}
+.pc-them .pc-bubble{background:var(--pc-them);color:var(--text)}
+.pc-me:not(:has(+ .pc-me.pc-cont)) .pc-bubble{border-bottom-right-radius:5px}
+.pc-them:not(:has(+ .pc-them.pc-cont)) .pc-bubble{border-bottom-left-radius:5px}
+.pc-row{margin-top:8px}
+.pc-row.pc-cont{margin-top:2px}
+/* avatars beside other people's last bubble in a run */
+.pc-them,.pc-ai{margin-left:34px}
+.pc-them:not(:has(+ .pc-them.pc-cont))::after,.pc-ai:not(.pc-note):not(:has(+ .pc-ai.pc-cont))::after{content:attr(data-initial);position:absolute;left:-34px;bottom:0;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:linear-gradient(135deg,#ff8a5b,#ff5f8f)}
+.pc-ai:not(.pc-note):not(:has(+ .pc-ai.pc-cont))::after{background:linear-gradient(135deg,#6e7bff,#b06bff);font-size:10px}
+.pc-ai{max-width:calc(100% - 34px)}
+.pc-ai .pc-rich{background:color-mix(in srgb,var(--text) 5%,transparent);border-radius:20px;border-bottom-left-radius:5px;padding:10px 14px}
+.pc-name{font-size:11px;font-weight:500;margin:0 14px 3px;color:color-mix(in srgb,var(--text) 50%,transparent)}
+.pc-new{animation:pc-rise .32s cubic-bezier(.22,1.2,.36,1)}
+@keyframes pc-rise{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+.pc-me.pc-new{transform-origin:100% 100%}.pc-them.pc-new{transform-origin:0 100%}
+/* reactions: bubbles pinned to the top corner of the message, iMessage-style */
+.pc-row.pc-reacted{margin-top:16px}
+.pc-reactions{position:absolute;top:-14px;margin:0;gap:2px;z-index:2;flex-wrap:nowrap}
+.pc-them .pc-reactions,.pc-ai .pc-reactions{right:-6px}
+.pc-me .pc-reactions{left:-6px}
+.pc-row:has(.pc-name) .pc-reactions{top:2px}
+.pc-reaction{height:auto;min-height:26px;padding:2px 7px;gap:3px;border-radius:999px;border:2.5px solid var(--canvas,#000);background:#2c2c30;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px;transition:transform .15s}
+.pc-reaction:active{transform:scale(.88)}
+.pc-reaction[aria-pressed="true"]{background:var(--pc-blue)}
+.pc-reaction-emoji{font-size:15px;line-height:1}
+.pc-reaction-count{font-size:11.5px;font-weight:700;color:#fff}
+.pc-pop{animation:pc-bounce .45s cubic-bezier(.3,1.8,.4,1)}
+@keyframes pc-bounce{0%{transform:scale(0)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+/* hold sheet: glass + springy emoji */
+.pc-sheet{background:color-mix(in srgb,#2a2a2e 80%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);border:.5px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:22px;padding:6px;box-shadow:0 18px 48px rgba(0,0,0,.55);animation:pc-sheet .22s cubic-bezier(.22,1.3,.36,1)}
+@keyframes pc-sheet{from{opacity:0;transform:scale(.85) translateY(6px)}to{opacity:1;transform:none}}
+.pc-sheet-emoji{font-size:26px;width:42px;height:42px;animation:pc-bounce .4s cubic-bezier(.3,1.8,.4,1) backwards}
+.pc-sheet-emoji:nth-child(2){animation-delay:.03s}.pc-sheet-emoji:nth-child(3){animation-delay:.06s}.pc-sheet-emoji:nth-child(4){animation-delay:.09s}.pc-sheet-emoji:nth-child(5){animation-delay:.12s}.pc-sheet-emoji:nth-child(6){animation-delay:.15s}
+.pc-sheet-emoji:hover{transform:scale(1.15)}
+.pc-sheet-emoji[aria-pressed="true"]{background:var(--pc-blue)}
+.pc-sheet-act{font-size:14px;font-weight:500;border-radius:14px}
+.pc-held .pc-bubble{transform:scale(1.04);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+/* composer: glass dock */
+.pc-compose{background:color-mix(in srgb,var(--text) 7%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:.5px solid color-mix(in srgb,var(--text) 14%,transparent);border-radius:24px;margin:4px 10px calc(8px + env(safe-area-inset-bottom,0px))}
+.pc-input{font-size:16px}
+.pc-send{background:var(--pc-blue);color:#fff;transition:transform .2s cubic-bezier(.22,1.4,.36,1),opacity .2s}
+.pc-compose:not(:has(.pc-input:not(:placeholder-shown))) .pc-send{opacity:.25;transform:scale(.85)}
+.pc-plus{color:color-mix(in srgb,var(--text) 65%,transparent);transition:transform .2s}
+.pc-plus-menu,.pc-gif-panel{background:color-mix(in srgb,#2a2a2e 85%,transparent);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border:.5px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:18px}
+.pc-mention{border:0;background:color-mix(in srgb,var(--text) 9%,transparent);border-radius:999px}
+.pc-mention[aria-selected="true"]{background:color-mix(in srgb,var(--text) 18%,transparent)}
+.pc-reply-quote{border-left:0;background:color-mix(in srgb,var(--text) 6%,transparent);border-radius:14px;padding:6px 12px;margin:0 0 3px}
+.pc-fold{background:color-mix(in srgb,var(--text) 9%,transparent);font-weight:500}
+.pc-unfolded .pc-bubble{max-height:none!important;-webkit-mask-image:none!important;mask-image:none!important}
+@media (prefers-reduced-motion:reduce){.pc-new,.pc-pop,.pc-sheet,.pc-sheet-emoji{animation:none}}
+.pc-note .pc-rich,.pc-note .pc-bubble{background:none!important;padding:2px 4px}

@@ -284,7 +284,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     } catch { return; }
     bar.hidden = !roomList.length && !waiting.length && !levelUps.length;
     const lvl = (u) => { const b = el("button", "pc-room pc-knock", `Level up ${u.name}`); b.type = "button"; b.onclick = async () => { b.disabled = true; const r = await post("/local/door/level", { id: u.id }); if (!r.ok) toast?.((await r.json()).error); paintRooms(); }; return b; };
-    const chip = (label, id) => { const b = el("button", "pc-room", label); b.type = "button"; if ((id ?? null) === room) b.setAttribute("aria-current", "true"); b.onclick = () => switchRoom(id ?? null); return b; };
+    const chip = (label, id) => { const b = el("button", "pc-room"); b.append(el("span", "pc-room-av", id == null ? "★" : String(label).trim().slice(0, 1).toUpperCase()), el("span", "pc-room-name", label)); b.type = "button"; if ((id ?? null) === room) b.setAttribute("aria-current", "true"); b.onclick = () => switchRoom(id ?? null); return b; };
     const knock = (k) => { const b = el("button", "pc-room pc-knock", `Let ${k.code} in`); b.type = "button"; b.onclick = async () => { b.disabled = true; const r = await post("/local/door/approve", { code: k.code }); if (!r.ok) toast?.((await r.json()).error); paintRooms(); }; return b; };
     bar.replaceChildren(...waiting.map(knock), ...levelUps.map(lvl), ...(roomList.length ? [chip("Members"), ...roomList.map((g) => chip(g.name, g.id))] : []));
   }
@@ -316,7 +316,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   function bubble(m) {
     if (m.visibility === "owner" && me !== "owner") return null;
     const row = el("div", "pc-row pc-" + (m.from === me ? "me" : m.from === "system" ? "system" : BOTS.includes(m.from) ? "ai" : "them"));
-    row.dataset.message = m.id; row.dataset.room = room ?? ""; row.dataset.agent = ["ai", "claude", "codex"].includes(m.from) ? m.from : ""; row.dataset.private = String(m.visibility === "owner" && me === "owner");
+    row.dataset.initial = String(m.from === "ai" ? "AI" : m.name || "?").trim().slice(0, m.from === "ai" ? 2 : 1).toUpperCase(); row.dataset.message = m.id; row.dataset.room = room ?? ""; row.dataset.agent = ["ai", "claude", "codex"].includes(m.from) ? m.from : ""; row.dataset.private = String(m.visibility === "owner" && me === "owner");
     row.dataset.store = String(m.kind === "ai" && (m.visibility === "owner" ? me === "owner" : m.ownerDirected === true));
     const at = messages.findIndex((x) => x.id === m.id), prev = at > 0 ? messages[at - 1] : null, gap = prev ? Date.parse(m.at) - Date.parse(prev.at) : Infinity;
     const grouped = prev && prev.from === m.from && gap < 5 * 60e3 && !m.reply;
@@ -472,32 +472,40 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     else if (e.key === "Tab" || e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); fillMention(opts[mentionPick]); }
     else if (e.key === "Escape") { mentionBar.hidden = true; }
   });
-  function paintReactions(message, row = messageRows.get(message.id)) {
+  function paintReactions(message, row = messageRows.get(message.id), pop = null) {
     const list = row?.querySelector(".pc-reactions"); if (!list) return; list.replaceChildren();
     for (const reaction of message.reactions || []) {
       if (!REACTIONS.includes(reaction.emoji) || !Number.isFinite(reaction.count) || reaction.count < 1) continue;
-      const button = el("button", "pc-reaction", `${reaction.emoji} ${reaction.count}`); button.type = "button"; button.setAttribute("aria-pressed", String(reaction.me === true));
-      button.setAttribute("aria-label", `${reaction.emoji}, ${reaction.count} reaction${reaction.count === 1 ? "" : "s"}${reaction.me ? ", including you" : ""}`); button.disabled = reactionBusy.has(`${message.id}:${reaction.emoji}`);
-      button.onclick = () => setReaction(message.id, reaction.emoji, !reaction.me); list.append(button);
+      const button = el("button", "pc-reaction" + (pop === reaction.emoji ? " pc-pop" : "")); button.type = "button"; button.setAttribute("aria-pressed", String(reaction.me === true));
+      button.append(el("span", "pc-reaction-emoji", reaction.emoji)); if (reaction.count > 1) button.append(el("span", "pc-reaction-count", String(reaction.count)));
+      button.setAttribute("aria-label", `${reaction.emoji}, ${reaction.count} reaction${reaction.count === 1 ? "" : "s"}${reaction.me ? ", including you" : ""}`);
+      button.onclick = (e) => { e.stopPropagation(); setReaction(message.id, reaction.emoji, !reaction.me); }; list.append(button);
     }
-    list.hidden = !list.children.length;
+    list.hidden = !list.children.length; row.classList.toggle("pc-reacted", !list.hidden);
   }
   function updateMessage(message) {
     if (!message || message.visibility === "owner" && me !== "owner") return;
     const index = messages.findIndex((m) => m.id === message.id); if (index < 0) return;
     messages[index] = message; paintReactions(message);
   }
+  // Optimistic: the reaction shows (with a pop) the moment it's tapped; the server's answer then settles the counts.
   async function setReaction(id, emoji, isActive) {
     const key = `${id}:${emoji}`, epoch = generation; if (reactionBusy.has(key)) return;
-    reactionBusy.add(key); const current = messages.find((m) => m.id === id); if (current) paintReactions(current);
+    const local = messages.find((m) => m.id === id); if (!local) return;
+    const before = structuredClone(local.reactions ?? []), list = structuredClone(before), hit = list.find((r) => r.emoji === emoji);
+    if (isActive) { if (hit) { if (!hit.me) { hit.count++; hit.me = true; } } else list.push({ emoji, count: 1, me: true }); }
+    else if (hit?.me) { hit.count--; hit.me = false; }
+    local.reactions = list.filter((r) => r.count > 0).sort((a, b) => REACTIONS.indexOf(a.emoji) - REACTIONS.indexOf(b.emoji)); paintReactions(local, undefined, isActive ? emoji : null);
+    reactionBusy.add(key);
     try {
       const response = await post(`${base}/react${q()}`, { id, emoji, active: isActive }), result = await response.json();
       if (epoch !== generation) return; if (!response.ok) throw new Error(result.error || "Couldn't save reaction"); updateMessage(result.message);
-    } catch (error) { if (epoch === generation) toast?.(error.message); }
-    finally { if (epoch === generation) { reactionBusy.delete(key); const message = messages.find((m) => m.id === id); if (message) paintReactions(message); } }
+    } catch (error) { if (epoch === generation) { local.reactions = before; paintReactions(local); toast?.(error.message); } }
+    finally { reactionBusy.delete(key); }
   }
+
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  function add(m) { if (messages.some((x) => x.id === m.id) || m.visibility === "owner" && me !== "owner") return; messages.push(m); const follow = nearBottom() || m.from === me; log.querySelector(".pc-empty")?.remove(); log.append(bubble(m)); mountReplies(); resolveVisibleGifs(); if (follow) log.scrollTop = log.scrollHeight; }
+  function add(m) { if (messages.some((x) => x.id === m.id) || m.visibility === "owner" && me !== "owner") return; messages.push(m); const follow = nearBottom() || m.from === me; log.querySelector(".pc-empty")?.remove(); const node = bubble(m); if (node) { (node.classList ? node : node.lastElementChild)?.classList.add("pc-new"); log.append(node); } mountReplies(); resolveVisibleGifs(); if (follow) log.scrollTop = log.scrollHeight; }
   function paintAll() { richReplies.cleanup(); messageRows.clear(); const visible = messages.map(bubble).filter(Boolean); log.replaceChildren(...(visible.length ? visible : [el("p", "pc-empty", emptyText)])); log.scrollTop = log.scrollHeight; paintStatus(); mountReplies(); resolveVisibleGifs(); }
 
   async function load() {
