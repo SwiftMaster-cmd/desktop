@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
 import { readLive } from "./kalshi/live.mjs";
+import { pickModel, stripRouteTag } from "./llm-router.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
@@ -169,19 +170,23 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const send = (ev) => !res.destroyed && !res.writableEnded && res.write(JSON.stringify(ev) + "\n");
     send({ type: "local_run", runId }); send({ type: "system", session_id: sessionId });
     const started = Date.now(), filter = thinkFilter();
-    let answer = "", error = null, firstAt = null, done = null; const steps = [];
+    let answer = "", error = null, firstAt = null, done = null, route = { model: m.model, numCtx: null, tier: "fast", why: "" }; const steps = [];
     try {
-      const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-20).map(({ role, text }) => ({ role, content: text }));
+      // Model split (llm-router.mjs): the fast model by default, the deep one (members.json "_owner".deep) for messages that need thought;
+      // the deep model also gets a longer memory of the conversation. Context window sized to each request.
+      const tier0 = pickModel({ cfg: m, text }).tier, ask = stripRouteTag(text) || text;
+      const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(tier0 === "deep" ? -40 : -20).map(({ role, text }) => ({ role, content: text }));
       const tools = m.tools && localTools ? localTools : m.book ? bookTools(m.book) : null;
       if (tools) {
         // Owner only: up to 6 rounds of tool calls, each tool run here on the laptop; the final answer is sent as text.
         // While Kalshi is in play the owner's model sees the live digest (<=900 chars) without spending a tool call.
         const kl = m.slug === "_owner-local" ? readLive(dataDir) : null;
-        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() + (kl ? `\n\nKalshi live (auto-updated, ${Math.round((Date.now() - Date.parse(kl.at)) / 1000)}s old):\n${kl.digest}` : "") }, ...history, { role: "user", content: text }];
+        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() + (kl ? `\n\nKalshi live (auto-updated, ${Math.round((Date.now() - Date.parse(kl.at)) / 1000)}s old):\n${kl.digest}` : "") }, ...history, { role: "user", content: ask }];
+        route = pickModel({ cfg: m, text, messages: msgs, toolDefs: tools.defs, purpose: "tools" });
         for (let round = 0; round < 6; round++) {
           const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
-            body: JSON.stringify({ model: m.model, stream: false, think: false, tools: tools.defs, messages: msgs }) });
-          if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
+            body: JSON.stringify({ model: route.model, stream: false, think: false, tools: tools.defs, messages: msgs, options: { num_ctx: route.numCtx } }) });
+          if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${route.model}?`);
           const d = await r.json(); if (d.error) throw new Error(String(d.error));
           const calls = round < 5 ? d.message?.tool_calls ?? [] : [];
           if (!calls.length) {
@@ -202,9 +207,11 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
         }
         if (!answer) throw new Error("Your AI didn't finish. Try asking more simply.");
       } else {
+      const plain = [{ role: "system", content: m.system || SYSTEM(m.name) }, ...history, { role: "user", content: ask }];
+      route = pickModel({ cfg: m, text, messages: plain });
       const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
-        body: JSON.stringify({ model: m.model, stream: true, think: false, messages: [{ role: "system", content: m.system || SYSTEM(m.name) }, ...history, { role: "user", content: text }] }) });
-      if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${m.model}?`);
+        body: JSON.stringify({ model: route.model, stream: true, think: false, messages: plain, options: { num_ctx: route.numCtx } }) });
+      if (!r.ok) throw new Error(`Your AI answered ${r.status}. Is Ollama running with ${route.model}?`);
       const dec = new TextDecoder(); let buf = "", completed = false;
       const line = (text) => {
         if (!text.trim()) return;
@@ -237,7 +244,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
       if (error) send({ type: "local_error", error });
       send({ type: "result", result: answer, is_error: !!error && !answer, duration_ms: Date.now() - started });
       const ns = 1e9, firstMs = firstAt ? firstAt - started : null, totalMs = Date.now() - started;
-      (async () => { const g = error ? null : await gpuShare(m.ollama, m.model); await track(STATS, { who: m.slug, model: m.model, ok: !error, error: error ? String(error).slice(0, 120) : null,
+      (async () => { const g = error ? null : await gpuShare(m.ollama, route.model); await track(STATS, { who: m.slug, model: route.model, tier: route.tier, why: route.why, numCtx: route.numCtx, ok: !error, error: error ? String(error).slice(0, 120) : null,
         promptTokens: done?.prompt_eval_count ?? null, outTokens: done?.eval_count ?? null,
         tokPerSec: done?.eval_count && done?.eval_duration ? Math.round(done.eval_count / (done.eval_duration / ns) * 10) / 10 : null,
         promptTokPerSec: done?.prompt_eval_count && done?.prompt_eval_duration ? Math.round(done.prompt_eval_count / (done.prompt_eval_duration / ns) * 10) / 10 : null,
@@ -319,7 +326,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const url = new URL(req.url, "http://x");
     if (!url.pathname.startsWith("/local/ollama")) return false;
     const o = (await load())["_owner"] ?? {};
-    const me = { tools: true, login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), system: typeof o.system === "string" ? o.system : "" };
+    const me = { tools: true, login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), deep: typeof o.deep === "string" && o.deep ? o.deep : null, fastCtxMax: o.fastCtxMax, deepCtxMax: o.deepCtxMax, system: typeof o.system === "string" ? o.system : "" };
     const sub = url.pathname.slice("/local/ollama".length);
     if (sub === "/stats" && req.method === "GET") return json(res, 200, await stats({ days: Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7)) })), true;
     if (!["", "/sessions", "/history", "/stop", "/rename", "/brief"].includes(sub)) return json(res, 404, { error: "Not found." }), true;
@@ -349,7 +356,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const timeout = setTimeout(() => ctrl.abort(), 90_000); let answer = "";
     try {
       for (let round = 0, max = acts ? 5 : 3; round < max && !answer; round++) {
-        const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal, body: JSON.stringify({ model: m.model, stream: false, think: false, tools: defs, messages: msgs, options: { num_predict: 160 } }) });
+        const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal, body: JSON.stringify({ model: m.model, stream: false, think: false, tools: defs, messages: msgs, options: { num_predict: 160, num_ctx: pickModel({ cfg: o, messages: msgs, toolDefs: defs, purpose: "wake", replyTokens: 200 }).numCtx } }) });
         if (!r.ok) return null; const d = await r.json(); if (d.error) return null;
         const calls = round < max - 1 ? (d.message?.tool_calls ?? []).filter((c) => tools.includes(c.function?.name)) : [];
         if (!calls.length) { answer = thinkFilter()(d.message?.content ?? "", true).trim(); break; }

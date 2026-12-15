@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createRoomOwnerRunner } from "./room-owner-runner.mjs";
+import { pickModel } from "./llm-router.mjs";
 import { fileURLToPath } from "node:url";
 const bookMcp = fileURLToPath(new URL("./book-mcp.mjs", import.meta.url));
 
@@ -85,7 +86,7 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
       ctx.signal?.throwIfAborted();
       const timeout = AbortSignal.timeout(120_000), signal = ctx.signal ? AbortSignal.any([timeout, ctx.signal]) : timeout;
       const r = await fetchImpl(url, { method: "POST", signal, headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, stream: false, think: false, messages: msgs, ...(tools ? { tools: tools.defs } : {}) }) });
+        body: JSON.stringify({ model, stream: false, think: false, messages: msgs, ...(tools ? { tools: tools.defs } : {}), options: { num_ctx: pickModel({ cfg: o, messages: msgs, toolDefs: tools?.defs, purpose: "room" }).numCtx } }) });
       if (!r.ok) throw new Error(`answered ${r.status}`);
       const d = await r.json(); if (d.error) throw new Error(String(d.error));
       const calls = tools && round < 5 ? d.message?.tool_calls ?? [] : [];
