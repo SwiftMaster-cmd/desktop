@@ -68,9 +68,17 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   picker.type = "file"; picker.multiple = true; picker.hidden = true; tray.hidden = true; tray.setAttribute("aria-label", "Attachments");
   input.rows = 1; input.placeholder = "Message"; input.setAttribute("aria-label", "Message"); send.type = "submit"; send.setAttribute("aria-label", "Send");
   const composeTools = el("div", "pc-compose-tools"); composeTools.append(audience);
-  form.append(attach, picker, gifButton, input, audience, send);
+  const plusMenu = el("div", "pc-plus-menu"); plusMenu.hidden = true;
+  const plus = el("button", "pc-plus", "+"); plus.type = "button"; plus.setAttribute("aria-label", "Add"); plus.setAttribute("aria-expanded", "false");
+  const menuItem = (label, fn) => { const b = el("button", "pc-plus-item", label); b.type = "button"; b.onclick = () => { closePlus(); fn(); }; return b; };
+  const closePlus = () => { plusMenu.hidden = true; plus.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", plusOutside, true); };
+  const plusOutside = (e) => { if (!plusMenu.contains(e.target) && e.target !== plus) closePlus(); };
+  plus.onclick = () => { if (!plusMenu.hidden) return closePlus(); plusMenu.replaceChildren(menuItem("GIF", () => gifButton.click()), ...(attach.hidden ? [] : [menuItem("Photo or file", () => attach.click())]));
+    plusMenu.hidden = false; plus.setAttribute("aria-expanded", "true"); setTimeout(() => document.addEventListener("pointerdown", plusOutside, true), 0); };
+  attach.classList.add("pc-offstage"); gifButton.classList.add("pc-offstage");
+  form.append(plus, attach, picker, gifButton, input, audience, send);
   const bar = el("nav", "pc-rooms"); bar.hidden = true;
-  root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, composeTools, form, sheet);
+  root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form, sheet);
   const sizeInput = () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; };
   const richReplies = mountPeopleRich({ root, log,
     prefill(text, agent) {
@@ -84,7 +92,8 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   const mountReplies = () => requestAnimationFrame(() => richReplies.mount());
   function setAudience(value) {
     privateDraft = me === "owner" && value === true;
-    audience.textContent = privateDraft ? "Only you" : "Shared";
+    audience.innerHTML = privateDraft ? '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>' : '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.7"/></svg>';
+    audience.setAttribute("aria-label", privateDraft ? "Only you — tap to share with the room" : "Shared with the room — tap for only you");
     audience.setAttribute("aria-pressed", String(privateDraft));
     audience.title = privateDraft ? "Only you can read this message and its agent reply" : "Everyone in this room can read this message and its agent reply";
   }
@@ -106,7 +115,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     draftTray.replaceChildren(); draftTray.hidden = !replyDraft && !gifDraft;
     if (replyDraft) {
       const card = el("div", "pc-reply-draft"), quote = el("div", "pc-draft-quote"), cancel = el("button", "pc-selection-remove", "×");
-      quote.append(el("strong", "", `Replying to ${replyDraft.name || names[replyDraft.from] || "message"}`), el("span", "", replyDraft.text || (replyDraft.gif ? "GIF" : "Message")));
+      quote.append(el("strong", "", `↩︎ ${replyDraft.name || names[replyDraft.from] || "message"}`), el("span", "", replyDraft.text || (replyDraft.gif ? "GIF" : "Message")));
       cancel.type = "button"; cancel.setAttribute("aria-label", "Cancel reply"); cancel.disabled = sending; cancel.onclick = () => { if (!sending) { replyDraft = null; paintDraft(); } };
       card.append(quote, cancel); draftTray.append(card);
     }
@@ -346,6 +355,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     row.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || e.target.closest("a, button, iframe, input, textarea, .ct-view")) return;
       sx = e.clientX; sy = e.clientY; held = false;
+      window.addEventListener("pointerup", finish, true); window.addEventListener("pointercancel", cancel, true);
       timer = setTimeout(() => { timer = null; held = true; navigator.vibrate?.(8); openSheet(id, row); }, 430);
     });
     row.addEventListener("pointermove", (e) => {
@@ -355,14 +365,15 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
       if (e.pointerType === "touch" && !swiping && mx > 12 && Math.abs(my) < Math.abs(mx) * 0.6) { swiping = true; row.classList.add("pc-swiping"); }
       if (swiping) { dx = Math.max(0, Math.min(84, mx)); target().style.transform = `translateX(${dx}px)`; row.style.setProperty("--pc-swipe", String(Math.min(1, dx / 64))); }
     });
-    row.addEventListener("pointerup", (e) => {
+    const finish = (e) => {
+      window.removeEventListener("pointerup", finish, true); window.removeEventListener("pointercancel", cancel, true);
+      if (e.type === "pointercancel") return reset();
       const swiped = swiping && dx >= 60; reset();
       if (swiped) { navigator.vibrate?.(6); chooseReply(current(id)); return; }
       if (held || e.target.closest("a, button, iframe, input, textarea, .ct-view")) return;
       const t = Date.now();
       if (t - lastTap < 300) { lastTap = 0; heart(id, row); } else lastTap = t;
-    });
-    row.addEventListener("pointercancel", reset);
+    }, cancel = finish;
     row.addEventListener("contextmenu", (e) => { if (e.target.closest("a, iframe, .ct-view")) return; e.preventDefault(); clearTimeout(timer); openSheet(id, row); });
     const more = el("button", "pc-more", "⋯"); more.type = "button"; more.setAttribute("aria-label", "Message actions"); more.onclick = () => openSheet(id, row);
     row.append(more);

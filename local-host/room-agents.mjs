@@ -87,7 +87,7 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
       const timeout = AbortSignal.timeout(120_000), signal = ctx.signal ? AbortSignal.any([timeout, ctx.signal]) : timeout;
       const r = await fetchImpl(url, { method: "POST", signal, headers: { "content-type": "application/json" },
         body: JSON.stringify({ model, stream: false, think: false, messages: msgs, ...(tools ? { tools: tools.defs } : {}), options: { num_ctx: pickModel({ cfg: o, messages: msgs, toolDefs: tools?.defs, purpose: "room" }).numCtx } }) });
-      if (!r.ok) throw new Error(`answered ${r.status}`);
+      if (!r.ok) throw new Error(`answered ${r.status}: ${(await r.text().catch(() => "")).slice(0, 160)}`);
       const d = await r.json(); if (d.error) throw new Error(String(d.error));
       const calls = tools && round < 5 ? d.message?.tool_calls ?? [] : [];
       if (!calls.length) return String(d.message?.content ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").trim() || "(no answer)";
@@ -106,7 +106,7 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     const bookArgs = book ? ["--mcp-config", JSON.stringify({ mcpServers: { book: { command: process.execPath, args: [bookMcp, book] } } })] : [];
     const bookAllow = book ? ["mcp__book"] : [];
     if (tier === "member" && ctx.asker.workspace) // a door member: their own folder, file tools only inside it, plus web
-      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Write(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
+      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
         "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs })).trim();
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {

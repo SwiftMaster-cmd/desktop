@@ -5314,7 +5314,7 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-row.pc-held .pc-bubble,.pc-row.pc-held .pc-gif-message{transform:scale(1.03)}
 .pc-highlight .pc-bubble{box-shadow:0 0 0 2px color-mix(in srgb,var(--text) 35%,transparent)}
 /* swipe-to-reply arrow fades in behind the bubble */
-.pc-row.pc-swiping::before{content:"↩";position:absolute;left:-2px;top:50%;transform:translateY(-50%);opacity:var(--pc-swipe,0);color:var(--muted);font-size:16px}
+.pc-row.pc-swiping::before{content:"\21A9\FE0E";position:absolute;left:-2px;top:50%;transform:translateY(-50%);opacity:var(--pc-swipe,0);color:var(--muted);font-size:16px}
 .pc-swiping .pc-bubble,.pc-swiping .pc-gif-message{transition:none}
 .pc-more{position:absolute;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;opacity:0;transition:opacity .15s;cursor:pointer;padding:0}
 .pc-me .pc-more{left:-30px}.pc-them .pc-more{right:-30px}.pc-ai .pc-more{right:0;top:0;transform:none}
@@ -5409,3 +5409,35 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 @keyframes ct-switch-in{from{opacity:0;transform:translateY(6px) scale(.96)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.ct-switch-pop{animation:none}}
 .ct-compose.ct-typing:not(.ct-tools-open) .ct-switch-btn{width:0;margin:0;opacity:0;transform:scale(.4);overflow:hidden}
+
+/* Slim pass (owner 2026-12-15: "chunky and confusing") */
+.pc-offstage{display:none!important}
+.pc-rooms{gap:5px;padding:8px 12px 0}
+.pc-room{font-size:13px;padding:4px 11px;border-radius:14px;line-height:1.3}
+.pc-head{padding:6px 16px 4px;gap:8px;background:none}
+.pc-rooms:not([hidden]) ~ .pc-head .pc-who{font-size:14px}
+.pc-who{font-size:15px}
+.pc-status{font-size:11.5px}
+.pc-compose{position:relative;gap:2px;padding:3px;margin:2px 8px calc(8px + env(safe-area-inset-bottom,0px));border-radius:22px}
+.pc-compose .ct-switch-btn{width:34px;height:34px}
+.pc-plus{flex:none;width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:var(--muted);font:300 26px/1 system-ui;padding:0 0 2px;cursor:pointer}
+.pc-plus[aria-expanded="true"]{color:var(--text);transform:rotate(45deg)}
+.pc-plus-menu{display:flex;flex-direction:column;align-self:flex-start;margin:0 0 4px 14px;padding:4px;border-radius:14px;background:color-mix(in srgb,var(--text) 12%,var(--canvas,#000));box-shadow:0 8px 24px rgba(0,0,0,.4);animation:pc-in .14s ease-out}
+.pc-plus-menu[hidden]{display:none}
+.pc-plus-item{font:inherit;font-size:14px;text-align:left;padding:8px 14px;border:0;border-radius:10px;background:transparent;color:var(--text);cursor:pointer}
+.pc-plus-item:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}
+.pc-input{font-size:16px;padding:7px 6px}
+.pc-compose .pc-audience{width:30px;height:30px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;color:var(--muted);background:transparent}
+.pc-compose .pc-audience[aria-pressed="true"]{color:var(--text);background:color-mix(in srgb,var(--text) 12%,transparent)}
+.pc-send{width:32px;height:32px;font-size:16px}
+.pc-draft-tray{padding:2px 14px 0}
+.pc-reply-draft{padding:2px 2px 2px 10px;font-size:12.5px;gap:6px}
+.pc-draft-quote{flex-direction:row;gap:6px;align-items:baseline}
+.pc-draft-quote strong{flex:none;font-size:12px}
+.pc-selection-remove{font-size:17px;padding:0 6px}
+.pc-sheet{gap:2px;padding:4px;border-radius:16px}
+.pc-sheet-emoji{font-size:20px;width:34px;height:34px}
+.pc-sheet-act{font-size:13.5px;padding:6px 8px}
+.pc-name{font-size:11px}
+.pc-bubble{font-size:15px;padding:7px 12px}
+.pc-ai .pc-bubble{font-size:15px}
