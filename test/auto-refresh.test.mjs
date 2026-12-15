@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { publishCompletedBuild, completedBuild, createAutoRefresh } from '../local-host/auto-refresh.mjs';
+import { publishCompletedBuild, completedBuild, createAutoRefresh, sourceFingerprint } from '../local-host/auto-refresh.mjs';
 test('completed builds are published atomically and missing, malformed or changed outputs cannot authorize refresh',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'completed-build-'));t.after(()=>rm(dir,{recursive:true,force:true}));await mkdir(join(dir,'server'));
   assert.equal(await completedBuild(dir),null);await assert.rejects(publishCompletedBuild(dir));
@@ -63,4 +63,14 @@ test('manual apply handles idle, nothing pending, a refused restart and a failed
   f.failWith(null);r=await f.monitor.apply();assert.equal(r.ok,true);assert.equal(r.forced,false);
   const g=createAutoRefresh({bootId:'old',manual:true,readBuild:async()=>{throw Error('disk gone');},activity:async()=>({known:true,busy:0}),restart:async()=>{}});
   r=await g.apply();assert.equal(r.code,'check-failed');assert.match(r.error,/disk gone/);
+});
+
+test('sourceFingerprint detects local-host .mjs edits and rejects empty files during verification',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'src-fp-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'a.mjs'),'export const a = 1;\n');
+  const first=await sourceFingerprint(dir);assert.ok(first);
+  await writeFile(join(dir,'a.mjs'),'export const a = 222;\n');
+  const second=await sourceFingerprint(dir);assert.ok(second);assert.notEqual(second,first);
+  await writeFile(join(dir,'a.mjs'),'');
+  assert.equal(await sourceFingerprint(dir,{verifyOutputs:true}),null,'empty file fails verification');
 });

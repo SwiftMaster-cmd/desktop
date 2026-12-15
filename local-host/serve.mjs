@@ -364,7 +364,7 @@ const server = createServer(async (req, res) => {
 }).listen(port, host, () => console.log(`Bossman's Desktop (worker build) on http://${host}:${port}  bucket: ${bucketDir}`));
 // The unit already has Restart=always. Exit only our idle host; systemd starts it with the completed build.
 const autoMode = process.env.DESKTOP_AUTO_REFRESH !== '0'; // owner (2026-12-15): completed builds apply on their own once everything is idle; DESKTOP_AUTO_REFRESH=0 brings back the tap
-automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),bootId:bootBuild?.id??null,base:`http://127.0.0.1:${port}`,manual:!autoMode,restart:({force=false}={})=>{
+automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),watchDir:here,bootId:bootBuild?.id??null,base:`http://127.0.0.1:${port}`,manual:!autoMode,restart:({force=false}={})=>{
   if(!process.env.INVOCATION_ID)throw new Error('This host was started outside systemd; it was left running instead of exiting without a supervisor.');
   if(!force){
     // Final synchronous check closes the observation gap: new requests or launches defer the refresh.

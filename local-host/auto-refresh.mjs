@@ -1,11 +1,37 @@
 // Completed builds are an atomic handoff to the host. Source edits and partial builds never restart it.
-import { readFile, writeFile, rename } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, writeFile, rename, readdir, stat } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { assistantActivity, activitySummary } from '../scripts/safe-reload.mjs';
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const FILES = ['server/index.js','app.mjs','style.css'];
+async function walkSource(dir, root = dir) {
+  let out = [];
+  for (const d of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (d.name === 'node_modules' || d.name.startsWith('.')) continue;
+    const p = join(dir, d.name);
+    if (d.isDirectory()) out = out.concat(await walkSource(p, root));
+    else if (/\.(mjs|js)$/.test(d.name)) out.push([relative(root, p), p]);
+  }
+  return out;
+}
+export async function sourceFingerprint(dir, { verifyOutputs = false } = {}) {
+  try {
+    const files = (await walkSource(dir)).sort((a, b) => a[0].localeCompare(b[0]));
+    if (!files.length) return null;
+    const parts = await Promise.all(files.map(async ([rel, full]) => {
+      const st = await stat(full);
+      if (verifyOutputs) {
+        const buf = await readFile(full);
+        if (!buf.length) throw new Error('empty source file');
+        return `${rel}:${st.size}:${digest(buf)}`;
+      }
+      return `${rel}:${st.size}:${Math.trunc(st.mtimeMs)}`;
+    }));
+    return digest(parts.join('\n')).slice(0, 24);
+  } catch { return null; }
+}
 export async function publishCompletedBuild(dist) {
   const files = Object.fromEntries(await Promise.all(FILES.map(async file=>[file,digest(await readFile(join(dist,file)))])));
   const marker={schema:1,id:randomUUID(),completedAt:new Date().toISOString(),files};
@@ -82,9 +108,21 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
   }
   return {tick,status,apply,close(){closed=true;}};
 }
-export async function startAutoRefresh({dist,base,restart,bootId,intervalMs=1000,log=console.log,manual=true}) {
+export async function startAutoRefresh({dist,watchDir=null,base,restart,bootId,intervalMs=500,idleMs=200,log=console.log,manual=true}) {
   if(bootId===undefined)bootId=(await completedBuild(dist))?.id??null;
-  const monitor=createAutoRefresh({bootId,readBuild:options=>completedBuild(dist,options),activity:()=>assistantActivity(base),restart,log,manual});
+  const bootSource=watchDir?await sourceFingerprint(watchDir,{verifyOutputs:false}):null;
+  const effectiveBootId=watchDir?`${bootId??''}|${bootSource??''}`:bootId;
+  const readBuild=watchDir?async options=>{
+    const [b,s]=await Promise.all([completedBuild(dist,options),sourceFingerprint(watchDir,{verifyOutputs:false})]);
+    if(!s||(bootId&&!b))return null;
+    if(options?.verifyOutputs&&s!==bootSource){
+      const verified=await sourceFingerprint(watchDir,{verifyOutputs:true});
+      if(!verified)return null;
+    }
+    const id=`${b?.id??bootId??''}|${s}`;
+    return {id,completedAt:b?.completedAt??new Date().toISOString()};
+  }:options=>completedBuild(dist,options);
+  const monitor=createAutoRefresh({bootId:effectiveBootId,idleMs,readBuild,activity:()=>assistantActivity(base),restart,log,manual});
   const timer=setInterval(()=>monitor.tick(),intervalMs);timer.unref?.();
   return {...monitor,close(){clearInterval(timer);monitor.close();}};
 }
