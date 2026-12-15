@@ -17,3 +17,6 @@ edge ≥5¢ after fee, entering 3–13 min before close and selling when bid rea
 | **risk-adjusted: sell when bid−fee ≥ fair − λ·fair·(1−fair), λ=0.7** | **+4.1¢** (H1 +3.1, H2 +5.1) | **19%** | 23% |
 | same, λ=1.0 | +3.3¢ | 10% | 13% |
 The fixed protector cut positions that later recovered; the risk-adjusted rule cuts losers only when the bid beats their risk-weighted value.
+
+## Late favorite (fav.py, owner's idea 2026-12-14)
+Buy the favorite ~5 min before close, optional stop at entry − S, else hold. All 7 coins, 65–80¢: 88 trades, avg price 73.9¢, won 72% → −3.6¢/contract after fees (stops −2.5…−3.0¢; both halves negative). 80–90¢: won 80% at 86.7¢ → −7.2¢. BTC+ETH alone: 21 trades, +0.7¢, halves +16/−13¢ (noise). A favorite at 74¢ wins about 74% of the time; fees remove the rest. Edge needs the fair-value check, not the price level.
