@@ -20,3 +20,6 @@ The fixed protector cut positions that later recovered; the risk-adjusted rule c
 
 ## Late favorite (fav.py, owner's idea 2026-12-14)
 Buy the favorite ~5 min before close, optional stop at entry − S, else hold. All 7 coins, 65–80¢: 88 trades, avg price 73.9¢, won 72% → −3.6¢/contract after fees (stops −2.5…−3.0¢; both halves negative). 80–90¢: won 80% at 86.7¢ → −7.2¢. BTC+ETH alone: 21 trades, +0.7¢, halves +16/−13¢ (noise). A favorite at 74¢ wins about 74% of the time; fees remove the rest. Edge needs the fair-value check, not the price level.
+
+## Cheap side (dog.py, owner 2026-12-14: "favor losing more, win bigger")
+All 7 coins, 5 min left, 25–35¢: 37 bets, won 38% at 32¢ → +4.2¢ hold, +4.7¢ with a 5¢ stop (halves +6.5/+2.9¢). Same band at 8–10 min left ≈ 0 to −7.5¢ (stops fire on noise). BTC+ETH alone too few (10). Mirror of fav.py: late favorites slightly overpriced, late ~30¢ sides slightly underpriced in this 30-hour sample. Needs more days before trusting.
