@@ -1517,6 +1517,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     reply: (row) => { const q = rowText(row).split("\n").slice(0, 3).join(" ").slice(0, 160); input.value = `> ${q}\n` + input.value.replace(/^> .*\n/, ""); input.dispatchEvent(new Event("input")); input.focus(); },
     actions: (row) => [["Copy", async () => { try { await navigator.clipboard.writeText(rowText(row)); toast?.("Copied"); } catch { toast?.("Couldn't copy"); } }]] });
   const paintRowReacts = (row, pop = null) => gestureKit.paintReactions(row, (myReacts()[row.dataset.rid] ?? []).map((emoji) => ({ emoji, count: 1, me: true })), pop);
+  const viewWatch = new IntersectionObserver((entries) => { for (const e of entries) { if (!e.isIntersecting) continue; const t = turns.find((x) => x.el === e.target); viewWatch.unobserve(e.target); if (t && !t.mounted && t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } } }, { root: log, rootMargin: "800px 0px" });
   const tagRow = (row, rid) => { row.dataset.rid = rid; gestureKit.attach(row); paintRowReacts(row); };
   function makeTurn(userText) {
     const t = { el: el("section", "ct-turn"), steps: 0, notes: "", status: "" };
@@ -1743,7 +1744,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (THREAD) {
       if (!turns.length) { view = -1; return; }
       view = Math.max(0, Math.min(turns.length - 1, i));
-      for (const t of turns) { t.el.hidden = false; t.el.classList.remove("ct-folded"); t.el.classList.add("ct-seen"); if (!t.mounted && t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } }
+      // Only replies near the screen build their views (charts, kits): a long chat stays light.
+      for (const t of turns) { t.el.hidden = false; t.el.classList.remove("ct-folded"); t.el.classList.add("ct-seen"); if (!t.mounted && !t.watched) { t.watched = true; viewWatch.observe(t.el); } }
       const tt = turns[view], live = running && tt === turns.at(-1);
       if (view === turns.length - 1) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; jump.hidden = true; }); else tt.el.scrollIntoView({ block: "start" });
       if (sessionId) pref("pos." + sessionId, "latest");

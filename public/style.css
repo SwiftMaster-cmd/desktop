@@ -5570,3 +5570,12 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .claude-screen .ct-user .pc-reactions{left:-6px}
 .claude-screen .ct-msg.pc-swiping::before{content:"";position:absolute;left:-26px;top:50%;width:18px;height:18px;opacity:var(--pc-swipe,0);transform:translateY(-50%);background:var(--muted);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat}
 .claude-screen .ct-pager,.claude-screen .ct-island-pager{display:none!important}
+
+/* Thread mode: keep replies inside the screen and off-screen exchanges cheap */
+.claude-screen .ct-turn{content-visibility:auto;contain-intrinsic-size:auto 320px;min-width:0}
+.claude-screen .ct-msg[data-rid]{box-sizing:border-box;min-width:0}
+.claude-screen .ct-msg.ct-assistant{width:auto;max-width:calc(100% - 38px);align-self:stretch;margin-right:4px;overflow-wrap:anywhere}
+.claude-screen .ct-msg.ct-assistant .ct-text{min-width:0;max-width:100%}
+.claude-screen .ct-msg.ct-assistant :is(.ct-view,.ct-view-frame,iframe,img,video,table,pre,.ct-w,.ct-table,.ct-code){max-width:100%;box-sizing:border-box}
+.claude-screen .ct-msg.ct-assistant :is(pre,.ct-table,.ct-code){overflow-x:auto}
+.claude-screen .ct-msg.ct-user{overflow-wrap:anywhere}
