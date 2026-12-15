@@ -30,8 +30,8 @@ export const SWING_DEFAULTS = Object.freeze({
   priorShrink: 10, priorWeight: 20,   // cell → all-coin minute average; backtest counts as 20 of our own bets
   risk: 0.7,                           // λ in the hold/sell rule; backtest: 0.7 → +4.1¢/trade, 19% end near 0 (1.0 → +3.3¢, 10%); rules.swingRisk overrides
   minFairDrop: 0.12,                   // protector only cuts a fair-value loser after fair actually drops >=12¢ below entry fair (prevents instant 2-sec self-dump)
-  supervisorLossStreak: 2,             // consecutive losing exits trigger an AI supervisor check-off before new entries
-  supervisorEveryMs: 30 * 60_000,      // periodic AI check-in while actively trading
+  supervisorLossStreak: 2,             // consecutive losing exits trigger an AI supervisor check-in
+  supervisorEveryMs: 15 * 60_000,      // periodic AI check-in while actively trading
   exitBeforeCloseMs: 90_000, salvageMinBid: 0.03,
   sameWayMax: 2, maxOpen: 6, buysPerStep: 1, cooldownMs: 20_000, perTradePct: 20, minTradeFrac: 0.5,
   volMinutes: 60,

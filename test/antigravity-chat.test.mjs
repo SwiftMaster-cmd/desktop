@@ -211,12 +211,12 @@ test('maps Antigravity tool calls to Desktop step labels', () => {
   assert.deepEqual(mapAntigravityTool({ tool_name: 'update_steps', tool_info: { parameters: { steps: [{ title: 'One', status: 'done' }, { title: 'Two', status: 'in_progress' }] } } }), { name: 'TodoWrite', input: { todos: [{ content: 'One', status: 'completed' }, { content: 'Two', status: 'in_progress' }] } });
 });
 
-test('keeps only the final reply in history when pre-tool narration occurs and never drops result.response', async (t) => {
+test('preserves mid-work bubbles before tools and keeps only the final reply at the end of history', async (t) => {
   const f = await fixture(t, {
     onSpawn: (child) => {
       setImmediate(() => {
         child.stdout.write(JSON.stringify({ event: 'init', conversation_id: session, init: { model: 'gemini-4-neon-high' } }) + '\n');
-        child.stdout.write(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'Checking files.' } }) + '\n');
+        child.stdout.write(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'Found the cause, fixing it now.' } }) + '\n');
         child.stdout.write(JSON.stringify({ event: 'step_update', step_update: { conversation_id: session, step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/x' } } } }) + '\n');
         child.stdout.write(JSON.stringify({ event: 'result', result: { conversation_id: session, status: 'SUCCESS', response: 'Final answer.' } }) + '\n');
         child.emit('close', 0, null);
@@ -227,7 +227,8 @@ test('keeps only the final reply in history when pre-tool narration occurs and n
   assert.equal(res.status, 200);
   assert.equal(res.events.at(-1).result, 'Final answer.');
   const hist = await f.request(`/local/antigravity/history?id=${session}`, { method: 'GET' });
-  assert.deepEqual(hist.json.messages.map((m) => m.role), ['user', 'tool', 'assistant']);
+  assert.deepEqual(hist.json.messages.map((m) => m.role), ['user', 'assistant', 'tool', 'assistant']);
+  assert.equal(hist.json.messages[1].text, 'Found the cause, fixing it now.');
   assert.equal(hist.json.messages.at(-1).text, 'Final answer.');
 });
 

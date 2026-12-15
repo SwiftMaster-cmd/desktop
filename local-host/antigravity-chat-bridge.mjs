@@ -221,8 +221,11 @@ export function createAntigravityChatBridge(env, { replyFormat = "", agentLaunch
           const toolId = `step-${su.step_index ?? announced.size}`;
           if (!announced.has(toolId)) {
             announced.add(toolId);
-            if (finalStepStreamed.trim()) preToolTexts.push(finalStepStreamed.trim());
-            else if (stepText.trim()) preToolTexts.push(stepText.trim());
+            const pre = (finalStepStreamed.trim() || stepText.trim());
+            if (pre) {
+              preToolTexts.push(pre);
+              save({ role: "assistant", text: pre }); // keep mid-work conversational bubbles in history like Claude/Codex
+            }
             finalStepStreamed = ""; // earlier step_update text was pre-tool narration, not the final reply
             stepText = "";
             activeStepIndex = null;
