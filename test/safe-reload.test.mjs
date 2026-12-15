@@ -39,7 +39,7 @@ test('closing the launcher terminal permits activation only after a fresh, unint
     now: () => clock,
     pause: async ms => { clock += ms; },
     log: () => {},
-    maxMs: 45000,
+    maxMs: 45000, idleMs: 15000, pollMs: 5000,
   });
   assert.equal(ready, true);
   assert.equal(clock, 30000);

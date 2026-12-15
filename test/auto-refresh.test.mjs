@@ -34,13 +34,13 @@ test('work arriving at the final restart guard defers activation and requires a 
 
 test('idle polling avoids repeatedly hashing bundles but verifies a new build and rechecks before activation',async()=>{
   let build={id:'old'},clock=0,restarts=0;const reads=[];
-  const monitor=createAutoRefresh({bootId:'old',readBuild:async opts=>{reads.push(opts.verifyOutputs);return build;},activity:async()=>({known:true,busy:0}),now:()=>clock,restart:()=>restarts++});
+  const monitor=createAutoRefresh({bootId:'old',readBuild:async opts=>{reads.push(opts.verifyOutputs);return build;},activity:async()=>({known:true,busy:0}),now:()=>clock,idleMs:15000,restart:()=>restarts++});
   await monitor.tick();await monitor.tick();assert.deepEqual(reads,[false,false]);build={id:'new'};reads.length=0;await monitor.tick();assert.deepEqual(reads,[false,true]);
   reads.length=0;clock=5000;await monitor.tick();assert.deepEqual(reads,[false]);reads.length=0;clock=15000;await monitor.tick();assert.deepEqual(reads,[false,true]);assert.equal(restarts,1);
 });
 
 test('outputs changed after initial validation cannot be activated under an older build marker',async()=>{
-  let valid=true,clock=0,restarts=0;const monitor=createAutoRefresh({bootId:'old',readBuild:async opts=>opts.verifyOutputs&&!valid?null:{id:'new'},activity:async()=>({known:true,busy:0}),now:()=>clock,restart:()=>restarts++});
+  let valid=true,clock=0,restarts=0;const monitor=createAutoRefresh({bootId:'old',readBuild:async opts=>opts.verifyOutputs&&!valid?null:{id:'new'},activity:async()=>({known:true,busy:0}),now:()=>clock,idleMs:15000,restart:()=>restarts++});
   await monitor.tick();valid=false;clock=15000;await monitor.tick();assert.equal(restarts,0);
 });
 

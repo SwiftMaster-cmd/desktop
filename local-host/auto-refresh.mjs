@@ -23,7 +23,7 @@ export async function completedBuild(dist, {verifyOutputs=true}={}) {
   } catch { return null; }
 }
 
-export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs=15000,now=Date.now,log=()=>{},manual=false}) {
+export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs=2000,now=Date.now,log=()=>{},manual=false}) {
   let pendingId=null,pendingAt=null,idleSince=null,busy=false,closed=false,restarting=false,lastError=null,lastCheck=null,lastActivity=null;
   const summary=state=>activitySummary(state);
   const status=()=>{
@@ -82,7 +82,7 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
   }
   return {tick,status,apply,close(){closed=true;}};
 }
-export async function startAutoRefresh({dist,base,restart,bootId,intervalMs=5000,log=console.log,manual=true}) {
+export async function startAutoRefresh({dist,base,restart,bootId,intervalMs=1000,log=console.log,manual=true}) {
   if(bootId===undefined)bootId=(await completedBuild(dist))?.id??null;
   const monitor=createAutoRefresh({bootId,readBuild:options=>completedBuild(dist,options),activity:()=>assistantActivity(base),restart,log,manual});
   const timer=setInterval(()=>monitor.tick(),intervalMs);timer.unref?.();

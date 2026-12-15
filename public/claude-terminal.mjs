@@ -1328,7 +1328,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     };
     upBox.append(btn);
   }
-  paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 4000);
+  paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 1500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !upBusy) paintUpdate(); });
   panel.append(el("span", "ct-panel-grip"), panelHead, upBox, convoList, activity, resBox, settingsBox);
   if (chat === "together" || chat === "local") settingsBox.querySelector(".ct-settings-name").textContent = "Display";

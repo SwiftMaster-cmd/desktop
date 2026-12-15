@@ -55,9 +55,9 @@ export function activitySummary(state) {
 
 export async function waitForIdle({
   activity,
-  idleMs = 15000,
+  idleMs = 2000,
   maxMs = 45 * 60000,
-  pollMs = 5000,
+  pollMs = 1000,
   now = Date.now,
   pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
   log = console.log,
