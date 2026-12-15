@@ -3,119 +3,54 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSwing, swingOwned } from '../local-host/kalshi/swing.mjs';
+import { createSwing, swingOwned, fairUp } from '../local-host/kalshi/swing.mjs';
 
-// Fake market feed: prices[ticker] = current YES mid; 1¢ spread.
-function rig({ value = 50, inPlay = 0, closeMin = 14 } = {}) {
-  let t = Date.parse('2026-12-14T05:00:00Z'); const prices = {}, orders = [], posts = [], held = { inPlay };
+const T0 = Date.parse('2026-12-14T05:00:00Z'); // window opened at T0, closes T0+15m
+// Fake Kalshi + Coinbase: yes = Kalshi YES mid (1¢ spread); spot = live BTC; BTC opened the window at 100000; σ ≈ 0.1%/min.
+function rig({ value = 50, inPlay = 0 } = {}) {
+  let t = T0 + 4 * 60_000; const st = { yes: 0.5, spot: 100000 }, orders = [], posts = [], held = { inPlay };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-'));
-  const close = () => new Date(Date.parse('2026-12-14T05:00:00Z') + closeMin * 60_000).toISOString();
-  const mk = (tk, y) => ({ ticker: tk, status: 'active', close_time: close(), yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) });
-  const fetchImpl = async url => ({ json: async () => url.includes('series_ticker=KXETH15M') ? { markets: Object.keys(prices).map(tk => ({ ticker: tk, yes_ask_dollars: String(prices[tk]), close_time: close() })) }
-    : url.includes('series_ticker') ? { markets: [] } : { markets: Object.entries(prices).map(([tk, y]) => mk(tk, y)) } });
+  const close = new Date(T0 + 15 * 60_000).toISOString(), tk = 'KXBTC15M-X-00';
+  const candles = n => Array.from({ length: n }, (_, i) => [Math.floor((t - (n - i) * 60_000) / 1000), 0, 0, 0, 100000 * Math.exp((i % 2 ? 1 : -1) * 0.0005), 0]);
+  const fetchImpl = async url => ({ json: async () => {
+    if (url.includes('/ticker')) return { price: String(st.spot) };
+    if (url.includes('/candles')) return url.includes(new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) && url.includes('end=' + new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) ? [[Math.floor((T0 - 60_000) / 1000), 0, 0, 0, 100000, 0]] : candles(62);
+    if (url.includes('series_ticker=KXBTC15M')) return { markets: [{ ticker: tk }] };
+    if (url.includes('series_ticker')) return { markets: [] };
+    const y = st.yes; return { markets: [{ ticker: tk, status: 'active', close_time: close, yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) }] };
+  } });
   const trader = { rules: () => ({ swing: true, maxTotalPct: 40, swingTradePct: 20 }), deployed: async () => ({ valueUSD: value, inPlayUSD: held.inPlay }),
     order: async o => { orders.push(o); if (o.action === 'buy') held.inPlay += o.count * o.price; return { sent: true, filled: o.count }; } };
   const sw = createSwing({ trader, dataDir, home, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {} });
-  const run = async (tk, path_) => { for (const p of path_) { prices[tk] = p; await sw.step(); t += 3000; } };
-  return { sw, prices, orders, posts, run, home, held, tick: async (ms = 3000) => { await sw.step(); t += ms; } };
+  return { sw, st, orders, posts, home, tick: async (ms = 1000) => { await sw.step(); t += ms; } };
 }
-// Uptrend with 3-4¢ zigzags (proven ups), then a pullback from the high that turns up: the side the market is moving toward.
-const TREND = [0.13, 0.13, 0.14, 0.13, 0.14, 0.14, 0.18, 0.15, 0.19, 0.16, 0.21, 0.18, 0.24, 0.27, 0.31, 0.29, 0.27, 0.26, 0.26, 0.265, 0.27];
-const flip = a => a.map(x => +(1 - x).toFixed(4));
-const crash = Array.from({ length: 40 }, (_, i) => (i % 2 ? 0.12 : 0.11));
 
-test('buys the side the market is moving toward, on a pullback, with real size; sells as soon as it is up after fees', async () => {
-  const r = rig(); await r.run('KXETH15M-A', TREND);
-  const buy = r.orders.find(o => o.action === 'buy'); assert.ok(buy); assert.equal(buy.outcome, 'yes'); assert.equal(buy.by, 'swing');
-  assert.ok(buy.count * buy.price >= 9, `real size: $${(buy.count * buy.price).toFixed(2)} of a $50 account`);
-  assert.deepEqual(swingOwned(r.home), new Set(['KXETH15M-A']));
-  await r.run('KXETH15M-A', [0.30, 0.32, 0.34, 0.33]);
-  const sell = r.orders.find(o => o.action === 'sell'); assert.ok(sell, 'sold while up');
-  assert.ok(sell.price > buy.price && sell.price - buy.price < 0.08, `sold at ${sell.price} after buying ${buy.price}`);
-  assert.match(r.posts.at(-1), /Swing sell \(up, .*after fees/);
+test('fair value model: flat coin ≈ 50%, up move → above 50%, more so with less time left', () => {
+  assert.ok(Math.abs(fairUp({ spot: 100, open: 100, sigmaPerMin: 0.001, minutesLeft: 10 }) - 0.5) < 1e-9);
+  const a = fairUp({ spot: 100.2, open: 100, sigmaPerMin: 0.001, minutesLeft: 10 }), b = fairUp({ spot: 100.2, open: 100, sigmaPerMin: 0.001, minutesLeft: 2 });
+  assert.ok(a > 0.65 && b > a, `${a} ${b}`);
+});
+
+test('buys the side Kalshi underprices versus the live coin, then sells when the price catches up', async () => {
+  const r = rig(); r.st.spot = 100200; r.st.yes = 0.55; // BTC +0.2% with ~11 min left → fair ≈ 73%, Kalshi asks 55.5¢
+  await r.tick();
+  const buy = r.orders.find(o => o.action === 'buy'); assert.ok(buy, 'bought'); assert.equal(buy.outcome, 'yes'); assert.equal(buy.by, 'swing');
+  assert.match(buy.why, /Fair-value BTC: YES asks 56c but the live BTC price puts it at 7\dc/);
+  assert.deepEqual(swingOwned(r.home), new Set(['KXBTC15M-X-00']));
+  r.st.yes = 0.6; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'not yet at fair');
+  r.st.yes = 0.74; await r.tick();
+  const sell = r.orders.find(o => o.action === 'sell'); assert.ok(sell); assert.match(r.posts.at(-1), /caught up to fair/);
   assert.deepEqual(swingOwned(r.home), new Set());
 });
 
-test('never buys against the market: the cheap side of a coin that keeps rising is a slide, not a dip', async () => {
-  const no = [0.40, 0.40, 0.39, 0.40, 0.39, 0.36, 0.39, 0.35, 0.38, 0.33, 0.36, 0.31, 0.34, 0.29, 0.32, 0.28, 0.27, 0.27, 0.26, 0.26, 0.27];
-  const r = rig(); await r.run('KXETH15M-A', flip(no)); // YES climbing 60→73¢, NO sliding to 27¢ with bounces
-  assert.equal(r.orders.length, 0);
-});
-
-test('follows where the coins go: with most coins rising, a falling coin\'s cheap NO is skipped', async () => {
-  const r = rig(), down = flip(TREND);
-  for (let i = 0; i < TREND.length; i++) { r.prices['KXETH15M-A'] = TREND[i]; r.prices['KXSOL15M-B'] = TREND[i]; r.prices['KXXRP15M-C'] = down[i]; await r.tick(); }
-  const bought = r.orders.filter(o => o.action === 'buy');
-  assert.ok(bought.length >= 1 && bought.every(o => o.outcome === 'yes'), 'only YES while the coins rise: ' + bought.map(o => o.ticker + ' ' + o.outcome));
-  assert.ok(!bought.some(o => o.ticker === 'KXXRP15M-C'));
-});
-
-test('after a loss on one side it does not double down there', async () => {
-  const r = rig(); await r.run('KXETH15M-A', TREND);
-  await r.run('KXETH15M-A', crash); // sustained crash: protector sells at a loss
-  assert.equal(r.orders.filter(o => o.action === 'sell').length, 1);
-  await r.run('KXETH15M-A', TREND.map(x => +(x - 0.02).toFixed(4))); // the same YES setup again
-  assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'no second YES in this market');
-});
-
-test('a loser that keeps bouncing is held while there is time; one that only slides is sold', async () => {
-  const r = rig(); await r.run('KXETH15M-A', TREND);
-  const sells = () => r.orders.filter(o => o.action === 'sell').length;
-  assert.equal(r.orders.filter(o => o.action === 'buy').length, 1);
-  await r.run('KXETH15M-A', [0.24, 0.22, 0.25, 0.23, 0.21, 0.24, 0.22, 0.20, 0.23, 0.21, 0.20, 0.22]); // down, but bouncing (above the -40% protector)
-  assert.equal(sells(), 0, 'no small-loss sell while it still swings up');
-  await r.run('KXETH15M-A', Array.from({ length: 64 }, (_, i) => +(0.21 - i * 0.001).toFixed(4))); // 3+ min of steady sliding
-  assert.equal(sells(), 1); assert.match(r.posts.at(-1), /no bounce, sliding|protector/);
-});
-
-test('ranks the biggest swingers first and holds several at once; skips crumb-size leftovers', async () => {
-  const r = rig({ value: 50 });
-  const small = TREND.map(x => +(0.27 + (x - 0.27) * 0.5).toFixed(4));
-  for (let i = 0; i < TREND.length; i++) { r.prices['KXETH15M-S'] = small[i]; r.prices['KXETH15M-B'] = TREND[i]; r.prices['KXETH15M-C'] = TREND[i] + 0.01; await r.tick(); }
-  const bought = r.orders.filter(o => o.action === 'buy').map(o => o.ticker);
-  assert.deepEqual(bought.slice(0, 2).sort(), ['KXETH15M-B', 'KXETH15M-C'], 'the two biggest swingers first, at once: ' + bought);
-  const r2 = rig({ value: 50, inPlay: 16 }); await r2.run('KXETH15M-A', TREND); // only $4 room left vs $10 per trade
-  assert.equal(r2.orders.filter(o => o.action === 'buy').length, 0, 'no crumb trade');
-});
-
-test('protector: waits out a flash dip, cuts a sustained drop past -40%', async () => {
-  const r = rig(); await r.run('KXETH15M-A', TREND);
-  const sells = () => r.orders.filter(o => o.action === 'sell').length;
-  await r.run('KXETH15M-A', [0.16, 0.12, 0.11, 0.12, 0.11, 0.11, 0.25]); // flash dip right after buying: no sell
-  assert.equal(sells(), 0, 'gave it a chance');
-  await r.run('KXETH15M-A', crash);
-  assert.match(r.posts.at(-1), /protector/);
-});
-
-test('no buys with under 6 minutes left: no time for a swing to come back', async () => {
-  const r = rig({ closeMin: 6.5 }); await r.run('KXETH15M-A', TREND);
-  assert.equal(r.orders.length, 0);
+test('no trade when Kalshi already prices it fairly; protector sells when the coin turns against us', async () => {
+  const r = rig(); r.st.spot = 100000; r.st.yes = 0.5; await r.tick(); assert.equal(r.orders.length, 0, 'fair price, no edge');
+  r.st.spot = 100200; r.st.yes = 0.55; await r.tick(); assert.equal(r.orders.length, 1);
+  r.st.spot = 99850; r.st.yes = 0.4; await r.tick(); // BTC now below the open: fair for YES ≈ 33%, >15¢ under entry
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /protector/);
 });
 
 test('swing is off unless the rule is on', async () => {
   const sw = createSwing({ trader: { rules: () => ({ swing: false }) }, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')) });
   assert.equal(await sw.step(), 'off');
-});
-
-test('needs proven ups: a smooth climb with one pullback is not enough', async () => {
-  const smooth = [0.13, 0.13, ...Array.from({ length: 17 }, (_, i) => +(0.14 + i * 0.01).toFixed(2)), 0.29, 0.27, 0.26, 0.26, 0.27];
-  const r = rig(); await r.run('KXETH15M-A', smooth);
-  assert.equal(r.orders.length, 0);
-});
-
-test('Bitcoin: two ups are not enough (needs three), and it trades at half size', async () => {
-  const two = [0.13, 0.13, 0.13, 0.14, 0.13, 0.14, 0.14, 0.18, 0.15, 0.19, 0.20, 0.22, 0.24, 0.27, 0.31, 0.29, 0.27, 0.26, 0.26, 0.265, 0.27];
-  const r = rig(); for (const p of two) { r.prices['KXETH15M-E'] = p; r.prices['KXBTC15M-B'] = p; await r.tick(); }
-  assert.deepEqual(r.orders.filter(o => o.action === 'buy').map(o => o.ticker), ['KXETH15M-E'], 'ETH yes, BTC not on two ups');
-  const r2 = rig(); for (const p of TREND) { r2.prices['KXETH15M-E'] = p; r2.prices['KXBTC15M-B'] = p; await r2.tick(); }
-  const b = r2.orders.filter(o => o.action === 'buy'), btc = b.find(o => o.ticker.startsWith('KXBTC')), eth = b.find(o => o.ticker.startsWith('KXETH'));
-  assert.ok(btc && eth, 'both bought with enough ups');
-  assert.ok(Math.abs(btc.count * 2 - eth.count) < 1, `BTC half size: ${btc.count} vs ${eth.count}`);
-});
-
-test('25-30¢ entries rank ahead of a cheaper market', async () => {
-  const r = rig({ value: 50, inPlay: 10 }); // room for one trade only
-  const at18 = TREND.map(x => +(0.17 + (x - 0.27) * 0.8).toFixed(4));
-  for (let i = 0; i < TREND.length; i++) { r.prices['KXETH15M-I'] = TREND[i]; r.prices['KXETH15M-L'] = at18[i]; await r.tick(); }
-  assert.equal(r.orders.find(o => o.action === 'buy')?.ticker, 'KXETH15M-I');
 });
