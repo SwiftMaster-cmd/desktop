@@ -5584,3 +5584,11 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .claude-screen .ct-turn .ct-msg.ct-assistant:has(.ct-view:not(.ct-view-slim),table,pre,.ct-code,.ct-term,.ct-w:not(.ct-checks):not(.ct-chips):not(.ct-people):not(.ct-view)),.claude-screen .ct-turn .ct-msg.ct-assistant.ct-sheet-on{width:calc(100% - 38px)!important}
 .claude-screen .ct-turn .ct-msg.ct-assistant .ct-text>*{max-width:100%;min-width:0}
 .claude-screen .ct-earlier{align-self:center;margin:8px auto 2px;padding:6px 14px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--muted);font:inherit;font-size:13px}
+/* Thread: earlier messages slide in above while your place holds; the top row shows calm loading dots */
+.claude-screen .ct-log{scroll-behavior:auto!important}
+.claude-screen .ct-turn.ct-arrive{animation:ct-arrive .42s cubic-bezier(.22,1,.36,1) both}
+@keyframes ct-arrive{from{opacity:0;transform:translateY(-10px) scale(.985)}to{opacity:1;transform:none}}
+.claude-screen .ct-earlier.ct-loading{color:transparent;position:relative;pointer-events:none;min-width:54px;min-height:28px}
+.claude-screen .ct-earlier.ct-loading::after{content:"";position:absolute;inset:0;margin:auto;width:6px;height:6px;border-radius:50%;background:var(--muted);box-shadow:-11px 0 0 var(--muted),11px 0 0 var(--muted);animation:ct-earlier-dots 1s ease-in-out infinite}
+@keyframes ct-earlier-dots{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.claude-screen .ct-turn.ct-arrive{animation:none}}
