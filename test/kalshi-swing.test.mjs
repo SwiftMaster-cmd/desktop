@@ -39,7 +39,7 @@ test('buys the side Kalshi underprices versus the live coin, then sells when the
   assert.deepEqual(swingOwned(r.home), new Set(['KXBTC15M-X-00']));
   r.st.yes = 0.6; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'not yet at fair');
   r.st.yes = 0.74; await r.tick();
-  const sell = r.orders.find(o => o.action === 'sell'); assert.ok(sell); assert.match(r.posts.at(-1), /caught up to fair/);
+  const sell = r.orders.find(o => o.action === 'sell'); assert.ok(sell); assert.match(r.posts.at(-1), /take: .* beats holding/);
   assert.deepEqual(swingOwned(r.home), new Set());
 });
 
@@ -53,4 +53,13 @@ test('no trade when Kalshi already prices it fairly; protector sells when the co
 test('swing is off unless the rule is on', async () => {
   const sw = createSwing({ trader: { rules: () => ({ swing: false }) }, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')) });
   assert.equal(await sw.step(), 'off');
+});
+
+test('rides a near-certain winner instead of selling early; cuts a fading loser while its bid is worth something', async () => {
+  const r = rig(); r.st.spot = 100200; r.st.yes = 0.55; await r.tick(); assert.equal(r.orders.length, 1);
+  r.st.spot = 100600; r.st.yes = 0.85; await r.tick(); // coin far above the open: fair ≈ 97%, an 85¢ bid is worth less than holding
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'holds a likely winner past 80¢');
+  const r2 = rig(); r2.st.spot = 100200; r2.st.yes = 0.55; await r2.tick();
+  r2.st.spot = 99800; r2.st.yes = 0.3; await r2.tick();
+  assert.equal(r2.orders.at(-1).action, 'sell'); assert.match(r2.posts.at(-1), /protector/);
 });

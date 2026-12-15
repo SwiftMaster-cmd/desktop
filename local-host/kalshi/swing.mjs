@@ -5,7 +5,7 @@
 // buying a side when Kalshi asks ≥5¢ under that fair value (after fees), and selling when the price catches up to fair.
 // Still the owner's idea — buy low, sell when it rises, repeat — but "low" now means low versus what the coin is actually doing.
 // BTC and ETH only (liquid, Coinbase-priced). Every order passes the guard (caps, 40% total, shard funding).
-// Protector stays: sell if the model turns against us by 15¢ or the position is down 40%. State: dataDir/kalshi-swing.json.
+// Exits: sell only when the bid (after fee) beats the risk-adjusted value of holding to the result. State: dataDir/kalshi-swing.json.
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -17,9 +17,8 @@ export const SWING_DEFAULTS = Object.freeze({
   minEdge: 0.05,                       // backtest: ≥5¢ under fair (after fee) → +6¢/contract with a 1-min delay; positive in both halves
   enterMinLeft: 3, enterMaxLeft: 13,   // minutes left in the 15-min window when entries are allowed
   minAsk: 0.15, maxAsk: 0.85,
-  exitSlack: 0.01,                     // sell once bid ≥ fair − 1¢ (it caught up)
+  risk: 0.7,                           // λ in the hold/sell rule; backtest: 0.7 → +4.1¢/trade, 19% end near 0 (1.0 → +3.3¢, 10%); rules.swingRisk overrides
   exitBeforeCloseMs: 90_000, salvageMinBid: 0.03,
-  turnedAgainst: 0.15, cutLossPct: 40, // protector: fair for our side fell 15¢ under entry, or bid down 40%
   sameWayMax: 2, maxOpen: 4, buysPerStep: 1, cooldownMs: 20_000, perTradePct: 20, minTradeFrac: 0.5,
   volMinutes: 60,
 });
@@ -92,11 +91,15 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       try { const [spot, open, sig] = await Promise.all([spotNow(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
       if (pos) { // manage
         const bid = pos.side === 'yes' ? yb : nb, fair = pUp === null ? null : pos.side === 'yes' ? pUp : 1 - pUp;
+        // One decision for gains and losses (backtest fv3.py): hold value = fair − λ·fair·(1−fair) (no fee at settlement, penalised
+        // while the outcome is still uncertain); sell value = bid − fee. Sell only when selling is worth more. So: 80¢ gets taken when
+        // the coin says ~80% or less, a 90%+ winner rides to $1, and a fading loser is cut while its bid is still worth something.
         let why = null;
-        if (left <= O.exitBeforeCloseMs) why = bid >= O.salvageMinBid ? 'closing' : null;
-        else if (fair !== null && bid >= fair - O.exitSlack && bid - pos.entry - fee(pos.entry) - fee(bid) > 0) why = 'caught up to fair';
-        else if (bid <= pos.entry * (1 - O.cutLossPct / 100)) why = 'protector: down 40%';
-        else if (fair !== null && fair <= pos.entry - O.turnedAgainst) why = 'protector: coin moved against us';
+        const R0 = trader.rules(), lam = Number.isFinite(Number(R0.swingRisk)) ? Number(R0.swingRisk) : O.risk;
+        if (fair !== null) {
+          const hold = fair - lam * fair * (1 - fair), sellV = bid - fee(bid);
+          if (bid > 0 && sellV >= hold) why = bid > pos.entry + fee(pos.entry) + fee(bid) ? `take: ${c(bid)}¢ beats holding (worth ~${c(hold)}¢)` : `protector: ${c(bid)}¢ now beats a likely loss (worth ~${c(hold)}¢)`;
+        } else if (left <= O.exitBeforeCloseMs && bid >= O.salvageMinBid) why = 'closing (no live price)';
         if (!why || bid <= 0) continue;
         try {
           const r = await order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: bid, confirm: true, owner: true, by: 'swing' });
