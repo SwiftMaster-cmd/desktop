@@ -652,7 +652,7 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
   const isWorking = () => [...new Set(surfaces.values())].some((surface) => surface.ui?.isWorking());
   const hasPendingInput = () => [...new Set(surfaces.values())].some(surface => surface.ui?.hasPendingInput?.());
   const select = (provider, { sessionId, fresh = false, tab = provider } = {}) => {
-    if (!['claude', 'codex', 'together', 'local', 'people'].includes(provider)) throw new Error('Unknown chat provider.');
+    if (!['claude', 'antigravity', 'codex', 'together', 'local', 'people'].includes(provider)) throw new Error('Unknown chat provider.');
     let surface = !fresh && sessionId === undefined ? latest.get(provider) : null;
     const id = sessionId === undefined ? initialSession(provider) : sessionId;
     if (!surface && !fresh && id) surface = surfaces.get(provider + ':' + id);
@@ -694,13 +694,14 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
   };
 }
 
-// The dock: one place to switch between Claude, Codex, Together, Local and Terminal, see who is working
+// The dock: one place to switch between Claude, Antigravity, Codex, Together, Local, People and Terminal, see who is working
 // and what is happening right now. Everything else (shared tasks, other devices' runs) is one tap away.
-const DOCK = [["claude", "Claude"], ["codex", "Codex"], ["together", "Together"], ["local", "Local"], ["people", "People"], ["terminal", "Terminal"]];
-// One symbol per assistant (stroke icons, coloured by voice): spark = Claude, hexagon = Codex,
-// two rings = Together, chip = Local, prompt = Terminal.
+const DOCK = [["claude", "Claude"], ["antigravity", "Antigravity"], ["codex", "Codex"], ["together", "Together"], ["local", "Local"], ["people", "People"], ["terminal", "Terminal"]];
+// One symbol per assistant (stroke icons, coloured by voice): spark = Claude, ascending arch = Antigravity,
+// hexagon = Codex, two rings = Together, chip = Local, people = People, prompt = Terminal.
 const DOCK_ICON = {
   claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
+  antigravity: '<path d="M5 19.5C7.6 11.2 10 4.5 12 4.5s4.4 6.7 7 15"/><path d="M8.5 14.5c1.8-1.4 5.2-1.4 7 0"/>',
   codex: '<path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4z"/><path d="M9.5 10 7.5 12l2 2M14.5 10l2 2-2 2"/>',
   together: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
   local: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 1.5v2.5M15 1.5v2.5M9 20v2.5M15 20v2.5M1.5 9h2.5M1.5 15h2.5M20 9h2.5M20 15h2.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/>',
@@ -815,7 +816,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     document.addEventListener('touchend', () => { x0 = null; }, { passive: true }); }
   let visible = false, generation = 0, tasksLoading = false, serverTasks = [], dockTab = pref('tab') || 'claude';
   // Opened from a notification (?chat=codex&session=…): land on that chat.
-  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'codex', 'together', 'local', 'people'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
+  const linked = (() => { const u = new URL(location.href), chat = u.searchParams.get('chat'), session = u.searchParams.get('session'); if (!['claude', 'antigravity', 'codex', 'together', 'local', 'people'].includes(chat)) return null; u.searchParams.delete('chat'); u.searchParams.delete('session'); history.replaceState(history.state, '', u); return { chat, session: /^[0-9a-f-]{36}$/i.test(session ?? '') ? session : null }; })();
   if (linked) { dockTab = linked.chat; if (linked.session) pref(linked.chat === 'claude' ? 'session' : 'session.' + linked.chat, linked.session); }
   const router = createParallelChatRouter({
     initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
@@ -897,18 +898,19 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type !== 'open-url') return;
     const u = new URL(e.data.url), chat = u.searchParams.get('chat'), session = u.searchParams.get('session');
-    if (!['claude', 'codex', 'together', 'local'].includes(chat)) return;
+    if (!['claude', 'antigravity', 'codex', 'together', 'local'].includes(chat)) return;
     if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
     location.href = u.href;
   });
-  const initialProvider = ['codex', 'together', 'local', 'people'].includes(dockTab) ? dockTab : 'claude';
+  const initialProvider = ['antigravity', 'codex', 'together', 'local', 'people'].includes(dockTab) ? dockTab : 'claude';
   router.select(initialProvider, { tab: dockTab });
   paint();
   return {
     setView(view) {
-      const next = view === 'claude' || view === 'codex';
-      if (next && !router.current) router.select(view === 'codex' ? 'codex' : 'claude');
+      const next = view === 'claude' || view === 'antigravity' || view === 'codex';
+      if (next && !router.current) router.select(view === 'codex' ? 'codex' : view === 'antigravity' ? 'antigravity' : 'claude');
       if (view === 'codex' && router.current?.provider !== 'codex') go('codex');
+      if (view === 'antigravity' && router.current?.provider !== 'antigravity') go('antigravity');
       visible = next; router.setVisible(next); if (next) { loadTasks(); paint(); }
     },
     lock() { generation++; visible = false; router.lock(); surfaces.replaceChildren(); serverTasks = []; },
@@ -921,8 +923,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const storageKey = provider + '.' + (initialSession || 'new-' + Math.random().toString(36).slice(2));
   const chatPref = (key, value) => pref(storageKey + '.' + key, value);
   // "together" = you + Codex + Claude in one planning conversation (discussion only, no tools).
-  const who = () => ({ codex: "Codex", together: "Codex & Claude", local: "Local AI" })[chat] ?? "Claude";
-  const api = () => ({ codex: "/local/codexchat", together: "/local/together", local: "/local/ollama" })[chat] ?? "/local/claude";
+  const who = () => ({ antigravity: "Antigravity", codex: "Codex", together: "Codex & Claude", local: "Local AI" })[chat] ?? "Claude";
+  const api = () => ({ antigravity: "/local/antigravity", codex: "/local/codexchat", together: "/local/together", local: "/local/ollama" })[chat] ?? "/local/claude";
 
   // ---------- layout ----------
   // Top: one button (conversation title ▾) that opens a panel holding everything else.
@@ -942,9 +944,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
 
   const tabs = el("div", "ct-tabs"); tabs.setAttribute("role", "tablist");
   const tabBtn = (id, label) => { const b = el("button", "ct-tab", label); b.type = "button"; b.setAttribute("role", "tab"); b.onclick = () => { setTab(id); openPanel(false); }; b.dataset.tab = id; return b; };
-  tabs.append(tabBtn("claude", "Claude"), tabBtn("codex", "Codex"), tabBtn("together", "Together"), tabBtn("local", "Local"), tabBtn("terminal", "Terminal"));
+  tabs.append(tabBtn("claude", "Claude"), tabBtn("antigravity", "Antigravity"), tabBtn("codex", "Codex"), tabBtn("together", "Together"), tabBtn("local", "Local"), tabBtn("terminal", "Terminal"));
   const newChat = el("button", "ct-new"); newChat.type = "button";
-  newChat.innerHTML = `<span class="ct-new-ico ct-v-${chat}">${dockIcon(chat)}</span><span>New ${({ codex: "Codex", together: "Together", local: "Local AI" })[chat] ?? "Claude"} chat</span><span class="ct-new-plus">＋</span>`;
+  newChat.innerHTML = `<span class="ct-new-ico ct-v-${chat}">${dockIcon(chat)}</span><span>New ${({ antigravity: "Antigravity", codex: "Codex", together: "Together", local: "Local AI" })[chat] ?? "Claude"} chat</span><span class="ct-new-plus">＋</span>`;
   const convoList = el("div", "ct-convos"); convoList.setAttribute("role", "list");
   const panelTop = el("div", "ct-panel-top"); panelTop.append(tabs, newChat);
 
@@ -1107,7 +1109,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     activity.hidden = !rows.length;
     activitySum.replaceChildren(el("span", "ct-activity-name", "Activity"), el("span", "ct-activity-peek", running.length ? `${running.length} working now` : `${rows.length} recent`));
     activityRows.replaceChildren(...rows.slice(0, 12).map((x) => {
-      const row = el("div", `ct-act is-${x.status}`), ico = el("span", `ct-act-ico ct-v-${x.provider}`); ico.innerHTML = dockIcon(x.provider === "codex" ? "codex" : "claude");
+      const row = el("div", `ct-act is-${x.status}`), ico = el("span", `ct-act-ico ct-v-${x.provider}`); ico.innerHTML = dockIcon(x.provider === "codex" ? "codex" : x.provider === "antigravity" ? "antigravity" : "claude");
       const main = el("span", "ct-act-main"); main.append(el("strong", "", x.title || "Task"), el("small", "", [(x.cwd || "").replace(/^\/home\/[^/]+/, "~"), x.summary].filter(Boolean).join(" · ")));
       row.append(ico, main, el("span", "ct-act-state", x.status === "running" ? "working" : x.status)); return row;
     }));
@@ -1145,7 +1147,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       sw.onclick = async (e) => { e.stopPropagation(); sw.disabled = true; await post("/local/resources/policy", { saver: sv.saver === "off" ? "auto" : "off" }).catch(() => {}); sw.disabled = false; paintResources(); };
       head.append(el("strong", "", "Saver"), el("span", `ct-saver-mode is-${sv.mode}`, label), sw);
       box.append(head, el("p", "ct-res-note", `${tip} Chats summarize themselves at ${Math.round(sv.contextCap / 1000)}k tokens of context instead of re-reading everything. Together and planning/review stages use Sonnet.`));
-      const by = s.today?.bySurface ?? {}, parts = Object.entries(by).map(([k, v]) => `${({ "claude-chat": "Claude chat", "codex-chat": "Codex chat", together: "Together", development: "Development" })[k] ?? k} ${v.runs}`);
+      const by = s.today?.bySurface ?? {}, parts = Object.entries(by).map(([k, v]) => `${({ "claude-chat": "Claude chat", "antigravity-chat": "Antigravity chat", "codex-chat": "Codex chat", together: "Together", development: "Development" })[k] ?? k} ${v.runs}`);
       if (parts.length) box.append(el("p", "ct-res-note", `Runs today: ${parts.join(" · ")}`));
       rows.push(box);
     }
@@ -1156,7 +1158,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     resBox.classList.toggle("is-tight", max != null && max >= 80);
   }
   // Costs: where allowance went (per conversation, work item and message), the wait queue, and the rules.
-  const SURF = { "claude-chat": "claude", "codex-chat": "codex", together: "together", development: "terminal" };
+  const SURF = { "claude-chat": "claude", "antigravity-chat": "antigravity", "codex-chat": "codex", together: "together", development: "terminal" };
   const money = (c) => c == null ? "" : c >= 100 ? `≈$${(c / 100).toFixed(2)}` : `≈${Math.round(c)}¢`;
   const tok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(0, Math.round(n / 1000))}k`;
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
@@ -1175,8 +1177,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   // Workloads: what's running now (ticking), today's spend split by surface, by hour, and per workload with
   // its message-by-message cost. Refreshes in place every few seconds while Resources is open.
-  const SURF_NAME = { "claude-chat": "Claude chat", "codex-chat": "Codex chat", together: "Together", development: "Development", "resource-ask": "Cost questions" };
-  const SURF_CLASS = { "claude-chat": "claude", "codex-chat": "codex", together: "together", development: "dev" };
+  const SURF_NAME = { "claude-chat": "Claude chat", "antigravity-chat": "Antigravity chat", "codex-chat": "Codex chat", together: "Together", development: "Development", "resource-ask": "Cost questions" };
+  const SURF_CLASS = { "claude-chat": "claude", "antigravity-chat": "antigravity", "codex-chat": "codex", together: "together", development: "dev" };
   const secs = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
   const workloads = (() => {
     const root = el("div", "ct-wl"), stats = el("div", "ct-wl-stats"), mix = el("div", "ct-wl-mix"), legend = el("div", "ct-wl-legend");
@@ -1277,12 +1279,12 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
         for (const c of u.conversations) list.push(costRow(SURF[c.surface] ?? "terminal", c.label, `${c.runs} msg · ${tok(c.context)} read · ${ago(c.lastAt)} ago`, money(c.cents), c.cents / max));
         for (const w of u.work) list.push(costRow("terminal", w.label ?? "Development", `${w.stages ?? w.runs} stages · ${tok(w.context)} read`, money(w.cents), w.cents / max));
         if (!list.length) list.push(el("p", "ct-res-note", "Nothing recorded today yet."));
-        const surf = u.bySurface.map((x) => `${({ "claude-chat": "Claude", "codex-chat": "Codex", together: "Together", development: "Development" })[x.key] ?? x.key} ${money(x.cents)}`).join(" · ");
+        const surf = u.bySurface.map((x) => `${({ "claude-chat": "Claude", "antigravity-chat": "Antigravity", "codex-chat": "Codex", together: "Together", development: "Development" })[x.key] ?? x.key} ${money(x.cents)}`).join(" · ");
         list.push(el("p", "ct-res-note", surf + ". " + u.note));
         return list;
       }, true));
       out.push(fold("Messages", u.recent[0] ? `last ${money(u.recent[0].cents)}` : "", () => u.recent.slice(0, 12).map((r) =>
-        costRow(SURF[r.surface] ?? "terminal", r.label ?? (r.stage ? `${r.stage} stage` : r.surface), [r.plan || r.model?.replace(/^claude-|-\d.*$/g, "") || (r.provider === "codex" ? "Codex" : ""), `${tok(r.context)} read`, `${ago(r.at)} ago`, r.outcome === "failed" ? "failed" : ""].filter(Boolean).join(" · "), money(r.cents), 0))));
+        costRow(SURF[r.surface] ?? "terminal", r.label ?? (r.stage ? `${r.stage} stage` : r.surface), [r.plan || r.model?.replace(/^claude-|-\d.*$/g, "") || (r.provider === "codex" ? "Codex" : r.provider === "antigravity" ? "Antigravity" : ""), `${tok(r.context)} read`, `${ago(r.at)} ago`, r.outcome === "failed" ? "failed" : ""].filter(Boolean).join(" · "), money(r.cents), 0))));
     }
     const q = s.queue ?? [];
     out.push(fold("Queue", q.length ? `${q.length} waiting` : "empty", () => q.length ? q.map((x) => costRow(x.agent, x.title, [x.reason, x.readyAt ? `resource estimate ${new Date(x.readyAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}; other checks still apply` : 'waiting for updated resource evidence'].filter(Boolean).join(' · '), x.kind, 0))
@@ -1389,7 +1391,11 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       return;
     }
     const m = MODES.find((x) => x[0] === modeSelect.value);
-    modeHelp.textContent = chat === 'codex' ? ({plan:'Codex can read files and plan.',acceptEdits:'Codex can edit the selected folder; system access is restricted.',auto:'Codex uses the access configured by the laptop owner.',bypassPermissions:'Codex runs with your laptop user permissions, without its command sandbox or approval prompts.'})[m[0]] : m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
+    modeHelp.textContent = chat === 'codex'
+      ? ({plan:'Codex can read files and plan.',acceptEdits:'Codex can edit the selected folder; system access is restricted.',auto:'Codex uses the access configured by the laptop owner.',bypassPermissions:'Codex runs with your laptop user permissions, without its command sandbox or approval prompts.'})[m[0]]
+      : chat === 'antigravity'
+      ? ({plan:'Antigravity can inspect files and plan without making changes.',acceptEdits:'Antigravity edits files automatically and respects command safety rules.',auto:'Antigravity runs in its native auto mode on this laptop.',bypassPermissions:'Antigravity runs with all tool permission prompts bypassed.'})[m[0]]
+      : m[2]; modeHelp.dataset.danger = String(m[0] === "bypassPermissions");
     topBtn.dataset.danger = modeHelp.dataset.danger; modeTag.hidden = chat === "together" || m[0] !== "bypassPermissions";
     settingsPeek.textContent = `${m[1]} · ${cwdInput.value.trim() || "~"}${handBox.checked ? " · tour" : ""}`;
   }
@@ -1566,7 +1572,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     t.el.append(t.bar, t.answer);
     t.el.hidden = !THREAD;
     turns.push(t); log.append(t.el); anchor.observe(t.el);
-    if (THREAD) { const n = at ?? turnBase + turns.length - 1, u = t.el.querySelector(".ct-user"); if (u) { u.dataset.full = userText ?? ""; tagRow(u, n + "u"); } t.answer.dataset.who = chat === "codex" ? "X" : chat === "local" ? "AI" : chat === "together" ? "T" : "C"; tagRow(t.answer, n + "a"); }
+    if (THREAD) { const n = at ?? turnBase + turns.length - 1, u = t.el.querySelector(".ct-user"); if (u) { u.dataset.full = userText ?? ""; tagRow(u, n + "u"); } t.answer.dataset.who = chat === "antigravity" ? "A" : chat === "codex" ? "X" : chat === "local" ? "AI" : chat === "together" ? "T" : "C"; tagRow(t.answer, n + "a"); }
     return t;
   }
   // What this message used: model (or effort), context read, and notional cost. Tokens are what limits count.
@@ -2264,7 +2270,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   // Start screen for a single agent: its mark, one line, and a few ways to begin.
   function soloWelcome() {
-    const id = chat === "local" ? "local" : chat === "codex" ? "codex" : "claude", w = el("div", `ct-tw ct-solo ct-v-${id}`), ico = el("span", "ct-tw-ico ct-solo-ico");
+    const id = chat === "local" ? "local" : chat === "codex" ? "codex" : chat === "antigravity" ? "antigravity" : "claude", w = el("div", `ct-tw ct-solo ct-v-${id}`), ico = el("span", "ct-tw-ico ct-solo-ico");
     ico.innerHTML = dockIcon(id);
     const starts = el("div", "ct-choices ct-tw-starts");
     const suggestions = chat === "local"

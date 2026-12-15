@@ -71,7 +71,7 @@ test("a member gets their own chat on their own model; owner routes stay closed"
     assert.deepEqual((await (await fetch(base + "/local/store?ns=prefs", { headers: h })).json()).data, { k: 1 });
     assert.ok(readFileSync(join(dataDir, "members", "friend-example-com", "store", "prefs.json"), "utf8").includes('"k"'));
     // Everything else the owner has is refused.
-    for (const p of ["/local/term", "/local/photos", "/local/health/api/summary", "/local/resources", "/local/codexchat/sessions", "/local/together/sessions", "/local/upload", "/api/onepay", "/api/data-hub", "/mcp", "/local/connections"]) {
+    for (const p of ["/local/term", "/local/photos", "/local/health/api/summary", "/local/resources", "/local/antigravity/sessions", "/local/codexchat/sessions", "/local/together/sessions", "/local/upload", "/api/onepay", "/api/data-hub", "/mcp", "/local/connections"]) {
       const x = await fetch(base + p, { headers: h });
       assert.equal(x.status, 403, p);
     }

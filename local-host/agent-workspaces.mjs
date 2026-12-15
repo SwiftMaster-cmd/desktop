@@ -8,7 +8,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const PROVIDERS = new Set(["codex", "claude"]);
+const PROVIDERS = new Set(["codex", "claude", "antigravity"]);
 const EDIT_MODES = new Set(["edit", "workspace-write", "acceptEdits", "auto", "bypassPermissions"]);
 const READ_MODES = new Set(["read-only", "plan", "default"]);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -55,7 +55,7 @@ async function git(cwd, args) {
  * non-Git folders always keep their cwd.
  */
 export async function prepareAgentWorkspace({ dataDir, provider, sessionId, requestedCwd, knownCwd, mode = "read-only", isolate = false } = {}) {
-  if (!PROVIDERS.has(provider)) fail(400, "Choose Claude or Codex.");
+  if (!PROVIDERS.has(provider)) fail(400, "Choose Claude, Antigravity, or Codex.");
   if (!EDIT_MODES.has(mode) && !READ_MODES.has(mode)) fail(400, "Unsupported workspace mode.");
   const sourceCwd = await directory(knownCwd || requestedCwd);
   const shared = { cwd: sourceCwd, sourceCwd, isolated: false };

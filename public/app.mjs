@@ -385,7 +385,7 @@ function renderNav() {
     const selected = el.dataset.view === state.view || Boolean(globalNav && (
       (el.dataset.view === "notes" && noteViews.includes(state.view)) ||
       (el.dataset.view === "reminders" && state.view === "calendar") ||
-      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "search", "claude", "codex", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
+      (el.dataset.view === "tools" && ["cognitive", "finance", "heartbeat", "compositions", "shortcuts", "harvest", "analytics", "connections", "search", "claude", "antigravity", "codex", "context", "development","environments", "timeline", "radar", "integration", "foundations"].includes(state.view))
     ));
     el.classList.toggle("active", selected);
     if (selected) el.setAttribute("aria-current", "page");
@@ -580,7 +580,8 @@ function render() {
   const homeView = state.view === "home";
   const searchView = state.view === "search";
   const codexView = state.view === "codex";
-  const claudeView = state.view === "claude" || codexView;
+  const antigravityView = state.view === "antigravity";
+  const claudeView = state.view === "claude" || antigravityView || codexView;
   const toolsView = state.view === "tools";
   $("#tools-screen").hidden = !toolsView;
   $("#planner-switch").hidden = !["reminders","calendar"].includes(state.view);
@@ -655,7 +656,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = {codex:"Codex",claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = {antigravity:"Antigravity",codex:"Codex",claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||

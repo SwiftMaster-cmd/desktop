@@ -83,6 +83,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
   const sessionsFile = join(env.DATA_DIR ?? here, "claude-sessions.json");
   const owner = (env.TAILSCALE_OWNER ?? "").toLowerCase();
   const claudeBin = env.CLAUDE_BIN ?? join(HOME, ".local/bin/claude");
+  const agyBin = env.ANTIGRAVITY_BIN ?? env.AGY_BIN ?? join(HOME, ".local/bin/agy");
   const terms = new Map();
   const runs = new Map();
   const runBySession = new Map(); // sessionId -> runId, so a reloaded page can see/stop a run
@@ -296,11 +297,12 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
   let laptopCache = null;
   async function laptopServices() {
     if (laptopCache && Date.now() - laptopCache.at < 8000) return laptopCache.data;
-    const [ts, serve, cf, claude, gh, immich, ...units] = await Promise.all([
+    const [ts, serve, cf, claude, agy, gh, immich, ...units] = await Promise.all([
       run("tailscale", ["status", "--json"]),
       run("tailscale", ["serve", "status", "--json"]),
       run("bash", ["-c", "ps -o etimes=,args= -C cloudflared | head -1"]),
       run(claudeBin, ["--version"]),
+      run(agyBin, ["--version"]),
       run("gh", ["auth", "status"]),
       fetch("http://127.0.0.1:2283/api/server/ping", { signal: AbortSignal.timeout(2500) }).then((r) => r.ok).catch(() => false),
       ...Object.keys(SERVICES).map((u) => run("systemctl", ["--user", "show", u, "--property=ActiveState,SubState,ActiveEnterTimestamp"])),
@@ -334,6 +336,9 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     // Claude Code
     const convos = (await loadSessions()).length;
     list.push({ id: "claude", name: "Claude Code", tone: claude.ok ? "ok" : "bad", text: claude.ok ? "Ready" : "Missing", summary: claude.ok ? `v${claude.out.trim().split(" ")[0]} · ${convos} chat${convos === 1 ? "" : "s"}` : "Not installed", facts: claude.ok ? [["Version", claude.out.trim().split(" ")[0]], ["Conversations", String((await loadSessions()).length)]] : [], actions: claude.ok ? [["open-claude", "Open chat"]] : [["terminal:claude", "Set up"]], links: [["Claude account", "https://claude.ai/settings"]] });
+    // Antigravity CLI
+    const agyConvos = (await readFile(join(env.DATA_DIR ?? here, "antigravity-chat", "sessions.json"), "utf8").then(JSON.parse).catch(() => [])).length;
+    list.push({ id: "antigravity", name: "Antigravity", tone: agy.ok ? "ok" : "bad", text: agy.ok ? "Ready" : "Missing", summary: agy.ok ? `v${agy.out.trim().split(" ")[0]} · ${agyConvos} chat${agyConvos === 1 ? "" : "s"}` : "Not installed", facts: agy.ok ? [["Version", agy.out.trim().split(" ")[0]], ["Conversations", String(agyConvos)]] : [], actions: agy.ok ? [["open-antigravity", "Open chat"]] : [["terminal:agy login", "Set up"]], links: [["Antigravity", "https://antigravity.google"]] });
     // GitHub CLI
     const ghIn = gh.ok && !/not logged/i.test(gh.out + gh.err);
     const ghUser = (gh.out + gh.err).match(/account (\S+)/)?.[1];
@@ -457,7 +462,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
       const p = url.pathname;
       if (p === '/local/agents/tasks' && req.method === 'GET') {
         launches.coordination.reconcile();
-        json(res, 200, { tasks: launches.coordination.list(), assistants: ['codex', 'claude'] });
+        json(res, 200, { tasks: launches.coordination.list(), assistants: ['claude', 'antigravity', 'codex'] });
       } else if (p === "/local/status" && req.method === "GET") {
         json(res, 200, { available: true, version: BOOT_ID, home: HOME, user: req.headers["tailscale-user-login"] ?? "local", terminals: [...terms.values()].filter((t) => t.alive).map((t) => ({ id: t.id, startedAt: t.startedAt })) });
       } else if (p === "/local/term" && req.method === "POST") {

@@ -17,14 +17,15 @@ const short = t => String(t ?? '').length > 26 ? '…' + String(t).slice(-25) : 
 export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, idleMs: 60_000, maxBackoffMs: 60_000, maxMarkets: 25, digestChars: 900, events: 20,
   wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 60_000, watchBeatMs: 60_000, watchPerHour: 60, reviewEveryMs: 600_000, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
-export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null,
+export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null, watcherName = 'Claude',
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {
   const L = { ...LIVE_LIMITS, ...limits };
   const OUT = path.join(dataDir, 'kalshi-live.json'), WATCH = path.join(dataDir, 'kalshi-watch.json'), TRADES = path.join(home, '.local/state/kalshi-bot/trades.jsonl');
   let access = null, accessAt = 0, balanceAt = 0, balanceVal = null, timer = null, stopped = true, backoff = 0, primed = false;
   let prev = { fills: new Set(), resting: new Map(), positions: new Map(), markets: new Map(), balance: null }, reported = new Map(), closeWarned = new Set();
   const exiting = new Map(); // ticker -> ms of the last auto-exit attempt
-  const reviewed = new Map(); let forceWatch = null; // stop-loss reviews: ticker -> ms; the next watch run's forced reason
+  const peaks = new Map(); // ticker -> { side, entryAvg, peakBid, peakAt }
+  const reviewed = new Map(); let forceWatch = null; // situational exit reviews: ticker:kind -> ms; next watch's forced reason
   const watchPending = []; let watchBusy = false, lastWatch = 0, watchTimes = [];
   const events = [], pending = []; let wakeBusy = false, lastWake = 0, wakeTimes = [], lastDigest = '', lastActive = false;
 
@@ -78,12 +79,29 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     primed = true;
   }
 
+  function updatePeaks(s, t = now()) {
+    for (const tk of [...peaks.keys()]) if (!s.held.has(tk)) peaks.delete(tk);
+    for (const [tk, p] of s.held) {
+      const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
+      if (!m || !n || !Number.isFinite(cost) || cost <= 0) continue;
+      const side = n > 0 ? 'yes' : 'no', avg = cost / Math.abs(n), bid = num(m[side + '_bid_dollars']);
+      if (bid === null || bid <= 0 || bid >= 1) continue;
+      const cur = peaks.get(tk);
+      if (!cur || cur.side !== side) peaks.set(tk, { side, entryAvg: avg, peakBid: Math.max(avg, bid), peakAt: t });
+      else { cur.entryAvg = avg; if (bid > cur.peakBid) { cur.peakBid = bid; cur.peakAt = t; } }
+    }
+  }
+
   function digest(s) {
-    const t = now(), lines = [`Kalshi ${mode} ${clock(t)} · cash ${money(prev.balance)} · ${s.held.size} position${s.held.size === 1 ? '' : 's'} · ${s.resting.size} resting`];
+    const t = now(), sw = swingOwned(home), lines = [`Kalshi ${mode} ${clock(t)} · cash ${money(prev.balance)} · ${s.held.size} position${s.held.size === 1 ? '' : 's'} · ${s.resting.size} resting`];
     for (const [tk, p] of s.held) {
       const n = num(p.position_fp) ?? num(p.position), side = n > 0 ? 'YES' : 'NO', m = prev.markets.get(tk) ?? {}, k = side.toLowerCase();
-      const cost = num(p.market_exposure_dollars), close = Date.parse(m.close_time ?? '');
-      lines.push(`• ${short(tk)} ${side} ${Math.abs(n)} cost ${money(cost)} now ${cents(num(m[k + '_bid_dollars']))}/${cents(num(m[k + '_ask_dollars']))}${close ? ' closes ' + (close - t < 86400_000 ? Math.max(0, Math.round((close - t) / 60000)) + 'm' : new Date(close).toISOString().slice(5, 10)) : ''}`);
+      const count = Math.abs(n), cost = num(p.market_exposure_dollars), close = Date.parse(m.close_time ?? '');
+      const bid = num(m[k + '_bid_dollars']), ask = num(m[k + '_ask_dollars']), avg = cost && count ? cost / count : null;
+      const pk = peaks.get(tk)?.peakBid ?? null;
+      const pnlStr = avg !== null && bid !== null ? ` (${bid >= avg ? '+' : '-'}$${Math.abs((bid - avg) * count).toFixed(2)}${pk !== null && pk >= avg + 0.05 ? ` pk ${cents(pk)}` : ''})` : '';
+      const tag = sw.has(tk) ? ' [swing]' : '';
+      lines.push(`• ${short(tk)} ${side} ${count} cost ${money(cost)} now ${cents(bid)}/${cents(ask)}${pnlStr}${tag}${close ? ' closes ' + (close - t < 86400_000 ? Math.max(0, Math.round((close - t) / 60000)) + 'm' : new Date(close).toISOString().slice(5, 10)) : ''}`);
     }
     for (const o of s.resting.values()) lines.push(`◦ resting ${o.action ?? ''} ${qty(o)} ${(o.side ?? '').toUpperCase()} ${short(o.ticker)} @ ${cents(num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars))}`);
     for (const [tk, m] of prev.markets) if (!s.held.has(tk) && watched().includes(tk)) lines.push(`👁 ${short(tk)} YES ${cents(num(m.yes_bid_dollars))}/${cents(num(m.yes_ask_dollars))} ${m.status ?? ''}`);
@@ -92,7 +110,8 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     return out.length > L.digestChars ? out.slice(0, L.digestChars - 1) + '…' : out;
   }
 
-  // Owner-set exits (rules.stopLossPct / takeProfitPct): plain code sells the whole position at the current bid, no model involved.
+  // Owner-set exits (rules.stopLossPct / takeProfitPct) + situational profit-pullback reviews.
+  // When an AI watcher covers the tier, ups AND downs go to situational review instead of blind sells.
   async function autoExits(s) {
     if (!trader || !s.held.size) return;
     let R; try { R = trader.rules(); } catch { return; }
@@ -108,16 +127,45 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       // gets a tight stop and a 30¢ longshot a proportionate one; take-profit = capture tp% of the remaining upside (1-avg), always reachable.
       const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
       const stopAt = risk ? avg - room * sl / 100 : avg * (1 - sl / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
-      const why = sl > 0 && bid <= stopAt + 1e-9 ? 'stop-loss' : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit' : null;
+      const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
+      const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];
+      const tierReviewed = watch && (reviewTiers.includes(tierOf) || reviewTiers.includes('all'));
+      const pk = Math.max(peaks.get(tk)?.peakBid ?? avg, bid);
+      const peakGainC = pk - avg, peakGainUSD = peakGainC * count, curGainUSD = (bid - avg) * count, dropFromPeak = pk - bid;
+      const hadRealGain = peakGainC >= 0.08 || peakGainUSD >= 1.5;
+      const pulledBack = tierReviewed && hadRealGain && dropFromPeak >= Math.max(0.05, peakGainC * 0.30) && bid >= avg - 0.02;
+      const hitProfitFloor = tierReviewed && (peakGainC >= 0.12 || peakGainUSD >= 2.0) && bid <= avg + 0.03 && bid >= avg - 0.02;
+      const why = sl > 0 && bid <= stopAt + 1e-9 ? 'stop-loss'
+        : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit'
+        : hitProfitFloor ? 'profit-floor'
+        : pulledBack ? 'profit-pullback'
+        : null;
       if (!why) continue;
-      // Risky tiers: a stop hit asks Claude to judge instead of selling blind — hold a winner in a losing position, sell a loser.
-      const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite', reviewTiers = R.stopReview === undefined ? ['longshot'] : Array.isArray(R.stopReview) ? R.stopReview : [];
-      if (why === 'stop-loss' && watch && reviewTiers.includes(tierOf)) {
-        if (t - (reviewed.get(tk) ?? 0) < L.reviewEveryMs) continue;
-        reviewed.set(tk, t);
-        const thesis = thesisFor(tk);
-        add('high', `Stop hit on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — Claude reviewing, not auto-selling`, t);
-        forceWatch = `STOP-LOSS REVIEW for ${tk}: you hold ${count} ${side.toUpperCase()} at avg ${cents(avg)}, bid now ${cents(bid)} (past the ${sl}% stop). ${thesis ? 'Original reason: "' + thesis + '". ' : ''}Re-research it now (score, game state, news). If the facts still say this side wins (a winner in a losing position), HOLD. If they now say it loses, SELL all ${count} at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=claude). Say which and why`;
+      // Situational review for stops, profit pullbacks, and take-profit zones on covered tiers.
+      const reviewTake = why === 'take-profit' && tierReviewed && R.takeReview !== false;
+      const reviewStop = why === 'stop-loss' && tierReviewed;
+      const reviewGain = (why === 'profit-pullback' || why === 'profit-floor') && tierReviewed;
+      if (reviewStop || reviewTake || reviewGain) {
+        const revKey = `${tk}:${why}`;
+        const gapMs = why === 'stop-loss' ? L.reviewEveryMs : Math.min(L.reviewEveryMs, 300_000);
+        if (t - (reviewed.get(revKey) ?? 0) < gapMs) continue;
+        reviewed.set(revKey, t);
+        const thesis = thesisFor(tk), ask = num(m[side + '_ask_dollars']), closeMs = Date.parse(m.close_time ?? '');
+        const minsLeft = Number.isFinite(closeMs) ? Math.max(0, Math.round((closeMs - t) / 60_000)) : null;
+        const byTag = watcherName.toLowerCase();
+        const peakNote = pk > avg + 0.01 ? ` (peaked ${cents(pk)}, +${money(peakGainUSD)}; now ${curGainUSD >= 0 ? '+' : ''}${money(curGainUSD)})` : '';
+        const ctx = `${tk} (${tierOf}): you hold ${count} ${side.toUpperCase()} at avg ${cents(avg)}, bid/ask now ${cents(bid)}/${cents(ask)}${peakNote}${minsLeft !== null ? `, closes in ${minsLeft}m` : ''}. ${thesis ? 'Original reason: "' + thesis + '". ' : ''}`;
+        if (reviewStop) {
+          add('high', `Stop hit on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing, not auto-selling`, t);
+          forceWatch = `STOP-LOSS REVIEW for ${ctx}(past the ${sl}% stop). Re-research live facts now (live spot price vs strike, score, game state, news). If the facts still say this side can win (a winner in a losing position or noisy dip), HOLD. Only if live facts clearly show it loses, SELL all ${count} at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}). Say which and why`;
+        } else if (reviewTake) {
+          add('high', `Take-profit zone on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing`, t);
+          forceWatch = `TAKE-PROFIT REVIEW for ${ctx}(reached ${tp}% take-profit zone). Weigh the gain already on the table against the risk of holding to close. If live facts make this a near-certainty worth riding to $1, HOLD. If momentum can still swing or the remaining upside is not worth risking this profit, SELL (all or partial) at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}). Say which and why`;
+        } else {
+          const kind = why === 'profit-floor' ? 'PROFIT-FLOOR REVIEW' : 'PROFIT-PROTECT REVIEW';
+          add('high', `Gain pulling back on ${short(tk)}: ${side.toUpperCase()} peaked ${cents(pk)}, now ${cents(bid)} (avg ${cents(avg)}) — ${watcherName} reviewing`, t);
+          forceWatch = `${kind} for ${ctx}This position was solidly up and is giving back gains. Check live facts right now: is the remaining upside worth risking the profit left on the table, or could this turn into a loss? If risk is high or close is a coin-flip, SELL now to lock in profit (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}); only HOLD if live facts strongly favor winning. Say which and why`;
+        }
         continue;
       }
       exiting.set(tk, t);
@@ -156,7 +204,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function tick() {
     let next = L.idleMs;
     try {
-      const s = await sample(!primed); diff(s); if (primed) await autoExits(s);
+      const s = await sample(!primed); diff(s); updatePeaks(s); if (primed) await autoExits(s);
       if (s.active || lastActive) {
         lastDigest = digest(s);
         writeOut({ at: new Date(now()).toISOString(), active: s.active, mode, digest: lastDigest, events: events.slice(-L.events), limits: { pollMs: L.activeMs, wakeGapMs: L.wakeGapMs, wakesPerHour: L.wakesPerHour } });

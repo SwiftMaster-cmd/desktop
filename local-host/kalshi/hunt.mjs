@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { runWatch } from './claude-watch.mjs';
+import { runSmart } from './antigravity-watch.mjs';
 import { sportOf } from './trade.mjs';
 import { worth } from './history.mjs';
 
@@ -56,13 +56,13 @@ function histNote(ticker, bid, ask, minutesLeft) {
   } catch { return ''; }
 }
 
-export function huntPrompt({ list, rules }) {
+export function huntPrompt({ list, rules, by = 'antigravity-hunt' }) {
   return [
-    'You are the hunter for the owner\'s REAL-money Kalshi account. The owner authorized you to place bets on your own, within their rules. Holding is a fine outcome.',
+    'You are the hunter/researcher for the owner\'s REAL-money Kalshi account. The owner authorized you to place bets on your own, within their rules. Holding is a fine outcome.',
     `Rules now (JSON): ${JSON.stringify({ judgment: rules.judgment, caps: rules.caps, autonomy: rules.autonomy }).slice(0, 1200)}`,
     'LIVE markets only — games/matches in progress or starting now, ending within ~3.5h ([sport] ticker | YES side | bid/ask | 24h volume | ends):',
     list.join('\n') || '(none)',
-    `Tools: the CLI ${KALSHI} (rules | positions | market T | buy T yes|no N PRICE --prob=P --why="..." [--legs=...] --confirm --by=claude-hunt) and web search.`,
+    `Tools: the CLI ${KALSHI} (rules | positions | market T | buy T yes|no N PRICE --prob=P --why="..." [--legs=...] --confirm --by=${by}) and web search.`,
     rules.deployed ? `Deployment: account $${rules.deployed.valueUSD?.toFixed(2)}, in play $${rules.deployed.inPlayUSD.toFixed(2)}; the owner wants about ${rules.deployed.targetPct}% in play at all times, so you have about $${Math.max(0, rules.deployed.roomUSD).toFixed(2)} to place now. Favor high-payout bets (longshots, underdogs, parlays) the owner likes, sized to the per-bet caps; exits are handled by code and the watch.${rules.caps?.forceDeploy ? ' FORCE DEPLOY is on: the owner wants about this much in play, favoring risky underdogs (roughly 15-40¢) over safe favorites, spread across many games and sports (at most 2 per sport, one per game) so not all fail together. Every bet must still meet the research standard below; when one market lacks real facts, move to another rather than skipping the room or betting blind. Pregame facts (records, recent form, injuries, rankings, stat rates, head-to-head) are enough — a live score is a bonus, not a requirement. With room left, PASS is NOT an acceptable answer unless every listed market truly has nothing findable: research the well-known ones (NBA/NFL/NHL teams and players, big esports teams, crypto) first, since facts are easy to find there. Stop-loss cuts losers.' : ' Still never bet where your own chance is below the all-in price.'}` : '',
     `Command rules: run the CLI as ONE plain command starting with ${KALSHI} — no cd, pipes, &&, ;, redirects or $(...). Put --why in double quotes with no apostrophes, quotes, $ or backticks inside. Contracts can be fractional (up to 2 decimals): size count = (cap in dollars) / (price + ~0.02 fee), e.g. 0.7 contracts.`,
     'Cash is moved between Kalshi exchange shards automatically before each buy. If an order is still refused or the guard blocks it, move on to another sport and keep going until the room is used.',
@@ -101,24 +101,31 @@ export function startHuntSchedule({ dataDir, post, everyMin = 15, maxGapH = 2, p
       // Under the deploy target (e.g. a game just settled and freed cash): hunt now, even if no line moved.
       let dep = null; const target = Number(rules.caps?.deployTargetPct);
       if (target > 0 && deployedFn) { try { dep = await deployedFn(); } catch {} }
+      if (dep && dep.valueUSD !== null && dep.valueUSD < 1) return; // no deployable balance (e.g. $0.01): don't burn daily hunt slots
       const room = dep && dep.valueUSD > 0 ? dep.valueUSD * target / 100 - dep.inPlayUSD : 0, under = room >= Math.max(0.1, (dep?.valueUSD ?? 0) * 0.02);
       if (!list.length || (!under && !changed(prev, key, moveCents) && t - (st.at ?? 0) < maxGapH * 3600_000)) return;
       if (dep) rules = { ...rules, deployed: { ...dep, roomUSD: Math.round(room * 100) / 100, targetPct: target } };
-      fs.writeFileSync(file, JSON.stringify({ at: t, day: today, count: count + 1, board: [...key] }), { mode: 0o600 });
-      await hunt({ rules, post, fetchImpl, list, ...(run ? { run } : {}) });
+      const res = await hunt({ rules, post, fetchImpl, list, ...(run ? { run } : {}) });
+      // Only spend a daily hunt slot when the runner actually completed (don't burn all 48 slots on quota/network errors).
+      fs.writeFileSync(file, JSON.stringify({ at: t, day: today, count: res?.ok ? count + 1 : count, board: [...key] }), { mode: 0o600 });
     } catch {} finally { busy = false; }
   };
   const iv = setInterval(tick, everyMin * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
   return { tick, stop: () => clearInterval(iv) };
 }
 
-export async function hunt({ run = runWatch, rules, post = async () => {}, fetchImpl = fetch, list = null, now = Date.now() } = {}) {
+export async function hunt({ run = null, rules, post = async () => {}, fetchImpl = fetch, list = null, now = Date.now(), prefer = null } = {}) {
   list ??= await candidates({ fetchImpl, now });
   if (!list.length) return { ok: true, line: 'PASS: no open game markets soon' };
-  const r = await run({ prompt: huntPrompt({ list, rules }), model: 'sonnet', timeoutMs: 420_000 });
+  const who = prefer ?? rules?.autonomy?.aiProvider ?? 'antigravity';
+  const prompt = huntPrompt({ list, rules, by: who === 'claude' ? 'claude-hunt' : 'antigravity-hunt' });
+  const r = run
+    ? { ...(await run({ prompt, model: 'sonnet', timeoutMs: 420_000 })), provider: who }
+    : await runSmart({ prompt, role: 'hunt', claudeModel: 'sonnet', timeoutMs: 420_000, prefer: who });
+  const label = r.provider === 'claude' ? 'Claude' : 'Antigravity';
   const line = (r.out.split('\n').reverse().find(l => /^(BET|PASS):/.test(l.trim())) ?? '').trim();
-  await post(r.code === 0 && line ? `🎯 Kalshi hunt — ${line.slice(0, 260)}` : `🎯 Kalshi hunt couldn't finish: ${(r.err || r.out || 'no answer').replace(/\s+/g, ' ').slice(0, 140)}`);
-  return { ok: r.code === 0 && !!line, line };
+  await post(r.code === 0 && line ? `🎯 ${label} · Kalshi hunt — ${line.slice(0, 260)}` : `🎯 ${label} · Kalshi hunt couldn't finish: ${(r.err || r.out || 'no answer').replace(/\s+/g, ' ').slice(0, 140)}`);
+  return { ok: r.code === 0 && !!line, line, provider: r.provider };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

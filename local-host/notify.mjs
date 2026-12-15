@@ -220,7 +220,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     const first = plain.match(/^.{20,}?[.!?](\s|$)/)?.[0].trim() ?? plain;
     return clip(first.length > n ? first.slice(0, n).replace(/\s+\S*$/, "") + "…" : first, n + 1);
   };
-  const NAME = { claude: "Claude", codex: "Codex", together: "Together" };
+  const NAME = { claude: "Claude", antigravity: "Antigravity", codex: "Codex", together: "Together" };
   const chatUrl = (chat, sessionId) => `/?view=claude&chat=${encodeURIComponent(chat)}${sessionId ? "&session=" + encodeURIComponent(sessionId) : ""}`;
   // One-off alerts use the same durable, per-device delivery evidence as reminders.
   // Only accepted devices are done; transient failures survive a process restart.

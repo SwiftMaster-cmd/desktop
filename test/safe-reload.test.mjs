@@ -4,7 +4,7 @@ import { assistantActivity, waitForIdle } from '../scripts/safe-reload.mjs';
 const reply=body=>({ok:true,status:200,json:async()=>body});
 const fixture=overrides=>async url=>{const path=new URL(url).pathname;if(overrides?.[path])return overrides[path]();return reply(path.endsWith('/tasks')?{tasks:[]}:path.endsWith('/state')?{runtime:{activeRunIds:[]}}:path==='/local/status'?{terminals:[]}:path==='/local/rooms/active'?{runs:[]}:{sessions:[]});};
 test('reload waits for legacy conversations, Together and orchestration rather than only tracked tasks',async()=>{
-  for(const [path,body] of [['/local/claude/sessions',{sessions:[{running:true}]}],['/local/codexchat/sessions',{sessions:[{running:true}]}],['/local/together/sessions',{sessions:[{running:true}]}],['/local/status',{terminals:[{id:'live-shell'}]}],['/local/rooms/active',{runs:[{}]}],['/local/orchestration/state',{runtime:{activeRunIds:['run']}}]]){
+  for(const [path,body] of [['/local/claude/sessions',{sessions:[{running:true}]}],['/local/antigravity/sessions',{sessions:[{running:true}]}],['/local/codexchat/sessions',{sessions:[{running:true}]}],['/local/together/sessions',{sessions:[{running:true}]}],['/local/status',{terminals:[{id:'live-shell'}]}],['/local/rooms/active',{runs:[{}]}],['/local/orchestration/state',{runtime:{activeRunIds:['run']}}]]){
     const state=await assistantActivity('http://localhost:3000',{fetchImpl:fixture({[path]:()=>reply(body)})});assert.equal(state.known,true);assert.equal(state.busy,1);
   }
 });

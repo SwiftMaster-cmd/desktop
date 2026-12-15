@@ -81,10 +81,14 @@ test('hiding the entire chat does not stop or resubmit background work; lock dis
 test('opening a saved conversation uses one provider-specific controller and rejects unknown providers', () => {
   const { router, created } = fixture();
   const claude = router.select('claude', { sessionId: 'saved' });
+  const antigravity = router.select('antigravity', { sessionId: 'saved' });
   const codex = router.select('codex', { sessionId: 'saved' });
   assert.notEqual(claude, codex);
+  assert.notEqual(claude, antigravity);
+  assert.notEqual(antigravity, codex);
   assert.equal(router.select('claude', { sessionId: 'saved' }), claude);
-  assert.equal(created.length, 2);
+  assert.equal(router.select('antigravity', { sessionId: 'saved' }), antigravity);
+  assert.equal(created.length, 3);
   assert.throws(() => router.select('other'), /Unknown chat provider/);
 });
 

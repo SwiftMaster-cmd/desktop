@@ -170,6 +170,7 @@ export function mountConnectionsOverview({ api, onRefreshAll, navigate }) {
   async function laptopAction(svc, action, btn) {
     if (action.startsWith("terminal:")) { navigate?.("claude"); setTimeout(() => dispatchEvent(new CustomEvent("desktop:terminal", { detail: { command: action.slice(9) } })), 120); return; }
     if (action === "open-claude") return navigate?.("claude");
+    if (action === "open-antigravity") return navigate?.("antigravity");
     if (action === "github-signin") { navigate?.("claude"); setTimeout(() => dispatchEvent(new CustomEvent("desktop:terminal", { detail: { command: "gh auth login" } })), 120); return; }
     if (!confirm(`${btn.textContent} ${svc.name}?`)) return;
     btn.disabled = true; const label = btn.textContent; btn.textContent = "…";

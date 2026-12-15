@@ -154,10 +154,14 @@ const { createOrchestrationTools } = await import('./orchestration-tools.mjs');
 const orchestration = createOrchestrationTools({ ...env, DATA_DIR: dataDir }, { });
 process.once('exit', () => orchestration.close());
 const { createCodexChatBridge } = await import("./codex-chat-bridge.mjs");
+const { createAntigravityChatBridge } = await import("./antigravity-chat-bridge.mjs");
 const { REPLY_FORMAT } = await import("./local-tools.mjs");
 const CODEX_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
+const ANTIGRAVITY_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "step checklist (update_steps)") + `\n\nAntigravity in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced \`view\` block of kit calls ending with kit.know(...), then a \`choices\` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Never narrate every tool call (each pre-tool text block appears as its own chat bubble); stay silent between normal tool calls and post at most one short milestone line during long multi-step work. Read ${join(dataDir, "context", "OWNER_CONTEXT.md")} whenever owner preferences, past decisions, or standing workflows apply.`;
 const codexChat = createCodexChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: CODEX_REPLY_FORMAT });
 process.once("exit", () => codexChat.close());
+const antigravityChat = createAntigravityChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: ANTIGRAVITY_REPLY_FORMAT });
+process.once("exit", () => antigravityChat.close());
 const { createTogetherBridge } = await import("./together-bridge.mjs");
 const together = createTogetherBridge({ ...env, DATA_DIR: dataDir }, { repoPath: resolve(here, "..") });
 together.setEngine(orchestration.engine);
@@ -224,22 +228,26 @@ const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, 
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
-{ // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; wakes the owner's Local AI on events.
+{ // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; Antigravity manages stop-loss reviews, pre-bet reviews, swing oversight and hunts (with Claude fallback).
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
-  createKalshiLive({ connection: kc, trader: createKalshiTrader({ connection: kc, reviewer: async (a) => (await import('./kalshi/claude-watch.mjs')).reviewBet(a) }), dataDir, push: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }), wake: (p) => memberSpace.ownerWake(p),
-    watch: async (p) => { const { claudeWatch } = await import('./kalshi/claude-watch.mjs'); return claudeWatch(p, { post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) }); } }).start();
-  { // Kalshi crypto swing trader: code-timed buy-low / sell-into-the-rise on 15-minute crypto markets (rules.swing).
+  const { antigravityWatch, reviewBetSmart, reviewSwing } = await import('./kalshi/antigravity-watch.mjs');
+  const postTrading = (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" });
+  const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
+  createKalshiLive({ connection: kc, trader: liveTrader, dataDir, watcherName: 'Antigravity', push: postTrading, wake: (p) => memberSpace.ownerWake(p),
+    watch: async (p) => antigravityWatch(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
+  { // Kalshi crypto swing trader: code-timed buy-low / sell-into-the-rise on 15-minute crypto markets (rules.swing), supervised by Antigravity.
     const { createSwing } = await import('./kalshi/swing.mjs');
-    createSwing({ trader: createKalshiTrader({ connection: kc }), dataDir, post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) }).start();
+    createSwing({ trader: createKalshiTrader({ connection: kc }), dataDir, post: postTrading,
+      supervisor: async (p) => reviewSwing(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
   }
   { // Kalshi history recorder: follows every live market minute by minute and stores it once settled; every buy is checked against it.
     const { startRecorder } = await import('./kalshi/history.mjs'); startRecorder({});
   }
-  { // Kalshi hunter: round the clock, board check every 15 min; Claude hunts when under the deploy target or lines moved (max 48/day).
+  { // Kalshi hunter: round the clock, board check every 15 min; Antigravity hunts when under the deploy target or lines moved (max 48/day).
     const { startHuntSchedule } = await import('./kalshi/hunt.mjs'), fs = await import('node:fs'), path = await import('node:path');
     const tr = createKalshiTrader({ connection: kc });
-    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) });
+    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: postTrading });
   }
 }
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare
@@ -310,6 +318,7 @@ const server = createServer(async (req, res) => {
     if (await kalshiTools(req, res)) return;
     if (await photos(req, res)) return;
     if (await together(req, res)) return;
+    if (await antigravityChat(req, res)) return;
     if (await codexChat(req, res)) return;
     if (await codexTools(req, res)) return;
     if (await localTools(req, res)) return;
@@ -360,7 +369,7 @@ automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),bootId:b
   if(!force){
     // Final synchronous check closes the observation gap: new requests or launches defer the refresh.
     agentLaunches.coordination.reconcile();
-    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
+    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||antigravityChat.busy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
   }
   refreshing=true;
   console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');

@@ -143,6 +143,15 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
     costCents: null, costKind: "plan-allowance", elapsedMs: ctx.elapsedMs ?? null, outcome: ctx.outcome ?? (usage ? "completed" : "failed"), source: "codex exec --json turn.completed",
     label: label(ctx.label), plan: ctx.plan ?? null, contextTokens: usage ? (num(usage.input_tokens) ?? 0) : null, ...extra,
   }); };
+  // Usage from an Antigravity CLI `result` event (or a run that ended without one).
+  const antigravityUsage = (usage, ctx) => { const tk = usage ? { input: num(usage.input_tokens), cachedInput: num(usage.cache_read_tokens), cacheWrite: null, output: num(usage.output_tokens), reasoning: num(usage.thinking_tokens) } : null; const extra = enrich(ctx, tk, tk ? weightOf({ tokens: tk }) : null); return record({
+    id: ctx.runId, kind: "usage", provider: "antigravity", surface: ctx.surface, model: ctx.model ?? null, agent: "antigravity",
+    sessionId: ctx.sessionId ?? null, taskId: ctx.taskId ?? null, objective: ctx.objective ?? null, cycle: ctx.cycle ?? null, stage: ctx.stage ?? null, branch: ctx.branch ?? null, commit: ctx.commit ?? null, receipt: ctx.receipt ?? null,
+    evidenceKind: usage ? "measured" : "unavailable",
+    tokens: tk,
+    costCents: null, costKind: "plan-allowance", elapsedMs: ctx.elapsedMs ?? null, outcome: ctx.outcome ?? (usage ? "completed" : "failed"), source: "agy stream-json result",
+    label: label(ctx.label), plan: ctx.plan ?? null, contextTokens: usage ? ((num(usage.input_tokens) ?? 0) + (num(usage.cache_read_tokens) ?? 0)) : null, ...extra,
+  }); };
   // What this message did, from the live tracker (tools, steps, calls, context growth) plus derived facts a small model can reason over.
   function enrich(ctx, tokens, cents) {
     const a = live.get(ctx.runId), tools = a?.tools && Object.keys(a.tools).length ? { ...a.tools } : null;
@@ -549,6 +558,6 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
     }
   };
   const liveEnd = (id) => { setTimeout(() => live.delete(id), 1500).unref?.(); };
-  singleton = { usage, digest, rowsFor, ask, setAsker: (fn) => { asker = fn; }, liveStart, liveTick, liveEnd, setQueueSource: (fn) => { queueSource = fn; }, costPlan, rememberSession, savings, allowances, record, claudeUsage, codexUsage, claudeRateLimit, readCodexQuota, system, history, policy, setPolicy, decide, acquire, status, handler, close: () => { try { db?.close(); } catch {} } };
+  singleton = { usage, digest, rowsFor, ask, setAsker: (fn) => { asker = fn; }, liveStart, liveTick, liveEnd, setQueueSource: (fn) => { queueSource = fn; }, costPlan, rememberSession, savings, allowances, record, claudeUsage, codexUsage, antigravityUsage, claudeRateLimit, readCodexQuota, system, history, policy, setPolicy, decide, acquire, status, handler, close: () => { try { db?.close(); } catch {} } };
   return singleton;
 }

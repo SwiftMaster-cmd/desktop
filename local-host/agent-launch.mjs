@@ -27,7 +27,7 @@ export function createAgentLaunches(env, { coordinator } = {}) {
       const cli = join(here, 'agent-task-cli.mjs');
       const instructions = [
         sharedServiceInstructions(),
-        'You share this computer with another independent assistant: Codex and Claude may both be working.',
+        'You share this computer with other independent assistants: Claude, Antigravity, and Codex may be working.',
         'Each chat has its own process, conversation and working folder. Continue your own task while the other works.',
         `Your task ID is ${task.id}. Your working folder is ${workspace.cwd}.`,
         workspace.isolated ? `This is an isolated workspace based on ${workspace.sourceCwd}. Do your file edits here. Do not merge or overwrite the source checkout automatically.` : '',

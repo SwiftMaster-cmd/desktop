@@ -17,6 +17,7 @@ setTimeout(() => {
   pick()?.click();
   r.openShown = document.querySelector('.ct-switch-pop')?.hidden === false;
   r.beads = document.querySelectorAll('.ct-switch-pop .ct-bead').length;
+  r.order = [...document.querySelectorAll('.ct-switch-pop .ct-bead')].map(b => b.dataset.id);
   if (document.body.dataset.scenario === 'chat-switcher-pick') {
     document.querySelector('.ct-switch-pop .ct-bead[data-id=people]')?.click();
     setTimeout(() => { r.afterHidden = document.querySelector('.ct-switch-pop').hidden; r.afterId = pick()?.dataset.id; r.peopleSeat = !!pick()?.closest('.pc-compose'); }, 250);
