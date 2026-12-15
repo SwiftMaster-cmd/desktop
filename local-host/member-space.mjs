@@ -326,7 +326,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const url = new URL(req.url, "http://x");
     if (!url.pathname.startsWith("/local/ollama")) return false;
     const o = (await load())["_owner"] ?? {};
-    const me = { tools: true, login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), deep: typeof o.deep === "string" && o.deep ? o.deep : null, fastCtxMax: o.fastCtxMax, deepCtxMax: o.deepCtxMax, system: typeof o.system === "string" ? o.system : "" };
+    const me = { tools: true, login: "owner", slug: "_owner-local", name: "", ollama: String(o.ollama ?? "").replace(/\/$/, ""), model: String(o.model ?? "qwen3.5:4b"), deep: typeof o.deep === "string" && o.deep ? o.deep : null, fastCtx: o.fastCtx, deepCtx: o.deepCtx, system: typeof o.system === "string" ? o.system : "" };
     const sub = url.pathname.slice("/local/ollama".length);
     if (sub === "/stats" && req.method === "GET") return json(res, 200, await stats({ days: Math.min(30, Math.max(1, Number(url.searchParams.get("days")) || 7)) })), true;
     if (!["", "/sessions", "/history", "/stop", "/rename", "/brief"].includes(sub)) return json(res, 404, { error: "Not found." }), true;
