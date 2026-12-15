@@ -5535,3 +5535,12 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-head{align-items:center}
 .pc-work{font-size:11.5px}
 .pc-stop{font-size:12px;padding:3px 10px;border-radius:999px;border:0;background:color-mix(in srgb,var(--text) 10%,transparent)}
+
+/* Send appears only when there's something to send (no dead-looking button); presses feel physical */
+.pc-compose .pc-send{width:0;margin:0;opacity:0;transform:scale(.4);overflow:hidden;pointer-events:none;transition:width .2s cubic-bezier(.22,1,.36,1),opacity .15s,transform .25s cubic-bezier(.22,1.5,.36,1)}
+.pc-compose.pc-has .pc-send{width:32px;opacity:1;transform:none;pointer-events:auto}
+.pc-compose:not(:has(.pc-input:not(:placeholder-shown))) .pc-send{opacity:0}
+.pc-compose.pc-has .pc-send{opacity:1!important;transform:none!important}
+.pc-send:active,.pc-plus:active,.pc-audience:active{transform:scale(.88)!important}
+.pc-send:disabled{opacity:.6!important}
+.pc-compose .pc-input{align-self:center;padding:7px 6px;line-height:1.3}

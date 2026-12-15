@@ -79,7 +79,8 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   form.append(plus, attach, picker, gifButton, input, audience, send);
   const bar = el("nav", "pc-rooms"); bar.hidden = true;
   root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form, sheet);
-  const sizeInput = () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; };
+  const sizeInput = () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; paintSend(); };
+  const paintSend = () => form.classList.toggle("pc-has", !!input.value.trim() || !!gifDraft || attachments.length > 0);
   const richReplies = mountPeopleRich({ root, log,
     prefill(text, agent) {
       if (input.value.trim()) { toast?.("Your draft is still in the message box."); return; }
@@ -112,6 +113,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     return image;
   }
   function paintDraft() {
+    paintSend();
     draftTray.replaceChildren(); draftTray.hidden = !replyDraft && !gifDraft;
     if (replyDraft) {
       const card = el("div", "pc-reply-draft"), quote = el("div", "pc-draft-quote"), cancel = el("button", "pc-selection-remove", "×");
@@ -253,7 +255,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     approvals.hidden = !approvals.children.length;
   }
   function paintFiles() {
-    tray.replaceChildren(); tray.hidden = !attachments.length;
+    tray.replaceChildren(); tray.hidden = !attachments.length; paintSend();
     for (const attachment of attachments) {
       const chip = el("div", "pc-file");
       if (attachment.url) { const image = el("img"); image.src = attachment.url; image.alt = ""; chip.append(image); }

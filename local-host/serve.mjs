@@ -202,7 +202,7 @@ if (!ownerLogin) try {
 const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
 const { createLocalAiTools, bookCommand } = await import("./local-ai-tools.mjs");
-const { createPeopleChat } = await import("./people-chat.mjs");
+const { createPeopleChat, peopleRunsActive } = await import("./people-chat.mjs");
 const { createGiphy } = await import("./giphy.mjs");
 const giphy = createGiphy();
 // People chat (owner + members with a book). "@ai" questions go to the owner's Local model with the recent conversation.
@@ -283,6 +283,7 @@ const server = createServer(async (req, res) => {
     else if ((req.url.startsWith("/local/door") || /^\/local\/people[^?]*\?(.*&)?room=/.test(req.url)) && (await refreshPeopleNames(), await door.ownerHandle(req, res))) return; // guests from the public door
     else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
+    if(req.url.split('?')[0]==='/local/rooms/active'&&req.method==='GET'){res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({runs:Array.from({length:peopleRunsActive()},()=>({}))}));return;}
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
       res.writeHead(denied?403:200,{'content-type':'application/json','cache-control':'private, no-store'});
@@ -359,7 +360,7 @@ automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),bootId:b
   if(!force){
     // Final synchronous check closes the observation gap: new requests or launches defer the refresh.
     agentLaunches.coordination.reconcile();
-    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size)throw new Error('New work arrived while the update was waiting; restart deferred.');
+    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
   }
   refreshing=true;
   console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');

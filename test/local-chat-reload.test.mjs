@@ -6,7 +6,7 @@ const activity = (localResponse) => assistantActivity('http://fixture', {fetchIm
   const path = new URL(input).pathname;
   if(path === '/local/ollama/sessions') return localResponse();
   if(path === '/local/orchestration/state') return Response.json({runtime:{activeRunIds:[]}});
-  return Response.json({tasks:[],sessions:[],terminals:[]});
+  return Response.json({tasks:[],sessions:[],terminals:[],runs:[]});
 }});
 
 test('a Local AI reply prevents safe reload while other providers are idle', async () => {

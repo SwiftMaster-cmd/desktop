@@ -9,6 +9,8 @@ import { randomUUID, randomBytes } from "node:crypto";
 
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 20_000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
+const RUNS = new Set(); // agent turns running in any People room (main + every guest room) — updates wait for these
+export const peopleRunsActive = () => RUNS.size;
 export const BOTS = new Set(["system", "ai", "claude", "codex"]);
 const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
 export const PEOPLE_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
@@ -182,7 +184,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     agentRuns[quota].push(now());
     const people = [...new Set(Object.entries(names).filter(([k]) => !BOTS.has(k)).map(([, v]) => v))];
     touch(id, true, plan.visibility);
-    const controller = new AbortController(); currentRun = { id: msg.id, provider: id, visibility: plan.visibility, ownerDirected: plan.ownerDirected, grantId: plan.delegation?.kind === "session" ? plan.delegation.grantId : null, controller };
+    const controller = new AbortController(); RUNS.add(controller); currentRun = { id: msg.id, provider: id, visibility: plan.visibility, ownerDirected: plan.ownerDirected, grantId: plan.delegation?.kind === "session" ? plan.delegation.grantId : null, controller };
     broadcast({ type: "agent-state", visibility: plan.visibility });
     let reply, outcome = "completed";
     try {
@@ -196,7 +198,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
         },
       }));
     } catch (e) { outcome = controller.signal.aborted ? "cancelled" : "failed"; reply = controller.signal.aborted ? `(${LABEL[id]} stopped.)` : `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`; }
-    finally { const visibility = currentRun.visibility; currentRun = null; presence.delete(id); broadcast({ type: "presence" }); broadcast({ type: "agent-state", visibility }); }
+    finally { RUNS.delete(controller); const visibility = currentRun.visibility; currentRun = null; presence.delete(id); broadcast({ type: "presence" }); broadcast({ type: "agent-state", visibility }); }
     if (controller.signal.aborted) { outcome = "cancelled"; reply = `(${LABEL[id]} stopped.)`; }
     if (!plan.ownerDirected && reply.includes(OWNER_APPROVAL_MARK)) {
       const clean = reply.split(OWNER_APPROVAL_MARK).join("").trim();
