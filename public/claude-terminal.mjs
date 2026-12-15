@@ -1298,8 +1298,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   async function paintUpdate() {
     let s; try { const r = await fetch("/local/update-status", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { if (!upBusy) upBox.hidden = true; return; }
     if (bootSeen == null) bootSeen = s.bootBuildId;
-    else if (s.bootBuildId && s.bootBuildId !== bootSeen && !upBusy && !input.value.trim() && !form.classList.contains("ct-working")) { location.reload(); return; } // the server restarted onto a newer build: pick it up without a tap
+    else if (s.bootBuildId && s.bootBuildId !== bootSeen && !upBusy && !attachments.length && !form.classList.contains("ct-working")) { location.reload(); return; } // the server restarted onto a newer build: pick it up without a tap (drafts are saved and restored; only a streaming reply or attached files hold it)
     if (!s.pendingBuildId) { upBox.hidden = true; return; }
+    if (s.automaticRefresh && !upBusy && !upErr && !s.error && Date.now() - Date.parse(s.pendingSince) < 10 * 60e3) { upBox.hidden = true; return; } // applies itself once idle; show the card only if it is stuck
     upBox.hidden = false; upBox.replaceChildren();
     const safe = s.safe, head = el("div", "ct-upd-head");
     head.append(el("strong", "", "Update ready"), el("small", "", s.pendingSince ? "built " + new Date(s.pendingSince).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""));
