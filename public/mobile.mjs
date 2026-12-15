@@ -54,13 +54,16 @@ export function mountMobileShell({ getTools, icon, toast }) {
       viewport && typing && window.innerHeight - viewport.height > 120,
     );
     document.body.classList.toggle("keyboard-open", opened);
-    if (viewport)
-      document.documentElement.style.setProperty(
-        "--visible-height",
-        `${viewport.height}px`,
-      );
+    if (viewport) {
+      document.documentElement.style.setProperty("--visible-height", `${viewport.height}px`);
+      // iOS slides the visible area down when the keyboard opens; follow it so the app (messages + box) stays in view
+      // instead of showing the bottom of the app at the top with blank space below.
+      if (opened && window.scrollY) window.scrollTo(0, 0);
+      document.documentElement.style.setProperty("--vv-top", `${opened ? Math.max(0, viewport.offsetTop) : 0}px`);
+    }
   }
   window.visualViewport?.addEventListener("resize", keyboard);
+  window.visualViewport?.addEventListener("scroll", keyboard);
   document.addEventListener("focusin", keyboard);
   document.addEventListener("focusout", () => requestAnimationFrame(keyboard));
   window.addEventListener("beforeinstallprompt", (event) => {

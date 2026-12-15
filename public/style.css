@@ -1617,7 +1617,7 @@ html.allow-zoom { touch-action:auto; }
  button { min-height:44px; }
  .desktop { min-height:0;height:100dvh;overflow:hidden; }
  .desktop-main { height:100dvh;width:100%;display:flex;flex-direction:column;overflow:hidden; }
- .keyboard-open .desktop-main { height:var(--visible-height,100dvh); }
+ .keyboard-open .desktop-main { height:var(--visible-height,100dvh);transform:translateY(var(--vv-top,0px)); }
  .topbar { flex-shrink:0;height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));background:#f7f8f5ed;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid #e1e6df80; }
  .breadcrumb { font-size:1.1rem; }
  .breadcrumb strong { font-weight:650; }
@@ -5544,3 +5544,12 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-send:active,.pc-plus:active,.pc-audience:active{transform:scale(.88)!important}
 .pc-send:disabled{opacity:.6!important}
 .pc-compose .pc-input{align-self:center;padding:7px 6px;line-height:1.3}
+
+/* Claude/Codex/Local message box matches the People rooms: one glass pill, blue send, no jumpy lift on focus */
+.claude-screen .ct-compose{border:.5px solid color-mix(in srgb,var(--text) 14%,transparent);background:color-mix(in srgb,var(--text) 7%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-radius:24px;box-shadow:none;padding:3px}
+.claude-screen .ct-compose:focus-within{transform:none;box-shadow:none;border-color:color-mix(in srgb,var(--text) 26%,transparent)}
+.claude-screen .ct-compose .ct-input{background:transparent!important;border:0!important;box-shadow:none!important}
+.claude-screen .ct-compose.ct-has-text .ct-send,.claude-screen .ct-compose.ct-working .ct-send{background:#0a84ff;color:#fff}
+.claude-screen .ct-compose:not(.ct-has-text):not(.ct-working) .ct-send{opacity:.35}
+.claude-screen .ct-add-menu{background:color-mix(in srgb,#2a2a2e 85%,transparent);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border:.5px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:16px}
+.ct-gif-panel{margin:0 0 4px}

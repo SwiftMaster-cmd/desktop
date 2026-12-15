@@ -991,7 +991,30 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const picker = (accept, capture) => { const f = el("input"); f.type = "file"; f.multiple = !capture; f.hidden = true; if (accept) f.accept = accept; if (capture) f.capture = "environment"; f.onchange = () => { addFiles([...f.files]); f.value = ""; }; return f; };
   const photoPick = picker("image/*"), cameraPick = picker("image/*", true), filePick = picker("");
   const addItem = (label, f) => { const b = el("button", "ct-add-item", label); b.type = "button"; b.onclick = () => { reveal(addMenu, false); addBtn.classList.remove("ct-on"); f.click(); }; return b; };
-  addMenu.append(addItem("Photos", photoPick), addItem("Take photo", cameraPick), addItem("File", filePick), photoPick, cameraPick, filePick);
+  // GIF: search GIPHY (through the laptop's proxy; the key stays there) and attach the pick like a photo.
+  const gifPanel = el("section", "pc-gif-panel ct-gif-panel"); gifPanel.hidden = true;
+  const gifSearch = el("input", "pc-gif-search"), gifResults = el("div", "pc-gif-results"), gifStatus = el("p", "pc-gif-status"), gifClose = el("button", "pc-gif-close", "×");
+  gifSearch.type = "search"; gifSearch.placeholder = "Search GIPHY"; gifSearch.maxLength = 100; gifClose.type = "button"; gifClose.setAttribute("aria-label", "Close GIFs");
+  { const head = el("div", "pc-gif-head"); head.append(gifSearch, gifClose); gifPanel.append(head, gifStatus, gifResults); }
+  let gifTimer = null, gifReq = 0;
+  async function gifFind() {
+    const n = ++gifReq; gifStatus.textContent = "Loading GIFs…"; gifResults.replaceChildren();
+    try {
+      const r = await fetch(`/local/people/gifs/search?q=${encodeURIComponent(gifSearch.value.trim())}`, { cache: "no-store" }), d = await r.json();
+      if (n !== gifReq) return; if (!r.ok) throw new Error(d.error || "GIFs are unavailable.");
+      gifStatus.textContent = d.gifs?.length ? "" : "No GIFs found.";
+      for (const g of d.gifs ?? []) {
+        const b = el("button", "pc-gif-result"), img = el("img"); img.src = g.previewUrl || g.url; img.alt = g.title || "GIF"; img.loading = "lazy"; img.referrerPolicy = "no-referrer"; b.type = "button"; b.append(img);
+        b.onclick = async () => { gifPanel.hidden = true; try { const blob = await (await fetch(g.url.replace(/\.webp$/, ".gif"), { referrerPolicy: "no-referrer" })).blob(); addFiles([new File([blob], (g.title || "gif").replace(/[^\w-]+/g, "-").slice(0, 40) + ".gif", { type: blob.type || "image/gif" })]); input.focus(); } catch { toast?.("Couldn't add that GIF."); } };
+        gifResults.append(b);
+      }
+    } catch (e) { if (n === gifReq) gifStatus.textContent = e.message; }
+  }
+  gifSearch.addEventListener("input", () => { clearTimeout(gifTimer); gifTimer = setTimeout(gifFind, 300); });
+  gifClose.onclick = () => { gifPanel.hidden = true; input.focus(); };
+  const gifItem = el("button", "ct-add-item", "GIF"); gifItem.type = "button";
+  gifItem.onclick = (e) => { e.stopPropagation(); reveal(addMenu, false); addBtn.classList.remove("ct-on"); gifPanel.hidden = false; gifSearch.value = ""; gifFind(); };
+  addMenu.append(gifItem, addItem("Photos", photoPick), addItem("Take photo", cameraPick), addItem("File", filePick), photoPick, cameraPick, filePick);
   addBtn.onclick = (e) => { e.stopPropagation(); const open = !isOpen(addMenu); reveal(addMenu, open); addBtn.classList.toggle("ct-on", open); };
   document.addEventListener("click", (e) => { if (isOpen(addMenu) && !addMenu.contains(e.target)) { reveal(addMenu, false); addBtn.classList.remove("ct-on"); } });
   const tray = el("div", "ct-tray"); tray.hidden = true;
@@ -1005,7 +1028,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, send);
   // Quick replies: Claude's suggested next messages, in a strip above the box while you're about to type.
   const quick = el("div", "ct-quick"); quick.hidden = true; quick.setAttribute("aria-label", "Quick replies");
-  form.append(addMenu, tray, row);
+  form.append(addMenu, gifPanel, tray, row);
 
   // Attachments waiting to be sent.
   let attachments = [];
