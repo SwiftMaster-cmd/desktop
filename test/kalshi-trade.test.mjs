@@ -300,3 +300,16 @@ test('swing-owned positions: stop-losses and agents cannot sell them; the swing 
   for (const by of ['auto-stop-loss', 'local-ai', 'claude']) assert.match((await sell(by)).blocked.join(), /swing trader manages/);
   for (const by of ['swing', 'owner']) assert.ok(!((await sell(by)).blocked ?? []).join().includes('swing trader'));
 });
+
+test('history check: a buy whose similar past spots lost money is blocked; the owner and thin history are not', async () => {
+  const { appendRecords } = await import('../local-host/kalshi/history.mjs');
+  const exp = new Date(NOW + 60 * 60_000).toISOString();
+  const s = setup({ market: { expected_expiration_time: exp } });
+  appendRecords(Array.from({ length: 50 }, (_, i) => ({ tk: `KXNBAGAME-L${i}-A`, result: 'no', exp: 0, p: [[62, 58, 60], [60, 58, 60]] })), s.home);
+  const blocked = await s.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXNBAGAME-NEW-A', count: 5, price: 0.6, by: 'claude' });
+  assert.match((blocked.blocked ?? []).join(), /similar past bets lost money/); assert.ok(blocked.history.cents < 0);
+  const owner = await s.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXNBAGAME-NEW-A', count: 5, price: 0.6, by: 'owner' });
+  assert.ok(!(owner.blocked ?? []).join().includes('similar past'));
+  const other = await s.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXUFCFIGHT-NEW-A', count: 5, price: 0.6, by: 'claude' });
+  assert.ok(!(other.blocked ?? []).join().includes('similar past')); assert.match(other.warnings.join(), /little history/);
+});

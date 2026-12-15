@@ -231,6 +231,9 @@ memberSpace.startTracking();
     const { createSwing } = await import('./kalshi/swing.mjs');
     createSwing({ trader: createKalshiTrader({ connection: kc }), dataDir, post: (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" }) }).start();
   }
+  { // Kalshi history recorder: follows every live market minute by minute and stores it once settled; every buy is checked against it.
+    const { startRecorder } = await import('./kalshi/history.mjs'); startRecorder({});
+  }
   { // Kalshi hunter: round the clock, board check every 15 min; Claude hunts when under the deploy target or lines moved (max 48/day).
     const { startHuntSchedule } = await import('./kalshi/hunt.mjs'), fs = await import('node:fs'), path = await import('node:path');
     const tr = createKalshiTrader({ connection: kc });

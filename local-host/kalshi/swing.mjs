@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { worth } from './history.mjs';
 
 export const SWING_SERIES = ['KXBTC15M', 'KXETH15M'];
 export const CHEAP_SERIES = ['KXBTC15M', 'KXETH15M', 'KXSOL15M', 'KXXRP15M', 'KXDOGE15M', 'KXHYPE15M', 'KXBNB15M'];
@@ -64,6 +65,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } } = {}) {
   const O = { ...SWING_DEFAULTS, ...opts }, FILE = path.join(dataDir, 'kalshi-swing.json');
   let tickers = [], discoveredAt = 0, timer = null, stopped = true, busy = false;
+  const paths = new Map(); // ticker -> [[minutesLeft, bid¢, ask¢]] once a minute, for the swing-shape part of the history check
   const opens = new Map(), vols = new Map(); // product:openMs -> open price; product -> { at, sigma }
   const load = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { open: {}, cooldown: {}, stats: { trades: 0, pnl: 0 }, history: [] }; } };
   const record = (st, pos, ticker, cents, how) => { // one finished bet → history (feeds cheapScore); capped at 2000
@@ -112,6 +114,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const series = m.ticker.split('-')[0], prod = SPOT[series]; if (!CHEAP_SERIES.includes(series)) continue;
       const closeMs = Date.parse(m.close_time ?? ''), left = closeMs - t, yb = num(m.yes_bid_dollars), ya = num(m.yes_ask_dollars), nb = num(m.no_bid_dollars), na = num(m.no_ask_dollars);
       const pos = st.open[m.ticker];
+      if (yb !== null && ya !== null && ya > 0) { const P = paths.get(m.ticker) ?? [], ml = Math.round(left / 6000) / 10; if (!P.length || P.at(-1)[0] - ml >= 1) { P.push([ml, Math.round(yb * 100), Math.round(ya * 100)]); paths.set(m.ticker, P.slice(-31)); } }
       if ([yb, ya, nb, na].some(x => x === null) || m.status !== 'active') {
         if (pos && m.status && m.status !== 'active') {
           if (m.result === 'yes' || m.result === 'no') { const v = m.result === pos.side ? 1 : 0, cents = (v - pos.entry - fee(pos.entry)) * 100;
@@ -140,7 +143,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         const minute = Math.ceil(left / 60_000), coin = coinOf(m.ticker);
         for (const [side, ask] of [['yes', ya], ['no', na]]) {
           if (ask < O.cheapMin || ask > Math.min(O.cheapMax, maxAsk)) continue;
-          const sc = cheapScore(coin, minute, st.history ?? []);
+          // History check: the live store (backfill + recorder) once it has 20+ similar crypto markets, else the backtest priors.
+          let sc = cheapScore(coin, minute, st.history ?? []);
+          try { const w = worth({ ticker: m.ticker, side, ask, minutesLeft: left / 60_000, pathSoFar: paths.get(m.ticker) ?? [], home }); if (w.n[2] >= 20) sc = { score: w.cents, prior: w.cents, own: w.n[2], shape: w.shape }; } catch {}
           if (sc.score >= O.cheapMinScore) cands.push({ mode: 'cheap', m, series, side, ask, fair: null, edge: sc.score / 100, left, minute, sc });
         }
       }
@@ -191,7 +196,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break;
       const count = Math.floor(budget / (k.ask + fee(k.ask) + 0.005) * 100) / 100; if (count < 1) break;
       const coin = k.series.replace(/^KX|15M$/g, ''), t2 = now();
-      const why = k.mode === 'cheap' ? `Cheap-side ${coin}: ${k.side.toUpperCase()} at ${c(k.ask)}c with ${k.minute} min left; this coin/minute slot is worth ${k.sc.score}c per contract (backtest ${k.sc.prior}c, ${k.sc.own} of our own bets)` : `Fair-value ${coin}: ${k.side.toUpperCase()} asks ${c(k.ask)}c but the live ${coin} price puts it at ${c(k.fair)}c (${Math.round(k.edge * 100)}c edge after fee); ${Math.round(k.left / 60000)} min left`;
+      const why = k.mode === 'cheap' ? `Cheap-side ${coin}: ${k.side.toUpperCase()} at ${c(k.ask)}c with ${k.minute} min left; this coin/minute slot is worth ${k.sc.score}c per contract in history (${k.sc.own} similar)` : `Fair-value ${coin}: ${k.side.toUpperCase()} asks ${c(k.ask)}c but the live ${coin} price puts it at ${c(k.fair)}c (${Math.round(k.edge * 100)}c edge after fee); ${Math.round(k.left / 60000)} min left`;
       try {
         await sleep(1200); // Kalshi allows ~1 balance read per second and deployed() just used it
         const r = await order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: k.ask, confirm: true, owner: true, by: 'swing', prob: k.mode === 'cheap' ? Math.min(0.99, k.ask + fee(k.ask) + k.edge) : Math.min(0.99, k.fair), why });
@@ -202,6 +207,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       } catch (e) { st.lastError = { at: new Date(t2).toISOString(), ticker: k.m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[k.m.ticker] = t2; }
     }
     for (const k of Object.keys(st.cooldown)) if (t - st.cooldown[k] > 3600_000) delete st.cooldown[k];
+    for (const k of paths.keys()) if (!tickers.includes(k)) paths.delete(k);
     save(st); return 'ok';
   }
   async function loop() { if (stopped) return; if (!busy) { busy = true; try { await step(); } catch {} finally { busy = false; } } timer = setTimer(loop, O.pollMs); }

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { swingOwned } from './swing.mjs';
+import { worth, worthLine, historyDir } from './history.mjs';
 
 // agentsAct: agents (Claude/Codex/Local AI) may sell and leave resting orders on their own, no --owner needed.
 // wakeActs: the live watch's Local AI wake may buy/sell/cancel/stop, not just report.
@@ -20,6 +21,7 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   preReview: ['longshot', 'parlay'], // tiers where a second, independent Claude must research and agree before a buy is sent
   stopReview: ['longshot'], // tiers where a stop-loss hit asks Claude (hold a winner in a losing position, sell a loser) instead of selling blind
   requireThesis: false, minEdgePct: null, categories: null, // buys need --prob (your own win chance) and --why (who/what/history); edge = prob - all-in price; categories = allowed Kalshi categories
+  historyGate: true, historyMinCents: 0, historyMinN: 30, // buys must not have lost money in similar past markets (same price, time left, sport, series, swing shape) once there are historyMinN of them
   swing: false, // crypto swing trader (kalshi/swing.mjs) on/off
   minPrice: null, // no single-market buys priced under this (lottery tickets); parlays exempt
   requireFacts: false, // --why must carry concrete facts: 80+ characters with at least two numbers (records, rankings, stats, score, odds)
@@ -194,10 +196,22 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     const ask = num(outcome === 'yes' ? market.yes_ask_dollars : market.no_ask_dollars), bid = num(outcome === 'yes' ? market.yes_bid_dollars : market.no_bid_dollars);
     if (action === 'buy' && !rest && ask !== null && price < ask) warn.push(`limit ${fixed4(price)} is below the ask ${fixed4(ask)}; an immediate order will likely not fill`);
+    // History check (owner: every bet is checked against what the same situation paid before). Swing runs its own check.
+    let history = null;
+    if (action === 'buy' && !legList.length && by !== 'swing') {
+      try {
+        const expMs = Date.parse(market.expected_expiration_time ?? market.close_time ?? ''), minutesLeft = Math.max(0, (expMs - now()) / 60_000);
+        let pathSoFar = []; try { pathSoFar = JSON.parse(fs.readFileSync(path.join(historyDir(home), 'recorder.json'), 'utf8')).live?.[ticker]?.p ?? []; } catch {}
+        history = worth({ ticker, side: outcome, ask: price, minutesLeft, pathSoFar, home });
+        const enough = history.n[1] >= (R.historyMinN ?? 30); // judged on the sport/group level or finer
+        if (R.historyGate !== false && by !== 'owner' && enough && history.cents < (R.historyMinCents ?? 0)) why.push(`similar past bets lost money: ${worthLine(history)} — pick a better spot`);
+        else if (!enough) warn.push(`little history for this kind of bet yet (${history.n[1]} similar in this sport)`);
+      } catch { /* history unavailable: no block */ }
+    }
     const tif = rest ? 'good_till_canceled' : 'immediate_or_cancel';
     const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
     const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
-      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, parlay, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held };
+      estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, parlay, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held, history };
     const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     const tierNow = parlay ? 'parlay' : oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
@@ -268,7 +282,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { swingRisk: 'usd', swingTradePct: 'pct', swing: 'bool', swingCheap: 'bool', swingCheapPct: 'pct', swingMaxAsk: 'usd', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { historyGate: 'bool', historyMinCents: 'usd', historyMinN: 'usd', swingRisk: 'usd', swingTradePct: 'pct', swing: 'bool', swingCheap: 'bool', swingCheapPct: 'pct', swingMaxAsk: 'usd', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));
