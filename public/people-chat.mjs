@@ -39,7 +39,9 @@ export function createPeopleStoreClient({ base = "/local/people", accessEpoch, o
 // Options: base = API prefix (the public guest page uses "/door/api/chat"); rooms = show the owner's room bar
 // (members + guests from the public door, and visitors waiting at the door with a "Let in" button).
 export function mountPeopleChat({ root, toast, base = "/local/people", rooms = true, emptyText = "Say hi. Approvals like “approve T-3f9a21” and “@ai …” questions work here too." }) {
-  let room = null; const q = () => (room ? `?room=${encodeURIComponent(room)}` : "");
+  // The owner's open room (Members, Gabe, a guest…) survives refreshes and updates.
+  const ROOM_KEY = "pc.room:" + base, savedRoom = () => { try { return rooms ? localStorage.getItem(ROOM_KEY) || null : null; } catch { return null; } };
+  let room = savedRoom(); const q = () => (room ? `?room=${encodeURIComponent(room)}` : "");
   let me = null, names = {}, messages = [], presence = {}, es = null, active = false, typingSent = 0, retry = null, generation = 0, running = null, runningSince = null, stopping = false, attachments = [], uploadController = null, sending = false, privateDraft = false, replyDraft = null, gifDraft = null, agentIds = [], activeAgent = null;
   let gifController = null, gifSearchTimer = null, gifRequest = 0, giphyClient = null, giphyBootstrap = null;
   const gifMedia = new Map(), gifResolving = new Set();
@@ -289,8 +291,9 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const chip = (label, id) => { const b = el("button", "pc-room"); b.append(el("span", "pc-room-av", id == null ? "★" : String(label).trim().slice(0, 1).toUpperCase()), el("span", "pc-room-name", label)); b.type = "button"; if ((id ?? null) === room) b.setAttribute("aria-current", "true"); b.onclick = () => switchRoom(id ?? null); return b; };
     const knock = (k) => { const b = el("button", "pc-room pc-knock", `Let ${k.code} in`); b.type = "button"; b.onclick = async () => { b.disabled = true; const r = await post("/local/door/approve", { code: k.code }); if (!r.ok) toast?.((await r.json()).error); paintRooms(); }; return b; };
     bar.replaceChildren(...waiting.map(knock), ...levelUps.map(lvl), ...(roomList.length ? [chip("Members"), ...roomList.map((g) => chip(g.name, g.id))] : []));
+    const on = bar.querySelector('[aria-current="true"]'); if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = on.offsetLeft - 12;
   }
-  function switchRoom(id) { if (id === room) return; generation++; clearFiles(); closeGifs(); closeSheet(); mentionBar.hidden = true; agentIds = []; activeAgent = null; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; input.value = ""; sizeInput(); room = id; me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; es?.close(); es = null; richReplies.cleanup(); log.replaceChildren(); load(); paintRooms(); }
+  function switchRoom(id) { if (id === room) return; try { if (rooms) id ? localStorage.setItem(ROOM_KEY, id) : localStorage.removeItem(ROOM_KEY); } catch {} generation++; clearFiles(); closeGifs(); closeSheet(); mentionBar.hidden = true; agentIds = []; activeAgent = null; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; input.value = ""; sizeInput(); room = id; me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; es?.close(); es = null; richReplies.cleanup(); log.replaceChildren(); load(); paintRooms(); }
 
   function setRunning(value) {
     const next = value && (value.visibility !== "owner" || me === "owner") ? value : null;
@@ -514,7 +517,8 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   async function load() {
     const epoch = generation;
     try {
-      const r = await fetch(`${base}/history${q()}`, { cache: "no-store" }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "unavailable");
+      const r = await fetch(`${base}/history${q()}`, { cache: "no-store" }); if (!r.ok && room && [403, 404].includes(r.status)) { room = null; try { localStorage.removeItem(ROOM_KEY); } catch {} paintRooms(); return load(); } // that room is gone: back to Members
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "unavailable");
       const d = await r.json(); if (epoch !== generation) return; me = d.me; attach.hidden = me !== "owner"; audience.hidden = me !== "owner"; setAudience(privateDraft); names = d.names; agentIds = d.agents ?? []; activeAgent = d.active ?? null; messages = d.messages; presence = d.presence; setRunning(d.running); setPermissions(d.permissions); paintAll(); connect();
     } catch (e) { if (epoch !== generation) return; status.textContent = "can't connect · " + e.message; clearTimeout(retry); retry = setTimeout(load, 10_000); }
   }

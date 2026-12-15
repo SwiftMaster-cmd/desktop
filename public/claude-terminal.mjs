@@ -828,7 +828,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     },
   });
   function go(id) {
-    dockTab = id;
+    dockTab = id; pref('tab', id); // a refresh or update reopens the chat you were in
     if (id === 'terminal') router.select(router.current?.provider ?? 'claude', { tab: 'terminal' });
     else router.select(id, { tab: id });
     paint();
