@@ -5553,3 +5553,20 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .claude-screen .ct-compose:not(.ct-has-text):not(.ct-working) .ct-send{opacity:.35}
 .claude-screen .ct-add-menu{background:color-mix(in srgb,#2a2a2e 85%,transparent);-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border:.5px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:16px}
 .ct-gif-panel{margin:0 0 4px}
+/* AI chats as an extension of the People rooms (owner 2026-12-15): same bubbles, avatars, reactions and gestures */
+.ct-chat-surface{position:relative}
+.claude-screen .ct-log{overscroll-behavior:contain;overflow-x:hidden}
+.claude-screen .ct-turn{gap:6px;padding:0 4px;margin-top:10px}
+.claude-screen .ct-msg[data-rid]{position:relative;touch-action:pan-y;-webkit-touch-callout:none;transition:transform .18s cubic-bezier(.22,1,.36,1)}
+.claude-screen .ct-msg.ct-user{max-width:78%;padding:8px 14px;border-radius:20px 20px 5px 20px;background:linear-gradient(180deg,#0a84ff,#2b6fff);color:#fff;box-shadow:none;font-size:16px;line-height:1.32;-webkit-user-select:none;user-select:none}
+.claude-screen .ct-msg.ct-user .ct-text{color:#fff}
+.claude-screen .ct-msg.ct-assistant{margin-left:34px;max-width:calc(100% - 34px);padding:10px 14px;border-radius:20px 20px 20px 5px;background:color-mix(in srgb,var(--text) 6%,transparent)}
+.claude-screen .ct-msg.ct-assistant .ct-text{font-size:15px;line-height:1.45}
+.claude-screen .ct-msg.ct-assistant::after{content:attr(data-who);position:absolute;left:-34px;bottom:0;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;background:linear-gradient(135deg,#6e7bff,#b06bff)}
+.claude-screen .ct-msg.pc-held{transform:scale(1.02)}
+.claude-screen .ct-msg.pc-reacted{margin-top:14px}
+.claude-screen .ct-msg .pc-reactions{position:absolute;top:-14px;z-index:2}
+.claude-screen .ct-assistant .pc-reactions{right:-6px}
+.claude-screen .ct-user .pc-reactions{left:-6px}
+.claude-screen .ct-msg.pc-swiping::before{content:"";position:absolute;left:-26px;top:50%;width:18px;height:18px;opacity:var(--pc-swipe,0);transform:translateY(-50%);background:var(--muted);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat}
+.claude-screen .ct-pager,.claude-screen .ct-island-pager{display:none!important}

@@ -1,5 +1,6 @@
 import { mountPeopleRich, peopleAgentMarkup } from "./people-rich.mjs";
 import { createGiphyClient, GIPHY_ATTRIBUTION_URL } from "./people-giphy.mjs";
+import { createChatGestures, REACTIONS as SHARED_REACTIONS } from "./chat-gestures.mjs";
 
 // People tab: a live chat between real people (the owner and members with a book), with online/typing status.
 // Approvals written here ("approve T-3f9a21") are applied as the writer and answered by a system message; "@ai …"
@@ -56,7 +57,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   const form = el("form", "pc-compose"), input = el("textarea", "pc-input"), send = el("button", "pc-send", "↑");
   const attach = el("button", "pc-attach", "+"), picker = el("input"), tray = el("div", "pc-attachments");
   const audience = el("button", "pc-audience", "Shared"), approvals = el("section", "pc-permissions");
-  const mentionBar = el("div", "pc-mentions"), sheet = el("div", "pc-sheet"); mentionBar.hidden = true; mentionBar.setAttribute("role", "listbox"); mentionBar.setAttribute("aria-label", "Bring in an assistant"); sheet.hidden = true; sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", "Message actions");
+  const mentionBar = el("div", "pc-mentions"); mentionBar.hidden = true; mentionBar.setAttribute("role", "listbox"); mentionBar.setAttribute("aria-label", "Bring in an assistant");
   const draftTray = el("div", "pc-draft-tray"), gifButton = el("button", "pc-gif-button", "GIF"), gifPanel = el("section", "pc-gif-panel");
   const gifSearch = el("input", "pc-gif-search"), gifResults = el("div", "pc-gif-results"), gifStatus = el("p", "pc-gif-status"), gifClose = el("button", "pc-gif-close", "×");
   draftTray.hidden = true; draftTray.setAttribute("aria-label", "Message selections");
@@ -80,7 +81,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   attach.classList.add("pc-offstage"); gifButton.classList.add("pc-offstage");
   form.append(plus, attach, picker, gifButton, input, audience, send);
   const bar = el("nav", "pc-rooms"); bar.hidden = true;
-  root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form, sheet);
+  root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form);
   const sizeInput = () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; paintSend(); };
   const paintSend = () => form.classList.toggle("pc-has", !!input.value.trim() || !!gifDraft || attachments.length > 0);
   const richReplies = mountPeopleRich({ root, log,
@@ -359,58 +360,19 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   }
   // Gestures: hold (or right-click) → actions · double-tap → ❤️ · swipe right → reply. Desktop hover shows a quiet ⋯.
   const current = (id) => messages.find((item) => item.id === id);
-  // Hold (or right-click) → actions · double-tap → ❤️ (pointer events, per row). Swipe right → reply (touch events on the
-  // log, below): iOS cancels pointer streams the moment it guesses a scroll, so the swipe locks its direction on the first move.
-  function gestures(row, id) {
-    let timer = null, sx = 0, sy = 0, held = false, lastTap = 0;
-    const skip = (t) => t.closest("a, button, iframe, input, textarea, .ct-view");
-    const stop = () => { clearTimeout(timer); timer = null; window.removeEventListener("pointerup", up, true); window.removeEventListener("pointercancel", stop, true); window.removeEventListener("pointermove", move, true); };
-    const move = (e) => { if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8 || swipe.active) { clearTimeout(timer); timer = null; } };
-    const up = (e) => {
-      const wasHeld = held, moved = Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10; stop();
-      if (wasHeld || moved || swipe.fired || skip(e.target)) return;
-      const t = Date.now();
-      if (t - lastTap < 320) { lastTap = 0; heart(id, row); } else lastTap = t;
-    };
-    row.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || skip(e.target)) return;
-      sx = e.clientX; sy = e.clientY; held = false;
-      window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", stop, true); window.addEventListener("pointermove", move, true);
-      timer = setTimeout(() => { timer = null; held = true; navigator.vibrate?.(8); openSheet(id, row); }, 420);
-    });
-    row.addEventListener("contextmenu", (e) => { if (e.target.closest("a, iframe, .ct-view")) return; e.preventDefault(); clearTimeout(timer); openSheet(id, row); });
-    const more = el("button", "pc-more", "⋯"); more.type = "button"; more.setAttribute("aria-label", "Message actions"); more.onclick = () => openSheet(id, row);
+  // Gestures come from the shared chat-gestures module (the AI chats use the same one).
+  const gestureKit = createChatGestures({ root, log, rowSelector: ".pc-row:not(.pc-system)",
+    bubbleOf: (row) => row.querySelector(".pc-bubble, .pc-gif-message") ?? row, mine: (row) => row.classList.contains("pc-me"),
+    reacted: (row) => (current(row.dataset.message)?.reactions ?? []).filter((r) => r.me).map((r) => r.emoji),
+    react: (row, emoji, on) => setReaction(row.dataset.message, emoji, on), reply: (row) => chooseReply(current(row.dataset.message)),
+    actions: (row) => { const m = current(row.dataset.message); if (!m?.text) return [];
+      return [["Copy", async () => { try { await navigator.clipboard.writeText(m.text); toast?.("Copied"); } catch { toast?.("Couldn't copy"); } }],
+        ...(m.from !== me ? [["Quote", () => { input.value = m.text.split("\n").map((l) => "> " + l).join("\n") + "\n" + input.value; sizeInput(); input.focus(); }]] : [])]; } });
+  function gestures(row) {
+    gestureKit.attach(row);
+    const more = el("button", "pc-more", "⋯"); more.type = "button"; more.setAttribute("aria-label", "Message actions"); more.onclick = () => gestureKit.open(row);
     row.append(more);
   }
-  const swipe = { row: null, x: 0, y: 0, dx: 0, mode: null, active: false, fired: false };
-  const swipeTarget = (row) => row.querySelector(".pc-bubble, .pc-gif-message") ?? row;
-  log.addEventListener("touchstart", (e) => {
-    swipe.fired = false; if (e.touches.length !== 1) { swipe.row = null; return; }
-    const t = e.touches[0], hit = document.elementFromPoint(t.clientX, t.clientY), row = hit?.closest?.(".pc-row");
-    if (!row || row.classList.contains("pc-system") || hit.closest("iframe, .ct-view, input, textarea")) { swipe.row = null; return; }
-    Object.assign(swipe, { row, x: t.clientX, y: t.clientY, dx: 0, mode: null, active: false });
-  }, { passive: true });
-  log.addEventListener("touchmove", (e) => {
-    if (!swipe.row) return;
-    const t = e.touches[0], mx = t.clientX - swipe.x, my = t.clientY - swipe.y;
-    if (!swipe.mode) {
-      if (Math.abs(mx) < 6 && Math.abs(my) < 6) return;
-      swipe.mode = mx > 0 && Math.abs(mx) > Math.abs(my) * 1.1 ? "reply" : "scroll";
-      if (swipe.mode === "reply") { swipe.active = true; swipe.row.classList.add("pc-swiping"); swipeTarget(swipe.row).style.transition = "none"; }
-    }
-    if (swipe.mode !== "reply") return;
-    e.preventDefault(); // keep the page still while the bubble follows the finger
-    const raw = Math.max(0, mx), dx = raw < 64 ? raw : 64 + (raw - 64) * 0.25; // rubber band past the trigger point
-    if (swipe.dx < 64 && dx >= 64) navigator.vibrate?.(6);
-    swipe.dx = dx; swipeTarget(swipe.row).style.transform = `translateX(${dx}px)`; swipe.row.style.setProperty("--pc-swipe", String(Math.min(1, dx / 64)));
-  }, { passive: false });
-  const swipeEnd = () => {
-    const { row, dx, active } = swipe; swipe.row = null; swipe.mode = null; swipe.active = false; if (!row || !active) return;
-    const target = swipeTarget(row); target.style.transition = "transform .22s cubic-bezier(.22,1.2,.36,1)"; target.style.transform = "";
-    row.style.setProperty("--pc-swipe", "0"); setTimeout(() => { row.classList.remove("pc-swiping"); target.style.transition = ""; }, 240);
-    if (dx >= 64) { swipe.fired = true; chooseReply(current(row.dataset.message)); }
-  };
-  log.addEventListener("touchend", swipeEnd); log.addEventListener("touchcancel", swipeEnd);
   const FOLD_PX = 340;
   function foldLong(row, b) {
     const more = el("button", "pc-fold", "More"); more.type = "button"; more.hidden = true;
@@ -418,38 +380,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const check = () => { if (row.classList.contains("pc-unfolded")) return; const long = b.scrollHeight > FOLD_PX + 80; row.classList.toggle("pc-folded", long); more.hidden = !long; };
     new ResizeObserver(check).observe(b); queueMicrotask(() => b.after(more));
   }
-  function heart(id, row) {
-    const m = current(id); if (!m) return;
-    const on = !m.reactions?.some((r) => r.emoji === "❤️" && r.me);
-    if (on) { const pop = el("span", "pc-heart-pop", "❤️"); row.append(pop); setTimeout(() => pop.remove(), 700); }
-    setReaction(id, "❤️", on);
-  }
-  let sheetFor = null;
-  function closeSheet() { sheet.hidden = true; sheetFor?.classList.remove("pc-held"); sheetFor = null; document.removeEventListener("pointerdown", outside, true); }
-  const outside = (e) => { if (!sheet.contains(e.target)) closeSheet(); };
-  function openSheet(id, row) {
-    const m = current(id); if (!m) return; closeSheet();
-    const emojis = el("div", "pc-sheet-emojis"), acts = el("div", "pc-sheet-actions");
-    for (const emoji of REACTIONS) {
-      const on = !!m.reactions?.some((r) => r.emoji === emoji && r.me), b = el("button", "pc-sheet-emoji", emoji);
-      b.type = "button"; b.setAttribute("aria-pressed", String(on)); b.setAttribute("aria-label", `React ${emoji}`);
-      b.onclick = () => { closeSheet(); setReaction(id, emoji, !on); }; emojis.append(b);
-    }
-    const act = (label, fn) => { const b = el("button", "pc-sheet-act", label); b.type = "button"; b.onclick = () => { closeSheet(); fn(); }; acts.append(b); };
-    act("Reply", () => chooseReply(m));
-    if (m.text) act("Copy", async () => { try { await navigator.clipboard.writeText(m.text); toast?.("Copied"); } catch { toast?.("Couldn't copy"); } });
-    if (m.text && m.from !== me) act("Quote", () => { input.value = m.text.split("\n").map((l) => "> " + l).join("\n") + "\n" + input.value; sizeInput(); input.focus(); });
-    sheet.replaceChildren(emojis, acts); sheet.hidden = false; sheetFor = row; row.classList.add("pc-held");
-    // Float the sheet next to the bubble, kept inside the chat.
-    const box = root.getBoundingClientRect(), r = (row.querySelector(".pc-bubble, .pc-gif-message") ?? row).getBoundingClientRect(), h = sheet.offsetHeight, w = sheet.offsetWidth;
-    const top = r.top - box.top - h - 8 > 8 ? r.top - box.top - h - 8 : Math.min(box.height - h - 8, r.bottom - box.top + 8);
-    const want = row.classList.contains("pc-me") ? r.right - box.left - w : r.left - box.left, left = Math.max(8, Math.min(box.width - w - 8, want));
-    sheet.style.top = top + "px"; sheet.style.left = left + "px";
-    sheet.querySelector("button")?.focus({ preventScroll: true });
-    setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
-  }
-  sheet.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeSheet(); input.focus(); } });
-  log.addEventListener("scroll", () => { if (!sheet.hidden) closeSheet(); }, { passive: true });
+  const closeSheet = () => gestureKit.close();
 
   // "@" at the start of a message suggests the room's assistants. Picking one fills "@claude!" (bring it in to stay)
   // or "@claude!!" when it's already in the conversation (send it away).

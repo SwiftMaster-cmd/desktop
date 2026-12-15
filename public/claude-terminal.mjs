@@ -1,5 +1,6 @@
 import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp, calcRows, blocks, renderInto } from "./chat-rich.mjs";
 import { mountPeopleChat } from "./people-chat.mjs";
+import { createChatGestures } from "./chat-gestures.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
@@ -1503,7 +1504,20 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   });
 
   // ----- exchanges ("turns") -----
+  // Thread mode (owner 2026-12-15): AI chats read like the People rooms: one continuous scroll of bubbles, every
+  // exchange visible, no sideways paging or folding, and the same hold / double-tap / swipe-to-reply gestures.
+  const THREAD = true;
   let turns = [], view = -1;
+  const reactKey = () => "reacts." + (sessionId || storageKey);
+  const myReacts = () => { try { return JSON.parse(pref(reactKey()) || "{}"); } catch { return {}; } };
+  const rowText = (row) => (row.classList.contains("ct-user") ? row.dataset.full || row.querySelector(".ct-text")?.textContent : row.querySelector(".ct-text")?.dataset.raw || row.querySelector(".ct-text")?.textContent || "").trim();
+  const gestureKit = createChatGestures({ root, log, rowSelector: ".ct-msg[data-rid]", mine: (row) => row.classList.contains("ct-user"),
+    reacted: (row) => myReacts()[row.dataset.rid] ?? [],
+    react: (row, emoji, on) => { const all = myReacts(), set = new Set(all[row.dataset.rid] ?? []); on ? set.add(emoji) : set.delete(emoji); all[row.dataset.rid] = [...set]; pref(reactKey(), JSON.stringify(all)); paintRowReacts(row, on ? emoji : null); },
+    reply: (row) => { const q = rowText(row).split("\n").slice(0, 3).join(" ").slice(0, 160); input.value = `> ${q}\n` + input.value.replace(/^> .*\n/, ""); input.dispatchEvent(new Event("input")); input.focus(); },
+    actions: (row) => [["Copy", async () => { try { await navigator.clipboard.writeText(rowText(row)); toast?.("Copied"); } catch { toast?.("Couldn't copy"); } }]] });
+  const paintRowReacts = (row, pop = null) => gestureKit.paintReactions(row, (myReacts()[row.dataset.rid] ?? []).map((emoji) => ({ emoji, count: 1, me: true })), pop);
+  const tagRow = (row, rid) => { row.dataset.rid = rid; gestureKit.attach(row); paintRowReacts(row); };
   function makeTurn(userText) {
     const t = { el: el("section", "ct-turn"), steps: 0, notes: "", status: "" };
     if (userText != null) {
@@ -1515,7 +1529,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       t.receipt = el("span", "ct-receipt"); t.receipt.hidden = true;
       u.append(body);
       // Longer than about two lines: show a two-line rewrite; tapping scrambles to the original and back.
-      if (chat !== "local" && (text.length > 64 || text.includes("\n"))) {
+      if (!THREAD && chat !== "local" && (text.length > 64 || text.includes("\n"))) {
         u.classList.add("ct-brief"); u.dataset.full = text;
         briefFor(text).then((b) => { if (b && b.length < text.length && !u.classList.contains("ct-full")) { u.dataset.brief = b; scrambleTo(body, b); } });
       }
@@ -1537,8 +1551,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     // The Worked row and a small Copy icon share one line, so Copy takes no extra space.
     t.bar = el("div", "ct-turn-bar"); t.bar.append(t.work, t.actions);
     t.el.append(t.bar, t.answer);
-    t.el.hidden = true;
+    t.el.hidden = !THREAD;
     turns.push(t); log.append(t.el);
+    if (THREAD) { const n = turns.length - 1, u = t.el.querySelector(".ct-user"); if (u) { u.dataset.full = userText ?? ""; tagRow(u, n + "u"); } t.answer.dataset.who = chat === "codex" ? "X" : chat === "local" ? "AI" : chat === "together" ? "T" : "C"; tagRow(t.answer, n + "a"); }
     return t;
   }
   // What this message used: model (or effort), context read, and notional cost. Tokens are what limits count.
@@ -1624,7 +1639,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
 
   function paintPager() {
     const n = turns.length;
-    pager.hidden = n < 2 || tab === "terminal";
+    pager.hidden = THREAD || n < 2 || tab === "terminal";
     prevBtn.disabled = view <= 0; nextBtn.disabled = view >= n - 1;
     pageLabel.textContent = `${view + 1}/${n}`; pageLabel.title = view >= n - 1 ? "Latest exchange" : `Exchange ${view + 1} of ${n}`;
   }
@@ -1641,6 +1656,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     ans.querySelectorAll(".ct-more-items").forEach((n) => n.remove());
   }
   function fitTurn(t = turns[view]) {
+    if (THREAD) return;
     if (!t || t.el.hidden || running && t === turns.at(-1) || !t.answerText.children.length) return;
     if (t.answerText.querySelector("details.ct-tier[open]") || t.userOpened) return;
     unfit(t);
@@ -1724,6 +1740,16 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   log.addEventListener("toggle", (e) => { if (e.target.matches?.(".ct-auto-more") && !e.target.open) refit(); }, true);
 
   function showTurn(i, dir = 0) {
+    if (THREAD) {
+      if (!turns.length) { view = -1; return; }
+      view = Math.max(0, Math.min(turns.length - 1, i));
+      for (const t of turns) { t.el.hidden = false; t.el.classList.remove("ct-folded"); t.el.classList.add("ct-seen"); if (!t.mounted && t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } }
+      const tt = turns[view], live = running && tt === turns.at(-1);
+      if (view === turns.length - 1) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; jump.hidden = true; }); else tt.el.scrollIntoView({ block: "start" });
+      if (sessionId) pref("pos." + sessionId, "latest");
+      if (!live) present(tt); else presenter++;
+      paintQuick?.(); return;
+    }
     if (dir < 0 && i >= 0) pagerUse.bump();
     if (!turns.length) { view = -1; paintPager(); return; }
     i = Math.max(0, Math.min(turns.length - 1, i));
@@ -1761,7 +1787,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const p = e.touches[0]; touch = { x: p.clientX, y: p.clientY, t: performance.now(), mode: null, dx: 0 };
   }, { passive: true });
   log.addEventListener("touchmove", (e) => {
-    if (!touch || touch.mode === "tabs" || turns.length < 2) return;
+    if (THREAD || !touch || touch.mode === "tabs" || turns.length < 2) return;
     const p = e.touches[0], dx = p.clientX - touch.x, dy = p.clientY - touch.y;
     if (!touch.mode) { if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; touch.mode = Math.abs(dx) > Math.abs(dy) * 1.3 ? "x" : "y"; }
     if (touch.mode !== "x") return;
@@ -2835,7 +2861,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     isWorking() { return !!(running || following); },
     hasPendingInput() { return attachments.length > 0; }, // typed text is saved as a draft and restored after reload
     currentTab() { return tab; },
-    pagerInfo() { return { n: turns.length, at: view }; },
+    pagerInfo() { return THREAD ? { n: 0, at: -1 } : { n: turns.length, at: view }; },
     page(d) { if (d === 'latest') showTurn(turns.length - 1, 1); else showTurn(view + d, d); },
     openPanel() { openPanel(true); },
     status() { const lt = turns.at(-1); return { working: !!(running || following), label: (running || following) ? (lt?.status || "") : "", since: (running || following) ? lt?.startedAt : null, steps: lt?.steps ?? 0, title: topTitle.textContent, error: !running && !following && !!lt?.el.querySelector(".ct-error") }; },
