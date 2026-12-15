@@ -5441,3 +5441,17 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-name{font-size:11px}
 .pc-bubble{font-size:15px;padding:7px 12px}
 .pc-ai .pc-bubble{font-size:15px}
+
+/* Space for the conversation (owner 2026-12-15): quiet system lines, small agent notes, folded long replies, fluid swipe */
+.pc-system{max-width:92%;cursor:pointer}
+.pc-system .pc-bubble{font-size:11.5px;line-height:1.3;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(92vw,560px)}
+.pc-system.pc-open .pc-bubble{white-space:pre-wrap}
+.pc-system{margin:6px auto 2px}
+.pc-note .pc-bubble{font-size:12.5px;color:var(--muted);padding:2px 12px;font-style:italic}
+.pc-note .pc-name{display:none}
+.pc-ai .pc-rich,.pc-ai .pc-rich p,.pc-ai .pc-rich li{font-size:14.5px;line-height:1.45}
+.pc-folded .pc-bubble{max-height:340px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}
+.pc-fold{align-self:flex-start;font:inherit;font-size:12.5px;color:var(--muted);background:color-mix(in srgb,var(--text) 8%,transparent);border:0;border-radius:12px;padding:3px 12px;margin:2px 10px 0;cursor:pointer}
+.pc-fold[hidden]{display:none}
+.pc-row.pc-swiping .pc-bubble,.pc-row.pc-swiping .pc-gif-message{will-change:transform}
+.pc-row.pc-swiping::before{content:"";width:18px;height:18px;left:4px;opacity:var(--pc-swipe,0);transform:translateY(-50%) scale(calc(.6 + var(--pc-swipe,0) * .4));background:var(--muted);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14 4 9l5-5'/%3E%3Cpath d='M4 9h10a6 6 0 0 1 0 12h-3'/%3E%3C/svg%3E") center/contain no-repeat}

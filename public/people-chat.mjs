@@ -326,6 +326,11 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const b = el("div", "pc-bubble", m.text); b.title = time(m.at);
     const markup = peopleAgentMarkup(m, me);
     if (markup != null) { b.classList.add("pc-rich", "ct-text"); b.innerHTML = markup; }
+    // Keep the photos in view: system lines are one quiet line (tap to read), "(… couldn't answer)" notes are small,
+    // and long agent replies fold to a preview with "More".
+    if (m.from === "system") row.addEventListener("click", () => row.classList.toggle("pc-open"));
+    else if (BOTS.includes(m.from) && /^\([\s\S]{0,600}\)$/.test(String(m.text ?? "").trim())) row.classList.add("pc-note");
+    else if (BOTS.includes(m.from)) foldLong(row, b);
     if (m.reply) {
       const quote = el("button", "pc-reply-quote"); quote.type = "button"; quote.setAttribute("aria-label", `View message from ${m.reply.name || "participant"}`);
       quote.append(el("strong", "", m.reply.name || names[m.reply.from] || "Message"), el("span", "", m.reply.text || "GIF"));
@@ -348,35 +353,64 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   }
   // Gestures: hold (or right-click) → actions · double-tap → ❤️ · swipe right → reply. Desktop hover shows a quiet ⋯.
   const current = (id) => messages.find((item) => item.id === id);
+  // Hold (or right-click) → actions · double-tap → ❤️ (pointer events, per row). Swipe right → reply (touch events on the
+  // log, below): iOS cancels pointer streams the moment it guesses a scroll, so the swipe locks its direction on the first move.
   function gestures(row, id) {
-    let timer = null, sx = 0, sy = 0, dx = 0, swiping = false, held = false, lastTap = 0;
-    const target = () => row.querySelector(".pc-bubble, .pc-gif-message") ?? row;
-    const reset = () => { clearTimeout(timer); timer = null; if (swiping) { target().style.transform = ""; row.classList.remove("pc-swiping"); } swiping = false; dx = 0; };
-    row.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest("a, button, iframe, input, textarea, .ct-view")) return;
-      sx = e.clientX; sy = e.clientY; held = false;
-      window.addEventListener("pointerup", finish, true); window.addEventListener("pointercancel", cancel, true);
-      timer = setTimeout(() => { timer = null; held = true; navigator.vibrate?.(8); openSheet(id, row); }, 430);
-    });
-    row.addEventListener("pointermove", (e) => {
-      if (!timer && !swiping) return;
-      const mx = e.clientX - sx, my = e.clientY - sy;
-      if (Math.abs(mx) > 8 || Math.abs(my) > 8) { clearTimeout(timer); timer = null; }
-      if (e.pointerType === "touch" && !swiping && mx > 12 && Math.abs(my) < Math.abs(mx) * 0.6) { swiping = true; row.classList.add("pc-swiping"); }
-      if (swiping) { dx = Math.max(0, Math.min(84, mx)); target().style.transform = `translateX(${dx}px)`; row.style.setProperty("--pc-swipe", String(Math.min(1, dx / 64))); }
-    });
-    const finish = (e) => {
-      window.removeEventListener("pointerup", finish, true); window.removeEventListener("pointercancel", cancel, true);
-      if (e.type === "pointercancel") return reset();
-      const swiped = swiping && dx >= 60; reset();
-      if (swiped) { navigator.vibrate?.(6); chooseReply(current(id)); return; }
-      if (held || e.target.closest("a, button, iframe, input, textarea, .ct-view")) return;
+    let timer = null, sx = 0, sy = 0, held = false, lastTap = 0;
+    const skip = (t) => t.closest("a, button, iframe, input, textarea, .ct-view");
+    const stop = () => { clearTimeout(timer); timer = null; window.removeEventListener("pointerup", up, true); window.removeEventListener("pointercancel", stop, true); window.removeEventListener("pointermove", move, true); };
+    const move = (e) => { if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8 || swipe.active) { clearTimeout(timer); timer = null; } };
+    const up = (e) => {
+      const wasHeld = held, moved = Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10; stop();
+      if (wasHeld || moved || swipe.fired || skip(e.target)) return;
       const t = Date.now();
-      if (t - lastTap < 300) { lastTap = 0; heart(id, row); } else lastTap = t;
-    }, cancel = finish;
+      if (t - lastTap < 320) { lastTap = 0; heart(id, row); } else lastTap = t;
+    };
+    row.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || skip(e.target)) return;
+      sx = e.clientX; sy = e.clientY; held = false;
+      window.addEventListener("pointerup", up, true); window.addEventListener("pointercancel", stop, true); window.addEventListener("pointermove", move, true);
+      timer = setTimeout(() => { timer = null; held = true; navigator.vibrate?.(8); openSheet(id, row); }, 420);
+    });
     row.addEventListener("contextmenu", (e) => { if (e.target.closest("a, iframe, .ct-view")) return; e.preventDefault(); clearTimeout(timer); openSheet(id, row); });
     const more = el("button", "pc-more", "⋯"); more.type = "button"; more.setAttribute("aria-label", "Message actions"); more.onclick = () => openSheet(id, row);
     row.append(more);
+  }
+  const swipe = { row: null, x: 0, y: 0, dx: 0, mode: null, active: false, fired: false };
+  const swipeTarget = (row) => row.querySelector(".pc-bubble, .pc-gif-message") ?? row;
+  log.addEventListener("touchstart", (e) => {
+    swipe.fired = false; if (e.touches.length !== 1) { swipe.row = null; return; }
+    const t = e.touches[0], hit = document.elementFromPoint(t.clientX, t.clientY), row = hit?.closest?.(".pc-row");
+    if (!row || row.classList.contains("pc-system") || hit.closest("iframe, .ct-view, input, textarea")) { swipe.row = null; return; }
+    Object.assign(swipe, { row, x: t.clientX, y: t.clientY, dx: 0, mode: null, active: false });
+  }, { passive: true });
+  log.addEventListener("touchmove", (e) => {
+    if (!swipe.row) return;
+    const t = e.touches[0], mx = t.clientX - swipe.x, my = t.clientY - swipe.y;
+    if (!swipe.mode) {
+      if (Math.abs(mx) < 6 && Math.abs(my) < 6) return;
+      swipe.mode = mx > 0 && Math.abs(mx) > Math.abs(my) * 1.1 ? "reply" : "scroll";
+      if (swipe.mode === "reply") { swipe.active = true; swipe.row.classList.add("pc-swiping"); swipeTarget(swipe.row).style.transition = "none"; }
+    }
+    if (swipe.mode !== "reply") return;
+    e.preventDefault(); // keep the page still while the bubble follows the finger
+    const raw = Math.max(0, mx), dx = raw < 64 ? raw : 64 + (raw - 64) * 0.25; // rubber band past the trigger point
+    if (swipe.dx < 64 && dx >= 64) navigator.vibrate?.(6);
+    swipe.dx = dx; swipeTarget(swipe.row).style.transform = `translateX(${dx}px)`; swipe.row.style.setProperty("--pc-swipe", String(Math.min(1, dx / 64)));
+  }, { passive: false });
+  const swipeEnd = () => {
+    const { row, dx, active } = swipe; swipe.row = null; swipe.mode = null; swipe.active = false; if (!row || !active) return;
+    const target = swipeTarget(row); target.style.transition = "transform .22s cubic-bezier(.22,1.2,.36,1)"; target.style.transform = "";
+    row.style.setProperty("--pc-swipe", "0"); setTimeout(() => { row.classList.remove("pc-swiping"); target.style.transition = ""; }, 240);
+    if (dx >= 64) { swipe.fired = true; chooseReply(current(row.dataset.message)); }
+  };
+  log.addEventListener("touchend", swipeEnd); log.addEventListener("touchcancel", swipeEnd);
+  const FOLD_PX = 340;
+  function foldLong(row, b) {
+    const more = el("button", "pc-fold", "More"); more.type = "button"; more.hidden = true;
+    more.onclick = (e) => { e.stopPropagation(); const open = row.classList.toggle("pc-unfolded"); more.textContent = open ? "Less" : "More"; };
+    const check = () => { if (row.classList.contains("pc-unfolded")) return; const long = b.scrollHeight > FOLD_PX + 80; row.classList.toggle("pc-folded", long); more.hidden = !long; };
+    new ResizeObserver(check).observe(b); queueMicrotask(() => b.after(more));
   }
   function heart(id, row) {
     const m = current(id); if (!m) return;
