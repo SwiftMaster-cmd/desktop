@@ -3,7 +3,7 @@
 // When someone writes an approval with a code ("approve T-3f9a21", "I approve t-3f9a21") it is applied as THAT
 // person (identity = their login) and the room gets a system message with the outcome. "@ai …" asks the Local model,
 // which sees the recent conversation and answers in the room. The AI never approves anything.
-import { readFile, appendFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { readFile, appendFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { randomUUID, randomBytes } from "node:crypto";
 
@@ -11,6 +11,7 @@ const json = (res, status, v) => { res.writeHead(status, { "content-type": "appl
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 20_000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
 export const BOTS = new Set(["system", "ai", "claude", "codex"]);
 const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
+export const PEOPLE_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 /** "@claude hi" → once · "@claude! hi" → stays in the conversation · "@claude!!" → leaves. */
 export const agentTag = (text) => { const m = /^@(ai|claude|codex)(!{1,2})?(?=$|[\s:,.?])[:,]?\s*/i.exec(String(text)); return m ? { id: m[1].toLowerCase(), mode: m[2] === "!!" ? "stop" : m[2] === "!" ? "stay" : "once", rest: String(text).slice(m[0].length).trim() } : null; };
 export const levelCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(l-[0-9a-f]{6})\b/i); return m ? m[1].toUpperCase() : null; };
@@ -18,7 +19,7 @@ export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const OWNER_APPROVAL_MARK = "[[OWNER_APPROVAL_REQUIRED]]";
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, onMessage = null, now = () => Date.now() }) {
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, onMessage = null, gifs = null, now = () => Date.now() }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
@@ -27,6 +28,13 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
   const visibleTo = (msg, who) => msg.visibility !== "owner" || who === "owner";
   let cache = null, loading = null, state = null, stateLoading = null, agentRuns = { owner: [], public: [] }, currentRun = null;
   let posts = Promise.resolve(), incoming = Promise.resolve(), agentQueue = Promise.resolve(), viewWrites = Promise.resolve(), stateWrites = Promise.resolve(), permissionWrites = Promise.resolve();
+  let reactionWrites = Promise.resolve(), reactions = null, reactionsLoading = null;
+  const reactionsFile = file.replace(/\.jsonl$/, "") + ".reactions.json";
+  const loadReactions = () => reactions ? Promise.resolve(reactions) : (reactionsLoading ??= readFile(reactionsFile, "utf8").then((raw) => {
+    const saved = JSON.parse(raw);
+    if (saved?.schema !== 1 || !saved.messages || typeof saved.messages !== "object" || Array.isArray(saved.messages)) throw new Error("Invalid reaction storage.");
+    return saved;
+  }).catch((error) => { if (error.code === "ENOENT") return { schema: 1, messages: {} }; throw Object.assign(new Error("Reactions are unavailable. Existing data was preserved."), { status: 503 }); }).then((saved) => (reactions = saved)));
   const grants = new Map(), SESSION_MS = 2 * 3600e3;
   const stateFile = file.replace(/\.jsonl$/, "") + ".state.json";
   const principalFor = (who, auth = {}) => `${who}:${typeof auth.sessionId === "string" && auth.sessionId ? auth.sessionId : "account"}`;
@@ -52,6 +60,18 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (cache) return cache;
     return loading ??= readFile(file, "utf8").then((raw) => raw.split("\n").filter(Boolean).map((l) => JSON.parse(l))).catch(() => []).then((list) => (cache = list));
   }
+  function messageView(msg, who) {
+    const saved = reactions?.messages?.[msg.id], result = { ...msg, reactionVersion: saved?.version ?? 0,
+      reactions: PEOPLE_REACTIONS.filter((emoji) => saved?.actors?.[emoji]?.length).map((emoji) => ({ emoji, count: saved.actors[emoji].length, me: saved.actors[emoji].includes(who) })) };
+    // Resolve quotes from this room's actual message, never caller-supplied names/text.
+    delete result.reply;
+    if (msg.replyTo) {
+      const parent = cache?.find((item) => item.id === msg.replyTo);
+      if (parent && visibleTo(parent, who) && (msg.visibility === "owner" || parent.visibility !== "owner")) result.reply = { id: parent.id, from: parent.from, name: parent.name, text: (parent.text || (parent.gif ? "GIF" : "Message")).slice(0, 240) };
+      else delete result.replyTo;
+    }
+    return result;
+  }
   const presenceView = (who) => Object.fromEntries([...presence].filter(([, p]) => visibleTo(p, who)).map(([id, p]) => [id, { name: names[id] ?? id, online: now() - p.at < 45_000, typing: p.typing && now() - p.typingAt < 6000, lastSeen: new Date(p.at).toISOString() }]));
   const runningView = (who) => currentRun && visibleTo(currentRun, who) ? { id: currentRun.id, provider: currentRun.provider, visibility: currentRun.visibility ?? "shared", ownerDirected: currentRun.ownerDirected } : null;
   const permissionsView = () => ({ version: state?.permissionVersion ?? 0,
@@ -60,21 +80,42 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
   });
   const broadcast = (ev) => { for (const [res, who] of listeners) {
     if (ev.visibility === "owner" && who !== "owner") continue;
-    if (ev.type === "message" && !visibleTo(ev.message, who)) continue;
-    const event = ev.type === "presence" ? { type: "presence", presence: presenceView(who) } : ev.type === "agent-state" ? { type: "agent-state", running: runningView(who) } : ev;
+    if (["message", "message-update"].includes(ev.type) && !visibleTo(ev.message, who)) continue;
+    const event = ev.type === "presence" ? { type: "presence", presence: presenceView(who) } : ev.type === "agent-state" ? { type: "agent-state", running: runningView(who) } : ev.type === "agents" ? { type: "agents", agents: Object.keys(agents), active: activeFor(who) } : ["message", "message-update"].includes(ev.type) ? { ...ev, message: messageView(ev.message, who) } : ev;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   } };
+  const activeFor = (who) => (who === "owner" ? state?.ownerSticky : state?.sticky) ?? null; // what this person's @x!! would end
   const announcePermissions = () => broadcast({ type: "permissions", permissions: permissionsView() });
   function post(from, text, extra = {}) {
     const job = posts.then(async () => {
       const msg = { id: randomUUID(), from, name: names[from] ?? from, text: String(text).slice(0, BOTS.has(from) ? 100_000 : 4000), at: new Date(now()).toISOString(), ...extra };
-      const list = await messages(); await mkdir(dir, { recursive: true, mode: 0o700 });
+      const list = await messages(); await loadReactions(); await mkdir(dir, { recursive: true, mode: 0o700 });
       await appendFile(file, JSON.stringify(msg) + "\n", { mode: 0o600 });
       list.push(msg); broadcast({ type: "message", message: msg });
       try { onMessage?.(msg); } catch {} // e.g. a push to the owner's phone
       return msg;
     });
     posts = job.catch(() => {}); return job;
+  }
+  function react(who, body) {
+    const job = reactionWrites.then(async () => {
+      if (!Object.hasOwn(names, who) || BOTS.has(who)) throw Object.assign(new Error("Sign in to react."), { status: 403 });
+      if (!body || Object.keys(body).some((key) => !["id", "emoji", "active"].includes(key)) || typeof body.id !== "string" || body.id.length > 100 || !PEOPLE_REACTIONS.includes(body.emoji) || typeof body.active !== "boolean") throw Object.assign(new Error("Choose a supported reaction."), { status: 400 });
+      const source = (await messages()).find((item) => item.id === body.id);
+      if (!source || !visibleTo(source, who)) throw Object.assign(new Error("Message not found."), { status: 404 });
+      const latest = await loadReactions(), old = latest.messages[body.id] ?? { version: 0, actors: {} }, actors = old.actors[body.emoji] ?? [];
+      if (actors.includes(who) === body.active) return messageView(source, who);
+      const next = structuredClone(latest), nextActors = body.active ? [...actors, who] : actors.filter((id) => id !== who);
+      next.messages[body.id] = { version: old.version + 1, actors: { ...old.actors, [body.emoji]: nextActors } };
+      const text = JSON.stringify(next);
+      if (Buffer.byteLength(text) > 2_000_000) throw Object.assign(new Error("Reaction storage is full. Existing reactions were preserved."), { status: 413 });
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const temporary = reactionsFile + "." + randomUUID() + ".tmp";
+      try { await writeFile(temporary, text, { mode: 0o600, flag: "wx" }); await rename(temporary, reactionsFile); }
+      finally { await rm(temporary, { force: true }); }
+      reactions = next; broadcast({ type: "message-update", message: source }); return messageView(source, who);
+    });
+    reactionWrites = job.catch(() => {}); return job;
   }
   const touch = (who, typing, visibility) => { const p = presence.get(who) ?? {}; presence.set(who, { at: now(), typing: !!typing, typingAt: typing ? now() : p.typingAt ?? 0, ...(visibility === "owner" ? { visibility } : {}) }); broadcast({ type: "presence" }); };
   async function transcriptFor(before, visibility) {
@@ -101,11 +142,11 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     const visibility = ownerDirected && options.visibility === "owner" ? "owner" : undefined;
     const plan = { who, principal: principalFor(who, auth), asker, ownerDirected, tag, id, question: tag ? tag.rest : text, visibility, announcements: [] };
     if (tag?.mode === "stop") {
-      if (state[stickyKey]) { plan.announcements.push(`${LABEL[state[stickyKey]]} left the conversation.`); state[stickyKey] = null; await saveState(); }
+      if (state[stickyKey]) { plan.announcements.push(`${LABEL[state[stickyKey]]} left the conversation.`); state[stickyKey] = null; await saveState(); broadcast({ type: "agents" }); }
     } else if (tag && !agents[tag.id]) {
       plan.id = null; plan.announcements.push(`${LABEL[tag.id]} isn't available in this chat.`);
     } else if (tag?.mode === "stay") {
-      state[stickyKey] = tag.id; if (ownerDirected) state.ownerStickyShared = options.visibility !== "owner"; await saveState();
+      state[stickyKey] = tag.id; if (ownerDirected) state.ownerStickyShared = options.visibility !== "owner"; await saveState(); broadcast({ type: "agents" });
       plan.announcements.push(`${LABEL[tag.id]} is in the conversation. No need to tag it. @${tag.id}!! to stop.`);
     }
     if (!ownerDirected && /^\/request(?:\s|$)/i.test(plan.question)) { plan.requestPermission = true; plan.question = plan.question.replace(/^\/request\s*/i, ""); }
@@ -238,9 +279,17 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
   }
   function accept(who, text, options = {}, auth = {}) {
     const accepted = incoming.then(async () => {
+      let parent = null;
+      if (options.replyTo != null) {
+        if (typeof options.replyTo !== "string" || options.replyTo.length > 100 || !options.replyTo) throw Object.assign(new Error("Choose a message to reply to."), { status: 400 });
+        parent = (await messages()).find((item) => item.id === options.replyTo);
+        if (!parent || !visibleTo(parent, who)) throw Object.assign(new Error("Message not found."), { status: 404 });
+        if (parent.visibility === "owner" && options.visibility !== "owner") throw Object.assign(new Error("Replies to private messages must stay private."), { status: 400 });
+      }
       const plan = await prepare(who, text, options, auth); touch(who, false);
-      const msg = await post(who, text, plan.visibility === "owner" ? { visibility: "owner" } : {});
+      const msg = await post(who, text, { ...(plan.visibility === "owner" ? { visibility: "owner" } : {}), ...(parent ? { replyTo: parent.id } : {}), ...(options.gif ? { gif: options.gif } : {}) });
       plan.transcript = await transcriptFor(msg.id, plan.visibility);
+      if (parent) plan.transcript += `\nQuoted conversation message from ${parent.name}: ${(parent.text || (parent.gif ? "[GIF]" : "[Message]")).slice(0, 4000)}`;
       agentQueue = agentQueue.then(() => afterMessage(who, msg, plan)).catch(() => {});
       return msg;
     });
@@ -298,11 +347,18 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (!p.startsWith("/local/people")) return false;
     try {
       if (p === "/local/people/view-store") { await handleViewStore(req, res, url, who); return true; }
-      if (p === "/local/people/history" && req.method === "GET") { await loadState(); touch(who, false); return json(res, 200, { me: who, names, messages: (await messages()).filter((m) => visibleTo(m, who)).slice(-200), presence: presenceView(who), ownerAgentRepliesPrivate: false, running: runningView(who), permissions: permissionsView() }), true; }
+      if (p.startsWith("/local/people/gifs") && req.method === "GET") {
+        if (!Object.hasOwn(names, who) || BOTS.has(who)) return json(res, 403, { error: "Sign in to use GIFs." }), true;
+        if (!gifs) return json(res, p === "/local/people/gifs" ? 200 : 503, p === "/local/people/gifs" ? { configured: false } : { error: "GIFs aren't connected yet." }), true;
+        if (p === "/local/people/gifs") return json(res, 200, await gifs.config()), true;
+        if (p === "/local/people/gifs/search") return json(res, 200, await gifs.search(url.searchParams.get("q") ?? "")), true;
+        if (p === "/local/people/gifs/resolve") return json(res, 200, await gifs.resolve(String(url.searchParams.get("ids") ?? "").split(","))), true;
+      }
+      if (p === "/local/people/history" && req.method === "GET") { await loadState(); await loadReactions(); touch(who, false); return json(res, 200, { me: who, names, messages: (await messages()).filter((m) => visibleTo(m, who)).slice(-200).map((m) => messageView(m, who)), presence: presenceView(who), ownerAgentRepliesPrivate: false, agents: Object.keys(agents), active: activeFor(who), running: runningView(who), permissions: permissionsView() }), true; }
       if (p === "/local/people/stream" && req.method === "GET") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
         res.write(`data: ${JSON.stringify({ type: "presence", presence: presenceView(who) })}\n\n`);
-        await loadState();
+        await loadState(); await loadReactions();
         res.write(`data: ${JSON.stringify({ type: "agent-state", running: runningView(who) })}\n\n`);
         res.write(`data: ${JSON.stringify({ type: "permissions", permissions: permissionsView() })}\n\n`);
         listeners.set(res, who); touch(who, false);
@@ -325,11 +381,17 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
         return json(res, 200, { ok: true, stopped: true }), true;
       }
       if (p === "/local/people/presence") { const b = await readBody(req); touch(who, b.typing); return json(res, 200, { ok: true }), true; }
+      if (p === "/local/people/react") return json(res, 200, { ok: true, message: await react(who, await readBody(req)) }), true;
       if (p === "/local/people/send") {
         const body = await readBody(req), t = String(body.text ?? "").trim().slice(0, 4000);
-        if (!t) return json(res, 400, { error: "Type a message first." }), true;
-        const msg = await accept(who, t, { visibility: body.visibility }, auth);
-        json(res, 200, { ok: true, message: msg });
+        let gif;
+        if (body.gif != null) {
+          if (typeof body.gif !== "object" || Array.isArray(body.gif) || Object.keys(body.gif).length !== 1 || typeof body.gif.id !== "string" || !/^[A-Za-z0-9]{1,80}$/.test(body.gif.id)) return json(res, 400, { error: "Choose a GIPHY GIF." }), true;
+          gif = { id: body.gif.id };
+        }
+        if (!t && !gif) return json(res, 400, { error: "Type a message first." }), true;
+        const msg = await accept(who, t, { visibility: body.visibility, replyTo: body.replyTo, gif }, auth);
+        json(res, 200, { ok: true, message: messageView(msg, who) });
         return true;
       }
       return json(res, 404, { error: "Not found." }), true;

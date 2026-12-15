@@ -203,6 +203,8 @@ const coop = createCoop({ dataDir, ownerLogin });
 const { createMemberSpace } = await import("./member-space.mjs");
 const { createLocalAiTools, bookCommand } = await import("./local-ai-tools.mjs");
 const { createPeopleChat } = await import("./people-chat.mjs");
+const { createGiphy } = await import("./giphy.mjs");
+const giphy = createGiphy();
 // People chat (owner + members with a book). "@ai" questions go to the owner's Local model with the recent conversation.
 const peopleNames = {};
 // @ai / @claude / @codex in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
@@ -218,7 +220,7 @@ const peoplePush = (roomId, roomName) => (msg) => {
   const body = String(msg.text ?? "").replace(/```[\s\S]*?```/g, "[view]").replace(/\s+/g, " ").trim().slice(0, 180) || "New message";
   notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title: who, body, tag: `people-${roomId ?? "main"}`, url: `/?view=claude&chat=people` }).catch(() => {});
 };
-const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents, onMessage: peoplePush(null, () => "Members") });
+const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, onMessage: peoplePush(null, () => "Members") });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
@@ -245,7 +247,7 @@ memberSpace.startTracking();
 const { createGuestDoor } = await import("./guest-door.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
+  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
 // Paper-book trading news (auto rules, AI manager) -> each person's chat: Gabe's door thread; the owner's private lane.
 {
   const { deliverTradingNews } = await import("./trading-news.mjs");

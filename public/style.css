@@ -5288,6 +5288,110 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-file img{width:38px;height:38px;object-fit:cover;border-radius:6px}
 .pc-file-name{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-file-remove{border:0;background:none;color:var(--muted);font:20px system-ui;padding:2px 5px}
+/* People rooms, refined: grouped bubbles, quiet time dividers, hold/double-tap/swipe gestures, one pill composer */
+.pc{position:relative;overflow-x:clip}
+.pc-head{align-items:center;padding:12px 16px;border-bottom:0;background:linear-gradient(var(--canvas,#000) 70%,transparent);position:relative;z-index:2}
+.pc-who{font-size:16px;font-weight:600;letter-spacing:-.01em}
+.pc-status{font-size:12px}
+.pc-log{gap:2px;padding:6px 12px 14px;scroll-behavior:auto}
+.pc-row{position:relative;max-width:78%;margin-top:10px;touch-action:pan-y}
+.pc-row.pc-cont{margin-top:0}
+.pc-ai{max-width:960px}
+.pc-name{font-size:11.5px;font-weight:500;letter-spacing:.01em;margin:0 12px 3px}
+.pc-bubble{padding:8px 13px;border-radius:20px;font-size:15.5px;line-height:1.38;transition:transform .18s cubic-bezier(.22,1,.36,1);-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.pc-rich{-webkit-user-select:text;user-select:text}
+.pc-me .pc-bubble{background:linear-gradient(180deg,#5d9fdc,#4a8acb);border-bottom-right-radius:20px}
+.pc-them .pc-bubble{background:color-mix(in srgb,var(--text) 9%,var(--canvas,#000));border-bottom-left-radius:20px}
+.pc-me:not(:has(+ .pc-me.pc-cont)) .pc-bubble{border-bottom-right-radius:6px}
+.pc-them:not(:has(+ .pc-them.pc-cont)) .pc-bubble{border-bottom-left-radius:6px}
+.pc-me.pc-cont .pc-bubble{border-top-right-radius:8px}
+.pc-them.pc-cont .pc-bubble{border-top-left-radius:8px}
+.pc-system{margin:10px auto 4px}
+.pc-system .pc-bubble{font-size:12.5px;-webkit-user-select:text;user-select:text}
+.pc-time{display:none;font-size:11px;margin:3px 12px 0}
+.pc-held .pc-time{display:block}
+.pc-day{align-self:center;font-size:11.5px;color:var(--muted);margin:16px 0 4px;letter-spacing:.02em}
+.pc-row.pc-held .pc-bubble,.pc-row.pc-held .pc-gif-message{transform:scale(1.03)}
+.pc-highlight .pc-bubble{box-shadow:0 0 0 2px color-mix(in srgb,var(--text) 35%,transparent)}
+/* swipe-to-reply arrow fades in behind the bubble */
+.pc-row.pc-swiping::before{content:"↩";position:absolute;left:-2px;top:50%;transform:translateY(-50%);opacity:var(--pc-swipe,0);color:var(--muted);font-size:16px}
+.pc-swiping .pc-bubble,.pc-swiping .pc-gif-message{transition:none}
+.pc-more{position:absolute;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;opacity:0;transition:opacity .15s;cursor:pointer;padding:0}
+.pc-me .pc-more{left:-30px}.pc-them .pc-more{right:-30px}.pc-ai .pc-more{right:0;top:0;transform:none}
+@media (hover:hover) and (pointer:fine){.pc-row:hover .pc-more,.pc-more:focus-visible{opacity:1}}
+@media (hover:none){.pc-more{display:none}}
+.pc-heart-pop{position:absolute;left:50%;top:40%;font-size:34px;pointer-events:none;animation:pc-pop .7s cubic-bezier(.22,1.3,.36,1) forwards}
+@keyframes pc-pop{0%{transform:translate(-50%,-50%) scale(.3);opacity:0}35%{transform:translate(-50%,-60%) scale(1.15);opacity:1}100%{transform:translate(-50%,-90%) scale(1);opacity:0}}
+/* reactions sit on the bubble's lower edge */
+.pc-reactions{display:flex;gap:4px;margin:-7px 8px 0;position:relative;z-index:1;flex-wrap:wrap}
+.pc-reactions[hidden]{display:none}
+.pc-reaction{display:inline-flex;align-items:center;gap:3px;height:22px;min-height:0;min-width:0;line-height:1;box-sizing:border-box;font:inherit;font-size:12px;padding:0 7px;border-radius:12px;border:2px solid var(--canvas,#000);background:color-mix(in srgb,var(--text) 14%,var(--canvas,#000));color:var(--text);cursor:pointer}
+.pc-reaction[aria-pressed="true"]{background:color-mix(in srgb,#5d9fdc 45%,var(--canvas,#000))}
+/* hold sheet: reactions + actions */
+.pc-sheet{position:absolute;z-index:20;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:18px;background:color-mix(in srgb,var(--text) 12%,var(--canvas,#000));box-shadow:0 10px 34px rgba(0,0,0,.45);animation:pc-in .16s ease-out}
+.pc-sheet[hidden]{display:none}
+@keyframes pc-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.pc-sheet-emojis{display:flex;gap:2px;justify-content:space-between}
+.pc-sheet-emoji{font-size:22px;width:40px;height:40px;border-radius:50%;border:0;background:transparent;cursor:pointer;transition:transform .12s}
+.pc-sheet-emoji:active{transform:scale(1.25)}
+.pc-sheet-emoji[aria-pressed="true"]{background:color-mix(in srgb,var(--text) 16%,transparent)}
+.pc-sheet-actions{display:flex;border-top:1px solid var(--line,rgba(255,255,255,.1));padding-top:4px}
+.pc-sheet-act{flex:1;font:inherit;font-size:14px;padding:8px 10px;border:0;border-radius:12px;background:transparent;color:var(--text);cursor:pointer}
+.pc-sheet-act:hover,.pc-sheet-act:focus-visible{background:color-mix(in srgb,var(--text) 10%,transparent);outline:none}
+/* reply quote inside a message */
+.pc-reply-quote{display:flex;flex-direction:column;align-items:flex-start;gap:1px;max-width:100%;font:inherit;text-align:left;border:0;border-left:2px solid color-mix(in srgb,var(--text) 35%,transparent);background:transparent;color:var(--muted);padding:2px 10px;margin:0 4px 4px;cursor:pointer}
+.pc-reply-quote strong{font-size:11.5px;color:var(--text);font-weight:500}
+.pc-reply-quote span{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* composer: one pill holding + · GIF · text · send */
+.pc-compose{gap:4px;align-items:flex-end;margin:4px 10px calc(10px + env(safe-area-inset-bottom,0px));padding:4px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:24px;background:color-mix(in srgb,var(--text) 5%,var(--canvas,#000))}
+.pc-input{min-width:0;border:0;background:transparent;padding:9px 8px;border-radius:18px}
+.pc-input:focus{border:0}
+.pc-compose:focus-within{border-color:color-mix(in srgb,var(--text) 28%,transparent)}
+.pc-send{width:36px;height:36px;font-size:17px;transition:opacity .15s,transform .15s}
+.pc-compose:not(:has(.pc-input:not(:placeholder-shown))) .pc-send{opacity:.35}
+.pc-attach{width:34px;height:36px;font-size:24px;color:var(--muted)}
+.pc-gif-button{flex:none;height:36px;padding:0 8px;border:0;background:transparent;color:var(--muted);font:600 12px/1 system-ui;letter-spacing:.04em;border-radius:12px;cursor:pointer}
+.pc-gif-button[aria-expanded="true"]{color:var(--text)}
+.pc-compose .pc-audience{flex:none;align-self:center;margin:0 2px;padding:3px 9px;font-size:11.5px}
+.pc-compose-tools:not(:has(*:not([hidden]))){display:none}
+/* @ suggestions */
+.pc-mentions{display:flex;gap:6px;padding:4px 12px 0;overflow-x:auto;scrollbar-width:none}
+.pc-mentions[hidden]{display:none}
+.pc-mention{flex:none;display:flex;align-items:baseline;gap:8px;font:inherit;padding:7px 12px;border-radius:16px;border:1px solid var(--line,rgba(255,255,255,.14));background:color-mix(in srgb,var(--text) 6%,var(--canvas,#000));color:var(--text);cursor:pointer}
+.pc-mention[aria-selected="true"]{border-color:color-mix(in srgb,var(--text) 40%,transparent)}
+.pc-mention-name{font-size:14px}
+.pc-mention-tag{font-size:11.5px;color:var(--muted);font-family:ui-monospace,Menlo,monospace}
+.pc-mention[data-on="true"] .pc-mention-tag{color:var(--text)}
+/* drafts: replying-to and chosen GIF */
+.pc-draft-tray{display:flex;flex-direction:column;gap:6px;padding:4px 14px 0}
+.pc-draft-tray[hidden]{display:none}
+.pc-reply-draft,.pc-gif-draft{display:flex;align-items:center;gap:10px;padding:6px 6px 6px 12px;border-left:2px solid color-mix(in srgb,var(--text) 35%,transparent);font-size:13px}
+.pc-draft-quote{flex:1;min-width:0;display:flex;flex-direction:column}
+.pc-draft-quote strong{font-size:11.5px;font-weight:500}
+.pc-draft-quote span,.pc-gif-draft span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-gif-draft{border-left:0;padding-left:0}
+.pc-gif-draft img{height:44px;width:auto;border-radius:8px}
+.pc-selection-remove{margin-left:auto;border:0;background:none;color:var(--muted);font:20px system-ui;padding:2px 8px;cursor:pointer}
+/* GIF picker */
+.pc-gif-panel{display:flex;flex-direction:column;gap:6px;margin:4px 10px 0;padding:8px;border-radius:18px;background:color-mix(in srgb,var(--text) 6%,var(--canvas,#000));max-height:min(46vh,360px)}
+.pc-gif-panel[hidden]{display:none}
+.pc-gif-head{display:flex;gap:6px}
+.pc-gif-search{flex:1;font:inherit;font-size:15px;padding:8px 12px;border-radius:14px;border:1px solid var(--line,rgba(255,255,255,.12));background:var(--canvas,#000);color:var(--text)}
+.pc-gif-search:focus{outline:none;border-color:color-mix(in srgb,var(--text) 30%,transparent)}
+.pc-gif-close{border:0;background:none;color:var(--muted);font:22px system-ui;padding:0 8px;cursor:pointer}
+.pc-gif-status{margin:2px 4px;font-size:12.5px;color:var(--muted)}
+.pc-gif-status:empty{display:none}
+.pc-gif-results{flex:1;min-height:0;overflow-y:auto;columns:3 110px;column-gap:6px}
+.pc-gif-result{display:block;width:100%;margin:0 0 6px;padding:0;border:0;background:none;border-radius:10px;overflow:hidden;cursor:pointer;break-inside:avoid}
+.pc-gif-result img{display:block;width:100%;height:auto}
+.pc-giphy-credit{align-self:flex-end;opacity:.6;line-height:0}
+.pc-giphy-credit img{height:12px;width:auto}
+.pc-gif-message{display:flex;flex-direction:column;gap:3px;max-width:260px;transition:transform .18s cubic-bezier(.22,1,.36,1)}
+.pc-gif-message .pc-gif-image{display:block;width:100%;height:auto;border-radius:16px}
+.pc-me .pc-gif-message{align-items:flex-end}
+.pc-gif-play{align-self:flex-start;font:inherit;font-size:12px;border:0;background:none;color:var(--muted);padding:2px 4px}
+@media (prefers-reduced-motion:reduce){.pc-heart-pop,.pc-sheet{animation:none}.pc-bubble,.pc-gif-message{transition:none}}
+@media (min-width:700px){.pc-row:not(.pc-ai){max-width:68%}.pc-log{padding:8px 24px 16px}}
 /* Assistant switcher: one round button at the start of the message box; the six assistants open in a floating bar above it */
 .ct-switch-btn{position:relative;flex:none;display:grid;place-items:center;width:38px;height:38px;margin:0 .1rem 0 0;padding:0;border:0;border-radius:50%;background:#ffffff0f;color:var(--voice,var(--text));cursor:pointer;transition:background-color .2s,transform .25s cubic-bezier(.22,1.12,.36,1)}
 .ct-switch-btn:hover,.ct-switch-btn.on{background:#ffffff1f}

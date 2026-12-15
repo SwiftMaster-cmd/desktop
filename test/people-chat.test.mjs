@@ -271,3 +271,32 @@ test("every posted message reaches onMessage (the owner's push hook), including 
     assert.deepEqual(seen, [["gabe", null, "yo"], ["system", "trading", "📈 bought $5 SPY"]]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("history tells each person which assistants exist and which one their @x!! would end (drives @ autofill)", async () => {
+  const t = await fixture({ agent: async () => "ok" });
+  try {
+    let h = await t.history("owner"); assert.deepEqual(h.agents, ["claude"]); assert.equal(h.active, null);
+    await t.call("owner", "send", { text: "@claude! hi" });
+    await waitFor(async () => (await t.history("owner")).active === "claude");
+    assert.equal((await t.history("guest")).active, null, "a guest's !! can't end the owner's agent, so it isn't theirs to end");
+    await t.call("owner", "send", { text: "@claude!!" });
+    await waitFor(async () => (await t.history("owner")).active === null);
+  } finally { t.close(); }
+});
+
+test("replies quote the room's own message; reactions toggle per person", async () => {
+  const t = await fixture();
+  try {
+    const parent = (await (await t.call("member", "send", { text: "lunch?" })).json()).message;
+    const reply = (await (await t.call("owner", "send", { text: "yes", replyTo: parent.id })).json()).message;
+    assert.equal(reply.reply.text, "lunch?"); assert.equal(reply.reply.name, "Gabe");
+    await t.call("owner", "react", { id: parent.id, emoji: "❤️", active: true });
+    await t.call("member", "react", { id: parent.id, emoji: "❤️", active: true });
+    let m = (await t.history("owner")).messages.find((x) => x.id === parent.id);
+    assert.deepEqual(m.reactions, [{ emoji: "❤️", count: 2, me: true }]);
+    await t.call("owner", "react", { id: parent.id, emoji: "❤️", active: false });
+    m = (await t.history("member")).messages.find((x) => x.id === parent.id);
+    assert.deepEqual(m.reactions, [{ emoji: "❤️", count: 1, me: true }]);
+    assert.equal((await t.call("owner", "react", { id: parent.id, emoji: "💩", active: true })).status, 400);
+  } finally { t.close(); }
+});

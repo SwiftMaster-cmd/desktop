@@ -11,7 +11,7 @@ async function setup(opts = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "door-")), asked = [], calls = [];
   const answer = async (c) => { calls.push(c); asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : "hi"; };
   const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss", ...opts,
-    createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: answer, codex: answer }, ...hooks }) });
+    createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: answer, codex: answer }, gifs: opts.gifs, ...hooks }) });
   const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
   await new Promise((ok) => pub.listen(0, "127.0.0.1", ok)); await new Promise((ok) => own.listen(0, "127.0.0.1", ok));
   const P = `http://127.0.0.1:${pub.address().port}`, O = `http://127.0.0.1:${own.address().port}`;
@@ -24,7 +24,7 @@ const cookieOf = (r) => r.headers.get("set-cookie").split(";")[0];
 test("guest rich-rendering assets are public through an exact allowlist, without exposing owner modules", async () => {
   const t = await setup();
   try {
-    for (const name of ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"]) {
+    for (const name of ["people-chat.mjs", "people-giphy.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"]) {
       const r = await t.call(t.P, `/door/${name}`);
       assert.equal(r.status, 200, name);
       assert.match(r.headers.get("content-type"), /javascript/);
@@ -381,4 +381,45 @@ test("guest notifications: the bell's subscription is stored per guest; owner re
     assert.match(html, /manifest\.webmanifest/); assert.match(html, /bell\.mjs/);
     assert.equal((await call(P, "/door/sw.js")).status, 200);
   } finally { pub.closeAllConnections(); own.closeAllConnections(); pub.close(); own.close(); await rm(dataDir, { recursive: true, force: true }); }
+});
+
+test("replies, reactions and GIPHY are scoped to the signed-in guest room", async () => {
+  const t = await setup({ gifs: { config: async () => ({ configured: true }), search: async () => ({ gifs: [] }), resolve: async () => ({ gifs: [] }) } });
+  const joinGuest = async (name) => {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {}, ip: name })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    return cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name } }));
+  };
+  try {
+    for (const path of ["gifs", "history", "react"]) assert.equal((await t.call(t.P, `/door/api/chat/${path}`, { ...(path === "react" ? { body: {} } : {}) })).status, 401);
+    const ana = await joinGuest("Ana"), ben = await joinGuest("Ben");
+    const { guests } = await (await t.call(t.O, "/local/door/guests")).json();
+    const room = guests.find((g) => g.name === "Ana").id;
+    const cfg = await t.call(t.P, "/door/api/chat/gifs", { cookie: ana });
+    assert.equal(cfg.status, 200); assert.match(cfg.headers.get("cache-control"), /no-store/);
+    assert.deepEqual(await cfg.json(), { configured: true });
+    const sent = await (await t.call(t.O, `/local/people/send?room=${room}`, { body: { text: "One shared message" } })).json();
+    const parent = sent.message;
+    const reply = await (await t.call(t.P, "/door/api/chat/send", { cookie: ana, body: { text: "Yes!", replyTo: parent.id, gif: { id: "hello123" } } })).json();
+    assert.equal(reply.message.replyTo, parent.id); assert.equal(reply.message.reply.text, parent.text);
+    assert.deepEqual(reply.message.gif, { id: "hello123" });
+    const react = await t.call(t.P, "/door/api/chat/react", { cookie: ana, body: { id: parent.id, emoji: "❤️", active: true, from: "owner" } });
+    // Client-supplied actor information cannot turn a guest reaction into the owner's.
+    assert.ok([200, 400].includes(react.status));
+    const applied = await (await t.call(t.P, "/door/api/chat/react", { cookie: ana, body: { id: parent.id, emoji: "❤️", active: true } })).json();
+    assert.deepEqual(applied.message.reactions, [{ emoji: "❤️", count: 1, me: true }]);
+    const owner = await (await t.call(t.O, `/local/people/history?room=${room}`)).json();
+    assert.deepEqual(owner.messages.find((m) => m.id === parent.id).reactions, [{ emoji: "❤️", count: 1, me: false }]);
+    for (const [path, body] of [["send", { text: "cross-room", replyTo: parent.id }], ["react", { id: parent.id, emoji: "❤️", active: true }]]) {
+      assert.equal((await t.call(t.P, `/door/api/chat/${path}`, { cookie: ben, body })).status, 404);
+    }
+    const privateMessage = (await (await t.call(t.O, `/local/people/send?room=${room}`, { body: { text: "PRIVATE fixture", visibility: "owner" } })).json()).message;
+    for (const [path, body] of [["send", { text: "guess", replyTo: privateMessage.id }], ["react", { id: privateMessage.id, emoji: "👍", active: true }]]) {
+      assert.equal((await t.call(t.P, `/door/api/chat/${path}`, { cookie: ana, body })).status, 404);
+    }
+    assert.equal((await t.call(t.P, "/door/api/chat/react", { cookie: ana, origin: "https://evil.example", body: { id: parent.id, emoji: "👍", active: true } })).status, 403);
+    assert.equal((await t.call(t.P, "/door/api/chat/send", { cookie: ana, body: { gif: { id: "ok", url: "https://evil.example/track.gif" } } })).status, 400);
+    const history = await (await t.call(t.P, "/door/api/chat/history", { cookie: ana })).json();
+    assert.doesNotMatch(JSON.stringify(history), /PRIVATE fixture|fixture-browser-key/);
+  } finally { await t.close(); }
 });

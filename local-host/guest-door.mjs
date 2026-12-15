@@ -198,10 +198,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (req.method === "GET" && p === "/door/bell.mjs") { res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "door", "bell.mjs"), "utf8")); }
       if (req.method === "GET" && p === "/door/icon-192.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(await readFile(join(here, "../public/app-icon-v2-192.png"))); }
       if (req.method === "GET" && p === "/door/icon-180.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" }); return res.end(await readFile(join(here, "../public/app-icon-v2-180.png"))); }
+      if (req.method === "GET" && p === "/door/giphy-powered.png") { res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400", "x-content-type-options": "nosniff" }); return res.end(await readFile(join(here, "../public/giphy-powered.png"))); }
       if (req.method === "GET" && p === "/door/manifest.webmanifest") return json(res, 200, { id: "/", name: `Chat with ${ownerName()}`, short_name: "Chat", start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [{ src: "/door/icon-192.png", sizes: "192x192", type: "image/png" }] });
       if (p.startsWith("/door/api/push/")) return pushRoute(req, res, p, guestFor(req));
       if (req.method === "GET" && p === "/door/firebase-config.json") return json(res, 200, firebaseConfig); // public app id, not a credential
-      if (req.method === "GET" && ["people-chat.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
+      if (req.method === "GET" && ["people-chat.mjs", "people-giphy.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
         res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         return res.end(await readFile(join(here, "../public", p.slice("/door/".length)), "utf8"));
       }
