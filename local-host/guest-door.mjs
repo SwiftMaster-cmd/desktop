@@ -33,6 +33,8 @@ export async function verifyGoogleToken(idToken, { fetchImpl = fetch } = {}) {
 }
 import { request as httpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
+// Every module the guest chat page loads (people-chat.mjs and everything it imports). A missing one breaks the guest chat.
+export const DOOR_MODULES = ["people-chat.mjs", "people-giphy.mjs", "chat-gestures.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const KNOCK_TTL = 30 * 60e3, HOUR = 3600e3;
@@ -202,7 +204,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (req.method === "GET" && p === "/door/manifest.webmanifest") return json(res, 200, { id: "/", name: `Chat with ${ownerName()}`, short_name: "Chat", start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000", icons: [{ src: "/door/icon-192.png", sizes: "192x192", type: "image/png" }] });
       if (p.startsWith("/door/api/push/")) return pushRoute(req, res, p, guestFor(req));
       if (req.method === "GET" && p === "/door/firebase-config.json") return json(res, 200, firebaseConfig); // public app id, not a credential
-      if (req.method === "GET" && ["people-chat.mjs", "people-giphy.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"].some((name) => p === `/door/${name}`)) {
+      if (req.method === "GET" && DOOR_MODULES.some((name) => p === `/door/${name}`)) {
         res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         return res.end(await readFile(join(here, "../public", p.slice("/door/".length)), "utf8"));
       }
