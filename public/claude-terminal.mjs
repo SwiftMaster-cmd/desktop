@@ -1376,7 +1376,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   } }) : null;
   handoffUI?.setRoom(sessionId);
   claudePane.append(conn, ...(developmentHandoffs ? [developmentHandoffs] : []), log, jump, quick, form);   // suggestions float in their own row above the box
-  log.addEventListener("scroll", () => { jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
+  // Earlier messages load only when *you* scroll up (not when the page itself scrolls during a rebuild).
+  let handScroll = -1e9; for (const ev of ["touchmove", "wheel", "keydown"]) log.addEventListener(ev, () => { handScroll = performance.now(); }, { passive: true });
+  log.addEventListener("scroll", () => { if (THREAD && turnBase > 0 && log.scrollTop < 300 && performance.now() - handScroll < 1500 && sessionId && !running) showEarlier(); jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
   new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
 
   function paintSettings() {
@@ -1508,6 +1510,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // exchange visible, no sideways paging or folding, and the same hold / double-tap / swipe-to-reply gestures.
   const THREAD = true;
   let turns = [], view = -1;
+  // Only the latest exchanges are on the page; scrolling to the top brings in earlier ones (owner: the thread was laggy).
+  const WINDOW = 8; let turnBase = 0, wantBase = null, keepFromBottom = null;
   const reactKey = () => "reacts." + (sessionId || storageKey);
   const myReacts = () => { try { return JSON.parse(pref(reactKey()) || "{}"); } catch { return {}; } };
   const rowText = (row) => (row.classList.contains("ct-user") ? row.dataset.full || row.querySelector(".ct-text")?.textContent : row.querySelector(".ct-text")?.dataset.raw || row.querySelector(".ct-text")?.textContent || "").trim();
@@ -1554,7 +1558,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     t.el.append(t.bar, t.answer);
     t.el.hidden = !THREAD;
     turns.push(t); log.append(t.el);
-    if (THREAD) { const n = turns.length - 1, u = t.el.querySelector(".ct-user"); if (u) { u.dataset.full = userText ?? ""; tagRow(u, n + "u"); } t.answer.dataset.who = chat === "codex" ? "X" : chat === "local" ? "AI" : chat === "together" ? "T" : "C"; tagRow(t.answer, n + "a"); }
+    if (THREAD) { const n = turnBase + turns.length - 1, u = t.el.querySelector(".ct-user"); if (u) { u.dataset.full = userText ?? ""; tagRow(u, n + "u"); } t.answer.dataset.who = chat === "codex" ? "X" : chat === "local" ? "AI" : chat === "together" ? "T" : "C"; tagRow(t.answer, n + "a"); }
     return t;
   }
   // What this message used: model (or effort), context read, and notional cost. Tokens are what limits count.
@@ -1607,7 +1611,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Narration while working is sent as its own message; the typing dots stay below it.
   function sendNow(t, text, quiet) {
     if (!text.trim()) return;
-    const m = el("div", quiet ? "ct-msg ct-assistant" : "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x);
+    const m = el("div", quiet ? "ct-msg ct-assistant" : "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x); if (t.answer?.dataset.who) m.dataset.who = t.answer.dataset.who;
     t.el.insertBefore(m, livePond?.dots?.isConnected ? livePond.dots : t.answer);
   }
   function setAnswer(t, text) {
@@ -1740,14 +1744,23 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   new ResizeObserver(() => refit(150)).observe(log);
   log.addEventListener("toggle", (e) => { if (e.target.matches?.(".ct-auto-more") && !e.target.open) refit(); }, true);
 
+  // Views and pictures grow after the thread is drawn; stay at the bottom while they do, until you scroll yourself.
+  let pinUntil = 0;
+  function pinBottom(ms = 2500) {
+    const from = performance.now(), was = pinUntil > from; pinUntil = from + ms;
+    if (was) return;
+    const step = () => { if (performance.now() > pinUntil || handScroll > from) { pinUntil = 0; return; } if (log.scrollHeight - log.scrollTop - log.clientHeight > 2) log.scrollTop = log.scrollHeight; jump.hidden = true; requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
   function showTurn(i, dir = 0) {
     if (THREAD) {
       if (!turns.length) { view = -1; return; }
       view = Math.max(0, Math.min(turns.length - 1, i));
       // Only replies near the screen build their views (charts, kits): a long chat stays light.
-      for (const t of turns) { t.el.hidden = false; t.el.classList.remove("ct-folded"); t.el.classList.add("ct-seen"); if (!t.mounted && !t.watched) { t.watched = true; viewWatch.observe(t.el); } }
+      turns.forEach((t, k) => { t.el.hidden = false; t.el.classList.remove("ct-folded"); t.el.classList.add("ct-seen"); if (t.mounted) return; if (k >= turns.length - 3) { if (t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } } else if (!t.watched) { t.watched = true; viewWatch.observe(t.el); } });
       const tt = turns[view], live = running && tt === turns.at(-1);
-      if (view === turns.length - 1) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; jump.hidden = true; }); else tt.el.scrollIntoView({ block: "start" });
+      if (keepFromBottom != null) { const k = keepFromBottom; keepFromBottom = null; log.scrollTop = log.scrollHeight - k; }
+      else if (view === turns.length - 1) pinBottom(); else tt.el.scrollIntoView({ block: "start" });
       if (sessionId) pref("pos." + sessionId, "latest");
       if (!live) present(tt); else presenter++;
       paintQuick?.(); return;
@@ -2271,6 +2284,11 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const tvOn = () => !!document.documentElement.dataset.tv;
   setInterval(() => { if (tvOn() && active && !running && !following && sessionId && !document.hidden) loadHistory(sessionId); }, 1500);
   // Rebuild the conversation from the laptop's transcript (survives refreshes and works across devices).
+  function showEarlier() {
+    if (!THREAD || !turnBase || keepFromBottom != null) return;
+    wantBase = Math.max(0, turnBase - WINDOW); keepFromBottom = log.scrollHeight - log.scrollTop; lastSig = "";
+    loadHistory(sessionId);
+  }
   function loadHistory(id) {
     if (historyFlight) return historyFlight;
     const epoch = generation;
@@ -2323,19 +2341,34 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       lastSig = sig;
       log.classList.add("ct-instant");
       if (firstLoad) { log.classList.remove("ct-settle"); void log.offsetWidth; log.classList.add("ct-settle"); }   // ease the loaded chat in
-      log.replaceChildren(); turns = [];
+      // Group into exchanges; in thread mode keep only the latest few and reuse the ones that didn't change,
+      // so a new message costs one exchange of work instead of rebuilding the whole conversation.
+      const groups = [];
+      for (const m of messages) { if (m.role === "user" || !groups.length) groups.push({ user: m.role === "user" ? m.text : null, items: [] }); if (m.role !== "user") groups.at(-1).items.push(m); }
+      const kept = turns.length && log.contains(turns[0].el) && turnBase < groups.length;   // new messages grow the window instead of sliding it (no full rebuild)
+      const start = !THREAD ? 0 : wantBase ?? (kept ? turnBase : Math.max(0, groups.length - WINDOW)); wantBase = null;
+      const keys = groups.slice(start).map((g) => JSON.stringify(g));
+      let same = 0;
+      if (THREAD && start === turnBase && log.contains(turns[0]?.el ?? null)) while (same < turns.length && same < keys.length && turns[same].key === keys[same] && !(same === turns.length - 1 && turns[same].pond)) same++;
+      if (!same) { log.replaceChildren(); turns = []; }
+      else { for (const x of turns.splice(same)) { viewWatch.unobserve(x.el); x.el.remove(); } for (const n of [...log.children]) if (!n.classList.contains("ct-turn") && !n.classList.contains("ct-earlier")) n.remove(); }
+      turnBase = start;
+      let earlier = log.querySelector(".ct-earlier");
+      if (THREAD && start > 0) { if (!earlier) { earlier = el("button", "ct-earlier", "Earlier messages"); earlier.type = "button"; earlier.onclick = showEarlier; } log.prepend(earlier); } else earlier?.remove();
       let t = null;
       const finish = () => { if (t) { setAnswer(t, t.notes); t.notes = ""; paintWork(t, false); } };
-      for (const m of messages) {
-        if (m.role === "user") { finish(); t = makeTurn(m.text); continue; }
-        if (!t) t = makeTurn(null);
-        if (m.role === "tool") { sendNow(t, t.notes, true); t.notes = ""; addTool(t, m.name, m.input); }
-        else t.notes = t.notes ? `${t.notes}\n\n${m.text}` : m.text;
-      }
+      groups.slice(start + same).forEach((g, k) => {
+        finish(); t = makeTurn(g.user); t.key = keys[same + k];
+        for (const m of g.items) {
+          if (m.role === "tool") { sendNow(t, t.notes, true); t.notes = ""; addTool(t, m.name, m.input); }
+          else t.notes = t.notes ? `${t.notes}\n\n${m.text}` : m.text;
+        }
+      });
       finish();
       turns.forEach((x) => { x.seenOnce = true; });
       if (!messages.length) log.append(el("p", "ct-hint", "Continuing this conversation."));
-      const restoreTo = firstLoad && savedPos && savedPos !== "latest" && Number(savedPos) < turns.length ? Number(savedPos) : null;
+      if (THREAD && !firstLoad && !follow && keepFromBottom == null) keepFromBottom = log.scrollHeight - log.scrollTop;   // reading higher up: stay put
+      const restoreTo = !THREAD && firstLoad && savedPos && savedPos !== "latest" && Number(savedPos) < turns.length ? Number(savedPos) : null;
       if (turns.length) showTurn(restoreTo ?? (wasLatest ? turns.length - 1 : keep));
       if (stillRunning) {
         const lt = lastTurn();
@@ -2874,7 +2907,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       historyController?.abort(); following = false; followRunId = null; recoveryPreview = null;
       clearTimeout(connTimer); clearInterval(connTick); connRetryFn = null; presenter++;
       for (const stream of roomStreams.values()) stream.es.close(); roomStreams.clear();
-      turns = []; view = -1; sessionId = null; input.value = ''; chatPref('draft', '');
+      turns = []; view = -1; turnBase = 0; wantBase = null; keepFromBottom = null; sessionId = null; input.value = ''; chatPref('draft', '');
       attachments.forEach((attachment) => attachment.url && URL.revokeObjectURL(attachment.url)); attachments = [];
       log.replaceChildren(); root.hidden = true; root.style.display = 'none';
     },

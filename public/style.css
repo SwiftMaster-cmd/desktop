@@ -5572,10 +5572,15 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .claude-screen .ct-pager,.claude-screen .ct-island-pager{display:none!important}
 
 /* Thread mode: keep replies inside the screen and off-screen exchanges cheap */
-.claude-screen .ct-turn{content-visibility:auto;contain-intrinsic-size:auto 320px;min-width:0}
+.claude-screen .ct-turn{min-width:0}
 .claude-screen .ct-msg[data-rid]{box-sizing:border-box;min-width:0}
 .claude-screen .ct-msg.ct-assistant{width:auto;max-width:calc(100% - 38px);align-self:stretch;margin-right:4px;overflow-wrap:anywhere}
 .claude-screen .ct-msg.ct-assistant .ct-text{min-width:0;max-width:100%}
 .claude-screen .ct-msg.ct-assistant :is(.ct-view,.ct-view-frame,iframe,img,video,table,pre,.ct-w,.ct-table,.ct-code){max-width:100%;box-sizing:border-box}
 .claude-screen .ct-msg.ct-assistant :is(pre,.ct-table,.ct-code){overflow-x:auto}
 .claude-screen .ct-msg.ct-user{overflow-wrap:anywhere}
+/* Thread bubbles: the avatar gutter is part of the width, never extra (older !important width rules pushed bubbles past the edge) */
+.claude-screen .ct-turn .ct-msg.ct-assistant{max-width:calc(100% - 38px)!important;box-sizing:border-box!important;min-width:0}
+.claude-screen .ct-turn .ct-msg.ct-assistant:has(.ct-view:not(.ct-view-slim),table,pre,.ct-code,.ct-term,.ct-w:not(.ct-checks):not(.ct-chips):not(.ct-people):not(.ct-view)),.claude-screen .ct-turn .ct-msg.ct-assistant.ct-sheet-on{width:calc(100% - 38px)!important}
+.claude-screen .ct-turn .ct-msg.ct-assistant .ct-text>*{max-width:100%;min-width:0}
+.claude-screen .ct-earlier{align-self:center;margin:8px auto 2px;padding:6px 14px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--muted);font:inherit;font-size:13px}
