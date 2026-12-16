@@ -32,8 +32,8 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 // Sport of a market from its series ticker (KXNBAPTS -> NBA, KXBTC15M -> CRYPTO, KXESOCCERGAME -> ESOCCER); game = the shared game code (26DEC13NOPSAC).
-const SPORTS = ['NCAAMB', 'NCAAWB', 'NCAAF', 'NBA', 'WNBA', 'NFL', 'NHL', 'MLB', 'ESOCCER', 'EPL', 'UCL', 'LALIGA', 'SERIEA', 'BUNDESLIGA', 'LIGAMX', 'MLS', 'ATP', 'WTA', 'ITF', 'UFC', 'BOXING', 'VOLLEYBALL', 'DOTA2', 'LOL', 'CS2', 'VALORANT', 'EBASKETBALL', 'EFOOTBALL', 'T20', 'CRICKET'];
-const CRYPTO = /^KX(BTC|ETH|SOL|XRP|BCH|DOGE|LTC|ADA|AVAX|LINK|SHIBA|HYPE|BNB|ZEC|NEAR|CRYPTOLEAD)/, FX = /^KX(EUR|USD|GBP|AUD|JPY|CAD|MXN|CNH)/, COMMOD = /^KX(GOLD|SILVER|WTI|BRENT|NATGAS|COPPER|PLATINUM|PALLADIUM)/;
+const SPORTS = ['NCAAMB', 'NCAAWB', 'NCAAF', 'NBA', 'WNBA', 'NFL', 'NHL', 'MLB', 'EUROLEAGUE', 'ESOCCER', 'EPL', 'UCL', 'LALIGA', 'SERIEA', 'BUNDESLIGA', 'LIGAMX', 'MLS', 'ATP', 'WTA', 'ITF', 'UFC', 'BOXING', 'VOLLEYBALL', 'DOTA2', 'LOL', 'CS2', 'VALORANT', 'EBASKETBALL', 'EFOOTBALL', 'T20', 'CRICKET'];
+const CRYPTO = /^KX(BTC|ETH|SOL|XRP|BCH|DOGE|LTC|ADA|AVAX|LINK|SHIBA|HYPE|BNB|ZEC|NEAR|CRYPTOLEAD)/, FX = /^KX(EURUSD|EURJPY|EURGBP|USD|GBP|AUD|JPY|CAD|MXN|CNH)/, COMMOD = /^KX(GOLD|SILVER|WTI|BRENT|NATGAS|COPPER|PLATINUM|PALLADIUM)/;
 export const sportOf = ticker => { const s = String(ticker).split('-')[0]; if (CRYPTO.test(s)) return 'CRYPTO'; if (FX.test(s)) return 'FX'; if (COMMOD.test(s)) return 'COMMOD'; const hit = SPORTS.find(x => s.startsWith('KX' + x)); return hit ?? s; };
 export const gameOf = ticker => String(ticker).split('-')[1] ?? null;
 export const oddsTier = p => p < 0.35 ? 'longshot' : p <= 0.65 ? 'tossup' : 'favorite';
@@ -222,8 +222,10 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         summary.review = rv;
         const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
         if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
-        // Force deploy (owner wants risky bets placed): the second opinion only vetoes clear losers — its own chance 5+ pts under the price.
+        // Force deploy requires real facts first; risky longshots (<35¢) and parlays always hard-block on PASS
+        // (owner: "Risky sports are different than risky small crypto's. Be careful").
         else if (R.forceDeploy === true && rv.info === false) why.push(`second opinion found no solid information on this event: ${rv.note}`);
+        else if (['longshot', 'parlay'].includes(tierNow) && rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
         else if (R.forceDeploy === true && rv.prob != null) { if (rv.prob < allIn - 0.03) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`); }
         else if (rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
         else if (R.minEdgePct != null && rEdge < R.minEdgePct) why.push(`second opinion agrees but its ${Math.round(rv.prob * 100)}% gives only ${rEdge} pts edge (min ${R.minEdgePct})`);

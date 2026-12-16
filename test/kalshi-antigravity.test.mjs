@@ -40,6 +40,7 @@ test('antigravityWatch posts stop-loss reviews even on HELD and uses --by=antigr
   );
   assert.equal(res.ok, true);
   assert.match(prompts[0], /--by=antigravity/);
+  assert.match(prompts[0], /\.local\/bin\/kalshi rules/);
   assert.match(posts[0], /Antigravity on watch — HELD: silver spot/);
 });
 

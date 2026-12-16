@@ -7,20 +7,23 @@ import { createSwing, swingOwned, fairUp, cheapScore } from '../local-host/kalsh
 
 const T0 = Date.parse('2026-12-14T05:00:00Z'); // window opened at T0, closes T0+15m
 // Fake Kalshi + Coinbase: yes = Kalshi YES mid (1¢ spread); spot = live BTC; BTC opened the window at 100000; σ ≈ 0.1%/min.
-function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBTC15M-X-00', minsIn = 4, result } = {}) {
-  let t = T0 + minsIn * 60_000; const st = { yes: 0.5, spot: 100000, status: 'active', result }, orders = [], posts = [], held = { inPlay };
+function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBTC15M-X-00', minsIn = 4, result, fillOnSell = true } = {}) {
+  let t = T0 + minsIn * 60_000; const st = { yes: 0.5, freshYes: null, spot: 100000, status: 'active', result, fillOnSell }, orders = [], posts = [], held = { inPlay };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-'));
   const close = new Date(T0 + 15 * 60_000).toISOString(), series = tk.split('-')[0];
   const candles = n => Array.from({ length: n }, (_, i) => [Math.floor((t - (n - i) * 60_000) / 1000), 0, 0, 0, 100000 * Math.exp((i % 2 ? 1 : -1) * 0.0005), 0]);
+  const mkMkt = y => ({ ticker: tk, status: st.status, result: st.result, close_time: close, yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) });
   const fetchImpl = async url => ({ json: async () => {
     if (url.includes('/ticker')) return { price: String(st.spot) };
     if (url.includes('/candles')) return url.includes(new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) && url.includes('end=' + new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) ? [[Math.floor((T0 - 60_000) / 1000), 0, 0, 0, 100000, 0]] : candles(62);
     if (url.includes('series_ticker=' + series + '&') || url.endsWith('series_ticker=' + series)) return { markets: [{ ticker: tk }] };
     if (url.includes('series_ticker')) return { markets: [] };
-    const y = st.yes; return { markets: [{ ticker: tk, status: st.status, result: st.result, close_time: close, yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) }] };
+    if (url.includes('/markets/' + tk)) return { market: mkMkt(st.freshYes ?? st.yes) };
+    return { markets: [mkMkt(st.yes)] };
   } });
   const trader = { rules: () => ({ swing: true, maxTotalPct: 40, swingTradePct: 20, ...rules }), deployed: async () => ({ valueUSD: value, inPlayUSD: held.inPlay }),
-    order: async o => { orders.push(o); if (o.action === 'buy') held.inPlay += o.count * o.price; return { sent: true, filled: o.count }; } };
+    market: async () => mkMkt(st.freshYes ?? st.yes),
+    order: async o => { orders.push(o); if (o.action === 'buy') { held.inPlay += o.count * o.price; return { sent: true, filled: o.count }; } return { sent: true, filled: st.fillOnSell ? o.count : 0 }; } };
   const sw = createSwing({ trader, dataDir, home, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {} });
   return { sw, st, orders, posts, home, state: () => sw.state(), tick: async (ms = 1000) => { await sw.step(); t += ms; } };
 }
@@ -70,21 +73,82 @@ test('never buys above 45¢ by default (owner: no 70%ers), even with a big fair-
 });
 
 test('cheap side: buys a ~30¢ side where the coin/minute slot has paid, skips slots that lost; 5¢ stop', async () => {
-  const r = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5 }); r.st.yes = 0.3; await r.tick(); // SOL, 6 min left: backtest slot positive
+  const r = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5 }); r.st.spot = 99870; r.st.yes = 0.3; await r.tick(); // SOL, 5.5 min left (spot aligned with 30¢ → cheap-side)
   const buy = r.orders.find(o => o.action === 'buy'); assert.ok(buy, 'bought SOL cheap side'); assert.equal(buy.outcome, 'yes'); assert.match(buy.why, /Cheap-side SOL: YES at 31c with 6 min left/);
   assert.ok(buy.count * buy.price <= 50 * 0.04 + 0.01, 'flat 4% size');
   r.st.yes = 0.28; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'small dip held');
   r.st.yes = 0.25; await r.tick(); assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /Cheap-side stop/);
   assert.equal(r.state().history.at(-1).how, 'stop');
-  const b = rig({ tk: 'KXBTC15M-X-00', minsIn: 9.5, rules: {} }); b.st.yes = 0.3; await b.tick(); // BTC 6 min: slot lost in history
+  const b = rig({ tk: 'KXBTC15M-X-00', minsIn: 9.5, rules: {} }); b.st.spot = 99870; b.st.yes = 0.3; await b.tick(); // BTC 6 min: slot lost in history
   assert.equal(b.orders.filter(o => /Cheap-side/.test(o.why ?? '')).length, 0, 'no cheap-side buy in a losing slot');
   assert.ok(cheapScore('BTC', 6).score < 1);
 });
 
 test('cheap side holds to the result and records it; our own losses close a slot', async () => {
-  const r = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5 }); r.st.yes = 0.3; await r.tick(); assert.equal(r.orders.length, 1);
+  const r = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5 }); r.st.spot = 99870; r.st.yes = 0.3; await r.tick(); assert.equal(r.orders.length, 1);
   r.st.status = 'finalized'; r.st.result = 'yes'; await r.tick();
   const h = r.state().history.at(-1); assert.equal(h.how, 'settled'); assert.ok(h.cents > 60, `won ${h.cents}`); assert.deepEqual(r.state().open, {});
   const losses = Array.from({ length: 30 }, () => ({ mode: 'cheap', coin: 'SOL', minute: 6, cents: -31 }));
   assert.ok(cheapScore('SOL', 6).score > 0); assert.ok(cheapScore('SOL', 6, losses).score < 0, 'own results take over');
+});
+
+test('small coins never buy early (>6m left), and trade late (<=6m left) in both cheap-side and fair-value', async () => {
+  // Early at 8m left (minsIn: 7): blocked in both cheap-side and fair-value even with big edge
+  const early = rig({ tk: 'KXHYPE15M-X-00', minsIn: 7, rules: {} }); early.st.spot = 100250; early.st.yes = 0.3; await early.tick();
+  assert.equal(early.orders.length, 0, 'HYPE blocked at 8m left');
+  const earlySol = rig({ tk: 'KXSOL15M-X-00', minsIn: 5, rules: {} }); earlySol.st.spot = 100300; earlySol.st.yes = 0.3; await earlySol.tick();
+  assert.equal(earlySol.orders.length, 0, 'SOL blocked at 10m left');
+
+  // Late cheap-side at 3m left (minsIn: 12.2): previously hard-blocked by N<20, now opens
+  assert.ok(cheapScore('SOL', 3).score >= 1, 'SOL 3m open');
+  assert.ok(cheapScore('XRP', 4).score >= 1, 'XRP 4m open');
+  assert.ok(cheapScore('DOGE', 3).score >= 1, 'DOGE 3m open');
+  const lateCheap = rig({ tk: 'KXDOGE15M-X-00', minsIn: 12.2, rules: {} }); lateCheap.st.spot = 99910; lateCheap.st.yes = 0.3; await lateCheap.tick();
+  const cBuy = lateCheap.orders.find(o => o.action === 'buy');
+  assert.ok(cBuy, 'DOGE bought late at 3m left');
+  assert.match(cBuy.why, /Cheap-side DOGE: YES at 31c with 3 min left/);
+
+  // Late fair-value at 2.5m left (minsIn: 12.5): Coinbase spot confirms edge, capped at smallFairPct (8%)
+  const lateFair = rig({ tk: 'KXXRP15M-X-00', minsIn: 12.5, rules: {} }); lateFair.st.spot = 100120; lateFair.st.yes = 0.35; await lateFair.tick();
+  const fBuy = lateFair.orders.find(o => o.action === 'buy');
+  assert.ok(fBuy, 'XRP bought late fair-value at 2.5m left');
+  assert.match(fBuy.why, /Fair-value XRP/);
+  assert.ok(fBuy.count * fBuy.price <= 50 * 0.08 + 0.05, 'small-coin fair-value capped at 8%');
+});
+
+test('stale-quote crash guard aborts buy when fresh ask crashed; sell loops back off and step 1c on urgent retry', async () => {
+  // Crashing knife: batch says 29.5c ask, fresh quote already crashed to 12.5c -> must NOT buy
+  const knife = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5, rules: {} });
+  knife.st.spot = 99870; knife.st.yes = 0.29; knife.st.freshYes = 0.12;
+  await knife.tick();
+  assert.equal(knife.orders.length, 0, 'aborted crashing-knife buy on stale batch quote');
+
+  // Unfilled urgent sell: backs off 4s (no 1s spam) and steps 1c below fresh bid on retry
+  const r = rig({ tk: 'KXSOL15M-X-00', minsIn: 9.5, rules: {}, fillOnSell: false });
+  r.st.spot = 99870; r.st.yes = 0.3; await r.tick();
+  assert.equal(r.orders.length, 1, 'bought SOL cheap side');
+  r.st.yes = 0.24; r.st.freshYes = 0.24;
+  await r.tick(1000); // sell #1 fails (filled 0) at t0 -> advances to t0+1s
+  await r.tick(1000); // t0+1s: must back off -> advances to t0+2s
+  await r.tick(2500); // t0+2s: must back off -> advances to t0+4.5s
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 1, 'no 1-second runaway sell spam');
+  await r.tick(1000); // t0+4.5s (>4s backoff): retries at freshBid - 1c
+  const sells = r.orders.filter(o => o.action === 'sell');
+  assert.equal(sells.length, 2, 'retried after 4s backoff');
+  assert.ok(sells[1].price < sells[0].price, 'stepped down 1c on urgent stop retry');
+});
+
+test('no 2-second penny flips and max 1 entry per 15-minute market (no rapid rebuys)', async () => {
+  // Buy ETH @ ~30.5c when fair ~43c, then bid ticks up +4.5c to 35c 2s later (+1.5c net, still well below fair): must HOLD
+  const r = rig({ tk: 'KXETH15M-X-00', minsIn: 3, rules: {} });
+  r.st.spot = 99940; r.st.yes = 0.30; await r.tick(2000);
+  assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'entered ETH fair-value');
+  r.st.yes = 0.355; await r.tick(2000);
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'blocks 2-second penny flip');
+
+  // Once bid catches up to fair (45c), sells cleanly and refuses to re-enter the same 15m market even after 25s cooldown
+  r.st.yes = 0.46; await r.tick(25_000);
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 1, 'takes real profit at fair');
+  r.st.yes = 0.30; await r.tick(1000);
+  assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'never re-enters the same 15m ticker');
 });
