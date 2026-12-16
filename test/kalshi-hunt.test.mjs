@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidates, huntPrompt, hunt, startHuntSchedule } from '../local-host/kalshi/hunt.mjs';
+import { candidates, parlayCandidates, huntPrompt, hunt, startHuntSchedule } from '../local-host/kalshi/hunt.mjs';
 
 const NOW = Date.parse('2026-12-13T21:00:00Z'); let refused = false;
 const mk = (ticker, bid, ask, hoursOut) => ({ ticker, yes_sub_title: ticker.slice(-3), yes_bid_dollars: String(bid), yes_ask_dollars: String(ask), volume_24h_fp: '1000', expected_expiration_time: new Date(NOW + hoursOut * 3600_000).toISOString() });
@@ -52,4 +52,27 @@ test('after a Kalshi insufficient_balance refusal the hunter pauses (buying powe
   const sch = startHuntSchedule({ dataDir, fs, path, refusedFn: () => refused, now: () => NOW, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop(); await sch.tick(); assert.equal(runs.length, 0);
   refused = false; await sch.tick(); assert.equal(runs.length, 1);
+});
+
+test('parlayCandidates scans 2-7 leg MVE parlays, excludes 8+ legs and missed-leg promos', async () => {
+  const mkP = (ticker, nLegs, bid, ask, hrs, extra = {}) => ({
+    ticker, title: `${nLegs}-leg combo`, yes_bid_dollars: String(bid), yes_ask_dollars: String(ask), volume_24h_fp: '0',
+    expected_expiration_time: new Date(NOW + hrs * 3600_000).toISOString(),
+    mve_selected_legs: Array.from({ length: nLegs }, (_, i) => ({ market_ticker: `L${i}`, side: 'yes' })),
+    ...extra,
+  });
+  const fx = async url => ({
+    json: async () => ({
+      markets: String(url).includes('mve_filter=only')
+        ? [mkP('KXMVE-3', 3, 0.25, 0.27, 8), mkP('KXMVE-7', 7, 0.08, 0.1, 14), mkP('KXMVE-8', 8, 0.05, 0.07, 10), mkP('KXMVE-MISS', 4, 0.2, 0.22, 6, { allowed_leg_misses: 1 })]
+        : [mk('G-SOON', 0.4, 0.42, 3)],
+    }),
+  });
+  const ps = await parlayCandidates({ fetchImpl: fx, now: NOW, maxLegs: 7 });
+  assert.equal(ps.length, 2);
+  assert.match(ps[0], /^\[PARLAY 3-leg\] KXMVE-3 \| 3-leg combo \| YES 25\/27¢/);
+  assert.match(ps[1], /^\[PARLAY 7-leg\] KXMVE-7 \| 7-leg combo \| YES 8\/10¢/);
+  const all = await candidates({ fetchImpl: fx, now: NOW, skip: new Set(), parlayMaxLegs: 7 });
+  assert.equal(all.length, 3);
+  assert.match(huntPrompt({ list: all, rules: { caps: { parlayMaxLegs: 7 } } }), /2 up to 7 legs/);
 });

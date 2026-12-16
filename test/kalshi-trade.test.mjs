@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateKeyPairSync, randomUUID, verify } from 'node:crypto';
-import { createKalshiTrader, estimateFee } from '../local-host/kalshi/trade.mjs';
+import { createKalshiTrader, estimateFee, sportOf } from '../local-host/kalshi/trade.mjs';
 import { KalshiTradeClient } from '../local-host/kalshi/writer.mjs';
 
 const NOW = Date.parse('2026-12-16T18:00:00Z');
@@ -15,7 +15,7 @@ function setup({ approved = true, held = 0, balance = 50, portfolio = 0, market 
   const sent = [], canceled = [];
   const writer = {
     event: async () => ({ event: { category: 'Sports' } }),
-    markets: async ts => ({ markets: ts.map(t => ({ ticker: t, yes_ask_dollars: { L1: '0.6000', L2: '0.5000', L3: '0.8000' }[t] ?? '0' })) }),
+    markets: async ts => ({ markets: ts.map(t => ({ ticker: t, title: `Leg ${t}`, yes_bid_dollars: '0.7400', yes_ask_dollars: { L1: '0.6000', L2: '0.5000', L3: '0.8000', L4: '0.7500', L5: '0.7500', L6: '0.7500', L7: '0.7500', L8: '0.7500' }[t] ?? '0' })) }),
     market: async ticker => ({ market: { ticker, event_ticker: 'KXEV', status: 'active', market_type: 'binary', yes_ask_dollars: '0.6000', no_ask_dollars: '0.4100', price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0100' }], ...market } }),
     createOrder: async body => { sent.push(body); return { order_id: 'ord-1', fill_count: body.count, remaining_count: '0.00', average_fill_price: body.price, ts_ms: NOW }; },
     cancelOrder: async (id, o) => { canceled.push([id, o]); return { order_id: id, reduced_by: '3.00' }; },
@@ -317,4 +317,24 @@ test('history check: a buy whose similar past spots lost money is blocked; the o
   assert.ok(!(owner.blocked ?? []).join().includes('similar past'));
   const other = await s.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXUFCFIGHT-NEW-A', count: 5, price: 0.6, by: 'claude' });
   assert.ok(!(other.blocked ?? []).join().includes('similar past')); assert.match(other.warnings.join(), /little history/);
+});
+
+test('multi-leg parlays: allows up to 7 legs, blocks 8+, exposes parlayLegs in market(), and maps KXMVE to PARLAY', async () => {
+  assert.equal(sportOf('KXMVECROSSCATEGORY-S2026ABC-XYZ'), 'PARLAY');
+  const legs7 = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7'].map(t => ({ market_ticker: t, side: 'yes' }));
+  const legs8 = [...legs7, { market_ticker: 'L8', side: 'yes' }];
+  const why = 'Seven researched favorites with 80%+ true win rates across 7 independent matchups tonight';
+  const rules = { minEdgePct: 5, requireThesis: true, maxParlayPct: 3, parlayMaxLegs: 7, preReview: ['parlay'] };
+  const s7 = setup({ rules, balance: 100, market: { mve_selected_legs: legs7, price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0010' }] } });
+  const m7 = await s7.trader.market({ ticker: 'KXMVECROSSCATEGORY-S2026-7' });
+  assert.equal(m7.parlayLegs.length, 7);
+  assert.ok(m7.legsImplied > 0.07 && m7.legsImplied < 0.08);
+  const ok7 = await s7.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXMVECROSSCATEGORY-S2026-7', count: 10, price: 0.08, legs: '0.8,0.8,0.9,0.85,0.85,0.85,0.85', why });
+  assert.equal(ok7.ok, true, ok7.blocked?.join());
+  const s8 = setup({ rules, balance: 100, market: { mve_selected_legs: legs8, price_ranges: [{ start: '0.0100', end: '0.9900', step: '0.0010' }] } });
+  const bad8 = await s8.trader.order({ action: 'buy', outcome: 'yes', ticker: 'KXMVECROSSCATEGORY-S2026-8', count: 10, price: 0.06, legs: '0.8,0.8,0.9,0.85,0.85,0.85,0.85,0.85', why });
+  assert.match(bad8.blocked.join(), /parlay has 8 legs; max 7/);
+  assert.equal(s7.trader.status().caps.parlayMaxLegs, 7);
+  s7.trader.set({ key: 'parlayMaxLegs', value: '5', owner: true });
+  assert.equal(s7.trader.status().caps.parlayMaxLegs, 5);
 });
