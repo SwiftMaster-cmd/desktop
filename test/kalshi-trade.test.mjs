@@ -227,7 +227,7 @@ test('parlays: valued by their legs — your leg chances multiplied, every leg a
   assert.match((await b(mk(0.24, { allowed_leg_misses: 1 }).trader, { price: 0.24, legs: '0.75,0.6,0.9' })).blocked.join(), /allow missed legs/);
 });
 
-test('force deploy: toss-ups only veto clear losers, but risky longshots hard-block on PASS', async () => {
+test('force deploy: allows fair-value underdogs within 4¢ but still blocks clear losers', async () => {
   const why = 'Road underdog with healthy starters; public money on the favorite inflating the line';
   let answer = { ok: true, verdict: 'PASS', prob: 0.48, note: 'coin-flip-ish' };
   const s = setup({ rules: { forceDeploy: true, preReview: ['longshot', 'tossup'], maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null }, reviewer: async () => answer });
@@ -235,9 +235,11 @@ test('force deploy: toss-ups only veto clear losers, but risky longshots hard-bl
   assert.equal((await tb()).sent, true, 'tossup PASS at 48% vs ~50¢ all-in is not a clear loser');
   answer = { ok: true, verdict: 'PASS', prob: 0.35, note: 'starter ruled out' };
   assert.match((await tb()).blocked.join(), /clear loser — its 35%/);
-  answer = { ok: true, verdict: 'PASS', prob: 0.24, note: 'benched striker' };
+  answer = { ok: true, verdict: 'PASS', prob: 0.25, note: 'near fair value' };
   const lb = () => buy(s.trader, { price: 0.25, count: 4, prob: 0.3, why, confirm: true });
-  assert.match((await lb()).blocked.join(), /second opinion says PASS at 24%: benched striker/, 'risky longshot PASS is always a hard block even under forceDeploy');
+  assert.equal((await lb()).sent, true, 'fair-value underdog within 4¢ of all-in deploys under forceDeploy');
+  answer = { ok: true, verdict: 'PASS', prob: 0.2, note: 'benched striker' };
+  assert.match((await lb()).blocked.join(), /clear loser — its 20%/, 'clear loser >4¢ below all-in is still blocked');
 });
 
 test('part-contract counts like 0.55 are valid (no float rounding false-alarm)', async () => {
@@ -291,9 +293,9 @@ test('quality bar: price floor, concrete facts in --why, and the reviewer must f
   assert.match((await b({ price: 0.3, prob: 0.32, why: 'Underdog with a nice payout and the stop-loss protects us, spread across sports for variety' })).blocked.join(), /needs concrete researched facts/);
   const why = 'Bucks 7-3 last 10 games, Giannis listed active, trailing by only 4 with 9:12 left in Q3 against a tired road team';
   assert.match((await b({ price: 0.3, prob: 0.32, why })).blocked.join(), /no solid information/);
+  answer = { ok: true, verdict: 'PASS', prob: 0.24, info: true, note: 'clear loser' };
+  assert.match((await b({ price: 0.3, prob: 0.32, why })).blocked.join(), /clear loser/);
   answer = { ok: true, verdict: 'PASS', prob: 0.31, info: true, note: 'about fair' };
-  assert.match((await b({ price: 0.3, prob: 0.32, why })).blocked.join(), /second opinion says PASS/);
-  answer = { ok: true, verdict: 'BUY', prob: 0.36, info: true, note: 'live comeback edge' };
   assert.equal((await b({ price: 0.3, prob: 0.32, why })).sent, true);
 });
 

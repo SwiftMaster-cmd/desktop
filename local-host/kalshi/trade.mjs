@@ -223,11 +223,13 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         summary.review = rv;
         const allIn = price + fee / count, rEdge = rv.prob != null ? Math.round((rv.prob - allIn) * 1000) / 10 : null;
         if (!rv.ok) why.push(`second-opinion review failed (${rv.note}); not sent`);
-        // Force deploy requires real facts first; risky longshots (<35¢) and parlays always hard-block on PASS
-        // (owner: "Risky sports are different than risky small crypto's. Be careful").
+        // Force deploy requires real facts first; block clear losers (>4¢ below all-in on longshots/parlays, >3¢ on toss-ups)
+        // instead of blocking fair-value ~1-3¢ vig PASSes on liquid sports underdogs.
         else if (R.forceDeploy === true && rv.info === false) why.push(`second opinion found no solid information on this event: ${rv.note}`);
-        else if (['longshot', 'parlay'].includes(tierNow) && rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
-        else if (R.forceDeploy === true && rv.prob != null) { if (rv.prob < allIn - 0.03) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`); }
+        else if (R.forceDeploy === true && rv.prob != null) {
+          const tol = ['longshot', 'parlay'].includes(tierNow) ? 0.04 : 0.03;
+          if (rv.prob < allIn - tol) why.push(`second opinion: clear loser — its ${Math.round(rv.prob * 100)}% vs ${(allIn * 100).toFixed(1)}¢ all-in: ${rv.note}`);
+        }
         else if (rv.verdict !== 'BUY') why.push(`second opinion says PASS at ${Math.round(rv.prob * 100)}%: ${rv.note}`);
         else if (R.minEdgePct != null && rEdge < R.minEdgePct) why.push(`second opinion agrees but its ${Math.round(rv.prob * 100)}% gives only ${rEdge} pts edge (min ${R.minEdgePct})`);
         if (why.length) { log({ ...entry, dry: true, blocked: why, review: rv }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }

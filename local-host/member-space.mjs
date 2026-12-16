@@ -336,7 +336,8 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
 
   /** Kalshi live wake: one short headless owner Local AI turn in a dedicated "Kalshi live" chat. Sized for a 4k-context model:
    *  tiny system prompt, the <=900-char digest, last 4 messages, 4 small tools, 3 rounds. Returns "busy" if the owner is mid-chat. */
-  const WAKE_TOOLS = ["kalshi_live", "kalshi_market", "kalshi_rules", "kalshi_stop"];
+  // Never give the 4B Local AI wake the global kill switch (kalshi_stop): truncated tickers caused false halts.
+  const WAKE_TOOLS = ["kalshi_live", "kalshi_market", "kalshi_rules"];
   const ACT_TOOLS = [...WAKE_TOOLS, "kalshi_buy", "kalshi_sell", "kalshi_cancel"];
   const wakeActs = async () => { try { return JSON.parse(await readFile(kalshiRules, "utf8")).wakeActs === true; } catch { return false; } };
   async function ownerWake({ digest = "", events = [] } = {}) {
@@ -350,7 +351,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
     const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-4).map(({ role, text }) => ({ role, content: String(text).slice(0, 600) }));
     const what = events.map((e) => "- " + e.text).join("\n").slice(0, 700);
     const acts = await wakeActs(), tools = acts ? ACT_TOOLS : WAKE_TOOLS;
-    const system = acts ? "You are the owner's Kalshi co-pilot with authority to act in their live account (owner rules: wakeActs). In 1-3 short sentences say what changed and what you did. Act only when the update clearly calls for it (protect a position moving against them, cancel a stale resting order, take a clear profit before close); otherwise do nothing. To trade, call kalshi_buy/kalshi_sell with confirm=true at a real bid/ask from the digest or kalshi_market. Do not open new bets here: kalshi_buy only to add to a position when you can state prob and why from facts you have. Use kalshi_stop if things look wrong. Never invent prices." : "You are the owner's Kalshi co-pilot watching their live account. Reply in 1-3 short sentences: what changed, what it means for them, and any risk (closing soon, moving against them, cash). Do not place, sell or cancel orders here; if action looks needed, say so plainly and the owner decides in chat. Use a tool only if the digest lacks something. Never invent prices.";
+    const system = acts ? "You are the owner's Kalshi co-pilot with authority to act in their live account (owner rules: wakeActs). In 1-3 short sentences say what changed and what you did. Act only when the update clearly calls for it (protect a position moving against them, cancel a stale resting order, take a clear profit before close); otherwise do nothing. To trade, call kalshi_buy/kalshi_sell with confirm=true at a real bid/ask from the digest or kalshi_market. Do not open new bets here: kalshi_buy only to add to a position when you can state prob and why from facts you have. Never invent prices." : "You are the owner's Kalshi co-pilot watching their live account. Reply in 1-3 short sentences: what changed, what it means for them, and any risk (closing soon, moving against them, cash). Do not place, sell or cancel orders here; if action looks needed, say so plainly and the owner decides in chat. Use a tool only if the digest lacks something. Never invent prices.";
     const defs = localTools.defs.filter((d) => tools.includes(d.function.name)), msgs = [{ role: "system", content: system }, ...history, { role: "user", content: `Kalshi update:\n${what}\n\nNow:\n${digest}` }];
     const ctrl = new AbortController(), key = runKey(m, sid); runs.set(key, ctrl); busy(+1);
     const timeout = setTimeout(() => ctrl.abort(), 90_000); let answer = "";

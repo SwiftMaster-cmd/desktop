@@ -80,8 +80,8 @@ test('ownerWake: tiny prompt for a 4k model, read-only tools, saved in a "Kalshi
   assert.match(out, /filled at 42¢/);
   const b = bodies[0], size = JSON.stringify(b.messages).length + JSON.stringify(b.tools).length;
   assert.ok(size < 4500, 'prompt stays far under a 4k-token window: ' + size);
-  assert.deepEqual(b.tools.map(t => t.function.name).sort(), ['kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_stop']);
-  assert.ok(!b.tools.some(t => /buy|sell|cancel/.test(t.function.name)));
+  assert.deepEqual(b.tools.map(t => t.function.name).sort(), ['kalshi_live', 'kalshi_market', 'kalshi_rules']);
+  assert.ok(!b.tools.some(t => /buy|sell|cancel|stop/.test(t.function.name)));
   const sid = JSON.parse(fs.readFileSync(path.join(dataDir, 'kalshi-live-session.json'))).id;
   const sessions = JSON.parse(fs.readFileSync(path.join(dataDir, 'members/_owner-local/sessions.json')));
   assert.equal(sessions[0].id, sid); assert.equal(sessions[0].title, 'Kalshi live');
@@ -123,7 +123,7 @@ test('ownerWake with rules.wakeActs=true gets buy/sell/cancel tools and an act p
   const bodies = [];
   const space = createMemberSpace({ dataDir, kalshiRules: rules, localTools: createLocalAiTools({ dataDir }), fetchImpl: async (url, o) => { bodies.push(JSON.parse(o.body)); return Response.json({ message: { content: 'Held; nothing to do.' } }); } });
   await space.ownerWake({ digest: 'x', events: [{ text: 'KX-A YES 50¢ → 40¢' }] });
-  assert.deepEqual(bodies[0].tools.map(t => t.function.name).sort(), ['kalshi_buy', 'kalshi_cancel', 'kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_sell', 'kalshi_stop']);
+  assert.deepEqual(bodies[0].tools.map(t => t.function.name).sort(), ['kalshi_buy', 'kalshi_cancel', 'kalshi_live', 'kalshi_market', 'kalshi_rules', 'kalshi_sell']);
   assert.match(bodies[0].messages[0].content, /authority to act/);
 });
 

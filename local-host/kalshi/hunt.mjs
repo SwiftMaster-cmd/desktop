@@ -52,7 +52,7 @@ export async function parlayCandidates({ fetchImpl = fetch, now = Date.now(), mi
 
 // Whole-exchange scan (public data): every open market that is live (ends within ~3.5h), priced and tight, then diversified —
 // at most `perSport` per sport, most-traded first — plus tight-spread 2..parlayMaxLegs live parlays (KXMVE*).
-export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 3.5, skip = refusedSeries({ now }), perSport = 8, maxPages = 80, minVol = 500, minAsk = 0.12, includeParlays = true, parlayMaxLegs = 7 } = {}) {
+export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 5, skip = refusedSeries({ now }), perSport = 8, maxPages = 80, minVol = 500, minAsk = 0.12, includeParlays = true, parlayMaxLegs = 7 } = {}) {
   const live = []; let cursor = '';
   for (let page = 0; page < maxPages; page++) {
     let d; try { d = await (await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?limit=1000&status=open&mve_filter=exclude${cursor ? '&cursor=' + cursor : ''}`, { signal: AbortSignal.timeout(20_000) })).json(); } catch { break; }
@@ -85,7 +85,7 @@ export function huntPrompt({ list, rules, by = 'antigravity-hunt' }) {
   return [
     'You are the hunter/researcher for the owner\'s REAL-money Kalshi account. The owner authorized you to place bets on your own, within their rules. Holding is a fine outcome.',
     `Rules now (JSON): ${JSON.stringify({ judgment: rules.judgment, caps: rules.caps, autonomy: rules.autonomy }).slice(0, 1200)}`,
-    'LIVE markets only — games/matches in progress or starting right now, ending within ~3.5h ([sport] ticker | YES side | bid/ask | 24h volume | ends):',
+    'LIVE & upcoming markets — games/matches in progress or starting soon, ending within ~5h ([sport] ticker | YES side | bid/ask | 24h volume | ends), plus 2-7 leg parlays:',
     list.join('\n') || '(none)',
     `Tools: the CLI ${KALSHI} (rules | positions | market T | buy T yes|no N PRICE --prob=P --why="..." [--legs=...] --confirm --by=${by}) and web search.`,
     rules.deployed ? `Deployment: account $${rules.deployed.valueUSD?.toFixed(2)}, in play $${rules.deployed.inPlayUSD.toFixed(2)}; the owner wants about ${rules.deployed.targetPct}% in play at all times, so you have about $${Math.max(0, rules.deployed.roomUSD).toFixed(2)} to place now. Favor high-payout bets (longshots, underdogs, parlays) the owner likes, sized to the per-bet caps; exits are handled by code and the watch.${rules.caps?.forceDeploy ? ' FORCE DEPLOY is on: the owner wants about this much in play, favoring risky underdogs (roughly 15-40¢) over safe favorites, spread across many games and sports (at most 2 per sport, one per game) so not all fail together. Every bet must still meet the research standard below; when one market lacks real facts, move to another rather than skipping the room or betting blind. Pregame facts (records, recent form, injuries, rankings, stat rates, head-to-head) are enough — a live score is a bonus, not a requirement. With room left, PASS is NOT an acceptable answer unless every listed market truly has nothing findable: research the well-known ones (NBA/NFL/NHL teams and players, big esports teams, crypto) first, since facts are easy to find there. Stop-loss cuts losers.' : ' Still never bet where your own chance is below the all-in price.'}` : '',
@@ -110,7 +110,7 @@ export function changed(prev, next, moveCents = 3) {
   for (const [t, a] of next) { const b = prev.get(t); if (b === undefined || Math.abs(a - b) >= moveCents) return true; }
   return false;
 }
-export function startHuntSchedule({ dataDir, post, everyMin = 15, maxGapH = 2, perDay = 48, moveCents = 3, rulesFn, deployedFn = null, refusedFn = () => false, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
+export function startHuntSchedule({ dataDir, post, everyMin = 5, maxGapH = 2, perDay = 120, moveCents = 3, rulesFn, deployedFn = null, refusedFn = () => false, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
   const file = path.join(dataDir, 'kalshi-hunt.json'); let busy = false;
   const day = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(t);
   const tick = async () => {
