@@ -74,3 +74,26 @@ test('sourceFingerprint detects local-host .mjs edits and rejects empty files du
   await writeFile(join(dir,'a.mjs'),'');
   assert.equal(await sourceFingerprint(dir,{verifyOutputs:true}),null,'empty file fails verification');
 });
+
+test('manual apply waits for an in-flight background tick instead of rejecting with busy',async()=>{
+  let releaseTick,calls=0,restarts=[];
+  const monitor=createAutoRefresh({
+    bootId:'old',
+    manual:false,
+    idleMs:15000,
+    readBuild:async()=>({id:'d'.repeat(36)}),
+    activity:async()=>{
+      if(++calls===1)return new Promise(r=>{releaseTick=()=>r({known:true,busy:1,sources:[{path:'/local/status',known:true,busy:1}]});});
+      return {known:true,busy:1,sources:[{path:'/local/status',known:true,busy:1}]};
+    },
+    restart:async o=>{restarts.push(o);},
+  });
+  const pendingTick=monitor.tick();
+  await new Promise(r=>setImmediate(r));
+  const applyPromise=monitor.apply({force:true});
+  releaseTick();
+  const [res]=await Promise.all([applyPromise,pendingTick]);
+  assert.equal(res.ok,true);
+  assert.equal(res.forced,true);
+  assert.deepEqual(restarts,[{force:true}]);
+});

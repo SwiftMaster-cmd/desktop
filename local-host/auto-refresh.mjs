@@ -50,7 +50,7 @@ export async function completedBuild(dist, {verifyOutputs=true}={}) {
 }
 
 export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs=2000,now=Date.now,log=()=>{},manual=false}) {
-  let pendingId=null,pendingAt=null,idleSince=null,busy=false,closed=false,restarting=false,lastError=null,lastCheck=null,lastActivity=null;
+  let pendingId=null,pendingAt=null,idleSince=null,busy=false,applying=false,tickPromise=null,closed=false,restarting=false,lastError=null,lastCheck=null,lastActivity=null;
   const summary=state=>activitySummary(state);
   const status=()=>{
     const pending=Boolean(pendingId),idle=Boolean(lastActivity?.known&&lastActivity.busy===0);
@@ -76,24 +76,33 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
     lastActivity=await activity();if(closed)return null;
     return build;
   }
-  async function tick(){
-    if(busy||closed||restarting)return;busy=true;
-    try{
-      const build=await observe();if(!build||manual)return;
-      if(!lastActivity.known||lastActivity.busy!==0){idleSince=null;return;}
-      idleSince??=now();if(now()-idleSince<idleMs)return;
-      const latest=await readBuild({verifyOutputs:true});if(closed)return;
-      if(latest?.id!==pendingId){idleSince=null;return;}
-      restarting=true;lastError=null;await restart({force:false});
-    }catch(e){restarting=false;idleSince=null;lastError=e.message;log('auto-refresh: '+e.message);}
-    finally{busy=false;}
+  function tick(){
+    if(busy||applying||closed||restarting)return tickPromise??Promise.resolve();
+    busy=true;
+    const run=(async()=>{
+      try{
+        const build=await observe();if(!build||manual||applying)return;
+        if(!lastActivity.known||lastActivity.busy!==0){idleSince=null;return;}
+        idleSince??=now();if(now()-idleSince<idleMs)return;
+        const latest=await readBuild({verifyOutputs:true});if(closed||applying)return;
+        if(latest?.id!==pendingId){idleSince=null;return;}
+        restarting=true;lastError=null;await restart({force:false});
+      }catch(e){restarting=false;idleSince=null;lastError=e.message;log('auto-refresh: '+e.message);}
+      finally{busy=false;if(tickPromise===run)tickPromise=null;}
+    })();
+    tickPromise=run;
+    return run;
   }
-  // Manual push: re-verify the build, re-read activity, refuse when unsafe unless the owner forces it.
+  // Manual push: wait for any in-flight poll instead of rejecting with 409, re-verify the build, refuse when unsafe unless forced.
   async function apply({force=false}={}){
     if(restarting)return{ok:false,code:'restarting',error:'A restart is already in progress.'};
-    if(busy)return{ok:false,code:'busy',error:'A check is running. Try again in a moment.'};
-    busy=true;
+    if(applying)return{ok:false,code:'busy',error:'A restart check is already running. Try again in a moment.'};
+    applying=true;
     try{
+      if(tickPromise){
+        await Promise.race([tickPromise.catch(()=>{}),new Promise(r=>setTimeout(r,force?1500:5000))]);
+        if(restarting)return{ok:false,code:'restarting',error:'A restart is already in progress.'};
+      }
       let build;
       try{build=await observe();}catch(e){lastError='Could not check the update: '+e.message;return{ok:false,code:'check-failed',error:lastError};}
       if(!build)return{ok:false,code:'nothing-pending',error:'No completed update is waiting.'};
@@ -104,14 +113,15 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
       restarting=true;lastError=null;
       try{await restart({force});}catch(e){restarting=false;lastError=e.message;return{ok:false,code:'restart-refused',error:e.message};}
       return{ok:true,forced:force&&!safe,buildId:pendingId};
-    }finally{busy=false;}
+    }finally{applying=false;}
   }
   return {tick,status,apply,close(){closed=true;}};
 }
-export async function startAutoRefresh({dist,watchDir=null,base,restart,bootId,intervalMs=500,idleMs=200,log=console.log,manual=true}) {
+export async function startAutoRefresh({dist,watchDir=null,base,restart,bootId,intervalMs=1500,idleMs=200,log=console.log,manual=true}) {
   if(bootId===undefined)bootId=(await completedBuild(dist))?.id??null;
   const bootSource=watchDir?await sourceFingerprint(watchDir,{verifyOutputs:false}):null;
   const effectiveBootId=watchDir?`${bootId??''}|${bootSource??''}`:bootId;
+  let lastSource=bootSource,sourceChangedAt=null;
   const readBuild=watchDir?async options=>{
     const [b,s]=await Promise.all([completedBuild(dist,options),sourceFingerprint(watchDir,{verifyOutputs:false})]);
     if(!s||(bootId&&!b))return null;
@@ -119,10 +129,14 @@ export async function startAutoRefresh({dist,watchDir=null,base,restart,bootId,i
       const verified=await sourceFingerprint(watchDir,{verifyOutputs:true});
       if(!verified)return null;
     }
+    if(s!==lastSource){lastSource=s;sourceChangedAt=new Date().toISOString();}
     const id=`${b?.id??bootId??''}|${s}`;
-    return {id,completedAt:b?.completedAt??new Date().toISOString()};
+    const completedAt=(b?.id===bootId&&s!==bootSource&&sourceChangedAt)?sourceChangedAt:(b?.completedAt??new Date().toISOString());
+    return {id,completedAt};
   }:options=>completedBuild(dist,options);
   const monitor=createAutoRefresh({bootId:effectiveBootId,idleMs,readBuild,activity:()=>assistantActivity(base),restart,log,manual});
-  const timer=setInterval(()=>monitor.tick(),intervalMs);timer.unref?.();
-  return {...monitor,close(){clearInterval(timer);monitor.close();}};
+  let timer=null,stopped=false;
+  const schedule=()=>{if(stopped)return;timer=setTimeout(async()=>{try{await monitor.tick();}finally{schedule();}},intervalMs);timer.unref?.();};
+  schedule();
+  return {...monitor,close(){stopped=true;clearTimeout(timer);monitor.close();}};
 }

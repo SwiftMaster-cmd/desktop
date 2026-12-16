@@ -44,3 +44,17 @@ test('closing the launcher terminal permits activation only after a fresh, unint
   assert.equal(ready, true);
   assert.equal(clock, 30000);
 });
+
+test('idle Desktop terminals marked busy:false do not block reload while active ones still do', async () => {
+  const idleState = await assistantActivity('http://localhost:3000', {
+    fetchImpl: fixture({ '/local/status': () => reply({ terminals: [{ id: 'idle-shell', busy: false }] }) }),
+  });
+  assert.equal(idleState.known, true);
+  assert.equal(idleState.busy, 0);
+
+  const busyState = await assistantActivity('http://localhost:3000', {
+    fetchImpl: fixture({ '/local/status': () => reply({ terminals: [{ id: 'idle-shell', busy: false }, { id: 'running-cmd', busy: true }] }) }),
+  });
+  assert.equal(busyState.known, true);
+  assert.equal(busyState.busy, 1);
+});

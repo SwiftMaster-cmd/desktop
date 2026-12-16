@@ -4,6 +4,7 @@ import { request as httpRequest } from "node:http";
 // `tailscale serve` with the owner's Tailscale login. Cloudflare tunnel traffic is refused.
 import { spawn, execFile } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import { readFile, writeFile, rename, stat, readdir, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -135,11 +136,30 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
   }
 
   // ---- terminal ----
+  function termHasChild(pid) {
+    if (!pid) return false;
+    try {
+      const shells = [];
+      for (const tid of readdirSync(`/proc/${pid}/task`)) {
+        const raw = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").trim();
+        if (raw) shells.push(...raw.split(/\s+/));
+      }
+      for (const spid of shells) {
+        for (const tid of readdirSync(`/proc/${spid}/task`)) {
+          if (readFileSync(`/proc/${spid}/task/${tid}/children`, "utf8").trim()) return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+  const isTermBusy = (t) => Boolean(t?.alive) && (Date.now() - (t.lastIO ?? 0) < 30_000 || termHasChild(t.proc?.pid));
   function startTerm(cols, rows) {
     const id = randomUUID();
     const proc = spawn("python3", ["-I", join(here, "pty-helper.py"), String(cols), String(rows)], { stdio: ["pipe", "pipe", "inherit", "pipe"], env: { ...process.env } });
-    const t = { id, proc, chunks: [], size: 0, clients: new Set(), alive: true, startedAt: new Date().toISOString(), lastActive: Date.now() };
+    const now = Date.now();
+    const t = { id, proc, chunks: [], size: 0, clients: new Set(), alive: true, startedAt: new Date(now).toISOString(), lastActive: now, lastIO: now };
     proc.stdout.on("data", (d) => {
+      t.lastIO = Date.now();
       t.chunks.push(d); t.size += d.length;
       while (t.size > BACKLOG && t.chunks.length > 1) t.size -= t.chunks.shift().length;
       const msg = `data: ${d.toString("base64")}\n\n`;
@@ -253,6 +273,20 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
       } catch {}
     }
     return pids;
+  }
+  // Scan /proc once for all running detached Claude sessions (avoids N×/proc scans on /local/claude/sessions).
+  async function activeProcSessions() {
+    const active = new Set();
+    const entries = await readdir("/proc").catch(() => []);
+    await Promise.all(entries.map(async (d) => {
+      if (!/^\d+$/.test(d)) return;
+      try {
+        const argv = (await readFile(`/proc/${d}/cmdline`, "utf8")).split("\0");
+        const i = argv.indexOf("--resume");
+        if (i > 0 && argv[i + 1] && argv.includes("-p") && /claude/.test(argv[0])) active.add(argv[i + 1]);
+      } catch {}
+    }));
+    return active;
   }
   const isRunning = async (id) => runBySession.has(id) || (await procRuns(id)).length > 0;
 
@@ -464,7 +498,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         launches.coordination.reconcile();
         json(res, 200, { tasks: launches.coordination.list(), assistants: ['claude', 'antigravity', 'codex'] });
       } else if (p === "/local/status" && req.method === "GET") {
-        json(res, 200, { available: true, version: BOOT_ID, home: HOME, user: req.headers["tailscale-user-login"] ?? "local", terminals: [...terms.values()].filter((t) => t.alive).map((t) => ({ id: t.id, startedAt: t.startedAt })) });
+        json(res, 200, { available: true, version: BOOT_ID, home: HOME, user: req.headers["tailscale-user-login"] ?? "local", terminals: [...terms.values()].filter((t) => t.alive).map((t) => ({ id: t.id, startedAt: t.startedAt, busy: isTermBusy(t) })) });
       } else if (p === "/local/term" && req.method === "POST") {
         const { cols = 100, rows = 30 } = await body(req);
         const t = startTerm(Math.max(10, Math.min(500, cols | 0)), Math.max(5, Math.min(200, rows | 0)));
@@ -483,7 +517,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
           req.on("close", () => { clearInterval(ping); t.clients.delete(res); });
         } else if (action === "input" && req.method === "POST") {
           const { data } = await body(req);
-          if (typeof data === "string" && t.alive) t.proc.stdin.write(data);
+          if (typeof data === "string" && t.alive) { t.lastIO = Date.now(); t.proc.stdin.write(data); }
           json(res, 200, { ok: true });
         } else if (action === "resize" && req.method === "POST") {
           const { cols, rows } = await body(req);
@@ -517,7 +551,8 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         for (const s of saved) if (firstMsg.has(s.id) && !s.custom) s.title = firstMsg.get(s.id);
         const all = [...saved, ...fromTranscripts.filter((s) => !ids.has(s.id))]
           .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 40);
-        json(res, 200, { sessions: await Promise.all(all.map(async (s) => ({ ...s, running: await isRunning(s.id) }))) });
+        const activeProcs = await activeProcSessions();
+        json(res, 200, { sessions: all.map((s) => ({ ...s, running: runBySession.has(s.id) || activeProcs.has(s.id) })) });
       } else if (p === "/local/claude/brief" && req.method === "POST") {
         const { text } = await body(req);
         const src = String(text ?? "").trim().slice(0, 4000);
@@ -581,6 +616,6 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     }
     return true;
   };
-  handle.refreshBusy = () => runs.size + startingSessions.size + briefing.size + [...terms.values()].filter(t=>t.alive).length;
+  handle.refreshBusy = () => runs.size + startingSessions.size + briefing.size + [...terms.values()].filter(isTermBusy).length;
   return handle;
 }

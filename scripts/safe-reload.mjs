@@ -13,7 +13,7 @@ async function noteReload(base, ok, r, {tries=1}={}) {
 }
 
 export async function assistantActivity(base, {fetchImpl=fetch}={}) {
-  const sources=[['/local/agents/tasks','tasks',r=>r.status==='running'],['/local/claude/sessions','sessions',r=>r.running],['/local/antigravity/sessions','sessions',r=>r.running],['/local/codexchat/sessions','sessions',r=>r.running],['/local/together/sessions','sessions',r=>r.running],['/local/ollama/sessions','sessions',r=>r.running],['/local/rooms/active','runs',()=>true],['/local/status','terminals',()=>true]];
+  const sources=[['/local/agents/tasks','tasks',r=>r.status==='running'],['/local/claude/sessions','sessions',r=>r.running],['/local/antigravity/sessions','sessions',r=>r.running],['/local/codexchat/sessions','sessions',r=>r.running],['/local/together/sessions','sessions',r=>r.running],['/local/ollama/sessions','sessions',r=>r.running],['/local/rooms/active','runs',()=>true],['/local/status','terminals',r=>r?.busy!==false]];
   const results=await Promise.all(sources.map(async([path,key,running])=>{
     try {
       const response=await fetchImpl(base+path,{cache:'no-store',signal:AbortSignal.timeout(5000)});
