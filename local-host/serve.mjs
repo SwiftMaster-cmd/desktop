@@ -241,6 +241,11 @@ memberSpace.startTracking();
     createSwing({ trader: createKalshiTrader({ connection: kc }), dataDir, post: postTrading,
       supervisor: async (p) => reviewSwing(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
   }
+  { // Kalshi 15-minute auto log auditor: inspects trades.jsonl + kalshi-swing.json after each 15m window (:01/:16/:31/:46) and auto-tunes swing for the next 15m.
+    const { startKalshiAudit } = await import('./kalshi/audit.mjs');
+    startKalshiAudit({ dataDir, post: postTrading,
+      onAnomaly: async (rep) => reviewSwing({ open: {}, recent: rep.recent, stats: rep.stats, reason: rep.anomalyReason }, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
+  }
   { // Kalshi history recorder: follows every live market minute by minute and stores it once settled; every buy is checked against it.
     const { startRecorder } = await import('./kalshi/history.mjs'); startRecorder({});
   }

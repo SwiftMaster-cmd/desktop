@@ -85,11 +85,30 @@ const c = x => Math.round(x * 100);
 
 export function createSwing({ trader, dataDir, home = homedir(), post = async () => {}, supervisor = null, fetchImpl = fetch, now = () => Date.now(), opts = {}, sleep = ms => new Promise(r => setTimeout(r, ms)),
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } } = {}) {
-  const O = { ...SWING_DEFAULTS, ...opts }, FILE = path.join(dataDir, 'kalshi-swing.json');
+  const O = { ...SWING_DEFAULTS, ...opts }, FILE = path.join(dataDir, 'kalshi-swing.json'), TUNING_FILE = path.join(dataDir, 'kalshi-swing-tuning.json');
   let tickers = [], discoveredAt = 0, timer = null, stopped = true, busy = false, supBusy = false;
+  let tuningCache = { mtime: 0, data: {} };
   const paths = new Map(); // ticker -> [[minutesLeft, bid¢, ask¢]] once a minute, for the swing-shape part of the history check
   const opens = new Map(), vols = new Map(); // product:openMs -> open price; product -> { at, sigma }
   const load = () => { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { open: {}, cooldown: {}, entered: {}, stats: { trades: 0, pnl: 0 }, history: [] }; } };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const loadTuning = (t) => {
+    try {
+      const s = fs.statSync(TUNING_FILE);
+      if (s.mtimeMs !== tuningCache.mtime) tuningCache = { mtime: s.mtimeMs, data: JSON.parse(fs.readFileSync(TUNING_FILE, 'utf8')) ?? {} };
+    } catch { tuningCache = { mtime: 0, data: {} }; }
+    const d = tuningCache.data ?? {};
+    return {
+      minEdge: num(d.minEdge) !== null ? clamp(num(d.minEdge), 0.05, 0.09) : O.minEdge,
+      smallEnterMaxLeft: num(d.smallEnterMaxLeft) !== null ? clamp(num(d.smallEnterMaxLeft), 4, 6) : O.smallEnterMaxLeft,
+      smallCheapMaxLeft: num(d.smallCheapMaxLeft) !== null ? clamp(num(d.smallCheapMaxLeft), 4, 6) : O.smallCheapMaxLeft,
+      maxBuyDrift: num(d.maxBuyDrift) !== null ? clamp(num(d.maxBuyDrift), 0.02, 0.03) : O.maxBuyDrift,
+      sellRetryMs: num(d.sellRetryMs) !== null ? clamp(num(d.sellRetryMs), 4_000, 8_000) : O.sellRetryMs,
+      urgentSlip: num(d.urgentSlip) !== null ? clamp(num(d.urgentSlip), 0.01, 0.02) : O.urgentSlip,
+      smallFairDisabled: (num(d.smallFairDisableUntil) ?? 0) > t,
+      skipCoins: d.skipCoins && typeof d.skipCoins === 'object' ? d.skipCoins : {},
+    };
+  };
   const record = (st, pos, ticker, cents, how) => { // one finished bet → history (feeds cheapScore); capped at 2000
     (st.history ??= []).push({ at: new Date(now()).toISOString(), ticker, coin: coinOf(ticker), mode: pos.mode ?? 'fair', minute: pos.minute ?? null, entry: pos.entry, cents: Math.round(cents * 10) / 10, how });
     if (st.history.length > 2000) st.history.splice(0, st.history.length - 2000);
@@ -136,9 +155,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const avgYes = num(r?.avgYesFillPrice);
     return avgYes !== null ? (side === 'yes' ? avgYes : Math.round((1 - avgYes) * 10000) / 10000) : fallback;
   };
-  const sellBackoffActive = (pos, t) => {
+  const sellBackoffActive = (pos, t, retryMs = O.sellRetryMs) => {
     if (!pos?.lastSellFailAt) return false;
-    const wait = (pos.sellFails ?? 0) >= O.maxSellFails ? 15_000 : O.sellRetryMs;
+    const wait = (pos.sellFails ?? 0) >= O.maxSellFails ? 15_000 : retryMs;
     return t - pos.lastSellFailAt < wait;
   };
 
@@ -146,7 +165,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const R = trader.rules(); if (!R.swing) return 'off';
     if (!tickers.length || now() - discoveredAt > O.discoverMs) await discover();
     if (!tickers.length) return 'none';
-    const st = load(), t = now();
+    const st = load(), t = now(), T = loadTuning(t);
     st.entered ??= {};
     let markets = []; try { markets = (await kalshi(`/markets?tickers=${tickers.join(',')}`)).markets ?? []; } catch { return 'read-failed'; }
     const cands = [];
@@ -165,7 +184,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       }
       if (pos?.mode === 'cheap') { // trailing profit lock on gains + close-soon coin-flip take + 5¢ loss protector
         const bid0 = pos.side === 'yes' ? yb : nb;
-        if (bid0 > 0 && !sellBackoffActive(pos, t)) {
+        if (bid0 > 0 && !sellBackoffActive(pos, t, T.sellRetryMs)) {
           const prevPeak = pos.peakBid ?? pos.entry;
           if (bid0 > prevPeak) pos.peakBid = bid0;
           const evalCheap = (b) => {
@@ -184,7 +203,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
             if (ev) {
               if (bid > (pos.peakBid ?? pos.entry)) pos.peakBid = bid;
               const sellPx = ev.exitKind === 'stop' && (pos.sellFails ?? 0) > 0 && bid >= 0.02
-                ? Math.max(0.01, Math.round((bid - O.urgentSlip) * 100) / 100) : bid;
+                ? Math.max(0.01, Math.round((bid - T.urgentSlip) * 100) / 100) : bid;
               try {
                 const r = await order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: sellPx, confirm: true, owner: true, by: 'swing' });
                 const sold = Number(r?.filled ?? 0);
@@ -207,9 +226,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         continue;
       }
       const R1 = trader.rules(), maxAsk = num(R1.swingMaxAsk) ?? O.maxAsk, isMajor = MAJOR_SERIES.has(series);
-      const cheapMaxLeft = isMajor ? O.cheapMaxLeft : O.smallCheapMaxLeft;
-      if (!pos && !st.entered[m.ticker] && R1.swingCheap !== false && left > 30_000 && left <= cheapMaxLeft * 60_000 && t - (st.cooldown[m.ticker] ?? 0) >= O.cooldownMs && !(st.lost ?? {})[m.ticker]) {
-        const minute = Math.ceil(left / 60_000), coin = coinOf(m.ticker);
+      const coin = coinOf(m.ticker), coinSkipped = (num(T.skipCoins[coin]) ?? 0) > t;
+      const cheapMaxLeft = isMajor ? O.cheapMaxLeft : T.smallCheapMaxLeft;
+      if (!pos && !coinSkipped && !st.entered[m.ticker] && R1.swingCheap !== false && left > 30_000 && left <= cheapMaxLeft * 60_000 && t - (st.cooldown[m.ticker] ?? 0) >= O.cooldownMs && !(st.lost ?? {})[m.ticker]) {
+        const minute = Math.ceil(left / 60_000);
         for (const [side, ask] of [['yes', ya], ['no', na]]) {
           if (ask < O.cheapMin || ask > Math.min(O.cheapMax, maxAsk)) continue;
           // History check: the live store (backfill + recorder) once it has 20+ similar crypto markets, else the backtest priors.
@@ -220,13 +240,13 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       }
       if (!SPOT[series]) continue;
       const enterMinLeft = isMajor ? O.enterMinLeft : O.smallEnterMinLeft;
-      const enterMaxLeft = isMajor ? O.enterMaxLeft : O.smallEnterMaxLeft;
+      const enterMaxLeft = isMajor ? O.enterMaxLeft : T.smallEnterMaxLeft;
       let pUp = null;
-      if (prod && (pos || left <= enterMaxLeft * 60_000)) try { const [spot, open, sig] = await Promise.all([spotNow(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
+      if (prod && (pos || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([spotNow(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
       if (pos) { // manage
         const bid0 = pos.side === 'yes' ? yb : nb, fair = pUp === null ? null : pos.side === 'yes' ? pUp : 1 - pUp;
         if (bid0 > 0 && bid0 > (pos.peakBid ?? pos.entry)) pos.peakBid = bid0;
-        if (sellBackoffActive(pos, t)) continue;
+        if (sellBackoffActive(pos, t, T.sellRetryMs)) continue;
         // One decision for gains and losses (backtest fv3.py): hold value = fair − λ·fair·(1−fair) (no fee at settlement, penalised
         // while the outcome is still uncertain); sell value = bid − fee. Profit-takes must clear a real profit floor (minTakeProfit)
         // or reach fair-value (stops 2-second +0.8¢ flips); losing exits still cut promptly once fair actually drops >= minFairDrop.
@@ -257,7 +277,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         if (!ev) continue;
         if (bid > (pos.peakBid ?? pos.entry)) pos.peakBid = bid;
         const sellPx = ev.urgent && (pos.sellFails ?? 0) > 0 && bid >= 0.02
-          ? Math.max(0.01, Math.round((bid - O.urgentSlip) * 100) / 100) : bid;
+          ? Math.max(0.01, Math.round((bid - T.urgentSlip) * 100) / 100) : bid;
         try {
           const r = await order({ action: 'sell', outcome: pos.side, ticker: m.ticker, count: pos.count, price: sellPx, confirm: true, owner: true, by: 'swing' });
           if (r?.sent) {
@@ -277,10 +297,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         } catch (e) { st.lastError = { at: new Date(t).toISOString(), ticker: m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; pos.sellFails = (pos.sellFails ?? 0) + 1; pos.lastSellFailAt = t; }
         continue;
       }
-      if (st.entered[m.ticker] || pUp === null || left < enterMinLeft * 60_000 || left > enterMaxLeft * 60_000 || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs) continue;
+      if (coinSkipped || (!isMajor && T.smallFairDisabled) || st.entered[m.ticker] || pUp === null || left < enterMinLeft * 60_000 || left > enterMaxLeft * 60_000 || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs) continue;
       for (const [side, ask, fair] of [['yes', ya, pUp], ['no', na, 1 - pUp]]) {
         const edge = fair - ask - fee(ask);
-        if (ask >= O.minAsk && ask <= maxAsk && edge >= O.minEdge) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
+        if (ask >= O.minAsk && ask <= maxAsk && edge >= T.minEdge) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
       }
     }
     // Intelligent supervisor check-off: after a loss streak (or periodic check while active), ask Antigravity before opening new swings.
@@ -317,10 +337,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const fm = await freshQuote(k.m.ticker, k.m);
       if (fm.status && fm.status !== 'active') { st.cooldown[k.m.ticker] = now(); continue; }
       const liveAsk = num(k.side === 'yes' ? fm.yes_ask_dollars : fm.no_ask_dollars);
-      if (liveAsk === null || liveAsk < O.minAsk || liveAsk > maxAsk2 || Math.abs(liveAsk - k.ask) > O.maxBuyDrift) { st.cooldown[k.m.ticker] = now(); continue; }
+      if (liveAsk === null || liveAsk < O.minAsk || liveAsk > maxAsk2 || Math.abs(liveAsk - k.ask) > T.maxBuyDrift) { st.cooldown[k.m.ticker] = now(); continue; }
       if (k.mode === 'cheap' && (liveAsk < O.cheapMin || liveAsk > Math.min(O.cheapMax, maxAsk2))) { st.cooldown[k.m.ticker] = now(); continue; }
       const liveEdge = k.mode === 'fair' ? (k.fair - liveAsk - fee(liveAsk)) : k.edge;
-      if (k.mode === 'fair' && liveEdge < O.minEdge) { st.cooldown[k.m.ticker] = now(); continue; }
+      if (k.mode === 'fair' && liveEdge < T.minEdge) { st.cooldown[k.m.ticker] = now(); continue; }
       let dep; try { dep = await trader.deployed(); } catch { break; }
       // Size by risk: fair-value buys bet half-Kelly ((fair − ask − fee) ÷ (1 − ask) ÷ 2), capped at swingTradePct; cheap-side buys a flat
       // swingCheapPct (4%) until our own bets give a reliable win rate.
