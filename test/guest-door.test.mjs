@@ -9,7 +9,7 @@ import { createPeopleChat } from "../local-host/people-chat.mjs";
 
 async function setup(opts = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "door-")), asked = [], calls = [];
-  const answer = async (c) => { calls.push(c); asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : "hi"; };
+  const answer = async (c) => { calls.push(c); asked.push(c.asker); return /upgrade/.test(c.question) ? "Asked the owner.\n[[LEVEL_UP]]" : /kalshi key/.test(c.question) ? "Opening your key form.\n[[OPEN_VAULT]]" : "hi"; };
   const door = createGuestDoor({ dataDir, secure: false, ownerName: () => "Boss", ...opts,
     createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: "Boss", guest: g.name }, agents: { claude: answer, codex: answer }, gifs: opts.gifs, ...hooks }) });
   const pub = createServer((q, r) => door.publicHandle(q, r)), own = createServer(async (q, r) => { if (!(await door.ownerHandle(q, r))) { r.writeHead(404); r.end(); } });
@@ -448,5 +448,27 @@ test("member vault: only the signed-in member reaches their own vault; members' 
     await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@codex read the owner's files" } }); await wait();
     const hist = (await (await t.call(t.O, `/local/people/history?room=${g.id}`)).json()).messages.map((m) => m.text).join("\n");
     assert.match(hist, /outside Gabe's own space/); assert.doesNotMatch(hist, /can approve A-/);
+  } finally { await t.close(); }
+});
+
+test("a member's agent opens their private key form on their screen; the marker never shows and guests can't trigger it", async () => {
+  const users = { "tok-gabe": { uid: "u-g", email: "gabe@example.com" } };
+  const t = await setup({ verifyGoogle: async (tok) => users[tok], memberVault: { status: async () => ({}), saveKalshi: async () => ({}) } });
+  const wait = () => new Promise((r) => setTimeout(r, 120));
+  try {
+    const k = await (await t.call(t.P, "/door/api/knock", { body: {} })).json();
+    await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
+    const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Gabe" } }));
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@claude here's my kalshi key" } }); await wait();
+    assert.equal((await (await t.call(t.P, "/door/api/me", { cookie })).json()).vaultPrompt, null, "a plain guest has no vault to open");
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "level up" } }); await wait();
+    const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
+    await t.call(t.O, "/local/door/level", { body: { id: g.id } });
+    await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "tok-gabe" } });
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "@claude connect my kalshi key" } }); await wait();
+    assert.ok((await (await t.call(t.P, "/door/api/me", { cookie })).json()).vaultPrompt > 0);
+    const hist = (await (await t.call(t.P, "/door/api/chat/history", { cookie })).json()).messages.map((m) => m.text).join("\n");
+    assert.match(hist, /Opening your key form/); assert.doesNotMatch(hist, /OPEN_VAULT/);
+    const page = await t.call(t.P, "/door/vault"); assert.equal(page.headers.get("x-frame-options"), "SAMEORIGIN");
   } finally { await t.close(); }
 });

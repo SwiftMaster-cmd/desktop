@@ -57,7 +57,7 @@ const show=(j)=>{const k=j.kalshi||{};st.textContent=j.error?j.error:k.connected
 fetch('/door/api/vault').then(r=>r.json()).then(show).catch(()=>st.textContent='Sign in on the door first.');
 document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();st.textContent='Checking with Kalshi…';
 const r=await fetch('/door/api/vault/kalshi',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:k.value,privateKeyPem:pem.value})});
-const j=await r.json();if(r.ok){pem.value='';k.value='';}show(j);};
+const j=await r.json();if(r.ok){pem.value='';k.value='';if(parent!==window&&j.kalshi&&j.kalshi.connected)setTimeout(()=>parent.postMessage('vault-saved',location.origin),1200);}show(j);};
 </script></body></html>`;
 
 export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null }) {
@@ -86,6 +86,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (g.upgrade?.status !== "pending") { g.upgrade = { id: "L-" + randomBytes(3).toString("hex").toUpperCase(), status: "pending", at: new Date(now()).toISOString() }; await save(); }
       return `${g.name} asked for more access. ${ownerName()}: type "approve ${g.upgrade.id}" or tap Level up in People.`;
     },
+    vaultPrompt: async (who) => { if (who !== "guest" || g.level !== "member") return; g.vaultPrompt = now(); await save(); },
     approveLevel: async (code, who) => (who === "owner" ? approveLevel(g, code) : `Only ${ownerName()} can approve ${code}.`),
     ...(bookCommand ? { bookCommand: async (text, who) => {
       const book = who === "owner" ? "owner" : await bookOf(g);
@@ -133,7 +134,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   }
 
   const isOwnerGuest = (g) => g?.role === "owner" && app?.login?.();
-  const meOf = (g) => ({ in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest", level: g.level ?? "guest", needsAccount: g.upgrade?.status === "approved" && !g.account, upgrade: g.upgrade?.status ?? null });
+  const meOf = (g) => ({ in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest", level: g.level ?? "guest", needsAccount: g.upgrade?.status === "approved" && !g.account, upgrade: g.upgrade?.status ?? null, vaultPrompt: g.vaultPrompt ?? null });
   // Rebuild headers for the main app: nothing identity-like from the internet survives; the owner's login is set by us.
   function ownerHeaders(req) {
     const h = {}, appHost = app.host?.() || `127.0.0.1:${app.port}`;
@@ -205,7 +206,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   async function vaultRoute(req, res, p) {
     const g = guestFor(req), book = g ? await bookOf(g) : null;
     if (req.method === "GET" && p === "/door/vault") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" });
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "SAMEORIGIN", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'self'" });
       return res.end(VAULT_PAGE);
     }
     if (!g) return json(res, 401, { error: "Not signed in." });
