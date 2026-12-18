@@ -45,7 +45,23 @@ const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "he
 const cookieKey = (req) => /(?:^|;\s*)door=([A-Za-z0-9_-]{20,})/.exec(String(req.headers.cookie ?? ""))?.[1] ?? null;
 const cleanName = (s) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null }) {
+const VAULT_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My vault</title>
+<style>body{font:16px system-ui;background:#000;color:#eee;margin:0;padding:24px;max-width:560px}h1{font-size:20px;margin:0 0 4px}p{color:#aaa;margin:4px 0 16px}
+label{display:block;margin:14px 0 6px;color:#ccc}input,textarea{width:100%;box-sizing:border-box;background:#111;color:#eee;border:1px solid #333;border-radius:10px;padding:10px;font:14px ui-monospace,monospace}
+textarea{height:140px}button{margin-top:16px;background:#eee;color:#000;border:0;border-radius:10px;padding:12px 18px;font:600 15px system-ui}#st{margin:10px 0;padding:10px;border-radius:10px;background:#111}</style></head>
+<body><h1>My vault</h1><p>Only you can see this page. Keys saved here are used only for your own accounts.</p><div id="st">Checking…</div>
+<form id="f"><label>Kalshi key ID</label><input id="k" autocomplete="off" spellcheck="false"><label>Kalshi private key</label><textarea id="pem" autocomplete="off" spellcheck="false" placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea><button>Save Kalshi key</button></form>
+<script>
+const st=document.getElementById('st');
+const show=(j)=>{const k=j.kalshi||{};st.textContent=j.error?j.error:k.connected?('Kalshi connected · cash $'+(k.balanceUSD??0).toFixed(2)):k.configured?('Kalshi saved, not connected ('+(k.state||'?')+')'):'Kalshi not connected yet';};
+fetch('/door/api/vault').then(r=>r.json()).then(show).catch(()=>st.textContent='Sign in on the door first.');
+document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();st.textContent='Checking with Kalshi…';
+const r=await fetch('/door/api/vault/kalshi',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:k.value,privateKeyPem:pem.value})});
+const j=await r.json();if(r.ok){pem.value='';k.value='';}show(j);};
+</script></body></html>`;
+
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null }) {
+  // memberVault: { status(book), saveKalshi(book, body) } — a member's own key vault, reachable only from their own door login.
   // bookCommand(text, book): typed "approve T-xxxxxx" for paper-book money moves. Identity comes from the door login:
   // the owner signs as "owner"; a guest only as the book of the member they verified as (members.json, by Google email).
   // app: { port, login: () => owner Tailscale login, host: () => owner Tailscale hostname } for owner-role devices.
@@ -184,6 +200,25 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     }
     return json(res, 404, { error: "Not found." });
   }
+  // A member's own vault: they enter their keys here themselves. Nobody else (the owner, agents, other members) reads it;
+  // the page only ever shows whether it's connected. Identity = the member's door login; the book comes from members.json.
+  async function vaultRoute(req, res, p) {
+    const g = guestFor(req), book = g ? await bookOf(g) : null;
+    if (req.method === "GET" && p === "/door/vault") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" });
+      return res.end(VAULT_PAGE);
+    }
+    if (!g) return json(res, 401, { error: "Not signed in." });
+    if (!book || !memberVault) return json(res, 403, { error: "Only members with their own space have a vault." });
+    if (req.method === "GET" && p === "/door/api/vault") return json(res, 200, { name: g.name, kalshi: await memberVault.status(book).catch((e) => ({ configured: false, error: e.message })) });
+    if (req.method === "POST" && p === "/door/api/vault/kalshi") {
+      let s = ""; for await (const c of req) { s += c; if (s.length > 16000) return json(res, 413, { error: "Too long." }); }
+      let b; try { b = JSON.parse(s || "{}"); } catch { return json(res, 400, { error: "Bad request." }); }
+      try { return json(res, 200, { kalshi: await memberVault.saveKalshi(book, { keyId: b.keyId, privateKeyPem: b.privateKeyPem }) }); }
+      catch (e) { return json(res, e.status && e.status < 500 ? e.status : 400, { error: String(e.message ?? "Couldn't save.").replace(/-----BEGIN[\s\S]*/g, "").slice(0, 200) }); }
+    }
+    return json(res, 404, { error: "Not found." });
+  }
   async function publicHandle(req, res) {
     await ready; sweep();
     const url = new URL(req.url, "http://x"), p = url.pathname;
@@ -239,6 +274,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
         try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }); } catch { return json(res, 403, { error: "Cross-site request rejected." }); }
       }
+      if (p === "/door/vault" || p.startsWith("/door/api/vault")) return vaultRoute(req, res, p);
       if (p === "/door/api/knock" && req.method === "POST") {
         const ip = ipOf(req), mine = recent(hits.knock, ip, 10 * 60e3);
         const b = await readBody(req).catch(() => ({}));

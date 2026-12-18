@@ -1,0 +1,85 @@
+// A member's own Kalshi, fully separate from the owner's: own home folder (Vault with their key, rules, trade log, STOP),
+// so the owner's key, rules and bots never touch it and the member's tools never touch the owner's.
+//   ~/.local/state/desktop-members/<book>/            0700, one per member book (never "owner")
+//     Vault/kalshi-readonly-live.json                the member's own key, saved only by the member through the door
+//     .local/share/kalshi-bot/rules.json             the member's own rules (they approve and change them themselves)
+//     .local/state/kalshi-bot/trades.jsonl           the member's own trade log
+// The member is the "owner" of this Kalshi: rule changes and sells pass owner=true because the person asking is them.
+import { mkdirSync, lstatSync, chmodSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { createKalshiConnection } from "./kalshi/connection.mjs";
+import { createKalshiTrader } from "./kalshi/trade.mjs";
+import { runCli } from "./kalshi/trade-cli.mjs";
+
+export const MEMBER_ROOT = (home = homedir()) => join(home, ".local/state/desktop-members");
+const BOOK = /^[a-z]{2,20}$/;
+
+export function memberHome(book, { root = MEMBER_ROOT() } = {}) {
+  if (!BOOK.test(String(book)) || book === "owner") throw new Error("Not a member book.");
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const dir = join(root, book);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const s = lstatSync(dir); if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid()) throw new Error("Member storage is not private.");
+  if (s.mode & 0o077) chmodSync(dir, 0o700);
+  return dir;
+}
+
+export function memberKalshi(book, { root, fetchImpl = fetch, now = () => Date.now() } = {}) {
+  const home = memberHome(book, root ? { root } : {});
+  const connection = createKalshiConnection({ home, fetchImpl, now });
+  const trader = createKalshiTrader({ connection, home, now, reviewer: null });
+  return { home, connection, trader };
+}
+
+/** Connection state for the member's own page: never returns the key. */
+export async function memberKalshiStatus(book, opts = {}) {
+  const { connection } = memberKalshi(book, opts);
+  const s = await connection.status("live");
+  return { configured: s.configured, connected: s.connected, state: s.state, version: s.version, balanceUSD: s.account?.balanceUSD ?? null, portfolioValueUSD: s.account?.portfolioValueUSD ?? null, notice: s.notice ?? null };
+}
+
+/** The member saves (or replaces) their own key. Verified against Kalshi before it is kept. */
+export async function saveMemberKalshiKey(book, { keyId, privateKeyPem } = {}, opts = {}) {
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9-]{8,80}$/.test(keyId.trim())) throw Object.assign(new Error("That doesn't look like a Kalshi key ID."), { status: 400 });
+  if (typeof privateKeyPem !== "string" || !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKeyPem) || privateKeyPem.length > 8000) throw Object.assign(new Error("Paste the whole private key, including the BEGIN and END lines."), { status: 400 });
+  const { connection } = memberKalshi(book, opts);
+  const current = await connection.status("live").catch(() => ({ version: "missing" }));
+  await connection.save({ mode: "live", keyId: keyId.trim(), privateKeyPem: privateKeyPem.trim() + "\n", version: current.version ?? "missing" });
+  return memberKalshiStatus(book, opts);
+}
+
+const clip = (s, n = 4000) => (s.length > n ? s.slice(0, n) + "…" : s);
+async function cli(book, argv, opts) {
+  const { connection, trader } = memberKalshi(book, opts), out = [];
+  try { await runCli(argv, { connection, trader, stdout: (t) => out.push(String(t)) }); return clip(out.join("\n")); }
+  catch (e) { return "Tool error: " + clip(String(e?.message ?? e).replace(/-----BEGIN[\s\S]*/g, "[redacted]"), 400); }
+}
+
+/** Chat tools for the member's own Kalshi (merged into their book tools). They act only in this member's home. */
+export function memberKalshiTools(book, opts = {}) {
+  memberHome(book, opts.root ? { root: opts.root } : {});
+  const s = (props = {}, req = []) => ({ type: "object", properties: props, required: req });
+  const defs = [
+    { name: "my_kalshi", description: "YOUR own Kalshi account (real money, your key, separate from everyone else's): connection, cash, positions. what = status|account|positions|history.", parameters: s({ what: { type: "string" } }) },
+    { name: "my_kalshi_market", description: "Prices and status of one Kalshi market by ticker.", parameters: s({ ticker: { type: "string" } }, ["ticker"]) },
+    { name: "my_kalshi_buy", description: "Buy in YOUR Kalshi. price = that side's price in dollars (0-1). Without confirm it only previews; confirm:true sends a real order inside YOUR rules. prob = your own win chance (0-1), why = reasons.", parameters: s({ ticker: { type: "string" }, side: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, prob: { type: "number" }, why: { type: "string" }, confirm: { type: "boolean" } }, ["ticker", "side", "count", "price"]) },
+    { name: "my_kalshi_sell", description: "Sell (reduce only) in YOUR Kalshi. Without confirm it previews; confirm:true sends.", parameters: s({ ticker: { type: "string" }, side: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" } }, ["ticker", "side", "count", "price"]) },
+    { name: "my_kalshi_cancel", description: "Cancel one of YOUR resting Kalshi orders.", parameters: s({ orderId: { type: "string" }, ticker: { type: "string" } }, ["orderId", "ticker"]) },
+    { name: "my_kalshi_rules", description: "YOUR Kalshi rules: caps, approval, stop switch. New accounts start unapproved with small caps until you approve your own numbers.", parameters: s() },
+    { name: "my_kalshi_set_rule", description: "Change one of YOUR Kalshi rules (only with numbers you gave). e.g. approved true, maxOrderUSD 10, maxDayUSD 25, maxWeekUSD 100, maxTotalPct 40, stopLossPct 35, takeProfitPct 60, agentsAct true, preReview none. null = no cap.", parameters: s({ key: { type: "string" }, value: { type: "string" } }, ["key", "value"]) },
+    { name: "my_kalshi_stop", description: "Stop new orders in YOUR Kalshi (stop=true) or resume them (stop=false).", parameters: s({ stop: { type: "boolean" } }, ["stop"]) },
+  ];
+  const fns = {
+    my_kalshi: ({ what = "status" } = {}) => cli(book, [["status", "account", "positions", "history"].includes(what) ? what : "status"], opts),
+    my_kalshi_market: ({ ticker }) => cli(book, ["market", String(ticker)], opts),
+    my_kalshi_buy: ({ ticker, side, count, price, prob, why, confirm }) => cli(book, ["buy", String(ticker), String(side), String(count), String(price), "--by=member",
+      ...(prob != null ? ["--prob=" + Number(prob)] : []), ...(why ? ["--why=" + String(why).slice(0, 600)] : []), ...(confirm === true ? ["--confirm"] : [])], opts),
+    my_kalshi_sell: ({ ticker, side, count, price, confirm }) => cli(book, ["sell", String(ticker), String(side), String(count), String(price), "--owner", "--by=member", ...(confirm === true ? ["--confirm"] : [])], opts),
+    my_kalshi_cancel: ({ orderId, ticker }) => cli(book, ["cancel", String(orderId), String(ticker), "--by=member"], opts),
+    my_kalshi_rules: () => cli(book, ["rules"], opts),
+    my_kalshi_set_rule: ({ key, value }) => cli(book, ["set", String(key), String(value), "--owner", "--by=member"], opts),
+    my_kalshi_stop: ({ stop }) => cli(book, [stop === false ? "resume" : "stop"], opts),
+  };
+  return { defs: defs.map((f) => ({ type: "function", function: f })), names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; const a = typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}; return fn(a); } };
+}

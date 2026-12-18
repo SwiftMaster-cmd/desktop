@@ -208,7 +208,19 @@ test("members talk to the owner's @claude! without tagging it; not while the own
   } finally { t.close(); }
 });
 
-for (const speaker of ["member", "guest"]) test(`${speaker} joins shared @codex! without tagging, with once/session approvals and revocation`, async () => {
+test("a member's requests never run on the owner's tools: no approval prompt, a note pointing to their own space", async () => {
+  const asked = [];
+  const t = await fixture({ agents: { codex: async (ctx) => { asked.push(ctx); return "Shared Codex answer"; } } });
+  try {
+    await t.call("owner", "send", { text: "@codex! build together" });
+    await waitFor(() => asked.length === 1);
+    await t.call("member", "send", { text: "use the owner's accounts" });
+    await waitFor(async () => (await t.history("owner")).messages.some((m) => /outside .* own space/.test(m.text)));
+    assert.equal((await t.history("owner")).permissions.pending.length, 0, "nothing for the owner to approve");
+    assert.equal(asked.length, 1, "the member never enters the owner runtime");
+  } finally { await t.close(); }
+});
+for (const speaker of ["guest"]) test(`${speaker} joins shared @codex! without tagging, with once/session approvals and revocation`, async () => {
   const asked = [];
   const t = await fixture({ agents: { codex: async (ctx) => { asked.push(ctx); return "Shared Codex answer"; } } });
   const pending = async (question) => (await t.history("owner")).permissions.pending.find((p) => p.question === question);
@@ -239,7 +251,7 @@ for (const speaker of ["member", "guest"]) test(`${speaker} joins shared @codex!
     assert.equal(asked[3].delegation.kind, "session"); assert.equal(asked[3].delegation.grantId, grant.id);
     const other = speaker === "member" ? "guest" : "member";
     await t.call(other, "send", { text: "someone else's idea" });
-    await waitFor(() => pending("someone else's idea"));
+    await waitFor(async () => (await t.history("owner")).messages.some((m) => /outside .* own space/.test(m.text)));
     assert.equal(asked.length, 4, "another participant never inherits the grant");
     assert.equal((await approve(grant, "revoke")).status, 200);
     await t.call(speaker, "send", { text: "idea after revocation" });

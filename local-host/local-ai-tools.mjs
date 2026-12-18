@@ -10,6 +10,7 @@ import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { readLive, watchTicker } from "./kalshi/live.mjs";
+import { memberKalshiTools } from "./member-kalshi.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = homedir();
@@ -207,7 +208,14 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
 
 /** A member's tools: only their verified own books in shared PAPER accounts. Money moves can be requested here but
  *  only approved by each person typing the provider's exact approval code themselves (never by an AI). */
-export function bookTools(book, { runImpl = run } = {}) {
+export function bookTools(book, { runImpl = run, kalshi = true, kalshiOpts = {} } = {}) {
+  const base = paperBookTools(book, { runImpl });
+  if (!kalshi) return base;
+  // The member's own Kalshi (their key, rules and log in their own folder) rides along with their books.
+  const k = memberKalshiTools(book, kalshiOpts);
+  return { defs: [...base.defs, ...k.defs], names: [...base.names, ...k.names], call: (name, args) => (k.names.includes(name) ? k.call(name, args) : base.call(name, args)) };
+}
+function paperBookTools(book, { runImpl = run } = {}) {
   if (!/^[a-z]{2,20}$/.test(book) || book === "owner") throw new Error("bad book");
   const W = join(HOME, ".local/bin/webull"), A = join(HOME, ".local/bin/alpaca");
   const defs = [

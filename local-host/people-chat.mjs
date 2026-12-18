@@ -156,6 +156,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
   }
   const matchingGrant = (plan) => [...grants.values()].find((g) => g.expires > now() && g.requester === plan.who && g.principal === plan.principal && g.agent === plan.id);
   async function propose(plan, msg) {
+    // Members have their own space (books, Kalshi, vault, workspace). Their requests never run on the owner's tools,
+    // even with the owner's approval, so the two people's accounts stay separate whoever is talking.
+    if (plan.asker?.role === "member") { await post("system", `That's outside ${plan.asker.name}'s own space. Members work with their own books, Kalshi and vault; ${names.owner ?? "the owner"}'s accounts aren't shared.`, { kind: "permission" }); return null; }
     return permissionSerial(async () => {
       await loadState();
       const existing = state.proposals.find((p) => p.message === msg.id && p.agent === plan.id);
@@ -273,7 +276,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     for (const text of plan.announcements) await post("system", text, { kind: "agent", ...privateExtra });
     if (!plan.id || !plan.question || !agents[plan.id]) return;
     if (!plan.ownerDirected) {
-      const grant = matchingGrant(plan);
+      const grant = plan.asker?.role === "member" ? null : matchingGrant(plan);
       if (grant) { const proposal = { id: "A-" + randomBytes(3).toString("hex").toUpperCase(), requester: who, name: plan.asker.name, agent: plan.id, question: plan.question }; await executeApproved(proposal, msg, grant); return; }
       if (plan.id === "codex" || plan.id === "grok" || plan.requestPermission) { await propose(plan, msg); return; }
     }
