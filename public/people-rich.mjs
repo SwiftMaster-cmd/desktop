@@ -14,7 +14,7 @@ export function peopleViewDocument(source, { id, vars = "", dark = false, maxHei
 
 export function peopleAgentMarkup(message, me) {
   if (message.visibility === "owner" && me !== "owner") return null;
-  return ["ai", "claude", "codex"].includes(message.from) ? rich(String(message.text ?? "")) : null;
+  return ["ai", "claude", "codex", "grok"].includes(message.from) ? rich(String(message.text ?? "")) : null;
 }
 
 export function mountPeopleRich({ root, log, prefill, resize = () => {}, store }) {

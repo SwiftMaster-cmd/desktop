@@ -104,7 +104,7 @@ export function createAgentCoordination({ dataDir, ownerId = randomUUID(), clock
   const api = {
     start(input = {}) {
       const id = clipped(input.id || randomUUID(), 200), provider = input.provider;
-      if (!/^[\w.-]{1,200}$/.test(id) || !['claude', 'antigravity', 'codex'].includes(provider)) fail(400, 'Use a valid task ID and assistant provider.');
+      if (!/^[\w.-]{1,200}$/.test(id) || !['claude', 'antigravity', 'codex', 'grok'].includes(provider)) fail(400, 'Use a valid task ID and assistant provider.');
       const mode = input.mode ?? 'read-only'; if (!MODES.has(mode)) fail(400, 'Invalid task working mode.');
       const cwd = canonicalPath(String(input.cwd || process.cwd()), process.cwd());
       const resources = normalizeResources(input.resources ?? [], cwd);

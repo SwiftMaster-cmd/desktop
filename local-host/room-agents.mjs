@@ -1,4 +1,4 @@
-// AI participants in People rooms (@ai, @claude, @codex). The person who sent the message decides the tools:
+// AI participants in People rooms (@ai, @claude, @codex, @grok). The person who sent the message decides the tools:
 //   owner  → full tools: Local AI with the owner's laptop tools; Claude Code (auto mode) and Codex in the owner's home.
 //   member → Local AI and Claude with only their own paper book (+ Claude: their own workspace folder, web); Codex declines.
 //   guest  → Local AI with no tools; Claude with web search only; Codex declines.
@@ -14,7 +14,7 @@ import { pickModel } from "./llm-router.mjs";
 import { fileURLToPath } from "node:url";
 const bookMcp = fileURLToPath(new URL("./book-mcp.mjs", import.meta.url));
 
-export const AGENT_LABELS = { ai: "Local AI", claude: "Claude", codex: "Codex" };
+export const AGENT_LABELS = { ai: "Local AI", claude: "Claude", codex: "Codex", grok: "Grok" };
 
 export function toolTier(asker) { return asker?.role === "owner" ? "owner" : asker?.role === "member" && (asker.book || asker.workspace) ? "member" : "guest"; }
 
@@ -73,9 +73,9 @@ export function runRoomCli(bin, args, { input, cwd, timeoutMs = 600_000, env = p
 }
 
 export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor = null, fetchImpl = fetch, run = runRoomCli, home = homedir(),
-  claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), timeoutMs = 600_000, sessionsFile = null,
+  claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), grokBin = join(homedir(), ".local/bin/grok"), timeoutMs = 600_000, sessionsFile = null,
   dataDir = null, agentLaunches, replyFormat = "", codexReplyFormat } = {}) {
-  const ownerRun = createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutMs, sessionsFile, dataDir, agentLaunches, replyFormat, codexReplyFormat });
+  const ownerRun = createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin, timeoutMs, sessionsFile, dataDir, agentLaunches, replyFormat, codexReplyFormat });
 
   async function localAI(ctx) {
     const o = (await ownerOllama()) ?? {}; if (!o.ollama) throw new Error("Local AI isn't set up");
@@ -119,5 +119,9 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     if (toolTier(ctx.asker) !== "owner") return `I only take requests from the owner here until the owner approves your request. ${ctx.asker.name}, I've asked for permission.\n[[OWNER_APPROVAL_REQUIRED]]`;
     return ownerRun("codex", ctx, buildPrompt({ ...ctx, label: AGENT_LABELS.codex, tier: "owner" }));
   }
-  return { ai: localAI, claude, codex };
+  async function grok(ctx) {
+    if (toolTier(ctx.asker) !== "owner") return `I only take requests from the owner here until the owner approves your request. ${ctx.asker.name}, I've asked for permission.\n[[OWNER_APPROVAL_REQUIRED]]`;
+    return ownerRun("grok", ctx, buildPrompt({ ...ctx, label: AGENT_LABELS.grok, tier: "owner" }));
+  }
+  return { ai: localAI, claude, codex, grok };
 }

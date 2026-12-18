@@ -11,11 +11,11 @@ const json = (res, status, v) => { res.writeHead(status, { "content-type": "appl
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 20_000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
 const RUNS = new Set(); // agent turns running in any People room (main + every guest room) — updates wait for these
 export const peopleRunsActive = () => RUNS.size;
-export const BOTS = new Set(["system", "ai", "claude", "codex"]);
-const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
+export const BOTS = new Set(["system", "ai", "claude", "codex", "grok"]);
+const LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex", grok: "Grok" };
 export const PEOPLE_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 /** "@claude hi" → once · "@claude! hi" → stays in the conversation · "@claude!!" → leaves. */
-export const agentTag = (text) => { const m = /^@(ai|claude|codex)(!{1,2})?(?=$|[\s:,.?])[:,]?\s*/i.exec(String(text)); return m ? { id: m[1].toLowerCase(), mode: m[2] === "!!" ? "stop" : m[2] === "!" ? "stay" : "once", rest: String(text).slice(m[0].length).trim() } : null; };
+export const agentTag = (text) => { const m = /^@(ai|claude|codex|grok)(!{1,2})?(?=$|[\s:,.?])[:,]?\s*/i.exec(String(text)); return m ? { id: m[1].toLowerCase(), mode: m[2] === "!!" ? "stop" : m[2] === "!" ? "stay" : "once", rest: String(text).slice(m[0].length).trim() } : null; };
 export const levelCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b(l-[0-9a-f]{6})\b/i); return m ? m[1].toUpperCase() : null; };
 export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const OWNER_APPROVAL_MARK = "[[OWNER_APPROVAL_REQUIRED]]";
@@ -275,7 +275,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (!plan.ownerDirected) {
       const grant = matchingGrant(plan);
       if (grant) { const proposal = { id: "A-" + randomBytes(3).toString("hex").toUpperCase(), requester: who, name: plan.asker.name, agent: plan.id, question: plan.question }; await executeApproved(proposal, msg, grant); return; }
-      if (plan.id === "codex" || plan.requestPermission) { await propose(plan, msg); return; }
+      if (plan.id === "codex" || plan.id === "grok" || plan.requestPermission) { await propose(plan, msg); return; }
     }
     await runAgent(plan, msg);
   }
@@ -302,7 +302,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     // Shared, owner-directed views have their own bounded room store. Private views use
     // a separate file, so knowing a shared source message never unlocks private state.
     const source = (await messages()).find((m) => m.id === url.searchParams.get("message"));
-    if (!source || !["ai", "claude", "codex"].includes(source.from) || source.kind !== "ai") return json(res, 403, { error: "An approved agent view is required." });
+    if (!source || !["ai", "claude", "codex", "grok"].includes(source.from) || source.kind !== "ai") return json(res, 403, { error: "An approved agent view is required." });
     const privateView = source.visibility === "owner";
     if (privateView && who !== "owner") return json(res, 403, { error: "Owner only." });
     if (!privateView && (!source.ownerDirected || !Object.hasOwn(names, who))) return json(res, 403, { error: "An owner-directed shared view is required." });

@@ -211,11 +211,11 @@ const { createGiphy } = await import("./giphy.mjs");
 const giphy = createGiphy();
 // People chat (owner + members with a book). "@ai" questions go to the owner's Local model with the recent conversation.
 const peopleNames = {};
-// @ai / @claude / @codex in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
+// @ai / @claude / @codex / @grok in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
 const roomAgents = createRoomAgents({ dataDir, agentLaunches, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
-  claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN,
+  claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN, grokBin: env.GROK_BIN,
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
 const peoplePush = (roomId, roomName) => (msg) => {

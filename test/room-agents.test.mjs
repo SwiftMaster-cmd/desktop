@@ -120,3 +120,18 @@ test("a member with a paper book gets their own book tools in Claude (and only t
   await agents.claude({ question: "x", transcript: "", asker: { role: "guest", name: "Mo", book: "gabe" }, people: [] });
   assert.ok(!runs[0].args.includes("--mcp-config"), "a guest never gets a book even if one is named");
 });
+
+test("@grok: owner gets the Grok CLI with full auto tools and one ongoing session per room; others need approval", async () => {
+  assert.deepEqual(agentTag("@grok! hi"), { id: "grok", mode: "stay", rest: "hi" });
+  const runs = [];
+  const agents = createRoomAgents({ ownerOllama: async () => ({}), home: "/home/x", claudeBin: "claude", codexBin: "codex", grokBin: "grok",
+    run: async (bin, args, o) => { runs.push({ bin, args, cwd: o.cwd, input: o.input }); return JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "grok answer" }); } });
+  const ctx = (asker) => ({ question: "q", transcript: "", asker, people: ["Boss"], room: "r9" });
+  assert.match(await agents.grok(ctx({ role: "guest", name: "Ana" })), /only take requests from the owner/);
+  assert.equal(runs.length, 0, "Grok never ran for a guest");
+  assert.equal(await agents.grok(ctx({ role: "owner", name: "Boss" })), "grok answer");
+  const a = runs[0].args;
+  assert.equal(runs[0].bin, "grok"); assert.ok(a.includes("-p") && a[a.indexOf("--permission-mode") + 1] === "auto" && a.includes("--rules") && a.includes("--session-id"));
+  await agents.grok(ctx({ role: "owner", name: "Boss" }));
+  assert.equal(runs[1].args[runs[1].args.indexOf("--resume") + 1], a[a.indexOf("--session-id") + 1], "same room = same Grok session");
+});

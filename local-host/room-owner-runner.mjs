@@ -24,7 +24,7 @@ const scopeFor = (ctx) => {
 const toml = (s) => JSON.stringify(String(s)).replace(/[\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16));
 const codexFormat = (format) => format.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
 
-export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutMs, sessionsFile = null,
+export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin, timeoutMs, sessionsFile = null,
   dataDir = null, agentLaunches, replyFormat = "", codexReplyFormat = codexFormat(replyFormat), tracker = resources } = {}) {
   const launches = agentLaunches ?? (dataDir ? createAgentLaunches({ DATA_DIR: dataDir }) : null);
   const queues = new Map();
@@ -40,7 +40,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
       if (value.schema === 2 || value.schema === 3) {
         if (!Array.isArray(value.sessions)) throw new Error("Room session metadata needs repair; it was left intact.");
         for (const row of value.sessions) {
-          if (!row || !["claude", "codex"].includes(row.provider) || typeof row.room !== "string" || !nativeId(row.id)) throw new Error("Room session metadata needs repair; it was left intact.");
+          if (!row || !["claude", "codex", "grok"].includes(row.provider) || typeof row.room !== "string" || !nativeId(row.id)) throw new Error("Room session metadata needs repair; it was left intact.");
           // Earlier owner sessions may contain private results. They must never become shared recall context.
           const audience = value.schema === 2 ? "owner" : row.audience;
           if (!["owner", "shared"].includes(audience)) throw new Error("Room session metadata needs repair; it was left intact.");
@@ -102,7 +102,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
     const room = String(ctx.room ?? "default"), audience = ctx.ownerOnly === true ? "owner" : "shared", scope = scopeFor(ctx);
     const prior = entries.get(sessionKey(provider, room, audience, scope));
     let sessionId = prior?.id ?? null, launch, failed = null, answer = "", usage = null, result = null;
-    const runId = randomUUID(), started = Date.now(), mode = provider === "claude" ? "auto" : await access();
+    const runId = randomUUID(), started = Date.now(), mode = provider === "codex" ? await access() : "auto";
     const progress = async (status) => { try { await ctx.onProgress?.({ provider, status }); } catch {} };
     const track = tracker?.();
     const trackCall = async (method, ...args) => { try { await track?.[method]?.(...args); } catch {} };
@@ -116,6 +116,11 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
         if (launch) launches.coordination.update(launch.task.id, { sessionId });
         args = ["-p", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--append-system-prompt", instructions,
           prior ? "--resume" : "--session-id", sessionId];
+      } else if (provider === "grok") {
+        // Grok Build CLI: same headless stream-json shape as Claude; owner turns run in its auto permission mode.
+        if (!sessionId) { sessionId = randomUUID(); await remember(provider, room, audience, scope, sessionId); }
+        if (launch) launches.coordination.update(launch.task.id, { sessionId });
+        args = ["-p", "--permission-mode", "auto", "--output-format", "stream-json", "--rules", instructions, prior ? "--resume" : "--session-id", sessionId];
       } else {
         const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${toml(mode)}`, "-c", 'approval_policy="never"', "-c", `developer_instructions=${toml(instructions)}`];
         args = sessionId ? ["exec", "resume", ...common, sessionId, "-"] : ["exec", ...common, "-"];
@@ -137,7 +142,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
           if (event.type === "result") {
             result = event;
             if (typeof event.result === "string") answer = event.result;
-            if (event.is_error) failed = "Claude could not complete this room turn. It may have started work; the message was not replayed.";
+            if (event.is_error) failed = (provider === "grok" ? "Grok" : "Claude") + " could not complete this room turn. It may have started work; the message was not replayed.";
           }
           if (event.type === "rate_limit_event") await trackCall("claudeRateLimit", event);
         }
@@ -153,7 +158,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
       };
       let output, runError;
       try {
-        output = await run(provider === "claude" ? claudeBin : codexBin, args, {
+        output = await run(provider === "claude" ? claudeBin : provider === "grok" ? grokBin : codexBin, args, {
           input, cwd: launch?.workspace.cwd ?? home, timeoutMs, env: launch?.processEnv ?? process.env, signal: ctx.signal,
           onStdout: consume,
           onSpawn: (proc) => { if (proc.pid && launch) launches.coordination.attachProcess(launch.task.id, proc.pid); },
@@ -166,7 +171,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
       // Never retry a failed native session: an unsuccessful command may already have changed data.
       if (runError || ctx.signal?.aborted) {
         const cancelled = ctx.signal?.aborted || runError?.name === "AbortError";
-        throw Object.assign(new Error(`${provider === "claude" ? "Claude" : "Codex"} ${cancelled ? "was cancelled" : "stopped before confirming this room turn"}. It may have started work; the message was not replayed.`, { cause: runError }), cancelled ? { name: "AbortError" } : {});
+        throw Object.assign(new Error(`${{ claude: "Claude", codex: "Codex", grok: "Grok" }[provider]} ${cancelled ? "was cancelled" : "stopped before confirming this room turn"}. It may have started work; the message was not replayed.`, { cause: runError }), cancelled ? { name: "AbortError" } : {});
       }
       if (failed) throw new Error(failed);
       if (!answer && output && !String(output).trim().startsWith("{")) answer = String(output); // injected/simple clients
@@ -191,7 +196,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, timeoutM
 
   return async (provider, ctx, input) => {
     if (ctx.asker?.role !== "owner") throw new Error("Only the owner can use the full room runtime.");
-    if (!["claude", "codex"].includes(provider)) throw new Error("Choose a supported owner agent.");
+    if (!["claude", "codex", "grok"].includes(provider)) throw new Error("Choose a supported owner agent.");
     scopeFor(ctx);
     const key = JSON.stringify([provider, String(ctx.room ?? "default")]);
     const previous = queues.get(key) ?? Promise.resolve();

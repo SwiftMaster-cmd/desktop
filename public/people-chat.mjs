@@ -13,7 +13,7 @@ const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; return s
 export function peoplePromptWithFiles(text, paths) {
   if (!paths.length) return text;
   const prompt = text || "Take a look at the attached file(s).";
-  const mention = /^@(codex|claude|ai)(?=[!\s:,.?]|$)/i.test(prompt) ? "" : "@codex ";
+  const mention = /^@(codex|claude|ai|grok)(?=[!\s:,.?]|$)/i.test(prompt) ? "" : "@codex ";
   return `${mention}${prompt}\n\nAttached files (on this laptop):\n${paths.map((path) => "- " + path).join("\n")}`;
 }
 
@@ -87,7 +87,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   const richReplies = mountPeopleRich({ root, log,
     prefill(text, agent) {
       if (input.value.trim()) { toast?.("Your draft is still in the message box."); return; }
-      input.value = (/^@(ai|claude|codex)\b/i.test(text) || !agent ? "" : `@${agent} `) + String(text).slice(0, 8000);
+      input.value = (/^@(ai|claude|codex|grok)\b/i.test(text) || !agent ? "" : `@${agent} `) + String(text).slice(0, 8000);
       sizeInput(); input.focus({ preventScroll: true });
     },
     resize() { if (nearBottom()) log.scrollTop = log.scrollHeight; },
@@ -235,7 +235,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     permissions = { version: value.version, pending: Array.isArray(value.pending) ? value.pending : [], grants: Array.isArray(value.grants) ? value.grants : [] };
     approvals.replaceChildren();
     for (const proposal of permissions.pending.filter((p) => p.status === "pending").slice(0, 8)) {
-      const card = el("article", "pc-permission"), title = el("strong", "", `${proposal.name || names[proposal.requester] || "Guest"} requested ${proposal.agent === "codex" ? "Codex" : proposal.agent === "ai" ? "Local AI" : "Claude"}`);
+      const card = el("article", "pc-permission"), title = el("strong", "", `${proposal.name || names[proposal.requester] || "Guest"} requested ${proposal.agent === "codex" ? "Codex" : proposal.agent === "grok" ? "Grok" : proposal.agent === "ai" ? "Local AI" : "Claude"}`);
       const question = el("p", "pc-permission-question", proposal.question);
       card.append(title, question);
       if (me === "owner") {
@@ -249,7 +249,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     }
     for (const grant of permissions.grants) {
       const card = el("article", "pc-permission pc-grant");
-      const label = el("span", "", `${grant.name || names[grant.requester] || "Guest"} · ${grant.agent === "codex" ? "Codex" : grant.agent === "ai" ? "Local AI" : "Claude"} owner tools this session`);
+      const label = el("span", "", `${grant.name || names[grant.requester] || "Guest"} · ${grant.agent === "codex" ? "Codex" : grant.agent === "grok" ? "Grok" : grant.agent === "ai" ? "Local AI" : "Claude"} owner tools this session`);
       if (grant.expiresAt) label.title = `Until ${new Date(grant.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, or when ended`;
       card.append(label);
       if (me === "owner") { const button = el("button", "", "End access"); button.type = "button"; button.onclick = () => permissionAction(grant.id, grant.version ?? permissions.version, "revoke", button); card.append(button); }
@@ -300,7 +300,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const next = value && (value.visibility !== "owner" || me === "owner") ? value : null;
     if (next?.id !== running?.id) { runningSince = next ? Date.now() : null; stopping = false; }
     running = next; const suffix = running?.visibility === "owner" ? " · only you" : "";
-    work.textContent = running ? stopping ? `Stopping${suffix}` : `${running.provider === "codex" ? "Codex" : running.provider === "claude" ? "Claude" : "Local AI"} working${suffix}` : "";
+    work.textContent = running ? stopping ? `Stopping${suffix}` : `${running.provider === "codex" ? "Codex" : running.provider === "grok" ? "Grok" : running.provider === "claude" ? "Claude" : "Local AI"} working${suffix}` : "";
     stop.hidden = !running || me !== "owner" || !running.ownerDirected; stop.disabled = stopping;
   }
   stop.onclick = async () => {
@@ -311,7 +311,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     finally { if (epoch === generation && !stopping) stop.disabled = false; }
   };
 
-  const BOTS = ["system", "ai", "claude", "codex"];
+  const BOTS = ["system", "ai", "claude", "codex", "grok"];
   const others = () => Object.keys(names).filter((k) => k !== me && !BOTS.includes(k));
   function paintStatus() {
     const o = others()[0]; if (!o) { who.textContent = "People"; status.textContent = ""; return; }
@@ -322,7 +322,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   function bubble(m) {
     if (m.visibility === "owner" && me !== "owner") return null;
     const row = el("div", "pc-row pc-" + (m.from === me ? "me" : m.from === "system" ? "system" : BOTS.includes(m.from) ? "ai" : "them"));
-    row.dataset.initial = String(m.from === "ai" ? "AI" : m.name || "?").trim().slice(0, m.from === "ai" ? 2 : 1).toUpperCase(); row.dataset.message = m.id; row.dataset.room = room ?? ""; row.dataset.agent = ["ai", "claude", "codex"].includes(m.from) ? m.from : ""; row.dataset.private = String(m.visibility === "owner" && me === "owner");
+    row.dataset.initial = String(m.from === "ai" ? "AI" : m.name || "?").trim().slice(0, m.from === "ai" ? 2 : 1).toUpperCase(); row.dataset.message = m.id; row.dataset.room = room ?? ""; row.dataset.agent = ["ai", "claude", "codex", "grok"].includes(m.from) ? m.from : ""; row.dataset.private = String(m.visibility === "owner" && me === "owner");
     row.dataset.store = String(m.kind === "ai" && (m.visibility === "owner" ? me === "owner" : m.ownerDirected === true));
     const at = messages.findIndex((x) => x.id === m.id), prev = at > 0 ? messages[at - 1] : null, gap = prev ? Date.parse(m.at) - Date.parse(prev.at) : Infinity;
     const grouped = prev && prev.from === m.from && gap < 5 * 60e3 && !m.reply;
@@ -384,7 +384,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
 
   // "@" at the start of a message suggests the room's assistants. Picking one fills "@claude!" (bring it in to stay)
   // or "@claude!!" when it's already in the conversation (send it away).
-  const AGENT_LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex" };
+  const AGENT_LABEL = { ai: "Local AI", claude: "Claude", codex: "Codex", grok: "Grok" };
   let mentionPick = 0;
   const mentionQuery = () => { const m = /^@(\w*)$/.exec(input.value.slice(0, input.selectionStart ?? input.value.length)); return m && !/\s/.test(input.value.slice(0, input.selectionStart)) ? m[1].toLowerCase() : null; };
   const mentionOptions = () => { const qy = mentionQuery(); return qy == null ? [] : agentIds.filter((id) => id.startsWith(qy) || AGENT_LABEL[id]?.toLowerCase().startsWith(qy)); };
