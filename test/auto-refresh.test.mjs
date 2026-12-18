@@ -13,20 +13,20 @@ test('completed builds are published atomically and missing, malformed or change
   await writeFile(join(dir,'build-ready.json'),'broken');assert.equal(await completedBuild(dir),null);
 });
 function fixture(){let build={id:'old'},clock=0,state={known:true,busy:0},restarts=0;const monitor=createAutoRefresh({bootId:'old',readBuild:async()=>build,activity:async()=>state,now:()=>clock,idleMs:15000,restart:async()=>{restarts++;}});return {monitor,setBuild:b=>{build=b;},setState:s=>{state=s;},advance:ms=>{clock+=ms;},get restarts(){return restarts;}};}
-test('a new build restarts after a short settle even while an assistant is working, and only once',async()=>{
-  const f=fixture();await f.monitor.tick();assert.equal(f.restarts,0);f.setBuild({id:'new'});f.setState({known:true,busy:1});await f.monitor.tick();f.advance(14000);await f.monitor.tick();assert.equal(f.restarts,0);
-  f.advance(1000);await f.monitor.tick();await f.monitor.tick();assert.equal(f.restarts,1);assert.equal(f.monitor.status().state,'restarting');
+test('new builds wait for all assistants to be idle, reset on activity, and refresh exactly once',async()=>{
+  const f=fixture();await f.monitor.tick();assert.equal(f.restarts,0);f.setBuild({id:'new'});await f.monitor.tick();f.advance(14000);await f.monitor.tick();assert.equal(f.restarts,0);
+  f.setState({known:true,busy:1});await f.monitor.tick();f.advance(1000);f.setState({known:true,busy:0});await f.monitor.tick();f.advance(15000);await f.monitor.tick();await f.monitor.tick();assert.equal(f.restarts,1);
 });
-test('a missing build never restarts; a later build replaces an earlier one and restarts once',async()=>{
-  const f=fixture();f.setBuild(null);await f.monitor.tick();f.advance(60000);await f.monitor.tick();assert.equal(f.restarts,0);
-  f.setBuild({id:'first'});await f.monitor.tick();f.setBuild(null);await f.monitor.tick();assert.equal(f.restarts,0);
+test('unknown observations and unfinished builds never count as idle; later complete builds coalesce',async()=>{
+  const f=fixture();f.setBuild({id:'first'});f.setState({known:false,busy:0});await f.monitor.tick();f.advance(60000);await f.monitor.tick();assert.equal(f.restarts,0);
+  f.setState({known:true,busy:0});await f.monitor.tick();f.advance(15000);f.setBuild(null);await f.monitor.tick();assert.equal(f.restarts,0);
   f.setBuild({id:'latest'});await f.monitor.tick();f.advance(15000);await f.monitor.tick();assert.equal(f.restarts,1);assert.equal(f.monitor.status().pendingBuildId,'latest');
 });
 test('closing while observation is pending prevents a refresh',async()=>{
   let release,restarts=0;const monitor=createAutoRefresh({bootId:'old',idleMs:0,readBuild:async()=>({id:'new'}),activity:()=>new Promise(r=>{release=r;}),restart:()=>restarts++});
   const tick=monitor.tick();await new Promise(r=>setImmediate(r));monitor.close();release({known:true,busy:0});await tick;assert.equal(restarts,0);
 });
-test('a restart that throws defers activation and retries after a fresh settle',async()=>{
+test('work arriving at the final restart guard defers activation and requires a fresh idle period',async()=>{
   let clock=0,attempts=0;const monitor=createAutoRefresh({bootId:'old',readBuild:async()=>({id:'new'}),activity:async()=>({known:true,busy:0}),now:()=>clock,idleMs:15000,restart:()=>{if(++attempts===1)throw Error('New work arrived; defer refresh.');}});
   await monitor.tick();clock=15000;await monitor.tick();assert.equal(attempts,1);assert.match(monitor.status().error,/New work arrived/);
   clock=30000;await monitor.tick();assert.equal(attempts,1);clock=45000;await monitor.tick();assert.equal(attempts,2);
