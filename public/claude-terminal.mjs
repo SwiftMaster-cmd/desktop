@@ -2006,7 +2006,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     t.answer?.querySelectorAll?.(".ct-touched").forEach(unfeel);
     t.answerText.querySelectorAll(".ct-hand").forEach((h) => h.classList.remove("ct-hand-on"));
     t.answer?.querySelectorAll?.(".ct-hand").forEach((h) => h.classList.remove("ct-hand-on"));
-    if (t.agendaAt >= (t.agenda?.length ?? 0) && live() && log.scrollTop > 0) log.scrollTo({ top: 0, behavior: "smooth" });
+    // Paged view only: in the thread, top 0 is the start of the whole chat, so the tour leaves the scroll alone.
+    if (!THREAD && t.agendaAt >= (t.agenda?.length ?? 0) && live() && log.scrollTop > 0) log.scrollTo({ top: 0, behavior: "smooth" });
   }
   // Cards lean toward a mouse pointer like something you could pick up.
   log.addEventListener("pointermove", (e) => {
@@ -2690,7 +2691,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if (t.answer.classList.contains("ct-pending")) { t.answer.classList.remove("ct-pending"); t.answer.hidden = !t.answerText.textContent.trim(); }
       paintWork(t, false); endPond(t); setTimeout(() => paintQuick(), 0);
       // Fit the finished answer now, and again once the pond has tucked away.
-      requestAnimationFrame(() => { fitTurn(t); log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
+      // A finished reply never moves the thread: you stay exactly where you are reading (paged view still starts at its top).
+      requestAnimationFrame(() => { fitTurn(t); if (!THREAD) log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); if (!THREAD) log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
       running = null; controller = null; lastSig = ""; setBusy(false);
       loadSessions();
     }
