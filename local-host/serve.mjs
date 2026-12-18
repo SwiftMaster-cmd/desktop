@@ -155,6 +155,7 @@ const orchestration = createOrchestrationTools({ ...env, DATA_DIR: dataDir }, { 
 process.once('exit', () => orchestration.close());
 const { createCodexChatBridge } = await import("./codex-chat-bridge.mjs");
 const { createAntigravityChatBridge } = await import("./antigravity-chat-bridge.mjs");
+const { createGrokChatBridge } = await import("./grok-chat-bridge.mjs");
 const { REPLY_FORMAT } = await import("./local-tools.mjs");
 const CODEX_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
 const ANTIGRAVITY_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "step checklist (update_steps)") + `\n\nAntigravity in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced \`view\` block of kit calls ending with kit.know(...), then a \`choices\` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Mid-work updates: do not write robotic logs like "Reading file...", instead send a brief, natural plain-text bubble only when you have a real finding, plan, or edge case to share (just like Claude does), then finish with the final kit card. Read ${join(dataDir, "context", "OWNER_CONTEXT.md")} whenever owner preferences, past decisions, or standing workflows apply.`;
@@ -162,6 +163,9 @@ const codexChat = createCodexChatBridge({ ...env, DATA_DIR: dataDir }, { agentLa
 process.once("exit", () => codexChat.close());
 const antigravityChat = createAntigravityChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: ANTIGRAVITY_REPLY_FORMAT });
 process.once("exit", () => antigravityChat.close());
+const GROK_REPLY_FORMAT = REPLY_FORMAT.replace(/TodoWrite to-do list/g, "to-do list (your todo tool)") + "\n\nGrok in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps.";
+const grokChat = createGrokChatBridge({ ...env, DATA_DIR: dataDir }, { agentLaunches, replyFormat: GROK_REPLY_FORMAT });
+process.once("exit", () => grokChat.close());
 const { createTogetherBridge } = await import("./together-bridge.mjs");
 const together = createTogetherBridge({ ...env, DATA_DIR: dataDir }, { repoPath: resolve(here, "..") });
 together.setEngine(orchestration.engine);
@@ -324,6 +328,7 @@ const server = createServer(async (req, res) => {
     if (await photos(req, res)) return;
     if (await together(req, res)) return;
     if (await antigravityChat(req, res)) return;
+    if (await grokChat(req, res)) return;
     if (await codexChat(req, res)) return;
     if (await codexTools(req, res)) return;
     if (await localTools(req, res)) return;
@@ -374,7 +379,7 @@ automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),watchDir
   if(!force){
     // Final synchronous check closes the observation gap: new requests or launches defer the refresh.
     agentLaunches.coordination.reconcile();
-    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||antigravityChat.busy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
+    if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||antigravityChat.busy()||grokChat.busy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
   }
   refreshing=true;
   console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');
