@@ -5599,3 +5599,9 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .ct-voice{padding:10px 14px;border-radius:20px 20px 20px 5px;background:color-mix(in srgb,var(--text) 6%,transparent);min-width:0;overflow-wrap:anywhere}
 .ct-voice-name{font-size:.78rem;font-weight:700;letter-spacing:.01em;color:var(--voice,var(--muted));margin-bottom:.25rem}
 .ct-voice.ct-v-grok{--voice:#b8bcc4}
+
+/* Together: every responder is its own message row with its own avatar; the shared wrapper has no bubble or avatar. */
+.claude-screen .ct-turn .ct-msg.ct-assistant.ct-voices{background:none!important;padding:0!important;margin-left:0!important;max-width:100%!important;width:100%!important;border-radius:0}
+.claude-screen .ct-msg.ct-assistant.ct-voices::after{display:none}
+.claude-screen .ct-voices .ct-msg.ct-voice{position:relative;margin-left:34px}
+.claude-screen .ct-voices .ct-msg.ct-voice::after{background:var(--voice,#6e7bff)}

@@ -1588,8 +1588,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const boxes = [];
     if (parts[0].trim()) { const b = el("div", "ct-voice ct-v-together"), body = el("div", "ct-text"); renderInto(body, parts[0].trim()); b.append(body); boxes.push(b); }
     for (let i = 1; i < parts.length; i += 2) {
-      const name = parts[i], b = el("div", `ct-voice ct-v-${VOICE_ID[name]}`), body = el("div", "ct-text");
-      b.dataset.who = name; renderInto(body, parts[i + 1].trim()); b.append(el("div", "ct-voice-name", name), body); boxes.push(b);
+      const name = parts[i], b = el("div", `ct-msg ct-assistant ct-voice ct-v-${VOICE_ID[name]}`), body = el("div", "ct-text");
+      b.dataset.who = { Claude: "C", Grok: "G", Antigravity: "A", Codex: "X" }[name]; renderInto(body, parts[i + 1].trim()); b.append(el("div", "ct-voice-name", name), body); boxes.push(b);
     }
     root.replaceChildren(...boxes); root.dataset.raw = text; root.closest(".ct-msg")?.classList.add("ct-voices");
   }
@@ -2590,6 +2590,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
             t.cost = costLine(ev);
             if (ev.is_error) { ux.end = "error"; addError(t, ev.result || `${who()} stopped with an error.`); }
           } else if (ev.type === "local_error") { receivedFinal = true; ux.end = "error"; addError(t, ev.error); }
+          else if (ev.type === "together_voices") { markSeen(); current = String(ev.text ?? ""); shown = current.length; t.answer.classList.add("ct-streaming"); setAnswer(t, current); }
           else if (ev.type === "together_plan") planPath = ev.path;
           else if (ev.type === "together_handoff") { markSeen(); handoffUI?.acceptReceipt(ev); t.status = 'Submitted to Development'; paintWork(t, true); }
           else if (ev.type === "together_activity") { t.pond?.setActivity?.(ev.speaker, ev.label); t.status = `${VOICES[ev.speaker] ?? ""} ${ev.label}`.trim(); paintWork(t, true); }

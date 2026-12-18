@@ -69,9 +69,13 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" });
     const send = (v) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(v) + "\n"); };
     const text = (t) => send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
+    // Responders work at the same time: keep each one's latest text and send the whole set, one section per speaker.
+    const order = [];
     const speak = (speaker, full) => {
-      if (speaking !== speaker) { text(header(speaker, !any)); speaking = speaker; any = true; sent[speaker] = sent[speaker] ?? ""; }
-      if (full.length > sent[speaker].length && full.startsWith(sent[speaker])) { text(full.slice(sent[speaker].length)); sent[speaker] = full; }
+      if (!order.includes(speaker)) order.push(speaker);
+      if (sent[speaker] === full) return;
+      sent[speaker] = full; any = true;
+      send({ type: "together_voices", text: order.map((s, i) => header(s, i === 0) + (sent[s] ?? "")).join("") });
     };
     let finish;
     const ended = new Promise((resolve) => { finish = () => { if (done) return; done = true; resolve(); }; });
@@ -84,7 +88,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
         if (ev.room.planDir && !planSent) { planSent = true; send({ type: "together_plan", path: ev.room.planDir + "/PLAN.md" }); }
         if (round) send({ type: "together_steps", steps: round.steps.map(({ speaker, status }) => ({ speaker, status })) });
         // A finished reply is saved as a message: make sure all of it went out, even if no delta carried the end.
-        for (const m of ev.room.messages) if (m.roundId === requestId && m.author !== "you") { sent[m.author] = sent[m.author] ?? ""; if (sent[m.author] !== m.text) { speak(m.author, m.text); if (sent[m.author] !== m.text) { text(header(m.author, !any) + m.text); sent[m.author] = m.text; any = true; } } }
+        for (const m of ev.room.messages) if (m.roundId === requestId && m.author !== "you") speak(m.author, m.text);
         if (round && !live(round)) { finalRoom = ev.room; finish(); }
       }
       if (ev.type === "error") { send({ type: "local_error", error: ev.message }); finish(); }
