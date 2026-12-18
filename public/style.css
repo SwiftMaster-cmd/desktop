@@ -5592,3 +5592,10 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .claude-screen .ct-earlier.ct-loading::after{content:"";position:absolute;inset:0;margin:auto;width:6px;height:6px;border-radius:50%;background:var(--muted);box-shadow:-11px 0 0 var(--muted),11px 0 0 var(--muted);animation:ct-earlier-dots 1s ease-in-out infinite}
 @keyframes ct-earlier-dots{0%,100%{opacity:.35}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.claude-screen .ct-turn.ct-arrive{animation:none}}
+
+/* Together: one bubble per speaker (name + colour), the outer reply box disappears. */
+.claude-screen .ct-msg.ct-assistant.ct-voices{background:none;padding:0;border-radius:0;display:flex;flex-direction:column;gap:.55rem}
+.ct-voices>.ct-text{display:flex;flex-direction:column;gap:.55rem}
+.ct-voice{padding:10px 14px;border-radius:20px 20px 20px 5px;background:color-mix(in srgb,var(--text) 6%,transparent);min-width:0;overflow-wrap:anywhere}
+.ct-voice-name{font-size:.78rem;font-weight:700;letter-spacing:.01em;color:var(--voice,var(--muted));margin-bottom:.25rem}
+.ct-voice.ct-v-grok{--voice:#b8bcc4}

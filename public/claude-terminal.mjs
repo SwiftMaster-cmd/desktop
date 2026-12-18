@@ -1580,10 +1580,23 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const m = el("div", quiet ? "ct-msg ct-assistant" : "ct-msg ct-assistant ct-sent"), x = el("div", "ct-text"); x.innerHTML = blocks(text); m.append(x); if (t.answer?.dataset.who) m.dataset.who = t.answer.dataset.who;
     t.el.insertBefore(m, livePond?.dots?.parentNode === t.el ? livePond.dots : t.answer);
   }
+  // Together: each speaker's "#### Name" section becomes its own bubble with its name and colour, like People.
+  function splitVoices(root) {
+    const kids = [...root.childNodes]; if (!kids.some((n) => n.tagName === "H4")) return;
+    const ID = { Claude: "claude", Grok: "grok", Antigravity: "antigravity", Codex: "codex" }, out = []; let box = null;
+    for (const n of kids) {
+      if (n.tagName === "H4") { const name = n.textContent.trim(), id = ID[name] ?? "together"; box = el("div", `ct-voice ct-v-${id}`); box.dataset.who = name; box.append(el("div", "ct-voice-name", name)); out.push(box); continue; }
+      if (!box) { box = el("div", "ct-voice ct-v-together"); out.push(box); }
+      box.append(n);
+    }
+    root.replaceChildren(...out); t_markVoices(root);
+  }
+  function t_markVoices(root) { root.closest(".ct-msg")?.classList.add("ct-voices"); }
   function setAnswer(t, text) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
     renderInto(t.answerText, text);
+    if (chat === "together") splitVoices(t.answerText);
     prose(t.answerText, !running || t !== turns.at(-1));
     t.answerText.querySelectorAll(".ct-calc").forEach(calcRows);
     if (!t.lazy && (!running || t !== turns.at(-1))) mountViews(t.answerText);
