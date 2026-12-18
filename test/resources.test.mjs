@@ -96,10 +96,14 @@ test('saver: light turns go to Sonnet with low effort, heavy ones keep the defau
   assert.equal((await f.r.costPlan({ prompt: 'Build more', sessionId: 's1' })).model, null, 'ongoing session unchanged below hard limit');
   await f.r.claudeRateLimit(claudeLimit(0.9, 0.3, '2026-12-02T10:59:50Z'));
   assert.equal((await f.r.costPlan({ prompt: 'Build more', sessionId: 's1' })).model, 'sonnet', 'hard pressure switches ongoing chats');
-  assert.equal((await f.r.costPlan({ surface: 'together' })).model, 'sonnet');
+  assert.equal((await f.r.costPlan({ surface: 'together' })).model, 'haiku');
+  assert.equal((await f.r.costPlan({ surface: 'together-grok' })).model, 'grok-4.6');
+  assert.equal((await f.r.costPlan({ surface: 'together-grok' })).effort, 'low');
+  assert.equal((await f.r.costPlan({ surface: 'together-antigravity' })).model, 'gemini-helium-low');
   assert.equal((await f.r.savings()).mode, 'strict');
   await f.r.setPolicy({ saver: 'off' });
   assert.deepEqual(await f.r.costPlan({ prompt: 'thanks' }), { model: null, effort: null, autocompact: null, reason: 'saver off' });
+  assert.equal((await f.r.costPlan({ surface: 'together' })).model, 'haiku', 'Together keeps its cheaper model when the saver is off');
 });
 
 test('Together reserve, weekly pacing and background hours gate background work with a readyAt; chats lighten instead of eating the Together reserve', async (t) => {
@@ -129,7 +133,7 @@ test('Codex effort per message and per stage, fixed model settings, and the per-
   assert.equal((await f.r.costPlan({ surface: 'codex-chat', prompt: 'implement the resource queue and add tests for it' })).effort, null);
   assert.equal((await f.r.costPlan({ surface: 'stage', stage: 'P', agent: 'codex' })).effort, 'high');
   assert.equal((await f.r.costPlan({ surface: 'stage', stage: 'R', agent: 'claude' })).model, 'sonnet');
-  assert.equal((await f.r.costPlan({ surface: 'together-codex' })).effort, 'medium');
+  assert.equal((await f.r.costPlan({ surface: 'together-codex' })).effort, 'low');
   await f.r.setPolicy({ chatModel: 'haiku', codexEffort: 'high' });
   assert.equal((await f.r.costPlan({ surface: 'claude-chat', prompt: 'implement everything' })).model, 'haiku');
   assert.equal((await f.r.costPlan({ surface: 'codex-chat', prompt: 'ok' })).effort, 'high');

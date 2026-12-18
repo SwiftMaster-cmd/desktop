@@ -373,7 +373,7 @@ const server = createServer(async (req, res) => {
   }
 }).listen(port, host, () => console.log(`Bossman's Desktop (worker build) on http://${host}:${port}  bucket: ${bucketDir}`));
 // The unit already has Restart=always. Exit only our idle host; systemd starts it with the completed build.
-const autoMode = process.env.DESKTOP_AUTO_REFRESH !== '0'; // owner (2026-12-15): completed builds apply on their own once everything is idle; DESKTOP_AUTO_REFRESH=0 brings back the tap
+const autoMode = process.env.DESKTOP_AUTO_REFRESH !== '0'; // owner (2026-12-18): each completed update restarts the server; DESKTOP_AUTO_REFRESH=0 brings back the tap
 automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),watchDir:here,bootId:bootBuild?.id??null,base:`http://127.0.0.1:${port}`,manual:!autoMode,restart:({force=false}={})=>{
   if(!process.env.INVOCATION_ID)throw new Error('This host was started outside systemd; it was left running instead of exiting without a supervisor.');
   if(!force){
@@ -382,7 +382,7 @@ automaticRefresh = await startAutoRefresh({dist:resolve(here,'../dist'),watchDir
     if(mutatingRequests-(applyingRefresh?1:0)>0||localTools.refreshBusy()||antigravityChat.busy()||grokChat.busy()||agentLaunches.coordination.list({activeOnly:true}).length||orchestration.engine.active.size||orchestration.engine.releaseWork.size||together.room.active.size||peopleRunsActive())throw new Error('New work arrived while the update was waiting; restart deferred.');
   }
   refreshing=true;
-  console.log(force?'refresh: owner forced the completed build to activate.':'refresh: all observed assistant work is idle; activating the completed build.');
+  console.log(force?'refresh: update is activating now.':'refresh: all observed assistant work is idle; activating the completed build.');
   // Let the apply response flush before the supervisor restarts us.
   setTimeout(()=>{server.close(); server.closeIdleConnections?.(); process.exit(0);},force||applyingRefresh?500:0);
 }});

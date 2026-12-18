@@ -61,12 +61,14 @@ const DEFAULT_POLICY = {
   chatContextTokens: 160000,      // chats auto-compact here instead of re-reading 500k+ tokens on every step
   pressurePercent: 70,            // above this (5h or weekly), new work prefers the lighter model
   hardPressurePercent: 88,        // above this, even ongoing chats switch to the lighter model
-  togetherClaudeModel: "sonnet",  // planning discussion rarely needs the heaviest model
+  togetherClaudeModel: "haiku",  // Together chain stays on the cheaper models
+  togetherGrokModel: "grok-4.6", togetherGrokEffort: "low",
+  togetherAntigravityModel: "gemini-helium-low", togetherAntigravityEffort: "low",
   stageModels: { P: "sonnet", R: "sonnet", E: null }, // null = provider default (strongest) for execution
   // Kept free for Together planning: background stops before it, and chats lighten instead of eating it.
   togetherReservePercent: 10,
   // Model per surface. chatModel "auto" = saver decides; codexEffort "auto" = by message (quick low … heavy default).
-  chatModel: "auto", codexEffort: "auto", togetherCodexEffort: "medium", stageCodexEffort: { P: "high", R: "high", E: null },
+  chatModel: "auto", codexEffort: "auto", togetherCodexEffort: "low", stageCodexEffort: { P: "high", R: "high", E: null },
   // Spend the week evenly: background may only be this far ahead of an even pace through the weekly window.
   pacing: true, paceSlackPercent: 10,
   // When background work may start (local hours, from → to; equal = any time).
@@ -250,6 +252,10 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
     if (typeof patch?.pacing === "boolean") next.pacing = patch.pacing;
     if (["auto", "default", "opus", "sonnet", "haiku"].includes(patch?.chatModel)) next.chatModel = patch.chatModel;
     if (["sonnet", "opus", "haiku", null].includes(patch?.togetherClaudeModel)) next.togetherClaudeModel = patch.togetherClaudeModel;
+    if (["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5", null].includes(patch?.togetherGrokModel)) next.togetherGrokModel = patch.togetherGrokModel;
+    if (["minimal", "low", "medium", "high", null].includes(patch?.togetherGrokEffort)) next.togetherGrokEffort = patch.togetherGrokEffort;
+    if (["gemini-helium-low", "gemini-4-hydrogen-low", "gemini-4-carbon-low", "gemini-4-neon-low", null].includes(patch?.togetherAntigravityModel)) next.togetherAntigravityModel = patch.togetherAntigravityModel;
+    if (["low", "medium", "high", null].includes(patch?.togetherAntigravityEffort)) next.togetherAntigravityEffort = patch.togetherAntigravityEffort;
     const EFF = ["low", "medium", "high", "xhigh", "ultra", null];
     if (["auto", ...EFF].includes(patch?.codexEffort)) next.codexEffort = patch.codexEffort;
     if (EFF.includes(patch?.togetherCodexEffort)) next.togetherCodexEffort = patch.togetherCodexEffort;
@@ -400,7 +406,16 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
   async function costPlan({ surface = "claude-chat", prompt = "", sessionId = null, stage = null, agent = "claude" } = {}) {
     await ensure();
     const p = await policy(), text = String(prompt);
-    const provider = surface.startsWith("codex") || surface === "together-codex" || (surface === "stage" && agent === "codex") ? "codex" : "claude";
+    // Together's model choices are explicit for that room, including when the saver is off.
+    if (surface === "together" || String(surface).startsWith("together-")) {
+      const plan = { model: null, effort: null, autocompact: null, reason: "together setting" };
+      if (surface === "together") plan.model = MODEL(p.togetherClaudeModel);
+      else if (surface === "together-codex") plan.effort = p.togetherCodexEffort ?? null;
+      else if (surface === "together-grok") { plan.model = p.togetherGrokModel ?? null; plan.effort = p.togetherGrokEffort ?? null; }
+      else if (surface === "together-antigravity") { plan.model = p.togetherAntigravityModel ?? null; plan.effort = p.togetherAntigravityEffort ?? null; }
+      return plan;
+    }
+    const provider = surface.startsWith("codex") || (surface === "stage" && agent === "codex") ? "codex" : "claude";
     const pr = pressure(provider), forTogether = pr.five >= 100 - p.togetherReservePercent;
     if (p.saver === "off") return { model: null, effort: null, autocompact: null, reason: "saver off" };
     const plan = { model: null, effort: null, autocompact: surface === "claude-chat" ? p.chatContextTokens : null, reason: [] };
@@ -426,9 +441,7 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
       else if (quick || forTogether) { plan.effort = "low"; plan.reason.push(forTogether ? `keeping ${p.togetherReservePercent}% for Together: low effort` : "short reply: low effort"); }
       else if (!heavy) { plan.effort = "medium"; plan.reason.push("light request: medium effort"); }
       else if (pr.worst >= p.pressurePercent) { plan.effort = "high"; plan.reason.push(`limits ${pr.why}: high, not maximum effort`); }
-    } else if (surface === "together") plan.model = MODEL(p.togetherClaudeModel);
-    else if (surface === "together-codex") plan.effort = p.togetherCodexEffort ?? null;
-    else if (surface === "stage") { if (agent === "codex") plan.effort = p.stageCodexEffort?.[stage] ?? null; else plan.model = MODEL(p.stageModels?.[stage]); }
+    } else if (surface === "stage") { if (agent === "codex") plan.effort = p.stageCodexEffort?.[stage] ?? null; else plan.model = MODEL(p.stageModels?.[stage]); }
     plan.reason = plan.reason.join("; ") || "default";
     return plan;
   }

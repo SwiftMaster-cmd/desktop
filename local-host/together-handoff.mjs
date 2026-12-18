@@ -197,7 +197,7 @@ export function createTogetherHandoffs({ engine, repoPath, allocator = resources
             continue;
           }
           const at=now();state.handoffs.push({id:randomUUID(),roomId:room.id,objectiveId:id,title:o.title,status:'queued',agent:requestedAgent,requestedAgent,reason:'Sent to development; checking resources.',scope:scope(o),planVersion:o.planVersion,authorization:{source:'owner-together-handoff',at,requestId,providers:requestedAgent?[requestedAgent]:['codex','claude'],maxStages:12,maxCycles:2,maxDurationMs:3600000,noDeployment:true,noAutomaticReconciliation:!release.integrate,release:{...release}},createdAt:at,updatedAt:at});
-          state.handoffs.at(-1).planningEvidence={roomVersion:room.version??null,roundId:room.rounds?.at(-1)?.id??null,discussionRecorded:!!room.messages?.some(m=>['codex','claude'].includes(m.author)),planPath:room.planDir+'/PLAN.md'};
+          state.handoffs.at(-1).planningEvidence={roomVersion:room.version??null,roundId:room.rounds?.at(-1)?.id??null,discussionRecorded:!!room.messages?.some(m=>['codex','claude','grok','antigravity'].includes(m.author)),planPath:room.planDir+'/PLAN.md'};
         }
         state.operations[key]={roomId:room.id,requestedAgent,release:{...release},result:promoted};
         engine.event(state,'together-handoff',{roomId:room.id,objectiveIds:promoted.objectiveIds,requestId,requestedAgent,authorizationSource:'owner'});

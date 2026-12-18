@@ -1,4 +1,4 @@
-// "Together": you, Codex and Claude in one planning conversation, shown in the same chat screen.
+// "Together": you, Claude, Grok, Antigravity and Codex in one planning conversation.
 // Speaks the Claude chat's stream format on top of Codex's PlanningRoom (discussion only, no tools).
 // Owner-only (same boundary as /local/codex); the co-op guest wall runs before this in serve.mjs.
 import { randomUUID } from "node:crypto";
@@ -10,16 +10,16 @@ import { parseHandoffIntent } from "./together-intent.mjs";
 import {createDevelopmentFeedback} from './development-loop.mjs';
 
 const ID = /^[0-9a-f-]{36}$/i;
-const NAMES = { codex: "Codex", claude: "Claude", development: "Development" };
+const NAMES = { codex: "Codex", claude: "Claude", grok: "Grok", antigravity: "Antigravity", development: "Development" };
 const CHOICES = "\n\n```choices\n- Another round\n- Send to Development\n- Send, integrate and push\n```";
 const live = (round) => round && ["queued", "running"].includes(round.status);
 
-// "@codex …" / "@claude …" asks just one of them; "Another round" lets both continue without a new message.
+// A normal message runs the flow. "@name …" asks just that voice. "Another round" runs the flow again without a new message.
 export function parseTarget(prompt) {
   const text = String(prompt ?? "").trim();
-  if (/^another round\.?$/i.test(text)) return { target: "both", prompt: "" };
-  const m = /^@(codex|claude)\b[\s,:]*/i.exec(text);
-  return m ? { target: m[1].toLowerCase(), prompt: text.slice(m[0].length).trim() || text } : { target: "both", prompt: text };
+  if (/^another round\.?$/i.test(text)) return { target: "flow", prompt: "" };
+  const m = /^@(codex|claude|grok|antigravity)\b[\s,:]*/i.exec(text);
+  return m ? { target: m[1].toLowerCase(), prompt: text.slice(m[0].length).trim() || text } : { target: "flow", prompt: text };
 }
 
 export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPath = null, handoffOptions = {} } = {}) {
@@ -60,7 +60,9 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     const { target, prompt } = parseTarget(input.prompt);
     if (input.sessionId && !ID.test(input.sessionId)) return json(res, 400, { error: "Bad conversation id." });
     let r = input.sessionId ? await room.get(input.sessionId) : await room.create();
-    if (live(r.rounds.at(-1))) return json(res, 409, { error: "Codex and Claude are still talking in this conversation.", running: true });
+    // An empty follow-up waits. A real message cuts off whoever is speaking and starts the flow over.
+    if (live(r.rounds.at(-1)) && !prompt) return json(res, 409, { error: "Someone is still replying. Send a message to cut in.", running: true });
+    if (live(r.rounds.at(-1)) && prompt) { await room.interrupt(r.id); r = await room.get(r.id); }
     const requestId = randomUUID(), started = Date.now();
     // Subscribe before submitting so no reply text is missed.
     const sent = {}; let speaking = null, any = false, done = false, finalRoom = null, planSent = false;
@@ -72,7 +74,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
       if (full.length > sent[speaker].length && full.startsWith(sent[speaker])) { text(full.slice(sent[speaker].length)); sent[speaker] = full; }
     };
     let finish;
-    const ended = new Promise((resolve) => { finish = resolve; });
+    const ended = new Promise((resolve) => { finish = () => { if (done) return; done = true; resolve(); }; });
     const onEvent = (ev) => {
       if (ev.roomId !== r.id || done) return;
       if (ev.type === "delta" && ev.live?.roundId === requestId && ev.live.speaker) speak(ev.live.speaker, ev.live.text ?? "");
@@ -141,9 +143,8 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     try {
       if (p === "/local/together" && req.method === "POST") await run(req, res);
       else if (p === "/local/together/stop" && req.method === "POST") {
-        const { sessionId } = await body(req);
-        const r = ID.test(sessionId ?? "") ? await room.get(sessionId) : null, round = r?.rounds.find(live);
-        if (round) await room.stop(r.id, round.id).catch(() => {});
+        const { sessionId, runId } = await body(req);
+        await room.stopMatching({ roomId: ID.test(sessionId ?? "") ? sessionId : "", roundId: ID.test(runId ?? "") ? runId : "" }).catch(() => {});
         json(res, 200, { ok: true });
       } else if (p === "/local/together/sessions" && req.method === "GET") {
         json(res, 200, { sessions: (await room.list()).slice(0, 40).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt, running: s.running })) });

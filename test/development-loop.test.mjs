@@ -37,7 +37,7 @@ async function fixture(t,{manual=false,integration='1'}={}){
 
 test('all nine connections work over HTTP through real Git verification, integration, local push and next-round feedback',async t=>{
  const f=await fixture(t);assert.equal(DEVELOPMENT_LOOP_STEPS.length,9);
- assert.equal((await f.prepare()).status,200);assert.equal(f.planningCalls.length,2);assert.match(await readFile(join((await f.room.get(f.roomId)).planDir,'PLAN.md'),'utf8'),/feature.txt/);
+ assert.equal((await f.prepare()).status,200);assert.equal(f.planningCalls.length,4);assert.match(await readFile(join((await f.room.get(f.roomId)).planDir,'PLAN.md'),'utf8'),/feature.txt/);
  const sent=await f.send();assert.equal(sent.status,200);const job=sent.json.handoffs[0];assert.ok(job.objectiveId);assert.ok(job.runId);
  await until(()=>f.run()?.push?.status==='pushed'&&!f.engine.releaseWork.size);
  await f.handler.flushFeedback();

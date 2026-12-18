@@ -144,11 +144,9 @@ const rand = (i, n) => { const v = Math.sin(i * 9301 + n * 49297) * 233280; retu
 const frogStats = () => { try { return JSON.parse(localStorage.getItem("ct.frog") || "{}"); } catch { return {}; } };
 const saveStats = (s) => { try { localStorage.setItem("ct.frog", JSON.stringify(s)); } catch {} };
 
-// ---------- Together (planning) kit ----------
-// Planning isn't work, so no pond: a stage track shows whose turn it is (You → Codex → Claude → you),
-// and each reply sits in its own labelled card.
-const VOICES = { you: "You", codex: "Codex", claude: "Claude", development: "Development" };
-const SETTLED = new Set(["completed", "failed", "stopped", "deferred", "uncertain"]);
+// ---------- Together (planning) ----------
+// Same chat screen as the other assistants. Speaker names stay as headings in the thread.
+const VOICES = { you: "You", claude: "Claude", grok: "Grok", antigravity: "Antigravity", codex: "Codex", development: "Development" };
 
 // Development has its own lifetime: watching a handed-off job never puts the planning
 // composer in its Stop state, and no model-generated reply is treated as a job receipt.
@@ -362,57 +360,6 @@ newRequestId = () => crypto.randomUUID() } = {}) {
     },
     lock() { generation++; serial++; clear(); roomId = null; visible = false; sending = false; jobs = []; error = ""; requestId = null; busyAction = null; actionRequests.clear(); paint(); },
   };
-}
-
-function createStage() {
-  const root = el("div", "ct-stage"); root.setAttribute("role", "status");
-  const track = el("div", "ct-stage-track"), label = el("div", "ct-stage-label");
-  root.append(track, label);
-  let steps = [], activity = null;
-  const paint = () => {
-    const done = steps.length > 0 && steps.every((x) => SETTLED.has(x.status));
-    const all = [{ speaker: "you", status: "completed" }, ...steps, { speaker: "you", status: done ? "thinking" : "queued", turn: true }];
-    track.replaceChildren();
-    all.forEach((x, i) => {
-      if (i) track.append(el("span", "ct-stage-line" + (SETTLED.has(all[i - 1].status) ? " is-on" : "")));
-      track.append(el("span", `ct-stage-pill ct-v-${x.speaker} is-${x.status}`, x.turn ? "Your turn" : VOICES[x.speaker] ?? x.speaker));
-    });
-    const at = steps.findIndex((x) => x.status === "thinking"), live = steps[at];
-    label.textContent = live && activity?.speaker === live.speaker ? `${VOICES[live.speaker]} · ${activity.label}…` : live
-      ? (at > 0 && steps[at - 1].status === "completed" ? `${VOICES[live.speaker]} is reading ${VOICES[steps[at - 1].speaker]} and weighing in…` : `${VOICES[live.speaker]} is thinking it over…`)
-      : done ? "Your turn. Push back on either idea, or ask for another round." : steps.length ? "Up next…" : "Sharing your message with both…";
-  };
-  paint();
-  return {
-    el: root,
-    setSteps(next) { steps = (next ?? []).map(({ speaker, status }) => ({ speaker, status })); paint(); },
-    setActivity(speaker, label) { activity = { speaker, label }; paint(); },
-    hopTo() {}, setTodos() {}, stepStart() {}, stepEnd() {}, fixBugs() {},
-    finish() { root.classList.add("ct-stage-done"); setTimeout(() => root.remove(), 700); },
-  };
-}
-// "#### Codex" / "#### Claude" sections → one card per voice; notes and choices stay outside.
-function groupVoices(root) {
-  let card = null;
-  for (const n of [...root.children]) {
-    const name = n.matches("p.ct-h") ? n.textContent.trim().toLowerCase() : "";
-    if (name === "codex" || name === "claude" || name === "development") {
-      card = el("div", `ct-voice ct-v-${name}`); card.append(el("div", "ct-voice-tag", VOICES[name]));
-      n.replaceWith(card); continue;
-    }
-    if (n.matches(".ct-choices, .ct-callout")) { card = null; continue; }
-    if (card) card.append(n);
-  }
-  // Every voice stays up front: its opening line and first view/widget show; anything after folds inside its own card.
-  for (const c of root.querySelectorAll(":scope > .ct-voice")) {
-    const kids = [...c.children].slice(1);
-    const lead = kids.find((n) => n.matches("p")), main = kids.find((n) => n.matches(".ct-view, .ct-w, ul, ol, pre"));
-    const rest = kids.filter((n) => n !== lead && n !== main);
-    if (rest.length < 2) continue;
-    const more = el("details", "ct-voice-more"), sum = el("summary");
-    sum.append(el("span", "", `More from ${c.querySelector(".ct-voice-tag").textContent}`), el("span", "ct-tier-count", String(rest.length)));
-    more.append(sum, ...rest); c.append(more);
-  }
 }
 
 function createPond(start = 0) {
@@ -923,8 +870,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const chat = provider;
   const storageKey = provider + '.' + (initialSession || 'new-' + Math.random().toString(36).slice(2));
   const chatPref = (key, value) => pref(storageKey + '.' + key, value);
-  // "together" = you + Codex + Claude in one planning conversation (discussion only, no tools).
-  const who = () => ({ antigravity: "Antigravity", grok: "Grok", codex: "Codex", together: "Codex & Claude", local: "Local AI" })[chat] ?? "Claude";
+  // "together" = you plus Claude, Grok, Antigravity and Codex, in that order.
+  const who = () => ({ antigravity: "Antigravity", grok: "Grok", codex: "Codex", together: "Together", local: "Local AI" })[chat] ?? "Claude";
   const api = () => ({ antigravity: "/local/antigravity", grok: "/local/grok", codex: "/local/codexchat", together: "/local/together", local: "/local/ollama" })[chat] ?? "/local/claude";
 
   // ---------- layout ----------
@@ -1311,7 +1258,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       pick("Background runs", hours(p.backgroundHours ?? { from: 0, to: 0 }), [["any", "Any time"], ["23-7", "Nights 23–7"], ["8-23", "Days 8–23"], ["9-17", "Work hours 9–17"]], (v) => { const [f, t] = v === "any" ? [0, 0] : v.split("-").map(Number); save({ backgroundHours: { from: f, to: t } }); }),
       pick("Claude chat model", p.chatModel ?? "auto", [["auto", "Auto (saver)"], ["default", "Strongest"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]], (v) => save({ chatModel: v })),
       pick("Codex effort", p.codexEffort ?? "auto", [["auto", "Auto (saver)"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["null", "Your config"]], (v) => save({ codexEffort: v === "null" ? null : v })),
-      pick("Together · Claude", p.togetherClaudeModel ?? "null", [["sonnet", "Sonnet"], ["haiku", "Haiku"], ["null", "Strongest"]], (v) => save({ togetherClaudeModel: v === "null" ? null : v })),
+      pick("Together · Claude", p.togetherClaudeModel ?? "null", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["null", "Strongest"]], (v) => save({ togetherClaudeModel: v === "null" ? null : v })),
+      pick("Together · Grok", p.togetherGrokModel ?? "grok-4.6", [["grok-4.6", "Grok 4.6"], ["grok-4.5", "Grok 4.5"], ["grok-4.7", "Grok 4.7"]], (v) => save({ togetherGrokModel: v })),
+      pick("Together · Antigravity", p.togetherAntigravityModel ?? "gemini-helium-low", [["gemini-helium-low", "Helium low"], ["gemini-4-hydrogen-low", "Hydrogen low"], ["gemini-4-neon-low", "Neon low"]], (v) => save({ togetherAntigravityModel: v })),
       pick("Together · Codex", p.togetherCodexEffort ?? "null", [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["null", "Your config"]], (v) => save({ togetherCodexEffort: v === "null" ? null : v })),
       pick("Chat context cap", p.chatContextTokens, [[100000, "100k"], [120000, "120k"], [160000, "160k"], [250000, "250k"], [500000, "500k"]], (v) => save({ chatContextTokens: +v })),
     );
@@ -1452,7 +1401,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   quick.addEventListener("scroll", () => requestAnimationFrame(markCenter), { passive: true });
   input.addEventListener("focus", () => { form.classList.add("ct-focus"); paintQuick(); });
   input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input && Date.now() > focusHeldUntil) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
-  input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); };
+  input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); if (chat === "together" && (running || following)) setBusy(true); };
   input.value = chatPref("draft") || "";
   input.addEventListener("blur", () => { if (!input.value) form.classList.remove("ct-tools-open"); });
   const HINTS = ["Message"];
@@ -1635,7 +1584,6 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
     renderInto(t.answerText, text);
-    if (chat === "together") groupVoices(t.answerText);
     prose(t.answerText, !running || t !== turns.at(-1));
     t.answerText.querySelectorAll(".ct-calc").forEach(calcRows);
     if (!t.lazy && (!running || t !== turns.at(-1))) mountViews(t.answerText);
@@ -1645,7 +1593,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // The pond survives history refreshes (every 3s while a run is going) so the frog keeps hopping.
   let livePond = null;
   function attachPond(t, steps) {
-    if (!livePond || livePond.session !== sessionId) livePond = { session: sessionId, pond: chat === "together" ? createStage() : createPond(steps) };
+    if (!livePond || livePond.session !== sessionId) livePond = { session: sessionId, pond: createPond(steps) };
     t.pond = livePond.pond; t.el.insertBefore(t.pond.el, t.answer); t.pond.hopTo(steps);
     // Working shows as a typing bubble; tap the dots to open the pond (hidden by default).
     if (!livePond.dots) {
@@ -2252,24 +2200,17 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     finally { button.disabled = false; }
   }
 
-  // Together's start screen: who's in the room, what they do, and a few ways to begin.
+  // Together opens on the same start screen as the other chats: one mark, one line, a few ways in.
   function togetherWelcome() {
-    const w = el("div", "ct-tw"), trio = el("div", "ct-tw-trio");
-    for (const [id, label] of [["you", "You"], ["codex", "Codex"], ["claude", "Claude"]]) {
-      const p = el("div", `ct-tw-who ct-v-${id}`), ico = el("span", "ct-tw-ico");
-      ico.innerHTML = id === "you" ? '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.4 3.9-5 7-5s5.8 1.6 7 5"/></svg>' : dockIcon(id);
-      p.append(ico, el("span", "", label)); trio.append(p);
-      if (id !== "claude") trio.append(el("span", "ct-tw-link"));
-    }
-    const facts = el("div", "ct-tw-facts");
-    for (const [k, v] of [["Research", "code, notes, connectors, web"], ["Challenge", "each reads and tests the other"], ["Plan", "one shared PLAN.md, then hand off"]]) { const f = el("div", "ct-tw-fact"); f.append(el("strong", "", k), el("span", "", v)); facts.append(f); }
+    const w = el("div", "ct-tw ct-solo ct-v-together"), ico = el("span", "ct-tw-ico ct-solo-ico");
+    ico.innerHTML = dockIcon("together");
     const starts = el("div", "ct-choices ct-tw-starts");
     for (const [label, text] of [["Plan a new feature", "Plan a new feature for Desktop: "], ["Challenge my idea", "Challenge this idea before I build it: "], ["What should I fix first?", "Look at my Desktop repo and notes. What should I fix or finish first, and why?"]]) {
       const b = el("button", "ct-choice", label); b.type = "button";
       b.onclick = (e) => { e.stopPropagation(); input.value = text; input.oninput(); input.focus(); if (!text.endsWith(": ")) form.requestSubmit(); };
       starts.append(b);
     }
-    w.append(trio, el("p", "ct-tw-line", "Bring an idea. Codex and Claude research it, push back on each other, and build a plan you can hand off."), facts, starts);
+    w.append(ico, el("h2", "ct-solo-name", "Together"), el("p", "ct-tw-line", "Claude talks it through, Grok challenges it, Antigravity checks, and Codex says what the build would take. Send a message any time to cut in."), starts);
     return w;
   }
   // Start screen for a single agent: its mark, one line, and a few ways to begin.
@@ -2291,10 +2232,11 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : soloWelcome()); };
 
   function setBusy(on) {
+    const cutIn = on && chat === "together" && input.value.trim();
     form.classList.toggle("ct-working", on); setTimeout(() => paintQuick(), 0);
     showHint(on ? "" : HINTS[0]);
-    send.classList.toggle("ct-busy", on); send.setAttribute("aria-label", on ? "Stop" : "Send"); send.title = on ? "Stop" : "Send";
-    send.innerHTML = on ? STOP_ICON : SEND_ICON;
+    send.classList.toggle("ct-busy", on && !cutIn); send.setAttribute("aria-label", cutIn || !on ? "Send" : "Stop"); send.title = cutIn || !on ? "Send" : "Stop";
+    send.innerHTML = cutIn || !on ? SEND_ICON : STOP_ICON;
   }
 
   // The TV (tv-mode.mjs) is never typed on, so it must notice turns started on other devices by itself:
@@ -2497,9 +2439,23 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   form.onsubmit = async (e) => {
     e.preventDefault();
     const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
+    const cuttingIn = chat === "together" && (running || following) && input.value.trim();
+    if ((following || running) && !cuttingIn) {
+      uxEvent("a", "stop");
+      post(`${api()}/stop`, { ...(sessionId ? { sessionId } : {}), ...((running?.runId || followRunId) ? { runId: running?.runId || followRunId } : {}) });
+      controller?.abort();
+      return;
+    }
+    if (cuttingIn) {
+      const liveTurn = turns.at(-1);
+      if (liveTurn && !liveTurn.el.querySelector(".ct-meta")) liveTurn.el.append(el("p", "ct-meta", "Stopped."));
+      generation++;
+      const old = controller;
+      running = null; following = false; controller = null;
+      if (sessionId) post(`${api()}/stop`, { sessionId });
+      old?.abort();
+    }
     const turnGeneration = generation;
-    if (following) { uxEvent("a", "stop"); post(`${api()}/stop`, sessionId ? { sessionId } : { runId: followRunId }); return; }
-    if (running) { uxEvent("a", "stop"); if (running.runId || sessionId) post(`${api()}/stop`, running.runId ? { runId: running.runId } : { sessionId }); controller?.abort(); return; }
     const typed = input.value.trim();
     if (!typed && !attachments.length) { if (!reduceMotion()) { form.classList.remove("ct-shake"); void form.offsetWidth; form.classList.add("ct-shake"); } input.focus(); return; }
     if (typed && !reduceMotion()) {

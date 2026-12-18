@@ -59,7 +59,7 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
       {ok:idle,label:idle?'Nothing running':'Work in progress',detail:lastActivity?summary(lastActivity):'not checked yet'},
     ]:[];
     return {automaticRefresh:!manual,mode:manual?'manual':'automatic',bootBuildId:bootId,pendingBuildId:pendingId,pendingSince:pendingAt,lastCheckedAt:lastCheck,
-      state:restarting?'restarting':pendingId?(manual?'ready-to-apply':'waiting-for-idle'):'current',
+      state:restarting?'restarting':pendingId?(manual?'ready-to-apply':'applying'):'current',
       canApply:pending&&!restarting,safe:pending&&idle,checks,error:lastError};
   };
   async function observe(){
@@ -71,7 +71,7 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
       const verified=await readBuild({verifyOutputs:true});if(closed)return null;
       if(verified?.id!==build.id){idleSince=null;return null;}
       pendingId=build.id;pendingAt=build.completedAt??lastCheck;idleSince=null;lastError=null;
-      log(manual?'refresh: completed update ready; waiting for a manual restart.':'auto-refresh: completed update detected; waiting for assistants to be idle.');
+      log(manual?'refresh: completed update ready; waiting for a manual restart.':'auto-refresh: completed update detected; restarting.');
     }
     lastActivity=await activity();if(closed)return null;
     return build;
@@ -82,11 +82,11 @@ export function createAutoRefresh({bootId=null,readBuild,activity,restart,idleMs
     const run=(async()=>{
       try{
         const build=await observe();if(!build||manual||applying)return;
-        if(!lastActivity.known||lastActivity.busy!==0){idleSince=null;return;}
+        // Each completed update restarts the server. The settle window only folds a burst of writes into one restart.
         idleSince??=now();if(now()-idleSince<idleMs)return;
         const latest=await readBuild({verifyOutputs:true});if(closed||applying)return;
         if(latest?.id!==pendingId){idleSince=null;return;}
-        restarting=true;lastError=null;await restart({force:false});
+        restarting=true;lastError=null;await restart({force:true});
       }catch(e){restarting=false;idleSince=null;lastError=e.message;log('auto-refresh: '+e.message);}
       finally{busy=false;if(tickPromise===run)tickPromise=null;}
     })();

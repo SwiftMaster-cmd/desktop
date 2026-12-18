@@ -4285,7 +4285,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-v-codex{--voice:#6f8fd6}.ct-v-antigravity{--voice:#4ec9b0}.ct-v-grok{--voice:#b8bcc4}.ct-v-claude{--voice:#d28a62}.ct-v-you{--voice:var(--muted)}
 .ct-stage{display:grid;gap:.45rem;padding:.7rem .8rem;margin:.4rem 0;border-radius:14px;background:var(--ct-soft,var(--tint));transition:opacity .5s,transform .5s}
 .ct-stage.ct-stage-done{opacity:0;transform:translateY(-4px)}
-.ct-stage-track{display:flex;align-items:center;gap:.35rem;min-width:0}
+.ct-stage-track{display:flex;align-items:center;gap:.35rem;min-width:0;overflow-x:auto;scrollbar-width:none}.ct-stage-track::-webkit-scrollbar{display:none}
 .ct-stage-pill{flex:none;font-size:.78rem;font-weight:650;padding:.28rem .62rem;border-radius:999px;color:var(--muted);background:var(--surface,transparent);box-shadow:inset 0 0 0 1px var(--border,#8884);white-space:nowrap;position:relative}
 .ct-stage-pill.is-completed{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--voice)}
 .ct-stage-pill.is-thinking{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--voice)}
@@ -4472,7 +4472,7 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 /* ---------- Together start screen ---------- */
 .ct-v-you{--voice:var(--text)}
 .ct-tw{margin:auto;display:grid;justify-items:center;gap:1rem;max-width:30rem;padding:1rem .5rem;text-align:center;animation:ct-rise .4s var(--ct-ease,ease) both}
-.ct-tw-trio{display:flex;align-items:center;gap:.5rem}
+.ct-tw-trio{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .ct-tw-who{display:grid;justify-items:center;gap:.3rem;font-size:.78rem;font-weight:650;color:var(--muted)}
 .ct-tw-ico{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--ct-soft,var(--tint));color:var(--voice);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--voice) 45%,transparent)}
 .ct-tw-ico svg{width:22px;height:22px}

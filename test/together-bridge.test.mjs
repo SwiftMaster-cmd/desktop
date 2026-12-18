@@ -10,12 +10,14 @@ import { DevelopmentEngine } from '../local-host/development-engine.mjs';
 import { PlanningRoom } from '../local-host/planning-room.mjs';
 import { promoteRoom } from '../local-host/together-promote.mjs';
 
-test('Together routes @mentions to one AI and "Another round" to both without a new message', () => {
-  assert.deepEqual(parseTarget('Plan my week'), { target: 'both', prompt: 'Plan my week' });
+test('Together routes a message through the flow, @mentions to one voice, and "Another round" through the flow again', () => {
+  assert.deepEqual(parseTarget('Plan my week'), { target: 'flow', prompt: 'Plan my week' });
   assert.deepEqual(parseTarget('@codex what would you change?'), { target: 'codex', prompt: 'what would you change?' });
   assert.deepEqual(parseTarget('@Claude: risks?'), { target: 'claude', prompt: 'risks?' });
-  assert.deepEqual(parseTarget('Another round'), { target: 'both', prompt: '' });
-  assert.equal(parseTarget('@codexy hi').target, 'both');
+  assert.deepEqual(parseTarget('@grok what are we assuming?'), { target: 'grok', prompt: 'what are we assuming?' });
+  assert.deepEqual(parseTarget('@Antigravity: go check'), { target: 'antigravity', prompt: 'go check' });
+  assert.deepEqual(parseTarget('Another round'), { target: 'flow', prompt: '' });
+  assert.equal(parseTarget('@codexy hi').target, 'flow');
 });
 
 const ROOM_ONE = '3f0c2a52-1111-4222-8333-444455556666', ROOM_TWO = '4f0c2a52-1111-4222-8333-444455556666';
