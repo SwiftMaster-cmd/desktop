@@ -18,7 +18,7 @@ export const AGENT_LABELS = { ai: "Local AI", claude: "Claude", codex: "Codex", 
 
 export function toolTier(asker) { return asker?.role === "owner" ? "owner" : asker?.role === "member" && (asker.book || asker.workspace) ? "member" : "guest"; }
 
-export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker), ownerOnly = false, delegation = null }) {
+export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker), ownerOnly = false, delegation = null, peers = [], handoffFrom = null }) {
   const toolRule = tier === "owner"
     ? label === AGENT_LABELS.ai
       ? `${asker.name} owns this laptop. Use only the owner tools supplied in this request. Local AI has its own tool set, which can differ from Claude and Codex; do not claim full CLI capabilities or access to unrelated private conversations.`
@@ -36,6 +36,8 @@ export function buildPrompt({ label, asker, people = [], transcript = "", questi
     ownerOnly && tier === "owner"
       ? `This is the owner's private lane inside the room. Only the owner can read this reply; guests cannot see it. Do not send private results to other people or copy them into the shared room. Never post passwords, keys, tokens or secrets from ~/Vault. You can't approve money moves: each person types "approve <code>" themselves.`
       : `Your reply is posted in the room, and everyone in it can read it. Never post passwords, keys, tokens, codes or anything from ~/Vault. You can't approve money moves: each person types "approve <code>" themselves.`,
+    handoffFrom ? `${handoffFrom} handed this to you silently so you can respond too. Add what you know, answer its point, or disagree; don't repeat what it said.` : "",
+    peers.length ? `Other agents in this room: ${peers.map((p) => p.label).join(", ")}. If one of them should also respond (a second opinion, their part of the work, or an answer to a question you have for them), end your reply with ${peers.map((p) => `[[ASK:${p.id}]]`).join(" or ")} on its own line. It's silent: the room never sees it, and that agent replies next. Only do this when it adds something.` : "",
     `Reply like a chat message: short and plain, with no headings.`,
     "", "Conversation so far:", transcript || "(nothing yet)", "", `${asker.name}'s message to you:`, question,
   ].filter(Boolean).join("\n");

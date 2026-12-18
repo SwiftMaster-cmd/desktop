@@ -312,3 +312,40 @@ test("replies quote the room's own message; reactions toggle per person", async 
     assert.equal((await t.call("owner", "react", { id: parent.id, emoji: "💩", active: true })).status, 400);
   } finally { t.close(); }
 });
+
+test("agents hand off silently with [[ASK:x]]: the tag never shows, they can go back and forth, and hops are capped", async () => {
+  const calls = [];
+  const t = await fixture({ agents: {
+    claude: async (ctx) => { calls.push(["claude", ctx]); return "Claude's take\n[[ASK:grok]]"; },
+    grok: async (ctx) => { calls.push(["grok", ctx]); return "Grok disagrees\n[[ASK:claude]]"; },
+  } });
+  try {
+    await t.call("owner", "send", { text: "@claude what do you think?" });
+    await waitFor(async () => (await t.history("owner")).messages.filter((m) => m.kind === "ai").length === 5);
+    await new Promise((r) => setTimeout(r, 50));
+    const replies = (await t.history("owner")).messages.filter((m) => m.kind === "ai");
+    assert.deepEqual(replies.map((m) => m.from), ["claude", "grok", "claude", "grok", "claude"], "1 asked + 4 hand-offs, then stops");
+    assert.ok(replies.every((m) => !m.text.includes("[[ASK")), "the hand-off tag is silent");
+    assert.deepEqual(calls[0][1].peers.map((p) => p.id), ["grok"]);
+    assert.equal(calls[1][1].handoffFrom, "Claude");
+    assert.match(calls[1][1].question, /^what do you think\?\n\n\(Hand-off: Claude asked you/);
+    assert.match(calls[2][1].question, /^what do you think\?\n\n\(Hand-off: Grok asked you/, "the person's question stays the request");
+    assert.deepEqual(calls[4][1].peers, [], "no more hand-offs offered at the cap");
+  } finally { await t.close(); }
+});
+
+test("a guest's agent can't hand off to Codex or Grok", async () => {
+  const calls = [];
+  const t = await fixture({ agents: {
+    claude: async (ctx) => { calls.push(["claude", ctx]); return "Guest answer [[ASK:codex]]"; },
+    codex: async (ctx) => { calls.push(["codex", ctx]); return "never"; },
+  } });
+  try {
+    await t.call("guest", "send", { text: "@claude hi" });
+    await waitFor(async () => (await t.history("guest")).messages.some((m) => m.kind === "ai"));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(calls.map((c) => c[0]), ["claude"]);
+    assert.deepEqual(calls[0][1].peers, []);
+    assert.equal((await t.history("guest")).messages.find((m) => m.kind === "ai").text, "Guest answer");
+  } finally { await t.close(); }
+});

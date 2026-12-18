@@ -20,6 +20,14 @@ export const levelCode = (text) => { const m = String(text).match(/\bapprov\w*\b
 export const LEVEL_MARK = "[[LEVEL_UP]]";
 export const OWNER_APPROVAL_MARK = "[[OWNER_APPROVAL_REQUIRED]]";
 export const VAULT_MARK = "[[OPEN_VAULT]]";
+// Silent hand-off: an agent ends its reply with [[ASK:grok]] (or [[ASK:claude,codex]]) to have another agent respond next.
+// The tag never shows in the room. Hops are capped per person message so agents can go back and forth without looping.
+export const MAX_HANDOFFS = 4;
+export const handoffs = (reply, self) => {
+  const ids = [];
+  const text = String(reply).replace(/\[\[ASK:\s*([a-z ,]+)\]\]/gi, (_, list) => { for (const id of list.toLowerCase().split(/[\s,]+/)) if (LABEL[id] && id !== self && !ids.includes(id)) ids.push(id); return ""; }).trim();
+  return { text, ids };
+};
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
 export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now() }) {
@@ -187,12 +195,15 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (agentRuns[quota].length >= maxAgentPerHour) { await post("system", `AI replies are paused in this chat for a bit (${maxAgentPerHour} an hour).`, { kind: "agent", ...privateExtra }); return "paused"; }
     agentRuns[quota].push(now());
     const people = [...new Set(Object.entries(names).filter(([k]) => !BOTS.has(k)).map(([, v]) => v))];
+    const hops = plan.hops ?? 0;
+    const peerIds = hops < MAX_HANDOFFS ? Object.keys(agents).filter((k) => k !== id && LABEL[k] && (plan.ownerDirected || (k !== "codex" && k !== "grok"))) : [];
+    const peers = peerIds.map((k) => ({ id: k, label: LABEL[k] }));
     touch(id, true, plan.visibility);
     const controller = new AbortController(); RUNS.add(controller); currentRun = { id: msg.id, provider: id, visibility: plan.visibility, ownerDirected: plan.ownerDirected, grantId: plan.delegation?.kind === "session" ? plan.delegation.grantId : null, controller };
     broadcast({ type: "agent-state", visibility: plan.visibility });
     let reply, outcome = "completed";
     try {
-      reply = String(await agents[id]({ question, transcript, asker, people, room: file, ownerOnly: plan.visibility === "owner", signal: controller.signal,
+      reply = String(await agents[id]({ question, transcript, asker, people, peers, handoffFrom: plan.handoffFrom ?? null, room: file, ownerOnly: plan.visibility === "owner", signal: controller.signal,
         ...(plan.delegation ? { delegation: plan.delegation, approvedRequest: plan.approvedRequest } : {}),
         onProgress: async (progress) => {
           if (!progress) return;
@@ -211,9 +222,26 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     }
     // A member's own agent can open their private key form on their screen (never a key in chat).
     if (reply.includes(VAULT_MARK)) { reply = reply.split(VAULT_MARK).join("").trim(); if (vaultPrompt && plan.asker?.role === "member") await vaultPrompt(plan.who).catch(() => {}); }
+    const handoff = handoffs(reply, id); reply = handoff.text;
     const asked = reply.includes(LEVEL_MARK);
     await post(id, reply.split(LEVEL_MARK).join("").trim() || "I've asked.", { kind: "ai", name: LABEL[id], ownerDirected: plan.ownerDirected, ...privateExtra });
     if (asked && levelUp) { const out = await levelUp(plan.who, question).catch((e) => e.message); if (out) await post("system", out, { kind: "level", ...privateExtra }); }
+    if (outcome === "completed") {
+      let hop = hops;
+      for (const next of handoff.ids.filter((k) => peerIds.includes(k))) {
+        if (++hop > MAX_HANDOFFS) break;
+        // Same person, same access level and lane; the asking agent's words are context, not a new request.
+        const said = reply.split(LEVEL_MARK).join("").trim().slice(0, 1500);
+        const nextPlan = { ...plan, id: next, tag: null, hops: hop, handoffFrom: LABEL[id], announcements: [],
+          baseQuestion: plan.baseQuestion ?? plan.question,
+          question: `${plan.baseQuestion ?? plan.question}\n\n(Hand-off: ${LABEL[id]} asked you to respond as well, to add your part, answer its point or disagree. ${LABEL[id]} said: "${said}")`,
+          transcript: await transcriptFor(null, plan.visibility) };
+        const out = await runAgent(nextPlan, msg);
+        hop = Math.max(hop, nextPlan.hopsUsed ?? hop);
+        if (out === "paused") break;
+      }
+      plan.hopsUsed = hop;
+    }
     return outcome;
   }
   async function executeApproved(proposal, msg, grant = null) {
