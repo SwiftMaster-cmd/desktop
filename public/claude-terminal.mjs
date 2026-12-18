@@ -1581,22 +1581,22 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     t.el.insertBefore(m, livePond?.dots?.parentNode === t.el ? livePond.dots : t.answer);
   }
   // Together: each speaker's "#### Name" section becomes its own bubble with its name and colour, like People.
-  function splitVoices(root) {
-    const kids = [...root.childNodes]; if (!kids.some((n) => n.tagName === "H4")) return;
-    const ID = { Claude: "claude", Grok: "grok", Antigravity: "antigravity", Codex: "codex" }, out = []; let box = null;
-    for (const n of kids) {
-      if (n.tagName === "H4") { const name = n.textContent.trim(), id = ID[name] ?? "together"; box = el("div", `ct-voice ct-v-${id}`); box.dataset.who = name; box.append(el("div", "ct-voice-name", name)); out.push(box); continue; }
-      if (!box) { box = el("div", "ct-voice ct-v-together"); out.push(box); }
-      box.append(n);
+  const VOICE_ID = { Claude: "claude", Grok: "grok", Antigravity: "antigravity", Codex: "codex" };
+  function renderVoices(root, text) {
+    const parts = String(text).split(/^#{2,4}\s+(Claude|Grok|Antigravity|Codex)\s*$/m);
+    if (parts.length < 3) { delete root.closest(".ct-msg")?.dataset.voices; root.closest(".ct-msg")?.classList.remove("ct-voices"); renderInto(root, text); return; }
+    const boxes = [];
+    if (parts[0].trim()) { const b = el("div", "ct-voice ct-v-together"), body = el("div", "ct-text"); renderInto(body, parts[0].trim()); b.append(body); boxes.push(b); }
+    for (let i = 1; i < parts.length; i += 2) {
+      const name = parts[i], b = el("div", `ct-voice ct-v-${VOICE_ID[name]}`), body = el("div", "ct-text");
+      b.dataset.who = name; renderInto(body, parts[i + 1].trim()); b.append(el("div", "ct-voice-name", name), body); boxes.push(b);
     }
-    root.replaceChildren(...out); t_markVoices(root);
+    root.replaceChildren(...boxes); root.dataset.raw = text; root.closest(".ct-msg")?.classList.add("ct-voices");
   }
-  function t_markVoices(root) { root.closest(".ct-msg")?.classList.add("ct-voices"); }
   function setAnswer(t, text) {
     t.answer.hidden = !text.trim() && !t.answer.classList.contains("ct-pending");
     if (text.trim()) t.answer.classList.remove("ct-pending");
-    renderInto(t.answerText, text);
-    if (chat === "together") splitVoices(t.answerText);
+    if (chat === "together") renderVoices(t.answerText, text); else renderInto(t.answerText, text);
     prose(t.answerText, !running || t !== turns.at(-1));
     t.answerText.querySelectorAll(".ct-calc").forEach(calcRows);
     if (!t.lazy && (!running || t !== turns.at(-1))) mountViews(t.answerText);
