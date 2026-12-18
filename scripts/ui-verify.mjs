@@ -114,8 +114,8 @@ const probe = `(${function () {
       if (!r.closedHidden) bad.push('assistants visible before tapping the switcher');
       if (document.querySelector('.ct-dock .ct-bead')) bad.push('assistant bar still in the dock');
       if (document.body.dataset.scenario === 'chat-switcher-open') {
-        if (!r.openShown || r.beads !== 7) bad.push(`switcher did not open seven assistants (${r.beads})`);
-        if (JSON.stringify(r.order) !== JSON.stringify(['claude', 'antigravity', 'codex', 'together', 'local', 'people', 'terminal'])) bad.push(`unexpected assistant order: ${JSON.stringify(r.order)}`);
+        if (!r.openShown || r.beads !== 8) bad.push(`switcher did not open eight assistants (${r.beads})`);
+        if (JSON.stringify(r.order) !== JSON.stringify(['claude', 'antigravity', 'grok', 'codex', 'together', 'local', 'people', 'terminal'])) bad.push(`unexpected assistant order: ${JSON.stringify(r.order)}`);
         const p = document.querySelector('.ct-switch-pop').getBoundingClientRect(), c = document.querySelector('.ct-compose').getBoundingClientRect();
         if (p.left < 0 || p.right > innerWidth + 1) bad.push('assistant bar spills off screen');
         if (p.bottom > c.top + 2) bad.push('assistant bar covers the message box');
