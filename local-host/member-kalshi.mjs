@@ -68,17 +68,23 @@ export function memberKalshiTools(book, opts = {}) {
     { name: "my_kalshi_cancel", description: "Cancel one of YOUR resting Kalshi orders.", parameters: s({ orderId: { type: "string" }, ticker: { type: "string" } }, ["orderId", "ticker"]) },
     { name: "my_kalshi_rules", description: "YOUR Kalshi rules: caps, approval, stop switch. New accounts start unapproved with small caps until you approve your own numbers.", parameters: s() },
     { name: "my_kalshi_set_rule", description: "Change one of YOUR Kalshi rules (only with numbers you gave). e.g. approved true, maxOrderUSD 10, maxDayUSD 25, maxWeekUSD 100, maxTotalPct 40, stopLossPct 35, takeProfitPct 60, agentsAct true, preReview none. null = no cap.", parameters: s({ key: { type: "string" }, value: { type: "string" } }, ["key", "value"]) },
+    { name: "my_kalshi_presets", description: "Shared Kalshi rule presets anyone here published (name, who, rules).", parameters: s() },
+    { name: "my_kalshi_preset", description: "action save = publish YOUR current rules as preset NAME; apply = copy preset NAME into YOUR rules (never approves trading); delete = remove your own preset.", parameters: s({ action: { type: "string", enum: ["save", "apply", "delete"] }, name: { type: "string" } }, ["action", "name"]) },
+    { name: "my_kalshi_splits", description: "Run 2-6 rule sets side by side on YOUR Kalshi, each on a % share, e.g. 'safe:60:Safe,wild:40:Wild' (name:pct:preset). 'off' removes splits. Orders then take sleeve=NAME (default first split).", parameters: s({ splits: { type: "string" } }, ["splits"]) },
     { name: "my_kalshi_stop", description: "Stop new orders in YOUR Kalshi (stop=true) or resume them (stop=false).", parameters: s({ stop: { type: "boolean" } }, ["stop"]) },
   ];
   const fns = {
     my_kalshi: ({ what = "status" } = {}) => cli(book, [["status", "account", "positions", "history"].includes(what) ? what : "status"], opts),
     my_kalshi_market: ({ ticker }) => cli(book, ["market", String(ticker)], opts),
-    my_kalshi_buy: ({ ticker, side, count, price, prob, why, confirm }) => cli(book, ["buy", String(ticker), String(side), String(count), String(price), "--by=member",
+    my_kalshi_buy: ({ ticker, side, count, price, prob, why, confirm, sleeve }) => cli(book, ["buy", String(ticker), String(side), String(count), String(price), "--by=member", ...(sleeve ? ["--sleeve=" + String(sleeve)] : []),
       ...(prob != null ? ["--prob=" + Number(prob)] : []), ...(why ? ["--why=" + String(why).slice(0, 600)] : []), ...(confirm === true ? ["--confirm"] : [])], opts),
     my_kalshi_sell: ({ ticker, side, count, price, confirm }) => cli(book, ["sell", String(ticker), String(side), String(count), String(price), "--owner", "--by=member", ...(confirm === true ? ["--confirm"] : [])], opts),
     my_kalshi_cancel: ({ orderId, ticker }) => cli(book, ["cancel", String(orderId), String(ticker), "--by=member"], opts),
     my_kalshi_rules: () => cli(book, ["rules"], opts),
     my_kalshi_set_rule: ({ key, value }) => cli(book, ["set", String(key), String(value), "--owner", "--by=member"], opts),
+    my_kalshi_presets: () => cli(book, ["presets"], opts),
+    my_kalshi_preset: ({ action, name }) => cli(book, ["preset", String(action), String(name), "--owner", "--by=" + book], opts),
+    my_kalshi_splits: ({ splits }) => cli(book, ["splits", String(splits).replace(/\s+/g, ""), "--owner", "--by=" + book], opts),
     my_kalshi_stop: ({ stop }) => cli(book, [stop === false ? "resume" : "stop"], opts),
   };
   return { defs: defs.map((f) => ({ type: "function", function: f })), names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; const a = typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}; return fn(a); } };

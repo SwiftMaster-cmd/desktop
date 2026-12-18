@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { swingOwned } from './swing.mjs';
 import { worth, worthLine, historyDir } from './history.mjs';
+import { effectiveRules, buildSplits, savePreset, getPreset, listPresets, deletePreset, presetsFile } from './rulesets.mjs';
 
 // agentsAct: agents (Claude/Codex/Local AI) may sell and leave resting orders on their own, no --owner needed.
 // wakeActs: the live watch's Local AI wake may buy/sell/cancel/stop, not just report.
@@ -43,7 +44,7 @@ const chicagoDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/C
 function weekStart(ms) { const day = chicagoDay(ms), d = new Date(day + 'T12:00:00Z'), dow = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - dow); return d.toISOString().slice(0, 10); }
 export const estimateFee = (count, price, rate) => Math.ceil(rate * count * price * (1 - price) * 100 - 1e-9) / 100; // Kalshi general fee schedule, rounded up to the cent
 
-export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now(), reviewer = null, sleepMs = 1100 } = {}) {
+export function createKalshiTrader({ connection, home = homedir(), now = () => Date.now(), reviewer = null, sleepMs = 1100, presets = presetsFile() } = {}) {
   const ruleDir = path.join(home, '.local/share/kalshi-bot'), stateDir = path.join(home, '.local/state/kalshi-bot');
   const RULES = path.join(ruleDir, 'rules.json'), STOP = path.join(stateDir, 'STOP'), LOG = path.join(stateDir, 'trades.jsonl'), LOCK = path.join(stateDir, '.order.lock');
   const ensure = () => {
@@ -53,10 +54,11 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   const rules = () => { ensure(); const r = JSON.parse(fs.readFileSync(RULES, 'utf8')); return { ...DEFAULT_RULES, ...r, approved: r.approved === true }; };
   const entries = () => { try { return fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
   const log = e => { ensure(); fs.appendFileSync(LOG, JSON.stringify({ at: new Date(now()).toISOString(), ...e }) + '\n', { mode: 0o600 }); };
-  function spent(mode) {
+  function spent(mode, sleeve = null) {
     const t = now(), day = chicagoDay(t), week = weekStart(t); let d = 0, w = 0;
     for (const e of entries()) {
       if (e.type !== 'order' || e.dry || e.mode !== mode || e.action !== 'buy' || !e.at || !(e.accepted || e.uncertain)) continue;
+      if (sleeve && (e.sleeve ?? null) !== sleeve) continue; // a split counts only its own spend
       const ms = Date.parse(e.at), cost = Number(e.countedUSD ?? e.maxCostUSD) || 0;
       if (chicagoDay(ms) === day) d += cost; if (weekStart(ms) >= week && ms <= t) w += cost;
     }
@@ -99,8 +101,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   };
 
   // action buy|sell, outcome yes|no, price = price of the chosen outcome in dollars (0-1).
-  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null, legs: legProbs = null }) {
-    const R = rules(); mode ??= R.mode; const why = [], warn = [];
+  async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null, legs: legProbs = null, sleeve = null }) {
+    const R = effectiveRules(rules(), sleeve); mode ??= R.mode; const why = [], warn = [];
     if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
     count = Number(count); price = Number(price);
     if (!/^[A-Z0-9][A-Z0-9._-]{0,99}$/i.test(ticker ?? '')) throw new Error('Invalid market ticker.');
@@ -170,7 +172,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
     if (action === 'buy') {
-      const s = spent(mode);
+      const s = spent(mode, R.sleeve ?? null);
       const tier = parlay ? 'parlay' : oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
       const value = access.balanceUSD != null && access.portfolioValueUSD != null ? access.balanceUSD + access.portfolioValueUSD : null;
       if (tierPct != null && value === null) why.push('account value unreadable, so the ' + tier + ' % cap cannot be checked');
@@ -213,7 +215,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
     const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
       estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, parlay, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held, history };
-    const entry = { type: 'order', by, ...summary, clientOrderId: body.client_order_id };
+    const entry = { type: 'order', by, ...summary, ...(R.sleeve ? { sleeve: R.sleeve } : {}), clientOrderId: body.client_order_id };
     if (why.length) { log({ ...entry, dry: true, blocked: why }); return { ok: false, sent: false, blocked: why, warnings: warn, ...summary }; }
     const tierNow = parlay ? 'parlay' : oddsTier(price), preTiers = R.preReview === undefined ? ['longshot'] : Array.isArray(R.preReview) ? R.preReview : [];
     if (action === 'buy' && by !== 'swing' && preTiers.includes(tierNow)) { // swing trades are code-timed in seconds; a minutes-long review would miss them
@@ -254,7 +256,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         } catch (e) { log({ type: 'shard-transfer', by, ticker, error: String(e?.message ?? e).slice(0, 200) }); }
       }
       if (action === 'sell') { const now2 = (await book(access.reader, access.subaccount, false)).held.get(ticker) ?? 0, have = outcome === 'yes' ? Math.max(now2, 0) : Math.max(-now2, 0); if (have < count) return { ok: false, sent: false, blocked: [`another sale just ran; you now hold ${have} ${outcome.toUpperCase()}`], ...summary }; }
-      if (action === 'buy') { const s = spent(mode); if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD || R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
+      if (action === 'buy') { const s = spent(mode, R.sleeve ?? null); if (R.maxDayUSD != null && s.day + maxCost > R.maxDayUSD || R.maxWeekUSD != null && s.week + maxCost > R.maxWeekUSD) return { ok: false, sent: false, blocked: ['caps changed while waiting'], ...summary }; }
       try {
         const r = await access.writer.createOrder(body), filled = num(r.fill_count) ?? 0, remaining = num(r.remaining_count) ?? 0, avg = num(r.average_fill_price), avgFee = num(r.average_fee_paid);
         const filledCost = action === 'buy' ? (filled * (avg !== null ? (outcome === 'yes' ? avg : 1 - avg) : price) + (avgFee !== null ? avgFee * filled : estimateFee(filled, price, R.feeRate))) : 0;
@@ -295,7 +297,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   function status() {
     const R = rules(), s = spent(R.mode);
     return { mode: R.mode, approved: R.approved, stopped: fs.existsSync(STOP), judgment: { requireThesis: R.requireThesis === true, minEdgePct: R.minEdgePct, categories: R.categories }, autonomy: { aiProvider: R.aiProvider ?? 'antigravity', preReview: R.preReview, stopReview: R.stopReview, agentsAct: R.agentsAct === true, wakeActs: R.wakeActs === true, stopLossPct: R.stopLossPct, takeProfitPct: R.takeProfitPct, exitMode: R.exitMode }, caps: { swing: R.swing === true, minPrice: R.minPrice, requireFacts: R.requireFacts === true, perSeries: R.maxPerSeries, forceDeploy: R.forceDeploy === true, deployTargetPct: R.deployTargetPct, parlayPct: R.maxParlayPct, parlayMaxPremiumPct: R.parlayMaxPremiumPct, parlayMaxLegs: R.parlayMaxLegs, openMarkets: R.maxOpenMarkets, totalPct: R.maxTotalPct, longshotPct: R.maxLongshotPct, tossupPct: R.maxTossupPct, favoritePct: R.maxFavoritePct, longshotUSD: R.maxLongshotUSD, tossupUSD: R.maxTossupUSD, favoriteUSD: R.maxFavoriteUSD, perOrderUSD: R.maxOrderUSD, dayUSD: R.maxDayUSD, weekUSD: R.maxWeekUSD, contracts: R.maxContracts },
-      spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 }, recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
+      spent: { todayUSD: Math.round(s.day * 100) / 100, weekUSD: Math.round(s.week * 100) / 100 },
+      splits: (Array.isArray(R.splits) ? R.splits : []).map((x) => { const e = effectiveRules(R, x.name), sp = spent(R.mode, x.name); return { name: x.name, pct: x.pct, preset: x.preset ?? null, perOrderUSD: e.maxOrderUSD, dayUSD: e.maxDayUSD, weekUSD: e.maxWeekUSD, totalPct: e.maxTotalPct, spentTodayUSD: Math.round(sp.day * 100) / 100 }; }), recent: entries().filter(e => !e.dry).slice(-10), rulesFile: RULES };
   }
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
@@ -320,5 +323,21 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     const value = a.balanceUSD != null && a.portfolioValueUSD != null ? a.balanceUSD + a.portfolioValueUSD : null, inPlay = B.exposure + [...B.resting.values()].reduce((x, y) => x + y, 0);
     return { valueUSD: value, inPlayUSD: Math.round(inPlay * 100) / 100, cashUSD: a.balanceUSD, markets: B.held.size + B.resting.size };
   }
-  return { order, cancel, market, status, stop, resume, rules, set, deployed };
+  // Presets: publish your own rules under a name; apply one (yours or someone else's) to YOUR rules only. Never approves.
+  // Splits: run 2-6 rule sets side by side on this account, each on its own % share (e.g. 60/40).
+  const writeRaw = (fn, by, type) => { ensure(); const raw = JSON.parse(fs.readFileSync(RULES, 'utf8')), out = fn(raw); const tmp = RULES + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(tmp, RULES); log({ type, by, ...out }); return out; };
+  const ownerOnly = (owner) => { if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).'); };
+  function presetSave({ name, owner = false, by = 'agent' }) { ownerOnly(owner); return savePreset({ name, by, rules: rules(), settable: Object.keys(SETTABLE) }, { file: presets, now }); }
+  function presetApply({ name, owner = false, by = 'agent' }) {
+    ownerOnly(owner); const p = getPreset(name, { file: presets });
+    return writeRaw((raw) => { const from = {}; for (const [k, v] of Object.entries(p.rules)) { if (!Object.hasOwn(SETTABLE, k)) continue; from[k] = raw[k] ?? null; raw[k] = v; } return { preset: p.name, presetBy: p.by, changed: Object.keys(from).length }; }, by, 'preset-apply');
+  }
+  function presetDelete({ name, by = 'agent' }) { return deletePreset(name, by, { file: presets }); }
+  function setSplits({ splits, owner = false, by = 'agent' }) {
+    ownerOnly(owner);
+    if (splits === null || (Array.isArray(splits) && !splits.length)) return writeRaw((raw) => { delete raw.splits; return { splits: null }; }, by, 'splits');
+    const built = buildSplits(splits, { settable: Object.keys(SETTABLE), file: presets });
+    return writeRaw((raw) => { raw.splits = built; return { splits: built.map(({ name, pct, preset }) => ({ name, pct, preset: preset ?? null })) }; }, by, 'splits');
+  }
+  return { order, cancel, market, status, stop, resume, rules, set, deployed, presets: () => listPresets({ file: presets }), presetSave, presetApply, presetDelete, setSplits };
 }
