@@ -139,7 +139,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.02 });
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
   if (plan.mode === "rule" && !picks.length) return { ok: true, quiet: true, line: "PASS: no side in the price range inside the window." };
   if (!picks) {
   const spots = await cryptoSpots(list, { fetchImpl });

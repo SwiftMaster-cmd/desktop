@@ -42,12 +42,12 @@ export class KalshiTradeClient {
     return this.#send('GET', '/markets', '?' + new URLSearchParams({ tickers: tickers.join(',') }));
   }
   async createOrder(order) {
-    const keys = ['ticker', 'side', 'count', 'price', 'time_in_force', 'self_trade_prevention_type', 'client_order_id', 'subaccount', 'reduce_only'];
+    const keys = ['ticker', 'side', 'count', 'price', 'time_in_force', 'self_trade_prevention_type', 'client_order_id', 'subaccount', 'reduce_only', 'exchange_index'];
     if (!order || Object.keys(order).some(k => !keys.includes(k))) bad();
     const { ticker, side, count, price, time_in_force: tif, self_trade_prevention_type: stp, client_order_id: cid, subaccount, reduce_only: ro } = order;
     if (!TICKER.test(ticker ?? '') || !['bid', 'ask'].includes(side) || !COUNT.test(count ?? '') || +count <= 0 || !PRICE.test(price ?? '') || +price <= 0 || +price >= 1
       || !['immediate_or_cancel', 'good_till_canceled'].includes(tif) || stp !== 'taker_at_cross' || !CLIENT_ID.test(cid ?? '')
-      || !Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63 || ro !== undefined && (ro !== true || tif !== 'immediate_or_cancel')) bad();
+      || !Number.isSafeInteger(subaccount) || subaccount < 0 || subaccount > 63 || ro !== undefined && (ro !== true || tif !== 'immediate_or_cancel') || order.exchange_index !== undefined && !(Number.isSafeInteger(order.exchange_index) && order.exchange_index >= 0 && order.exchange_index <= 63)) bad();
     return this.#send('POST', '/portfolio/events/orders', '', order);
   }
   // Kalshi keeps cash per exchange shard; API orders only spend the balance on their market's shard (the app moves it automatically).

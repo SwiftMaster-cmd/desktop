@@ -212,7 +212,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
       } catch { /* history unavailable: no block */ }
     }
     const tif = rest ? 'good_till_canceled' : 'immediate_or_cancel';
-    const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(action === 'sell' ? { reduce_only: true } : {}) };
+    const body = { ticker, side, count: count.toFixed(2), price: fixed4(yesPrice), time_in_force: tif, self_trade_prevention_type: 'taker_at_cross', client_order_id: 'desk-' + randomUUID(), subaccount: access.subaccount, ...(Number.isSafeInteger(market.exchange_index) ? { exchange_index: market.exchange_index } : {}), ...(action === 'sell' ? { reduce_only: true } : {}) }; // route to the market's shard explicitly
     const summary = { mode, action, outcome, ticker, title: typeof market.title === 'string' ? market.title.slice(0, 200) : null, count, price, yesPrice: Number(fixed4(yesPrice)), side, timeInForce: tif,
       estFeeUSD: fee, maxCostUSD: Math.round(maxCost * 100) / 100, prob: prob === null || prob === undefined || prob === '' ? null : Number(prob), edgePts: edge, category, parlay, thesis: typeof thesis === 'string' ? thesis.slice(0, 500) : null, market: { status: market.status, bid, ask, closeTime: market.close_time ?? null }, heldBefore: held, history };
     const entry = { type: 'order', by, ...summary, ...(R.sleeve ? { sleeve: R.sleeve } : {}), clientOrderId: body.client_order_id };
