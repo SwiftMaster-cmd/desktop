@@ -11,6 +11,7 @@ import { runCli } from "./trade-cli.mjs";
 import { readPlan } from "./hunt-plan.mjs";
 import { memberHome } from "../member-kalshi.mjs";
 
+const BOUGHT = new Set(); // rule mode: one buy per market per member (runs repeat every minute inside the window)
 const TICKER = /^[A-Z0-9][A-Z0-9._-]{2,80}$/;
 
 /** Add a real close-in-minutes figure. The "ends" stamp has no year and no clock, so the model was guessing and skipping. */
@@ -52,6 +53,23 @@ export function memberHuntPrompt({ name, list, caps, cashUSD, roomUSD, plan = {}
   ].filter(Boolean).join("\n");
 }
 
+/** Rule mode (no AI): buy the favored side priced minPrice..maxPrice. prob = the market price (the rule trusts the market). */
+export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity }) {
+  const picks = [];
+  for (const l of list) {
+    const parts = String(l).split(" | "), ticker = (/^\[[^\]]+\] (\S+)/.exec(parts[0]) ?? [])[1], q = /YES (\d+)\/(\d+)¢/.exec(l);
+    if (!ticker || !TICKER.test(ticker) || !q) continue;
+    const bid = Number(q[1]) / 100, ask = Number(q[2]) / 100, noAsk = Math.round((1 - bid) * 100) / 100;
+    const side = ask >= minPrice && ask <= maxPrice ? "yes" : noAsk >= minPrice && noAsk <= maxPrice ? "no" : null;
+    if (!side) continue;
+    const price = side === "yes" ? ask : noAsk, count = Math.floor(perBet / (price + 0.02));
+    if (count < 1) continue;
+    picks.push({ ticker, side, price, count, prob: price, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
+    if (picks.length >= maxPicks) break;
+  }
+  return picks;
+}
+
 /** Lines → validated picks. */
 export function parsePicks(text, { perBet, minEdge = 0, maxPicks = Infinity }) {
   const picks = [];
@@ -88,7 +106,7 @@ export async function haikuRun(prompt, { model = "haiku", claudeBin = join(homed
 export async function huntMember(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
-  if (allowance) { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
+  if (allowance && plan.mode !== "rule") { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
   const { connection, trader } = kalshi(book);
   const rules = trader.status();
   if (rules.stopped || !rules.approved) return { ok: false, line: `PASS: ${name}'s Kalshi is stopped or not approved.` };
@@ -99,25 +117,31 @@ export async function huntMember(book, { name = book, allowance = null, run = ha
   const dayLeft = raw.maxDayUSD != null ? Math.max(0, Number(raw.maxDayUSD) - Number(rules.spent?.todayUSD ?? 0)) : cashUSD;
   const roomUSD = Math.min(cashUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
-  list ??= await candidates({ fetchImpl, now, skip: new Set(), includeParlays: plan.parlays === true, ...(plan.hours ? { hours: plan.hours } : {}), ...(plan.minVolume != null ? { minVol: plan.minVolume } : {}), ...(plan.minPrice != null ? { minAsk: plan.minPrice } : {}) });
-  if (plan.maxPrice != null) list = list.filter((l) => { const m = /(\d+)¢/.exec(String(l).split(" | ")[2] ?? ""); return !m || Number(m[1]) / 100 <= plan.maxPrice; });
+  list ??= await candidates({ fetchImpl, now, skip: new Set(), includeParlays: plan.parlays === true, ...(plan.hours ? { hours: plan.hours } : {}), ...(plan.minVolume != null ? { minVol: plan.minVolume } : {}), ...(plan.minPrice != null && plan.mode !== "rule" ? { minAsk: plan.minPrice } : plan.mode === "rule" ? { minAsk: 0.01 } : {}) });
+  if (plan.maxPrice != null && plan.mode !== "rule") list = list.filter((l) => { const m = /(\d+)¢/.exec(String(l).split(" | ")[2] ?? ""); return !m || Number(m[1]) / 100 <= plan.maxPrice; });
   // Plan-driven prefilters (no model call when nothing fits): only these [sport] tags, and only markets closing inside the window.
   if (Array.isArray(plan.onlySports) && plan.onlySports.length) { const want = new Set(plan.onlySports.map((x) => String(x).toUpperCase())); list = list.filter((l) => want.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
   if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
   if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
+  let picks;
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity });
+  if (plan.mode === "rule" && !picks.length) return { ok: true, quiet: true, line: "PASS: no side in the price range inside the window." };
+  if (!picks) {
   const spots = await cryptoSpots(list, { fetchImpl });
   const r = await run(memberHuntPrompt({ name, list: list.slice(0, 80), caps: { perBet }, cashUSD, roomUSD, plan, now, override, spots }));
   if (r.costUSD > 0) await allowance?.add(book, r.costUSD * 100);
-  const picks = parsePicks(r.text, { perBet, minEdge: Number(plan.minEdge) || 0, maxPicks: Number(plan.maxPicks) || Infinity });
+  picks = parsePicks(r.text, { perBet, minEdge: Number(plan.minEdge) || 0, maxPicks: Number(plan.maxPicks) || Infinity });
   if (!picks.length) return { ok: true, line: (r.text.split("\n").reverse().find((l) => /^PASS:/.test(l.trim())) ?? "PASS: nothing cleared the bar.").trim().slice(0, 240) };
+  }
   const placed = [];
   for (const p of picks) {
     const out = [];
     try {
-      await runCli(["buy", p.ticker, p.side, String(p.count), String(p.price), `--prob=${p.prob}`, `--why=${p.why}`, "--by=member-hunt", "--confirm"], { connection, trader, stdout: (t) => out.push(String(t)) });
+      await runCli(["buy", p.ticker, p.side, String(p.count), String(p.price), `--prob=${p.prob}`, `--why=${p.why}`, "--by=member-hunt", ...(plan.sleeve ? [`--sleeve=${plan.sleeve}`] : []), "--confirm"], { connection, trader, stdout: (t) => out.push(String(t)) });
       const res = out.join("\n"); let v = null; try { v = JSON.parse(res); } catch {}
       const blocked = v?.blocked?.length ? v.blocked.join("; ") : null;
+      if (v?.sent === true) BOUGHT.add(`${book}:${p.ticker}`);
       placed.push(blocked ? `skipped ${p.ticker} (${blocked.slice(0, 80)})` : `${p.side.toUpperCase()} ${p.ticker} ${p.count}@${Math.round(p.price * 100)}¢`);
     } catch (e) { placed.push(`skipped ${p.ticker} (${String(e.message).slice(0, 80)})`); }
   }

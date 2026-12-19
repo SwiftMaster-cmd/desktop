@@ -49,3 +49,15 @@ test("plan window prefilter skips the model when nothing closes in time, and a f
   await huntMember("gabe", { kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 4, maxCloseMin: 7 } });
   assert.equal(ran, 1);
 });
+
+test("rule mode buys the favored side in range without any AI call, once per market", async () => {
+  const { rulePicks } = await import("../local-host/kalshi/member-hunt.mjs");
+  const list = ["[CRYPTO] KXBTC15M-26DEC191715-15 | up | YES 30/32¢ | vol 9 | ends x", "[CRYPTO] KXETH15M-26DEC191715-15 | up | YES 64/66¢ | vol 9 | ends x", "[CRYPTO] KXSOL15M-26DEC191715-15 | up | YES 49/51¢ | vol 9 | ends x"];
+  const p = rulePicks(list, { perBet: 2.5, minPrice: 0.6, maxPrice: 0.99 });
+  assert.deepEqual(p.map((x) => [x.ticker, x.side, x.price]), [["KXBTC15M-26DEC191715-15", "no", 0.7], ["KXETH15M-26DEC191715-15", "yes", 0.66]]);
+  let ran = 0, orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25 }), order: async (o) => { orders.push(o); return { ok: true, sent: true }; } } });
+  const opts = { kalshi, run: async () => { ran++; return { text: "" }; }, list: list.slice(1), plan: { mode: "rule", minPrice: 0.6, sleeve: "crypto" } };
+  await huntMember("zz", opts); await huntMember("zz", opts);
+  assert.equal(ran, 0); assert.equal(orders.length, 1); assert.equal(orders[0].sleeve, "crypto");
+});

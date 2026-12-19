@@ -29,7 +29,7 @@ export async function runCli(argv = process.argv.slice(2), { connection = create
   if (cmd === 'market' && rest.length === 1) return out(await trader.market({ ticker: rest[0], mode }));
   if ((cmd === 'buy' || cmd === 'sell') && rest.length === 4) {
     const [ticker, outcome, count, price] = rest;
-    return out(await trader.order({ action: cmd, outcome: outcome.toLowerCase(), ticker, count, price, mode, by, confirm: flags.get('confirm') === true, owner: flags.get('owner') === true, rest: flags.get('rest') === true, prob: typeof flags.get('prob') === 'string' ? flags.get('prob') : null, why: typeof flags.get('why') === 'string' ? flags.get('why') : null, legs: typeof flags.get('legs') === 'string' ? flags.get('legs') : null }));
+    return out(await trader.order({ action: cmd, outcome: outcome.toLowerCase(), ticker, count, price, mode, by, confirm: flags.get('confirm') === true, owner: flags.get('owner') === true, rest: flags.get('rest') === true, prob: typeof flags.get('prob') === 'string' ? flags.get('prob') : null, why: typeof flags.get('why') === 'string' ? flags.get('why') : null, legs: typeof flags.get('legs') === 'string' ? flags.get('legs') : null, ...(typeof flags.get('sleeve') === 'string' ? { sleeve: flags.get('sleeve') } : {}) }));
   }
   if (cmd === 'presets' && !rest.length) return out(trader.presets());
   if (cmd === 'preset' && rest.length >= 2 && ['save', 'apply', 'delete'].includes(rest[0])) {
