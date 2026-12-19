@@ -5,6 +5,7 @@
 //     .local/share/kalshi-bot/rules.json             the member's own rules (they approve and change them themselves)
 //     .local/state/kalshi-bot/trades.jsonl           the member's own trade log
 // The member is the "owner" of this Kalshi: rule changes and sells pass owner=true because the person asking is them.
+import { readPlan, writePlan, PLAN_HELP } from "./kalshi/hunt-plan.mjs";
 import { mkdirSync, lstatSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -152,6 +153,8 @@ export function memberKalshiTools(book, opts = {}) {
     { name: "my_kalshi_presets", description: "Shared Kalshi rule presets anyone here published (name, who, rules).", parameters: s() },
     { name: "my_kalshi_preset", description: "action save = publish YOUR current rules as preset NAME; apply = copy preset NAME into YOUR rules (never approves trading); delete = remove your own preset.", parameters: s({ action: { type: "string", enum: ["save", "apply", "delete"] }, name: { type: "string" } }, ["action", "name"]) },
     { name: "my_kalshi_splits", description: "Run 2-6 rule sets side by side on YOUR Kalshi, each on a % share, e.g. 'safe:60:Safe,wild:40:Wild' (name:pct:preset). 'off' removes splits. Orders then take sleeve=NAME (default first split).", parameters: s({ splits: { type: "string" } }, ["splits"]) },
+    { name: "my_hunt_plan", description: "YOUR Kalshi auto hunter's plan (the hunter follows it every run; you and your Claude manage it). " + PLAN_HELP, parameters: s() },
+    { name: "my_hunt_plan_set", description: "Change YOUR hunt plan: pass only the keys to change (null clears one = no hunter limit). playbook = the strategy in your words. Model is always the lightest one for members.", parameters: s({ on: { type: "boolean" }, everyMin: { type: "number" }, maxRunsPerDay: { type: "number" }, maxPicks: { type: "number" }, minEdge: { type: "number" }, maxPerBetUSD: { type: "number" }, maxPerRunUSD: { type: "number" }, hours: { type: "number" }, minVolume: { type: "number" }, minPrice: { type: "number" }, maxPrice: { type: "number" }, parlays: { type: "boolean" }, playbook: { type: "string" } }) },
     { name: "my_kalshi_stop", description: "Stop new orders in YOUR Kalshi (stop=true) or resume them (stop=false).", parameters: s({ stop: { type: "boolean" } }, ["stop"]) },
   ];
   const fns = {
@@ -167,6 +170,8 @@ export function memberKalshiTools(book, opts = {}) {
     my_kalshi_presets: () => cli(book, ["presets"], opts),
     my_kalshi_preset: ({ action, name }) => cli(book, ["preset", String(action), String(name), "--owner", "--by=" + book], opts),
     my_kalshi_splits: ({ splits }) => cli(book, ["splits", String(splits).replace(/\s+/g, ""), "--owner", "--by=" + book], opts),
+    my_hunt_plan: () => JSON.stringify(readPlan(memberHome(book, opts.root ? { root: opts.root } : {})), null, 1),
+    my_hunt_plan_set: (patch = {}) => { const { model, ...rest } = patch ?? {}; void model; return JSON.stringify(writePlan(memberHome(book, opts.root ? { root: opts.root } : {}), rest), null, 1); },
     my_kalshi_stop: ({ stop }) => cli(book, [stop === false ? "resume" : "stop"], opts),
   };
   return { defs: defs.map((f) => ({ type: "function", function: f })), names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; const a = typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}; return fn(a); } };
