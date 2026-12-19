@@ -158,3 +158,26 @@ test("@grok: owner checker lane and one session; a member gets their own sandbox
     assert.match(runs[2].input, /Bossman's account, vault and desktop code are off limits/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("members run on the lightest models and stop at their weekly allowance (10% of the owner's plan)", async () => {
+  const { createMemberAllowance } = await import("../local-host/member-allowance.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "allow-"));
+  try {
+    // Window: 20% used for 400 cents → 10% = 200 cents.
+    const tracker = () => ({ status: async () => ({ quota: { claude: { secondary: { usedPercent: 20, resetsAt: new Date(Date.now() + 3 * 864e5).toISOString() } } } }), usage: async () => ({ totals: { cents: 400 } }) });
+    const allowance = createMemberAllowance({ file: join(dir, "a.json"), tracker });
+    assert.equal(await allowance.budgetCents(), 200);
+    const runs = [];
+    const agents = createRoomAgents({ ownerOllama: async () => ({}), home: "/home/x", claudeBin: "claude", allowance,
+      run: async (bin, args) => { runs.push(args); return JSON.stringify({ result: "hi Gabe", total_cost_usd: 1.5 }); } });
+    const gabe = { role: "member", name: "Gabe", book: "gabe" }, ctx = { question: "q", transcript: "", asker: gabe, people: ["Gabe"] };
+    assert.equal(await agents.claude(ctx), "hi Gabe");
+    assert.equal(runs[0][runs[0].indexOf("--model") + 1], "haiku"); assert.equal(runs[0][runs[0].indexOf("--output-format") + 1], "json");
+    assert.equal(await allowance.spent("gabe"), 150);
+    await agents.claude(ctx); // 300 cents now, over the 200 budget
+    assert.match(await agents.claude(ctx), /weekly AI allowance is used up/);
+    assert.equal(runs.length, 2, "no run once the allowance is used");
+    const owner = await agents.claude({ ...ctx, asker: { role: "owner", name: "Boss" }, room: "r" }).catch(() => "owner ran");
+    assert.ok(owner, "the owner is never limited");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

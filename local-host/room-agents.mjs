@@ -13,6 +13,7 @@ import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createRoomOwnerRunner } from "./room-owner-runner.mjs";
 import { grokLaneText } from "./grok-lane.mjs";
+import { grokCents } from "./member-allowance.mjs";
 import { memberHome } from "./member-kalshi.mjs";
 import { pickModel } from "./llm-router.mjs";
 import { fileURLToPath } from "node:url";
@@ -80,9 +81,12 @@ export function runRoomCli(bin, args, { input, cwd, timeoutMs = 600_000, env = p
   });
 }
 
+// One allowance per member (their book, else their name).
+const memberKey = (asker) => String(asker?.book && asker.book !== "owner" ? asker.book : asker?.name ?? "member").toLowerCase();
+
 export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor = null, fetchImpl = fetch, run = runRoomCli, home = homedir(),
   claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), grokBin = join(homedir(), ".local/bin/grok"), timeoutMs = 600_000, sessionsFile = null,
-  dataDir = null, agentLaunches, replyFormat = "", codexReplyFormat, memberRoot = null } = {}) {
+  dataDir = null, allowance = null, agentLaunches, replyFormat = "", codexReplyFormat, memberRoot = null } = {}) {
   const ownerRun = createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin, timeoutMs, sessionsFile, dataDir, agentLaunches, replyFormat, codexReplyFormat });
 
   async function localAI(ctx) {
@@ -111,15 +115,20 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     // Not the owner: an empty folder, none of the owner's settings, memory or MCP servers, and only web tools.
     // A member with a paper book also gets their own book (status, quotes, trades inside their rules, money-move requests).
     const book = tier === "member" && ctx.asker.book && ctx.asker.book !== "owner" ? ctx.asker.book : null;
+    // Members run on the owner's plan: lightest model, and only within their weekly allowance.
+    const who = tier === "member" ? memberKey(ctx.asker) : null;
+    if (who && allowance) { const gate = await allowance.check(who); if (!gate.ok) return allowance.blocked(ctx.asker.name, gate); }
+    const lite = tier === "member" ? ["--model", "haiku"] : [];
+    const paid = async (p) => { const out = await p; if (!who) return String(out).trim(); let v; try { v = JSON.parse(out); } catch { return String(out).trim(); } if (v.total_cost_usd > 0) await allowance?.add(who, v.total_cost_usd * 100); return String(v.result ?? "").trim(); };
     const bookArgs = book ? ["--mcp-config", JSON.stringify({ mcpServers: { book: { command: process.execPath, args: [bookMcp, book] } } })] : [];
     const bookAllow = book ? ["mcp__book"] : [];
     if (tier === "member" && ctx.asker.workspace) // a door member: their own folder, file tools only inside it, plus web
-      return (await run(claudeBin, ["-p", "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
-        "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs })).trim();
+      return paid(run(claudeBin, ["-p", ...lite, "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
+        "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", who ? "json" : "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs }));
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {
-      return (await run(claudeBin, ["-p", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", ...bookAllow, "--permission-mode", "dontAsk",
-        ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", "text", "--no-session-persistence"], { input, cwd: dir, timeoutMs })).trim();
+      return await paid(run(claudeBin, ["-p", ...lite, "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", ...bookAllow, "--permission-mode", "dontAsk",
+        ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", who ? "json" : "text", "--no-session-persistence"], { input, cwd: dir, timeoutMs }));
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 
@@ -134,7 +143,9 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     if (tier === "owner") return ownerRun("grok", ctx, input);
     const book = ctx.asker.book && ctx.asker.book !== "owner" ? ctx.asker.book : null;
     const workdir = book ? memberHome(book, memberRoot ? { root: memberRoot } : {}) : ctx.asker.workspace;
-    return ownerRun("grok", { ...ctx, workdir, sessionScope: `member:${book || "workspace"}` }, input);
+    const who = memberKey(ctx.asker);
+    if (allowance) { const gate = await allowance.check(who); if (!gate.ok) return allowance.blocked(ctx.asker.name, gate); }
+    return ownerRun("grok", { ...ctx, workdir, sessionScope: `member:${book || "workspace"}`, onResult: (r) => allowance?.add(who, grokCents(r?.usage)) }, input);
   }
   return { ai: localAI, claude, codex, grok };
 }

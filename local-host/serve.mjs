@@ -142,7 +142,8 @@ async function accessUser(jwt) {
 await mkdir(bucketDir, { recursive: true });
 const { createLocalTools } = await import("./local-tools.mjs");
 const { createAgentLaunches } = await import('./agent-launch.mjs');
-const { initResources } = await import("./resources.mjs");
+const { initResources, resources } = await import("./resources.mjs");
+const { createMemberAllowance } = await import("./member-allowance.mjs");
 const resourceTracker = initResources({ ...env, DATA_DIR: dataDir });
 // Codex allowance: a read-only account check every 10 minutes (no model turn). Claude's arrives with each Claude reply.
 setInterval(() => resourceTracker.readCodexQuota().catch(() => {}), 10 * 60e3).unref();
@@ -218,7 +219,7 @@ const peopleNames = {};
 // @ai / @claude / @codex / @grok in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
-const roomAgents = createRoomAgents({ dataDir, agentLaunches, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
+const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: createMemberAllowance({ file: join(dataDir, "members", "allowance.json"), tracker: resources }), replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
   claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN, grokBin: env.GROK_BIN,
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.

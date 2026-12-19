@@ -130,7 +130,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
         if (launch) launches.coordination.update(launch.task.id, { sessionId });
         const extraDir = ctx.asker?.role === "member" && ctx.asker.workspace && ctx.asker.workspace !== ctx.workdir ? ctx.asker.workspace : null;
         const rules = [grokLaneText(ctx.asker, { delegation: ctx.delegation ?? null }), instructions].filter(Boolean).join("\n\n");
-        args = ["-p", ...grokGuardArgs(ctx.asker, { home, workspace: extraDir }), "--output-format", "stream-json", "--rules", rules, prior ? "--resume" : "--session-id", sessionId];
+        args = ["-p", ...grokGuardArgs(ctx.asker, { home, workspace: extraDir }), ...(ctx.asker?.role === "member" ? ["--model", "grok-4.6", "--effort", "low"] : []), "--output-format", "stream-json", "--rules", rules, prior ? "--resume" : "--session-id", sessionId];
       } else {
         const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${toml(mode)}`, "-c", 'approval_policy="never"', "-c", `developer_instructions=${toml(instructions)}`];
         args = sessionId ? ["exec", "resume", ...common, sessionId, "-"] : ["exec", ...common, "-"];
@@ -200,6 +200,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
       const info = { runId, surface: "people-owner", sessionId, taskId: launch?.task.id, label: "Owner room request", elapsedMs: Date.now() - started, outcome: failed ? "failed" : "completed" };
       if (provider === "codex") await trackCall("codexUsage", usage, info);
       else if (result) await trackCall("claudeUsage", result, info);
+      if (result) try { await ctx.onResult?.(result); } catch {}
       await trackCall("liveEnd", runId);
     }
   }
