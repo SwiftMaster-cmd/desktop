@@ -1087,7 +1087,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       const row = el("div", `ct-res-row ct-res-one ct-v-${id}`), ico = el("span", "ct-act-ico"); ico.innerHTML = dockIcon(id);
       const bar = el("div", "ct-res-bar"), fill = el("i"); fill.style.width = used + "%"; fill.dataset.level = used >= 80 ? "high" : used >= 60 ? "mid" : "low"; bar.append(fill);
       row.title = ws.map(([x, l]) => `${l} ${Math.round(x.usedPercent)}% ${until(x.resetsAt)}`).join(" · ");
-      row.append(ico, el("strong", "", name), bar, el("span", "ct-res-pct", `${Math.round(used)}%`), el("small", "", `${label} · ${until(w.resetsAt).replace("resets in ", "")}`));
+      row.append(ico, el("strong", "", name.replace(/^Antigravity\s*·\s*/, "")), bar, el("span", "ct-res-pct", `${Math.round(used)}%`), el("small", "", [label, until(w.resetsAt).replace("resets in ", "")].filter(Boolean).join(" · ")));
       rows.push(row);
     }
     // Saver: just the mode and a switch.
@@ -1100,7 +1100,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       head.append(el("strong", "", "Saver"), el("span", `ct-saver-mode is-${sv.mode}`, label), sw);
       box.append(head); rows.push(box);
     }
-    rows.push(...costSections(s, await fetch("/local/resources/usage", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null)));
+    const spend = el("details", "ct-res-spend"), spendSum = el("summary", "", "Spending");
+    spend.append(spendSum); rows.push(spend);
+    spend.append(...costSections(s, await fetch("/local/resources/usage", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null)));
     resBody.replaceChildren(...rows);
     const max = tight.length ? Math.max(...tight) : null;
     const tightLabel = max == null ? "no readings" : `tightest ${Math.round(max)}%`;
@@ -1280,16 +1282,16 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const activityMeta = el("small", "", "");
   const sheetBtn = (name, meta, id) => {
     const b = el("button", "ct-sheet-btn"); b.type = "button"; b.dataset.section = id; b.setAttribute("aria-pressed", "false");
-    b.append(el("strong", "", name), meta);
+    b.append(el("strong", "", name)); b.metaEl = meta;
     b.onclick = (e) => { e.stopPropagation(); showSection(id); };
     return b;
   };
   const usageBtn = sheetBtn("Usage", usageMeta, "usage");
-  const chatsBtn = sheetBtn("Past chats", chatsMeta, "chats");
+  const chatsBtn = sheetBtn("Chats", chatsMeta, "chats");
   const activityBtn = sheetBtn("Activity", activityMeta, "activity");
   const settingsBtn = sheetBtn("Settings", el("small", "", "options"), "settings");
   activityBtn.hidden = true;
-  const sheetNav = el("div", "ct-sheet-nav"); sheetNav.append(usageBtn, chatsBtn, activityBtn, settingsBtn);
+  const sheetNav = el("div", "ct-sheet-nav"); sheetNav.setAttribute("role", "tablist"); sheetNav.append(chatsBtn, usageBtn, activityBtn, settingsBtn);
   const chatsPane = el("div", "ct-chats"); chatsPane.append(convoSearch, convoList);
   function showSection(id) {
     const panes = { usage: resBox, chats: chatsPane, activity, settings: settingsBox };
@@ -1300,8 +1302,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if ("open" in pane) pane.open = on;
     }
   }
-  showSection("usage");
-  const panelHead = el("div", "ct-panel-head"); panelHead.append(panelMenu, newChat, sheetNav);
+  showSection("chats");
+  const menuTop = el("div", "ct-panel-top"); menuTop.append(panelMenu, newChat);
+  const panelHead = el("div", "ct-panel-head"); panelHead.append(menuTop, sheetNav);
   // Server update: shown only while a completed build is waiting. Restart is always the owner's tap.
   const upBox = el("div", "ct-upd"); upBox.hidden = true;
   let upBusy = false, upMsg = "", upErr = "", bootSeen = null;

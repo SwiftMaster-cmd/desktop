@@ -5655,3 +5655,27 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 /* Usage: one compact line per assistant */
 .ct-res-one{display:grid;grid-template-columns:20px auto 1fr auto auto;align-items:center;gap:.5rem}
 .ct-res-one strong{font-size:.9rem}.ct-res-one small{color:var(--muted);font-size:.72rem;white-space:nowrap}
+
+/* Menu rework: header row, segmented tabs, steady height, aligned usage rows */
+.ct-panel{height:min(82dvh,640px)}
+.ct-panel-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.ct-panel-top .ct-new{flex:none;width:auto;min-height:36px;padding:0 .8rem;border-radius:999px;font-size:.88rem}
+.ct-panel-top .ct-new .ct-new-plus{display:none}
+.ct-sheet-nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;grid-template-columns:none;gap:2px;padding:3px;border-radius:12px;background:var(--tint)}
+.ct-sheet-nav .ct-sheet-btn{min-height:34px;align-items:center;padding:0 .4rem;border-radius:9px;background:none;color:var(--muted)}
+.ct-sheet-nav .ct-sheet-btn strong{font-size:.86rem;font-weight:650}
+.ct-sheet-nav .ct-sheet-btn[aria-pressed=true]{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.35);outline:none;border:0}
+.ct-sheet-nav .ct-sheet-btn small{display:none}
+.ct-res-one{grid-template-columns:18px minmax(0,6.2rem) minmax(40px,1fr) 2.4rem 4.4rem!important}
+.ct-res-one strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-res-one small{text-align:right;overflow:hidden;text-overflow:ellipsis}
+.ct-res-spend>summary{cursor:pointer;color:var(--muted);font-size:.85rem;padding:.5rem 0;list-style:none}
+.ct-res-spend>summary::-webkit-details-marker{display:none}
+.ct-res-spend>summary::after{content:" ›";opacity:.6}.ct-res-spend[open]>summary::after{content:" ⌄"}
+.notify-row{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.notify-row .ct-switch{flex:none}
+.ct-panel-head,.ct-sheet-nav{box-sizing:border-box;max-width:100%}
+.ct-panel-top .ct-new{max-width:62%;margin-right:2px}
+.notify-row .ct-switch{width:44px!important;height:26px!important;min-width:0;border-radius:999px}
+.ct-settings .notify-row input.ct-switch{width:44px!important;height:26px!important;min-height:0!important;max-width:44px;padding:0!important;border:0!important;border-radius:999px!important;flex:none!important;box-shadow:none}
+.claude-screen .ct-panel{background:var(--surface,#151515)!important;box-shadow:0 12px 40px rgba(0,0,0,.45)}
