@@ -5679,3 +5679,9 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .notify-row .ct-switch{width:44px!important;height:26px!important;min-width:0;border-radius:999px}
 .ct-settings .notify-row input.ct-switch{width:44px!important;height:26px!important;min-height:0!important;max-width:44px;padding:0!important;border:0!important;border-radius:999px!important;flex:none!important;box-shadow:none}
 .claude-screen .ct-panel{background:var(--surface,#151515)!important;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+
+/* Kalshi notes fold to the newest one */
+.pc-row.pc-trade-old:not(.pc-trade-show){display:none}
+.pc-trade-count{margin-left:8px;padding:2px 9px;border-radius:999px;border:1px solid var(--line,#2a2a2a);background:transparent;color:var(--muted,#9a9a9a);font:inherit;font-size:12px;cursor:pointer;flex:none}
+.pc-trade-count.on{color:var(--text,#eee)}
+.pc-trade .pc-trade-count{order:9;align-self:center}

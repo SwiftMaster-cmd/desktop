@@ -232,6 +232,7 @@ const peoplePush = (roomId, roomName) => (msg) => {
 };
 const { createPeopleMail } = await import("./people-mail.mjs");
 let deliverMailNote = () => {};
+let postMemberHunt = async () => {};
 const peopleMail = createPeopleMail({ dir: join(dataDir, "people-mail"), names: peopleNames, onNote: (note) => deliverMailNote(note) });
 // Everything a member hits (refusals, errors) lands in the owner's feed and in members/issues.jsonl.
 const memberIssue = (i) => { const line = { at: new Date().toISOString(), ...i, asked: String(i.asked ?? "").slice(0, 600), got: String(i.got ?? "").slice(0, 1200) };
@@ -254,10 +255,11 @@ memberSpace.startTracking();
       if (!on || !/^[a-z]{2,20}$/.test(book) || book === "owner") continue;
       const { home, connection, trader } = memberKalshi(book);
       createKalshiLive({ connection, trader, dataDir: join(home, ".local/state/kalshi-live"), home, watcherName: "Watch",
-        push: (t) => memberSpace.notifyBook(book, t).catch(() => {}), limits: { activeMs: 10_000, balanceMs: 60_000, idleMs: 120_000 } }).start();
+        push: (t) => postMemberHunt(book, t).catch?.(() => {}), limits: { activeMs: 10_000, balanceMs: 60_000, idleMs: 120_000 } }).start();
     }
   } catch (e) { console.error("member live", e.message); } })();
-  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => { memberSpace.notifyBook(book, t).catch(() => {}); return postTrading(`${book}: ${t}`); } })).catch(e => console.error("member hunt", e.message));
+  // Hunt notes go to that member's shared chat (the Gabe room), not the unused Members room.
+  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => postMemberHunt(book, t) })).catch(e => console.error("member hunt", e.message));
   const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
   createKalshiLive({ connection: kc, trader: liveTrader, dataDir, watcherName: 'Antigravity', push: postTrading, wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => antigravityWatch(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
@@ -288,6 +290,7 @@ const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "O
   memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b) },
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
+postMemberHunt = (book, text) => door.postForBook(book, text);
 deliverMailNote = (note) => {
   const body = `${note.subject ? note.subject + " — " : ""}${note.body}`.replace(/\s+/g, " ").trim().slice(0, 180);
   if (note.from !== "owner") notifier.notifyEvent(`mail:${note.id}`, "people", { title: `${note.name} · Note`, body, tag: "people-mail", url: "/?view=claude&chat=people" }).catch(() => {});

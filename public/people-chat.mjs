@@ -463,7 +463,20 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const grouped = prev && prev.from === m.from && gap < 5 * 60e3 && !m.reply;
     if (grouped) row.classList.add("pc-cont");
     else if (m.from !== me && m.from !== "system") row.append(el("span", "pc-name", m.from === "ai" ? "Local AI" : m.name));
-    if (m.visibility === "owner") row.append(el("span", "pc-private", "Only you"));
+    if (m.visibility === "owner" && m.kind !== "trading") row.append(el("span", "pc-private", "Only you"));
+    // Kalshi notes (hunter, fills, exits) fold into one row: only the newest shows, "+N earlier" opens the rest.
+    if (m.kind === "trading") {
+      row.classList.add("pc-trade");
+      const pr = prev?.kind === "trading" ? messageRows.get(prev.id) : null;
+      const n = pr ? Number(pr.dataset.trades || 1) + 1 : 1, run = pr?.dataset.run || m.id;
+      row.dataset.trades = String(n); row.dataset.run = run;
+      if (pr) { pr.classList.add("pc-trade-old"); pr.querySelector(".pc-trade-count")?.remove(); }
+      if (n > 1) {
+        const more = el("button", "pc-trade-count", `+${n - 1} earlier`); more.type = "button";
+        more.onclick = (e) => { e.stopPropagation(); const open = more.classList.toggle("on"); log.querySelectorAll(`.pc-trade-old[data-run="${run}"]`).forEach((r) => r.classList.toggle("pc-trade-show", open)); more.textContent = open ? "Hide earlier" : `+${n - 1} earlier`; };
+        row.append(more);
+      }
+    }
     const b = el("div", "pc-bubble", m.text); b.title = time(m.at);
     const markup = peopleAgentMarkup(m, me);
     if (markup != null) { b.classList.add("pc-rich", "ct-text"); b.innerHTML = markup; }
@@ -490,7 +503,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     const reactionList = el("div", "pc-reactions"), stamp = el("span", "pc-time", time(m.at));
     row.append(reactionList, stamp); if (m.from !== "system") gestures(row, m.id);
     messageRows.set(m.id, row); paintReactions(m, row); if (m.gif) paintGif(m, row);
-    if (gap < 15 * 60e3) return row;
+    if (gap < 15 * 60e3 || (m.kind === "trading" && prev?.kind === "trading")) return row;
     const d = new Date(m.at), today = new Date().toDateString() === d.toDateString(), frag = document.createDocumentFragment();
     frag.append(el("div", "pc-day", (today ? "" : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " · ") + time(m.at)), row); return frag;
   }

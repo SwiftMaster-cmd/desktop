@@ -17,7 +17,14 @@ export class KalshiTradeClient {
     if (!['ed25519', 'rsa'].includes(this.keyType)) bad('Use an Ed25519 or RSA key.');
     this.#keyId = keyId; this.#fetch = fetchImpl; this.#now = now; this.#origin = HOSTS[mode];
   }
+  // GETs retry on 429 (Kalshi burst limit); order POST/DELETE never replay.
   async #send(method, path, query = '', body) {
+    for (let i = 0; ; i++) {
+      try { return await this.#sendOnce(method, path, query, body); }
+      catch (e) { if (method !== 'GET' || e?.status !== 429 || i >= 3) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1) + Math.floor(Math.random() * 400))); }
+    }
+  }
+  async #sendOnce(method, path, query = '', body) {
     const full = '/trade-api/v2' + path, timestamp = String(this.#now()), message = Buffer.from(timestamp + method + full);
     const signature = this.keyType === 'ed25519' ? sign(null, message, this.#key) : sign('sha256', message, { key: this.#key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST });
     const headers = { Accept: 'application/json', 'KALSHI-ACCESS-KEY': this.#keyId, 'KALSHI-ACCESS-TIMESTAMP': timestamp, 'KALSHI-ACCESS-SIGNATURE': signature.toString('base64') };

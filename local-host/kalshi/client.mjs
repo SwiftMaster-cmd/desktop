@@ -31,7 +31,14 @@ export class KalshiReadClient {
     if (!['ed25519', 'rsa'].includes(this.keyType) || this.keyType === 'rsa' && this.#key.asymmetricKeyDetails.modulusLength < 2048) throw new KalshiReadError('Use an Ed25519 or RSA key of at least 2048 bits.', 400);
     this.#keyId = keyId; this.#fetch = fetchImpl; this.#now = now; this.#origin = HOSTS[mode];
   }
+  // Kalshi rate limits bursts (429): wait and retry a few times before giving up.
   async read(input, options) {
+    for (let i = 0; ; i++) {
+      try { return await this.#readOnce(input, options); }
+      catch (e) { if (e?.status !== 429 || i >= 3) throw e; await new Promise((r) => setTimeout(r, 800 * (i + 1) + Math.floor(Math.random() * 400))); }
+    }
+  }
+  async #readOnce(input, options) {
     if (options !== undefined) invalid();
     const p = checkedPath(input), path = '/trade-api/v2' + p.path, timestamp = String(this.#now());
     const message = Buffer.from(timestamp + 'GET' + path);
