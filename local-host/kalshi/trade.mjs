@@ -277,7 +277,18 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     return { ok: true, orderId: r.order_id, canceledContracts: num(r.reduced_by) };
   }
   async function market({ ticker, mode }) {
-    const R = rules(); mode ??= R.mode; const access = await connection.tradeAccess(mode), m = (await access.writer.market(ticker)).market ?? {};
+    const R = rules(); mode ??= R.mode; const access = await connection.tradeAccess(mode);
+    let m;
+    try { m = (await access.writer.market(ticker)).market ?? {}; }
+    catch (e) {
+      // Kalshi web links end in the EVENT ticker (one game); the tradable markets are EVENT-SIDE. List them instead of failing.
+      if (e?.status !== 404 && !/not.?found/i.test(String(e?.message))) throw e;
+      const host = mode === 'demo' ? 'https://external-api.demo.kalshi.co' : 'https://api.elections.kalshi.com';
+      const r = await fetch(`${host}/trade-api/v2/events/${encodeURIComponent(String(ticker).toUpperCase())}`).catch(() => null), d = r?.ok ? await r.json().catch(() => null) : null;
+      if (!Array.isArray(d?.markets) || !d.markets.length) throw e;
+      return { event: d.event?.event_ticker ?? ticker, title: d.event?.title ?? null, note: 'That ticker is a whole game (event). Pick one of these market tickers to trade.',
+        markets: d.markets.map(x => ({ ticker: x.ticker, side: x.yes_sub_title ?? null, status: x.status, yes_bid_dollars: x.yes_bid_dollars, yes_ask_dollars: x.yes_ask_dollars, no_bid_dollars: x.no_bid_dollars, no_ask_dollars: x.no_ask_dollars, close_time: x.close_time })) };
+    }
     const pick = ['ticker', 'event_ticker', 'title', 'subtitle', 'yes_sub_title', 'no_sub_title', 'status', 'market_type', 'yes_bid_dollars', 'yes_ask_dollars', 'no_bid_dollars', 'no_ask_dollars', 'last_price_dollars', 'volume_24h_fp', 'open_interest_fp', 'close_time', 'result', 'can_close_early', 'price_ranges', 'rules_primary', 'mve_collection_ticker', 'allowed_leg_misses', 'mve_selected_legs'];
     const out = Object.fromEntries(pick.filter(k => m[k] !== undefined).map(k => [k, m[k]]));
     const legs = Array.isArray(m.mve_selected_legs) ? m.mve_selected_legs.filter(l => l && typeof l.market_ticker === 'string') : [];
