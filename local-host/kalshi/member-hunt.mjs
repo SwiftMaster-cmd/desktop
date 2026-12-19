@@ -103,26 +103,40 @@ export async function haikuRun(prompt, { model = "haiku", claudeBin = join(homed
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-export async function huntMember(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false } = {}) {
+/** A plan with lanes (e.g. crypto + sports, each on its own split) runs one hunt per lane. */
+export async function huntMember(book, opts = {}) {
+  let plan = opts.plan ?? (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
+  if (!Array.isArray(plan.lanes) || !plan.lanes.length) return huntLane(book, { ...opts, plan });
+  const { lanes, ...base } = plan, out = [];
+  // One market scan shared by every lane (lanes only filter it).
+  const list = opts.list ?? await candidates({ fetchImpl: opts.fetchImpl ?? fetch, now: opts.now ?? Date.now(), skip: new Set(), includeParlays: base.parlays === true, ...(base.hours ? { hours: base.hours } : {}), ...(base.minVolume != null ? { minVol: base.minVolume } : {}), minAsk: 0.01 });
+  for (const lane of lanes) { const r = await huntLane(book, { ...opts, list: [...list], plan: { ...base, ...lane } }).catch((e) => ({ ok: false, line: `couldn't finish: ${String(e.message).slice(0, 100)}` })); out.push({ name: lane.name ?? lane.sleeve ?? "lane", ...r }); }
+  const loud = out.filter((r) => !r.quiet);
+  return { ok: out.every((r) => r.ok !== false), quiet: !loud.length, line: (loud.length ? loud : out).map((r) => `${r.name}: ${r.line}`).join(" · ").slice(0, 500), picks: out.flatMap((r) => r.picks ?? []) };
+}
+
+async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
   if (allowance && plan.mode !== "rule") { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
+  list ??= await candidates({ fetchImpl, now, skip: new Set(), includeParlays: plan.parlays === true, ...(plan.hours ? { hours: plan.hours } : {}), ...(plan.minVolume != null ? { minVol: plan.minVolume } : {}), ...(plan.minPrice != null && plan.mode !== "rule" ? { minAsk: plan.minPrice } : plan.mode === "rule" ? { minAsk: 0.01 } : {}) });
+  if (plan.maxPrice != null && plan.mode !== "rule") list = list.filter((l) => { const m = /(\d+)¢/.exec(String(l).split(" | ")[2] ?? ""); return !m || Number(m[1]) / 100 <= plan.maxPrice; });
+  // Plan-driven prefilters (no model call when nothing fits): only these [sport] tags, and only markets closing inside the window.
+  if (Array.isArray(plan.onlySports) && plan.onlySports.length) { const want = new Set(plan.onlySports.map((x) => String(x).toUpperCase())); list = list.filter((l) => want.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
+  if (Array.isArray(plan.excludeSports) && plan.excludeSports.length) { const no = new Set(plan.excludeSports.map((x) => String(x).toUpperCase())); list = list.filter((l) => !no.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
+  if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
+  if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   const { connection, trader } = kalshi(book);
   const rules = trader.status();
   if (rules.stopped || !rules.approved) return { ok: false, line: `PASS: ${name}'s Kalshi is stopped or not approved.` };
   const acct = (await connection.status("live"))?.account ?? {};
   const cashUSD = Number(acct.balanceUSD) || 0;
   const raw = trader.rules?.() ?? {};
-  const perBet = Math.max(0, Math.min(Number(raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, cashUSD));
+  const laneRules = plan.sleeve ? (raw.splits ?? []).find((x) => x.name === plan.sleeve)?.rules ?? {} : {};
+  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, cashUSD));
   const dayLeft = raw.maxDayUSD != null ? Math.max(0, Number(raw.maxDayUSD) - Number(rules.spent?.todayUSD ?? 0)) : cashUSD;
   const roomUSD = Math.min(cashUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
-  list ??= await candidates({ fetchImpl, now, skip: new Set(), includeParlays: plan.parlays === true, ...(plan.hours ? { hours: plan.hours } : {}), ...(plan.minVolume != null ? { minVol: plan.minVolume } : {}), ...(plan.minPrice != null && plan.mode !== "rule" ? { minAsk: plan.minPrice } : plan.mode === "rule" ? { minAsk: 0.01 } : {}) });
-  if (plan.maxPrice != null && plan.mode !== "rule") list = list.filter((l) => { const m = /(\d+)¢/.exec(String(l).split(" | ")[2] ?? ""); return !m || Number(m[1]) / 100 <= plan.maxPrice; });
-  // Plan-driven prefilters (no model call when nothing fits): only these [sport] tags, and only markets closing inside the window.
-  if (Array.isArray(plan.onlySports) && plan.onlySports.length) { const want = new Set(plan.onlySports.map((x) => String(x).toUpperCase())); list = list.filter((l) => want.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
-  if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
-  if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
   if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.02 });

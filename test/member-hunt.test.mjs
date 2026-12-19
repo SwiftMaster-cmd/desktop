@@ -61,3 +61,12 @@ test("rule mode buys the favored side in range without any AI call, once per mar
   await huntMember("zz", opts); await huntMember("zz", opts);
   assert.equal(ran, 0); assert.equal(orders.length, 1); assert.equal(orders[0].sleeve, "crypto");
 });
+
+test("lanes: crypto and sports each run the rule on their own split, sharing one scan", async () => {
+  const orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 50 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25, splits: [{ name: "crypto", rules: { maxOrderUSD: 2.5 } }, { name: "sports", rules: { maxOrderUSD: 10 } }] }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[CRYPTO] KXDOGE15M-26DEC191745-45 | up | YES 70/71¢ | vol 9 | ends x", "[NHL] KXNHLGAME-26DEC19BOSNJ-BOS | Boston | YES 80/81¢ | vol 9 | ends x"];
+  const r = await huntMember("yy", { kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.6, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], sleeve: "crypto" }, { name: "sports", excludeSports: ["CRYPTO"], sleeve: "sports" }] } });
+  assert.deepEqual(orders.map((o) => [o.ticker, o.sleeve, Number(o.count)]), [["KXDOGE15M-26DEC191745-45", "crypto", 3], ["KXNHLGAME-26DEC19BOSNJ-BOS", "sports", 11]]);
+  assert.match(r.line, /crypto: BET.*sports: BET/);
+});
