@@ -137,7 +137,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
       }
       await progress("working");
       await trackCall("liveStart", runId, { surface: "people-owner", provider, label: "Owner room request", sessionId });
-      let buffer = "", streamed = false, events = Promise.resolve(), eventError = null;
+      let buffer = "", streamed = false, events = Promise.resolve(), eventError = null, grokSeg = "";
       const handle = async (event) => {
         if (provider === "codex") {
           if (event.type === "thread.started" && nativeId(event.thread_id)) {
@@ -149,9 +149,12 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
           else if (event.type === "turn.completed") usage = event.usage ?? null;
           else if (event.type === "turn.failed" || event.type === "error") failed = "Codex could not complete this room turn. It may have started work; the message was not replayed.";
         } else {
+          // Grok: a tool call ends a text segment; only the last segment is the answer (earlier ones are "I'll check..." narration).
+          if (provider === "grok" && event.type === "assistant") { const t = (event.message?.content ?? []).filter((c) => c?.type === "text").map((c) => c.text).join(""); if (t && t !== grokSeg) grokSeg += t; }
+          if (provider === "grok" && event.type === "tool_call") grokSeg = "";
           if (event.type === "result") {
             result = event;
-            if (typeof event.result === "string") answer = event.result;
+            if (typeof event.result === "string") answer = provider === "grok" && grokSeg.trim().length >= 80 ? grokSeg.trim() : event.result;
             if (event.is_error) failed = (provider === "grok" ? "Grok" : "Claude") + " could not complete this room turn. It may have started work; the message was not replayed.";
           }
           if (event.type === "rate_limit_event") await trackCall("claudeRateLimit", event);
