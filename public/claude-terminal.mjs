@@ -1,4 +1,4 @@
-import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp, calcRows, blocks, renderInto } from "./chat-rich.mjs";
+import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp, calcRows, blocks, renderInto, viewSource } from "./chat-rich.mjs";
 import { mountPeopleChat } from "./people-chat.mjs";
 import { createChatGestures } from "./chat-gestures.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
@@ -1331,7 +1331,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Earlier messages load only when *you* scroll up (not when the page itself scrolls during a rebuild).
   let handScroll = -1e9; for (const ev of ["touchmove", "wheel", "keydown"]) log.addEventListener(ev, () => { handScroll = performance.now(); }, { passive: true });
   log.addEventListener("scroll", () => { if (THREAD && turnBase > 0 && log.scrollTop < log.clientHeight * 1.5 && performance.now() - handScroll < 1500 && sessionId && !running) showEarlier(); jump.hidden = nearBottom(); log.classList.toggle("ct-scrolled", log.scrollTop > 4); }, { passive: true });
-  new ResizeObserver(() => claudePane.style.setProperty("--ct-compose-h", form.offsetHeight + "px")).observe(form);
+  const placeChrome = () => { const qh = quick.hidden ? 0 : quick.offsetHeight; claudePane.style.setProperty("--ct-compose-h", (form.offsetHeight + qh) + "px"); };
+  new ResizeObserver(placeChrome).observe(form); new ResizeObserver(placeChrome).observe(quick);
 
   function paintSettings() {
     if (chat === "local") {
@@ -1391,6 +1392,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     }
     const show = opts.length > 0 && form.classList.contains("ct-focus") && !input.value.trim();
     if (show !== !quick.hidden) reveal(quick, show);
+    requestAnimationFrame(placeChrome);
   }
   // The option nearest the middle is highlighted (they snap to the center as you swipe).
   function markCenter() {
@@ -1582,15 +1584,22 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   // Together: each speaker's "#### Name" section becomes its own bubble with its name and colour, like People.
   const VOICE_ID = { Claude: "claude", Grok: "grok", Antigravity: "antigravity", Codex: "codex" };
+  function peelRoomNote(text) {
+    const m = String(text).match(/\n*```room-note\n([\s\S]*?)\n```/);
+    return m ? { text: text.slice(0, m.index) + text.slice(m.index + m[0].length), note: m[1].trim() } : { text, note: "" };
+  }
   function renderVoices(root, text) {
+    const peeled = peelRoomNote(text); text = peeled.text;
     const parts = String(text).split(/^#{2,4}\s+(Claude|Grok|Antigravity|Codex)\s*$/m);
-    if (parts.length < 3) { delete root.closest(".ct-msg")?.dataset.voices; root.closest(".ct-msg")?.classList.remove("ct-voices"); renderInto(root, text); return; }
+    const noteEl = () => { if (!peeled.note) return null; return el("div", "ct-room-note", peeled.note); };
+    if (parts.length < 3) { delete root.closest(".ct-msg")?.dataset.voices; root.closest(".ct-msg")?.classList.remove("ct-voices"); renderInto(root, text); const note = noteEl(); if (note) root.append(note); return; }
     const boxes = [];
     if (parts[0].trim()) { const b = el("div", "ct-voice ct-v-together"), body = el("div", "ct-text"); renderInto(body, parts[0].trim()); b.append(body); boxes.push(b); }
     for (let i = 1; i < parts.length; i += 2) {
       const name = parts[i], b = el("div", `ct-msg ct-assistant ct-voice ct-v-${VOICE_ID[name]}`), body = el("div", "ct-text");
       b.dataset.who = { Claude: "C", Grok: "G", Antigravity: "A", Codex: "X" }[name]; renderInto(body, parts[i + 1].trim()); b.append(el("div", "ct-voice-name", name), body); boxes.push(b);
     }
+    const note = noteEl(); if (note) boxes.push(note);
     root.replaceChildren(...boxes); root.dataset.raw = text; root.closest(".ct-msg")?.classList.add("ct-voices");
   }
   function setAnswer(t, text) {
@@ -2009,7 +2018,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const viewFrames = new Map();
   function mountViews(root) {
     for (const v of root.querySelectorAll(".ct-view:not(.ct-mounted)")) {
-      const src = v.querySelector(".ct-view-src")?.content.textContent ?? ""; if (!src.trim()) continue;
+      const src = viewSource(v.querySelector(".ct-view-src")?.content.textContent ?? ""); if (!src.trim()) continue;
       if (!v.offsetParent) continue; // not on screen yet (another exchange is showing): mount when it's shown, so it can measure its room
       v.classList.add("ct-mounted");
       const cs = getComputedStyle(v), vars = VIEW_VARS.map((k) => `${k.replace("--ct-", "--")}:${cs.getPropertyValue(k).trim() || "initial"}`).join(";");

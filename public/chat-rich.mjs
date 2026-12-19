@@ -304,6 +304,12 @@ function runHtml(kind) {
 // View: a sandboxed live page that opens on its own, with the kit (ct-kit.mjs) preloaded. The source waits in a
 // <template> (untouched by scramble/prose) and is mounted once the reply is complete.
 function viewHtml(body) { return `<div class="ct-w ct-view"><template class="ct-view-src">${esc(body.join("\n"))}</template><div class="ct-view-skel"><i></i><i></i><i></i></div></div>`; }
+// A view runs as a page. Kit calls with no <script> tag would show up as source text, so wrap those.
+export function viewSource(src) {
+  const text = String(src ?? ""), trimmed = text.trim();
+  if (!trimmed || /<script[\s>]/i.test(trimmed) || /^</.test(trimmed)) return text;
+  return `<script>${trimmed.replace(/<\/script/gi, "<\\/script")}<\/script>`;
+}
 // viz: a structured visualization spec (JSON) the engine lays out itself — see ct-viz.mjs. Invalid JSON stays a code block.
 function vizBlock(body) {
   let spec; try { spec = JSON.parse(body.join("\n")); } catch { return codeHtml("json", body); }

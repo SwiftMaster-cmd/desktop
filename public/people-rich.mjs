@@ -1,4 +1,4 @@
-import { rich, calcRows, placeTabIndicators } from "./chat-rich.mjs";
+import { rich, calcRows, placeTabIndicators, viewSource } from "./chat-rich.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
 
@@ -9,7 +9,7 @@ const CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style
 const shell = (vars = "", dark = false) => `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${dark ? "dark" : "light"}}body{margin:0}</style>`;
 
 export function peopleViewDocument(source, { id, vars = "", dark = false, maxHeight = 500 } = {}) {
-  return `${shell(vars, dark)}<script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxHeight};window.__VIEW_HAND=false;(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${source}</body></html>`;
+  return `${shell(vars, dark)}<script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxHeight};window.__VIEW_HAND=false;(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${viewSource(source)}</body></html>`;
 }
 
 export function peopleAgentMarkup(message, me) {

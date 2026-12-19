@@ -5,12 +5,18 @@ import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createAgentLaunches } from "./agent-launch.mjs";
 import { sharedServiceInstructions } from "./agent-services.mjs";
+import { grokGuardArgs, grokLaneText } from "./grok-lane.mjs";
 import { resources } from "./resources.mjs";
 
 const nativeId = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
-const validScope = (scope) => scope === "owner" || /^(?:once|session):[A-Za-z0-9_-]{1,100}$/.test(scope);
+const memberScope = (scope) => typeof scope === "string" && /^member:[a-z]{2,20}$/.test(scope);
+const validScope = (scope) => scope === "owner" || /^(?:once|session):[A-Za-z0-9_-]{1,100}$/.test(scope) || memberScope(scope);
 const sessionKey = (provider, room, audience, scope = "owner") => JSON.stringify([provider, room, audience, scope]);
 const scopeFor = (ctx) => {
+  if (ctx.sessionScope != null) {
+    if (ctx.asker?.role !== "member" || !memberScope(ctx.sessionScope) || ctx.delegation != null || ctx.ownerOnly === true) throw new Error("A member room session needs its own scope.");
+    return ctx.sessionScope;
+  }
   if (ctx.delegation == null) return "owner";
   const grant = ctx.delegation;
   // This metadata is supplied by the permission broker, never by a chat message. Do not silently
@@ -108,7 +114,8 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
     const trackCall = async (method, ...args) => { try { await track?.[method]?.(...args); } catch {} };
     try {
       // The shared task registry is visible to independent agents: keep its title and summary generic.
-      launch = await launches?.prepare({ provider, sessionId, prompt: `Owner ${provider} room request`, cwd: home, mode, runId });
+      const requestedCwd = ctx.workdir || home;
+      launch = await launches?.prepare({ provider, sessionId, prompt: `Owner ${provider} room request`, cwd: requestedCwd, mode, runId });
       const instructions = [provider === "codex" ? codexReplyFormat : replyFormat, launch?.instructions ?? sharedServiceInstructions()].filter(Boolean).join("\n\n");
       let args;
       if (provider === "claude") {
@@ -117,10 +124,13 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
         args = ["-p", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--append-system-prompt", instructions,
           prior ? "--resume" : "--session-id", sessionId];
       } else if (provider === "grok") {
-        // Grok Build CLI: same headless stream-json shape as Claude; owner turns run in its auto permission mode.
+        // Checker lane. Owner turns stay on auto, with vaults and the other person's Kalshi writes denied.
+        // A member turn is a separate session, sandboxed in that member's own folder.
         if (!sessionId) { sessionId = randomUUID(); await remember(provider, room, audience, scope, sessionId); }
         if (launch) launches.coordination.update(launch.task.id, { sessionId });
-        args = ["-p", "--permission-mode", "auto", "--output-format", "stream-json", "--rules", instructions, prior ? "--resume" : "--session-id", sessionId];
+        const extraDir = ctx.asker?.role === "member" && ctx.asker.workspace && ctx.asker.workspace !== ctx.workdir ? ctx.asker.workspace : null;
+        const rules = [grokLaneText(ctx.asker, { delegation: ctx.delegation ?? null }), instructions].filter(Boolean).join("\n\n");
+        args = ["-p", ...grokGuardArgs(ctx.asker, { home, workspace: extraDir }), "--output-format", "stream-json", "--rules", rules, prior ? "--resume" : "--session-id", sessionId];
       } else {
         const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${toml(mode)}`, "-c", 'approval_policy="never"', "-c", `developer_instructions=${toml(instructions)}`];
         args = sessionId ? ["exec", "resume", ...common, sessionId, "-"] : ["exec", ...common, "-"];
@@ -159,7 +169,7 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
       let output, runError;
       try {
         output = await run(provider === "claude" ? claudeBin : provider === "grok" ? grokBin : codexBin, args, {
-          input, cwd: launch?.workspace.cwd ?? home, timeoutMs, env: launch?.processEnv ?? process.env, signal: ctx.signal,
+          input, cwd: ctx.workdir || launch?.workspace.cwd || home, timeoutMs, env: launch?.processEnv ?? process.env, signal: ctx.signal,
           onStdout: consume,
           onSpawn: (proc) => { if (proc.pid && launch) launches.coordination.attachProcess(launch.task.id, proc.pid); },
         });
@@ -195,7 +205,9 @@ export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin,
   }
 
   return async (provider, ctx, input) => {
-    if (ctx.asker?.role !== "owner") throw new Error("Only the owner can use the full room runtime.");
+    // A member's Grok turn is not the owner's runtime: own scope, own folder, checker lane only.
+    const memberGrok = provider === "grok" && ctx.asker?.role === "member" && memberScope(ctx.sessionScope);
+    if (ctx.asker?.role !== "owner" && !memberGrok) throw new Error("Only the owner can use the full room runtime.");
     if (!["claude", "codex", "grok"].includes(provider)) throw new Error("Choose a supported owner agent.");
     scopeFor(ctx);
     const key = JSON.stringify([provider, String(ctx.room ?? "default")]);

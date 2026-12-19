@@ -95,7 +95,9 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     const event = ev.type === "presence" ? { type: "presence", presence: presenceView(who) } : ev.type === "agent-state" ? { type: "agent-state", running: runningView(who) } : ev.type === "agents" ? { type: "agents", agents: Object.keys(agents), active: activeFor(who) } : ["message", "message-update"].includes(ev.type) ? { ...ev, message: messageView(ev.message, who) } : ev;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   } };
-  const activeFor = (who) => (who === "owner" ? state?.ownerSticky : state?.sticky) ?? null; // what this person's @x!! would end
+  // Agents that stay in the conversation: several can stay at once; each leaves only when told (@x!!).
+  const stayList = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((id) => LABEL[id]);
+  const activeFor = (who) => stayList(who === "owner" ? state?.ownerSticky : state?.sticky)[0] ?? null; // what this person's @x!! would end
   const announcePermissions = () => broadcast({ type: "permissions", permissions: permissionsView() });
   function post(from, text, extra = {}) {
     const job = posts.then(async () => {
@@ -148,16 +150,18 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     const stickyKey = ownerDirected ? "ownerSticky" : "sticky";
     // When the owner keeps an agent in a shared conversation (@claude! / @codex!), members and guests can talk to it too,
     // each at their own access level. A guest's own @x!! can't switch off the owner's agent.
-    const followsOwner = !ownerDirected && state.ownerSticky && state.ownerStickyShared !== false ? state.ownerSticky : null;
-    const id = tag?.mode === "stop" ? null : tag?.id ?? state[stickyKey] ?? followsOwner ?? null;
+    const own = stayList(state[stickyKey]), followsOwner = !ownerDirected && state.ownerStickyShared !== false ? stayList(state.ownerSticky) : [];
+    // A tag goes to that agent only; an untagged message goes to every agent staying in the conversation.
+    const ids = tag?.mode === "stop" ? [] : tag ? [tag.id] : own.length ? own : followsOwner;
+    const id = ids[0] ?? null;
     const visibility = ownerDirected && options.visibility === "owner" ? "owner" : undefined;
-    const plan = { who, principal: principalFor(who, auth), asker, ownerDirected, tag, id, question: tag ? tag.rest : text, visibility, announcements: [] };
+    const plan = { ids, who, principal: principalFor(who, auth), asker, ownerDirected, tag, id, question: tag ? tag.rest : text, visibility, announcements: [] };
     if (tag?.mode === "stop") {
-      if (state[stickyKey]) { plan.announcements.push(`${LABEL[state[stickyKey]]} left the conversation.`); state[stickyKey] = null; await saveState(); broadcast({ type: "agents" }); }
+      if (own.includes(tag.id)) { plan.announcements.push(`${LABEL[tag.id]} left the conversation.`); state[stickyKey] = own.filter((x) => x !== tag.id); await saveState(); broadcast({ type: "agents" }); }
     } else if (tag && !agents[tag.id]) {
-      plan.id = null; plan.announcements.push(`${LABEL[tag.id]} isn't available in this chat.`);
+      plan.id = null; plan.ids = []; plan.announcements.push(`${LABEL[tag.id]} isn't available in this chat.`);
     } else if (tag?.mode === "stay") {
-      state[stickyKey] = tag.id; if (ownerDirected) state.ownerStickyShared = options.visibility !== "owner"; await saveState(); broadcast({ type: "agents" });
+      state[stickyKey] = [...own.filter((x) => x !== tag.id), tag.id]; if (ownerDirected) state.ownerStickyShared = options.visibility !== "owner"; await saveState(); broadcast({ type: "agents" });
       plan.announcements.push(`${LABEL[tag.id]} is in the conversation. No need to tag it. @${tag.id}!! to stop.`);
     }
     if (!ownerDirected && /^\/request(?:\s|$)/i.test(plan.question)) { plan.requestPermission = true; plan.question = plan.question.replace(/^\/request\s*/i, ""); }
@@ -196,7 +200,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     agentRuns[quota].push(now());
     const people = [...new Set(Object.entries(names).filter(([k]) => !BOTS.has(k)).map(([, v]) => v))];
     const hops = plan.hops ?? 0;
-    const peerIds = hops < MAX_HANDOFFS ? Object.keys(agents).filter((k) => k !== id && LABEL[k] && (plan.ownerDirected || (k !== "codex" && k !== "grok"))) : [];
+    const peerIds = hops < MAX_HANDOFFS ? Object.keys(agents).filter((k) => k !== id && LABEL[k] && (plan.ownerDirected || (k !== "codex" && (k !== "grok" || plan.asker?.role === "member")))) : [];
     const peers = peerIds.map((k) => ({ id: k, label: LABEL[k] }));
     touch(id, true, plan.visibility);
     const controller = new AbortController(); RUNS.add(controller); currentRun = { id: msg.id, provider: id, visibility: plan.visibility, ownerDirected: plan.ownerDirected, grantId: plan.delegation?.kind === "session" ? plan.delegation.grantId : null, controller };
@@ -305,11 +309,15 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (lv && approveLevel) { const out = await approveLevel(lv, who).catch((e) => e.message); if (out) await post("system", out, { kind: "level", ...privateExtra }); return; }
     if (levelUp && /^\s*(level ?up|upgrade me|more access)\b/i.test(msg.text)) { const out = await levelUp(who, msg.text).catch((e) => e.message); if (out) await post("system", out, { kind: "level", ...privateExtra }); return; }
     for (const text of plan.announcements) await post("system", text, { kind: "agent", ...privateExtra });
-    if (!plan.id || !plan.question || !agents[plan.id]) return;
+    if (!plan.question) return;
+    for (const id of plan.ids ?? (plan.id ? [plan.id] : [])) if (agents[id]) await answerWith({ ...plan, id }, msg, who);
+  }
+  async function answerWith(plan, msg, who) {
     if (!plan.ownerDirected) {
       const grant = plan.asker?.role === "member" ? null : matchingGrant(plan);
       if (grant) { const proposal = { id: "A-" + randomBytes(3).toString("hex").toUpperCase(), requester: who, name: plan.asker.name, agent: plan.id, question: plan.question }; await executeApproved(proposal, msg, grant); return; }
-      if (plan.id === "codex" || plan.id === "grok" || plan.requestPermission) { await propose(plan, msg); return; }
+      // Grok answers a member inside that member's own lane. Codex, and Grok for a guest, still need the owner.
+      if (plan.id === "codex" || plan.requestPermission || (plan.id === "grok" && plan.asker?.role !== "member")) { await propose(plan, msg); return; }
     }
     await runAgent(plan, msg);
   }

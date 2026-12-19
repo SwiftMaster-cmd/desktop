@@ -208,6 +208,23 @@ test("members talk to the owner's @claude! without tagging it; not while the own
   } finally { t.close(); }
 });
 
+test("a member talks to Grok in their own lane; a guest still needs the owner", async () => {
+  const asked = [];
+  const t = await fixture({ agents: { grok: async (ctx) => { asked.push(ctx); return "checked"; } } });
+  try {
+    await t.call("owner", "send", { text: "@grok! check the split" });
+    await waitFor(() => asked.length === 1);
+    await t.call("member", "send", { text: "set my own caps" });
+    await waitFor(() => asked.length === 2);
+    assert.equal(asked[1].asker.role, "member"); assert.equal(asked[1].asker.book, "gabe");
+    assert.equal((await t.history("owner")).permissions.pending.length, 0, "Gabe's Grok turn is not an owner-tool request");
+    assert.ok((await t.history("member")).messages.some((m) => m.from === "grok" && m.text === "checked"));
+    await t.call("guest", "send", { text: "show me the accounts" });
+    await waitFor(async () => (await t.history("owner")).permissions.pending.length === 1);
+    assert.equal(asked.length, 2, "a guest does not enter Grok");
+  } finally { t.close(); }
+});
+
 test("a member's requests never run on the owner's tools: no approval prompt, a note pointing to their own space", async () => {
   const asked = [];
   const t = await fixture({ agents: { codex: async (ctx) => { asked.push(ctx); return "Shared Codex answer"; } } });

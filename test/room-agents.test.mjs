@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPeopleChat, agentTag } from "../local-host/people-chat.mjs";
 import { createRoomAgents, buildPrompt, toolTier } from "../local-host/room-agents.mjs";
+import { memberHome } from "../local-host/member-kalshi.mjs";
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -16,7 +17,7 @@ test("tags: @x once, @x! stays, @x!! stops; plain words and emails are not tags"
   assert.equal(agentTag("mail me @ai.com"), null);
 });
 
-test("a room: once answers once; shared sticky Codex still needs guest approval; !! stops it", async () => {
+test("a room: once answers once; several agents can stay; shared sticky Codex still needs guest approval; @x!! removes only x", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "room-")), asked = [];
   const fake = (id) => async (c) => { asked.push({ id, q: c.question, asker: c.asker }); return `${id} says hi`; };
   const room = createPeopleChat({ dataDir, file: join(dataDir, "g.jsonl"), names: { owner: "Boss", guest: "Ana" }, agents: { ai: fake("ai"), claude: fake("claude"), codex: fake("codex") },
@@ -35,7 +36,12 @@ test("a room: once answers once; shared sticky Codex still needs guest approval;
     const ownerAsked = asked.length;
     await send("guest", "and what about tests?"); assert.equal(asked.length, ownerAsked, "a guest's inherited Codex request needs owner approval");
     await send("owner", "and what about tests?"); assert.equal(asked.at(-1).id, "codex"); assert.equal(asked.at(-1).asker.role, "owner");
-    await send("owner", "@ai!!"); const n = asked.length;
+    await send("owner", "@claude! you too"); assert.equal(asked.at(-1).id, "claude");
+    const before = asked.length; await send("owner", "both of you?");
+    assert.deepEqual(asked.slice(before).map((x) => x.id).sort(), ["claude", "codex"], "adding an agent keeps the others; each answers");
+    await send("owner", "@claude!!"); const one = asked.length; await send("owner", "just codex now?");
+    assert.deepEqual(asked.slice(one).map((x) => x.id), ["codex"], "@x!! removes only that agent");
+    await send("owner", "@codex!!"); const n = asked.length;
     await send("guest", "still there?"); assert.equal(asked.length, n, "stopped");
     const texts = (await room.messages()).map((m) => `${m.from}: ${m.text}`);
     assert.ok(texts.includes("system: Codex is in the conversation. No need to tag it. @codex!! to stop."));
@@ -121,17 +127,34 @@ test("a member with a paper book gets their own book tools in Claude (and only t
   assert.ok(!runs[0].args.includes("--mcp-config"), "a guest never gets a book even if one is named");
 });
 
-test("@grok: owner gets the Grok CLI with full auto tools and one ongoing session per room; others need approval", async () => {
+test("@grok: owner checker lane and one session; a member gets their own sandbox; guests need approval", async () => {
   assert.deepEqual(agentTag("@grok! hi"), { id: "grok", mode: "stay", rest: "hi" });
-  const runs = [];
-  const agents = createRoomAgents({ ownerOllama: async () => ({}), home: "/home/x", claudeBin: "claude", codexBin: "codex", grokBin: "grok",
+  const runs = [], root = await mkdtemp(join(tmpdir(), "grok-lane-"));
+  const agents = createRoomAgents({ ownerOllama: async () => ({}), home: "/home/x", claudeBin: "claude", codexBin: "codex", grokBin: "grok", memberRoot: root,
     run: async (bin, args, o) => { runs.push({ bin, args, cwd: o.cwd, input: o.input }); return JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "grok answer" }); } });
-  const ctx = (asker) => ({ question: "q", transcript: "", asker, people: ["Boss"], room: "r9" });
-  assert.match(await agents.grok(ctx({ role: "guest", name: "Ana" })), /only take requests from the owner/);
-  assert.equal(runs.length, 0, "Grok never ran for a guest");
-  assert.equal(await agents.grok(ctx({ role: "owner", name: "Boss" })), "grok answer");
-  const a = runs[0].args;
-  assert.equal(runs[0].bin, "grok"); assert.ok(a.includes("-p") && a[a.indexOf("--permission-mode") + 1] === "auto" && a.includes("--rules") && a.includes("--session-id"));
-  await agents.grok(ctx({ role: "owner", name: "Boss" }));
-  assert.equal(runs[1].args[runs[1].args.indexOf("--resume") + 1], a[a.indexOf("--session-id") + 1], "same room = same Grok session");
+  const ctx = (asker) => ({ question: "q", transcript: "", asker, people: ["Boss", "Gabe"], room: "r9" });
+  try {
+    assert.match(await agents.grok(ctx({ role: "guest", name: "Ana" })), /only take requests from the owner/);
+    assert.equal(runs.length, 0, "Grok never ran for a guest");
+    assert.equal(await agents.grok(ctx({ role: "owner", name: "Bossman" })), "grok answer");
+    const a = runs[0].args;
+    assert.equal(runs[0].bin, "grok"); assert.ok(a.includes("-p") && a[a.indexOf("--permission-mode") + 1] === "auto" && a.includes("--rules") && a.includes("--session-id"));
+    assert.ok(a.includes("--deny") && a.includes("Read(/home/x/Vault/**)") && a.includes("Edit(/home/x/.local/state/desktop-members/*/**)"));
+    assert.ok(!a.includes("--sandbox"), "the owner's checker can still edit code he points at");
+    assert.match(runs[0].input, /Your lane is the checker/); assert.match(runs[0].input, /Bossman is the owner/); assert.match(runs[0].input, /Gabe is the member/);
+    assert.match(a[a.indexOf("--rules") + 1], /Your lane is the checker/);
+    await agents.grok(ctx({ role: "owner", name: "Bossman" }));
+    assert.equal(runs[1].args[runs[1].args.indexOf("--resume") + 1], a[a.indexOf("--session-id") + 1], "same room = same Grok session");
+    assert.doesNotMatch(buildPrompt({ label: "Claude", asker: { role: "owner", name: "Bossman" }, question: "q" }), /Your lane is the checker/);
+    await agents.grok(ctx({ role: "member", name: "Gabe", book: "gabe", workspace: "/data/gabe" }));
+    const m = runs[2].args;
+    assert.equal(runs[2].cwd, memberHome("gabe", { root }));
+    assert.equal(m[m.indexOf("--permission-mode") + 1], "dontAsk");
+    assert.equal(m[m.indexOf("--sandbox") + 1], "strict");
+    assert.ok(m.includes("--session-id") && !m.includes("--resume"), "Gabe does not resume Bossman's Grok session");
+    assert.notEqual(m[m.indexOf("--session-id") + 1], a[a.indexOf("--session-id") + 1]);
+    assert.ok(m.includes("Read(/home/x/Documents/**)") && m.includes("Read(/home/x/.local/share/kalshi-bot/**)"));
+    assert.match(runs[2].input, /Gabe is a member on this turn/);
+    assert.match(runs[2].input, /Bossman's account, vault and desktop code are off limits/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
