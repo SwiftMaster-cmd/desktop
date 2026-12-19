@@ -6,7 +6,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
 export const planFile = (home = homedir()) => join(home, ".local/share/kalshi-bot/hunt-plan.json");
-const KEYS = { on: "boolean", everyMin: "number", maxRunsPerDay: "number", maxPicks: "number", minEdge: "number", maxPerBetUSD: "number", maxPerRunUSD: "number", hours: "number", minVolume: "number", minPrice: "number", maxPrice: "number", parlays: "boolean", model: "string", playbook: "string" };
+const KEYS = { on: "boolean", everyMin: "number", maxRunsPerDay: "number", maxPicks: "number", minEdge: "number", maxPerBetUSD: "number", maxPerRunUSD: "number", hours: "number", minVolume: "number", minPrice: "number", maxPrice: "number", parlays: "boolean", minCloseMin: "number", maxCloseMin: "number", onlySports: "list", model: "string", playbook: "string" };
 
 export function readPlan(home) { try { return JSON.parse(readFileSync(planFile(home), "utf8")); } catch { return {}; } }
 
@@ -16,7 +16,7 @@ export function writePlan(home, patch = {}) {
   for (const [k, v] of Object.entries(patch ?? {})) {
     if (!(k in KEYS)) continue;
     if (v === null || v === "") { delete plan[k]; continue; }
-    const t = KEYS[k], val = t === "number" ? Number(v) : t === "boolean" ? v === true || v === "true" : String(v).slice(0, 8000);
+    const t = KEYS[k], val = t === "number" ? Number(v) : t === "boolean" ? v === true || v === "true" : t === "list" ? (Array.isArray(v) ? v : String(v).split(",")).map((x) => String(x).trim().toUpperCase()).filter(Boolean).slice(0, 20) : String(v).slice(0, 8000);
     if (t === "number" && !Number.isFinite(val)) continue;
     plan[k] = val;
   }
@@ -26,4 +26,4 @@ export function writePlan(home, patch = {}) {
   return plan;
 }
 
-export const PLAN_HELP = `Hunt plan keys (all optional; missing = no hunter limit): on, everyMin (minutes between runs), maxRunsPerDay, maxPicks, minEdge (0.05 = your prob must beat the price by 5 points), maxPerBetUSD, maxPerRunUSD, hours (how far ahead to look), minVolume, minPrice, maxPrice, parlays, model (haiku|sonnet), playbook (free text: the strategy the hunter follows, in your words). Account caps in rules.json still apply on top.`;
+export const PLAN_HELP = `Hunt plan keys (all optional; missing = no hunter limit): on, everyMin (minutes between runs), maxRunsPerDay, maxPicks, minEdge (0.05 = your prob must beat the price by 5 points), maxPerBetUSD, maxPerRunUSD, hours (how far ahead to look), minCloseMin/maxCloseMin (only markets closing within this many minutes; no model call otherwise), onlySports (e.g. ["CRYPTO"]), minVolume, minPrice, maxPrice, parlays, model (haiku|sonnet), playbook (free text: the strategy the hunter follows, in your words). Account caps in rules.json still apply on top.`;

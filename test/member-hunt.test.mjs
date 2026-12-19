@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePicks, huntMember } from "../local-host/kalshi/member-hunt.mjs";
+import { parsePicks, huntMember, memberHuntPrompt, stampList } from "../local-host/kalshi/member-hunt.mjs";
 
 test("parsePicks applies the plan edge and pick limit (no built-in ones)", () => {
   const t = ['{"ticker":"KXNBA-26DEC19-A","side":"yes","price":0.40,"prob":0.60,"why":"x"}','{"ticker":"KXNBA-26DEC19-B","side":"no","price":0.50,"prob":0.52,"why":"thin"}','junk'].join("\n");
@@ -15,9 +15,19 @@ test("huntMember places picks through the member's guarded cli and bills the all
     trader: { status: () => ({ approved: true, stopped: false, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 10, maxDayUSD: 25 }), order: async (o) => { calls.push(o); return { ok: true, placed: true }; } } });
   const allowance = { check: () => ({ ok: true }), add: (_w, c) => { billed += c; }, blocked: () => "blocked" };
   const run = async () => ({ text: '{"ticker":"KXNFL-26DEC20-X","side":"yes","price":0.30,"prob":0.50,"why":"injury news"}', costUSD: 0.02 });
-  const res = await huntMember("gabe", { name: "Gabe", allowance, run, list: [{ ticker: "KXNFL-26DEC20-X", title: "t", yes: 0.3, no: 0.7 }], kalshi });
+  const res = await huntMember("gabe", { name: "Gabe", allowance, run, plan: {}, list: [{ ticker: "KXNFL-26DEC20-X", title: "t", yes: 0.3, no: 0.7 }], kalshi });
   assert.equal(res.ok, true); assert.ok(billed > 0);
   assert.equal(calls.length, 1); assert.equal(calls[0].ticker, "KXNFL-26DEC20-X"); assert.equal(calls[0].confirm, true);
+});
+
+test("the hunt clock says how many minutes are left, and an override drops the entry window", () => {
+  const now = Date.parse("2026-12-19T21:47:00Z");
+  const line = "[CRYPTO] KXBTC15M-26DEC192205-05 | up | YES 60/62¢ | vol 900 | ends 12-19T22:05Z";
+  assert.equal(stampList([line], now)[0], `${line} | closes in 18 min`);
+  const prompt = memberHuntPrompt({ name: "Gabe", list: [line], caps: { perBet: 2.5 }, cashUSD: 10, roomUSD: 2.5, plan: { everyMin: 1 }, now, override: true });
+  assert.match(prompt, /Clock: 2026-12-19T21:47:00.000Z/);
+  assert.match(prompt, /closes in 18 min/);
+  assert.match(prompt, /OVERRIDE this one run/);
 });
 
 test("hunt plan file: known keys only, null clears", async () => {
@@ -27,4 +37,15 @@ test("hunt plan file: known keys only, null clears", async () => {
   writePlan(home, { everyMin: "15", playbook: "favorites under 70c", junk: 1 });
   assert.equal(readPlan(home).everyMin, 15); assert.equal(readPlan(home).junk, undefined);
   writePlan(home, { everyMin: null }); assert.equal(readPlan(home).everyMin, undefined); assert.equal(readPlan(home).playbook, "favorites under 70c");
+});
+
+test("plan window prefilter skips the model when nothing closes in time, and a future stamp can't freeze the schedule", async () => {
+  const now = Date.parse("2026-12-19T21:55:00Z"); let ran = 0;
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25 }) } });
+  const list = ["[CRYPTO] KXBTC15M-26DEC191700-00 | up | YES 67/68¢ | vol 9 | ends 12-19T22:05Z | trading closes 12-19T22:00Z", "[NBA] KXNBAGAME-X | y | YES 60/61¢ | vol 9 | ends 12-19T22:03Z"];
+  const run = async () => { ran++; return { text: "PASS: x", costUSD: 0 }; };
+  const res = await huntMember("gabe", { kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 6, maxCloseMin: 7 } });
+  assert.equal(ran, 0); assert.equal(res.quiet, true);
+  await huntMember("gabe", { kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 4, maxCloseMin: 7 } });
+  assert.equal(ran, 1);
 });

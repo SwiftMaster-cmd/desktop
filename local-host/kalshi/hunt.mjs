@@ -68,7 +68,7 @@ export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 
   const bySport = new Map();
   for (const x of live.sort((a, b) => b.vol - a.vol)) { const l = bySport.get(x.sport) ?? []; if (l.length < perSport) { l.push(x); bySport.set(x.sport, l); } }
   const singles = [...bySport.values()].flat().slice(0, 160).map(({ m, sport, exp, bid, ask, vol }) =>
-    `[${sport}] ${m.ticker} | ${(m.yes_sub_title || m.title || '').slice(0, 60)} | YES ${Math.round(bid * 100)}/${Math.round(ask * 100)}¢ | vol ${Math.round(vol)} | ends ${new Date(exp).toISOString().slice(5, 16)}Z${histNote(m.ticker, bid, ask, (exp - now) / 60_000)}`);
+    `[${sport}] ${m.ticker} | ${(m.yes_sub_title || m.title || '').slice(0, 60)} | YES ${Math.round(bid * 100)}/${Math.round(ask * 100)}¢ | vol ${Math.round(vol)} | ends ${new Date(exp).toISOString().slice(5, 16)}Z${Date.parse(m.close_time ?? '') < exp - 60_000 ? ` | trading closes ${new Date(m.close_time).toISOString().slice(5, 16)}Z` : ''}${histNote(m.ticker, bid, ask, (exp - now) / 60_000)}`);
   const parlays = includeParlays && !skip.has('PARLAY') && parlayMaxLegs >= 2 ? await parlayCandidates({ fetchImpl, now, maxLegs: parlayMaxLegs }) : [];
   return [...singles, ...parlays];
 }
