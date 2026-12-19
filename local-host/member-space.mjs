@@ -400,5 +400,20 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
     return answer || null;
   }
 
-  return { memberOf, handle, ownerHandle, load, stats, probe, startTracking, ownerWake };
+  /** Post a note into a member's own "Kalshi" chat (hunter results, fills, exits), found by their book. */
+  const noteIds = new Map();
+  async function notifyBook(book, text) {
+    const all = await load(), login = Object.keys(all).find((l) => all[l]?.book === book);
+    if (!login) return false;
+    const m = { login, slug: slugOf(login), name: String(all[login].name ?? login.split("@")[0]), book };
+    const idFile = dir(m, "kalshi-notes-session.json"); let sid = noteIds.get(book) ?? (await readJson(idFile, {})).id;
+    if (!sid) { sid = randomUUID(); await writeJson(idFile, { id: sid }); } noteIds.set(book, sid);
+    const chatFile = dir(m, "chats", sid + ".json"), convo = await readJson(chatFile, { messages: [] }), now = new Date().toISOString();
+    convo.messages.push({ role: "assistant", text: String(text).slice(0, 2000), at: now }); convo.messages = convo.messages.slice(-300);
+    await writeJson(chatFile, convo);
+    await updateSessions(m, (saved) => [{ id: sid, title: "Kalshi", custom: true, updatedAt: now }, ...saved.filter((x) => x.id !== sid)].slice(0, 100));
+    return true;
+  }
+
+  return { memberOf, handle, ownerHandle, load, stats, probe, startTracking, ownerWake, notifyBook };
 }

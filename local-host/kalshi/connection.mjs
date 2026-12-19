@@ -19,6 +19,7 @@ const sanitizeRow = (row, secrets = []) => {
   return Object.fromEntries(FIELDS.filter(k => Object.hasOwn(row, k)).map(k => [k, typeof row[k] === 'boolean' || typeof row[k] === 'number' && Number.isFinite(row[k]) ? row[k] : secrets.some(s => s && typeof row[k] === 'string' && row[k].includes(s)) ? '[redacted]' : safeText(row[k])]));
 };
 
+const KEY_CACHE = new Map(); // mode:keyId -> { at, keys }
 export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, now = () => Date.now() } = {}) {
   home = resolve(home); const vault = join(home, 'Vault');
   const fileName = mode => 'kalshi-readonly-' + validateMode(mode) + '.json';
@@ -52,7 +53,9 @@ export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, no
   }
   const client = d => new KalshiReadClient({ mode: d.mode, keyId: d.keyId, privateKeyPem: d.privateKeyPem, fetchImpl, now });
   async function verified(d) {
-    const c = client(d), keys = await c.read('/api_keys');
+    // The key's scopes rarely change: cache the /api_keys lookup 10 min per key (it was read on every status/trade and hit Kalshi's rate limit).
+    const c = client(d), ck = d.mode + ':' + d.keyId, hit = KEY_CACHE.get(ck), keys = hit && now() - hit.at < 600_000 ? hit.keys : await c.read('/api_keys');
+    if (!hit || hit.keys !== keys) KEY_CACHE.set(ck, { at: now(), keys });
     const matches = Array.isArray(keys?.api_keys) ? keys.api_keys.filter(k => k.api_key_id === d.keyId) : [];
     const key = matches.length === 1 ? matches[0] : null, scopes = key?.scopes;
     if (!Array.isArray(scopes) || !scopes.length || scopes.some(s => typeof s !== 'string' || !/^(?:read|write)(?:::[A-Za-z0-9_-]+)*$/.test(s)) || !scopes.includes('read')) fail('The selected key must permit account reads; permissions could not be verified.', 403);

@@ -246,7 +246,18 @@ memberSpace.startTracking();
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
   const { antigravityWatch, reviewBetSmart, reviewSwing } = await import('./kalshi/antigravity-watch.mjs');
   const postTrading = (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" });
-  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => postTrading(t) })).catch(e => console.error("member hunt", e.message));
+  // Members' own live watch (fills, closes, and their stopLossPct/takeProfitPct exits) for every member whose hunter is on; slower polling to spare their key.
+  (async () => { try {
+    const cfg = JSON.parse(await readFile(join(dataDir, "members", "hunters.json"), "utf8").catch(() => "{}"));
+    const { memberKalshi } = await import("./member-kalshi.mjs");
+    for (const [book, on] of Object.entries(cfg.on ?? {})) {
+      if (!on || !/^[a-z]{2,20}$/.test(book) || book === "owner") continue;
+      const { home, connection, trader } = memberKalshi(book);
+      createKalshiLive({ connection, trader, dataDir: join(home, ".local/state/kalshi-live"), home, watcherName: "Watch",
+        push: (t) => memberSpace.notifyBook(book, t).catch(() => {}), limits: { activeMs: 10_000, balanceMs: 60_000, idleMs: 120_000 } }).start();
+    }
+  } catch (e) { console.error("member live", e.message); } })();
+  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => { memberSpace.notifyBook(book, t).catch(() => {}); return postTrading(`${book}: ${t}`); } })).catch(e => console.error("member hunt", e.message));
   const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
   createKalshiLive({ connection: kc, trader: liveTrader, dataDir, watcherName: 'Antigravity', push: postTrading, wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => antigravityWatch(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
