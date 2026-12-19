@@ -5,13 +5,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { initResources } from '../local-host/resources.mjs';
+import { initResources, parseAntigravityUsage, parseGrokUsage } from '../local-host/resources.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
-// A fake `codex app-server` that answers initialize + account/rateLimits/read.
-const fakeCodex = (primaryUsed, weeklyUsed) => () => {
-  const p = new EventEmitter(); p.stdout = new PassThrough(); p.kill = () => {};
-  p.stdin = new PassThrough(); let buf = '';
+const agyPayload = { command: { data: { groups: [
+  { name: 'Gemini Models', buckets: [
+    { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0, reset_time: '2026-12-22T18:27:14Z' },
+    { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9999, disabled: true },
+  ] },
+  { name: 'Claude and GPT models', buckets: [
+    { id: '3p-weekly', window: 'weekly', remaining_fraction: 1 },
+    { id: '3p-5h', window: '5h', remaining_fraction: 1 },
+  ] },
+] } } };
+// Codex speaks app-server JSON on stdin. Antigravity and Grok are one-shot CLIs that print and exit.
+const fakeCodex = (primaryUsed, weeklyUsed) => (bin, args = []) => {
+  const p = new EventEmitter(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.kill = () => {};
+  p.stdin = new PassThrough();
+  if (!args.includes('app-server')) {
+    queueMicrotask(() => {
+      if (String(bin).includes('grok')) { p.stderr.end("Error: `grok usage` can't show your plan's usage here yet. Run /usage inside grok instead.\n"); p.stdout.end(); p.emit('close', 1); return; }
+      p.stdout.end(JSON.stringify(agyPayload)); p.stderr.end(); p.emit('close', 0);
+    });
+    return p;
+  }
+  let buf = '';
   p.stdin.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
     if (m.id === 1) p.stdout.write(JSON.stringify({ id: 1, result: {} }) + '\n');
     if (m.id === 2) p.stdout.write(JSON.stringify({ id: 2, result: { ordinaryUsageAllowed: true, rateLimits: { limitId: 'codex', planType: 'plus', primary: { usedPercent: primaryUsed, windowDurationMins: 300, resetsAt: 1796225008 }, secondary: { usedPercent: weeklyUsed, windowDurationMins: 10080, resetsAt: 1796793387 }, credits: { hasCredits: false, balance: '0' } } } }) + '\n'); } });
@@ -190,4 +208,31 @@ test('rows keep what each message did, and the digest + ask let a small model ex
   let seen; f.r.setAsker(async ({ question, context }) => { seen = { question, context }; return 'Because of the dock chat.'; });
   const a = await f.r.ask({ question: 'why?', session: 'sd' });
   assert.equal(a.answer, 'Because of the dock chat.'); assert.match(seen.context, /Messages of the selected workload/);
+});
+
+test('Antigravity remaining fraction becomes used percent, and a disabled window is not a percent', () => {
+  const groups = parseAntigravityUsage(agyPayload);
+  assert.equal(groups[0].name, 'Antigravity · Gemini');
+  assert.equal(groups[0].secondary.usedPercent, 100);
+  assert.equal(groups[0].secondary.resetsAt, '2026-12-22T18:27:14Z');
+  assert.equal(groups[0].primary.disabled, true);
+  assert.equal(groups[0].primary.usedPercent, undefined);
+  assert.equal(groups[1].name, 'Antigravity · Claude/GPT');
+  assert.equal(groups[1].primary.usedPercent, 0);
+  assert.equal(groups[1].secondary.usedPercent, 0);
+  assert.equal(parseGrokUsage({ session: { inputTokens: 10 } }), null);
+  assert.equal(parseGrokUsage({ primary: { usedPercent: 12, windowMins: 300 }, secondary: { used_percent: 40 } }).secondary.usedPercent, 40);
+});
+
+test('status shows Antigravity groups and a Grok note without putting them on the allocator', async (t) => {
+  const f = await fixture(t);
+  await f.r.claudeRateLimit(claudeLimit(0.4, 0.3));
+  const s = await f.r.status();
+  assert.equal(s.quota.antigravity.groups[0].secondary.usedPercent, 100);
+  assert.equal(s.quota.antigravity.groups[0].primary.disabled, true);
+  assert.equal(s.quota.antigravity.groups[1].primary.usedPercent, 0);
+  assert.equal(s.quota.grok.note, "needs Grok's background service");
+  assert.equal(s.quota.grok.primary, undefined);
+  const d = await f.r.decide({ kind: 'development' });
+  assert.deepEqual(d.options.map((o) => o.provider).sort(), ['claude', 'codex']);
 });

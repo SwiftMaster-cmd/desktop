@@ -37,6 +37,55 @@ const num = (v) => {
   if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim() || !/^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()))) return null;
   const value = Number(v); return Number.isFinite(value) && value >= 0 ? value : null;
 };
+// Antigravity `agy usage --json`: remaining_fraction is what is left (1 full, 0 exhausted). A disabled
+// bucket is not a percent — the 5-hour window stays off while the weekly window is already exhausted.
+const usedFromRemaining = (fraction) => { const rem = num(fraction); return rem === null ? null : Math.round((1 - Math.min(1, rem)) * 1000) / 10; };
+const bucketSlot = (b) => { const w = String(b?.window ?? ""); if (w === "5h" || String(b?.id ?? "").endsWith("-5h")) return "primary"; if (w === "weekly" || String(b?.id ?? "").endsWith("weekly")) return "secondary"; return null; };
+export function parseAntigravityUsage(payload) {
+  const groups = payload?.command?.data?.groups ?? payload?.groups;
+  if (!Array.isArray(groups)) return null;
+  const out = [];
+  for (const g of groups) {
+    let primary = null, secondary = null;
+    for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
+      const slot = bucketSlot(b); if (!slot) continue;
+      const mins = slot === "primary" ? 300 : 10080;
+      const win = b?.disabled === true
+        ? { disabled: true, windowMins: mins, note: "does not apply", resetsAt: b.reset_time || null }
+        : (usedFromRemaining(b?.remaining_fraction) === null ? null : { usedPercent: usedFromRemaining(b.remaining_fraction), windowMins: mins, resetsAt: b.reset_time || null, status: usedFromRemaining(b.remaining_fraction) >= 100 ? "exhausted" : "allowed" });
+      if (slot === "primary") primary = win; else secondary = win;
+    }
+    const raw = String(g?.name || "");
+    const short = /gemini/i.test(raw) ? "Gemini" : /claude|gpt/i.test(raw) ? "Claude/GPT" : (raw || "Antigravity");
+    out.push({ id: /gemini/i.test(raw) ? "gemini" : /claude|gpt/i.test(raw) ? "3p" : short.toLowerCase().replace(/\s+/g, "-"), name: `Antigravity · ${short}`, primary, secondary });
+  }
+  return out.length ? out : null;
+}
+// Grok plan usage is whatever `grok usage --json` prints. Session token totals are not a plan window.
+export function parseGrokUsage(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const win = (x, mins) => {
+    if (!x || typeof x !== "object") return null;
+    let used = num(x.usedPercent ?? x.used_percent);
+    if (used === null && num(x.remaining_fraction) !== null) used = usedFromRemaining(x.remaining_fraction);
+    if (used === null && num(x.remaining_percent) !== null) used = Math.round((100 - num(x.remaining_percent)) * 10) / 10;
+    if (used === null || used > 100) return null;
+    const reset = x.resetsAt ?? x.reset_time ?? x.resetAt ?? null;
+    return { usedPercent: used, windowMins: num(x.windowMins ?? x.windowDurationMins ?? x.window_mins) ?? mins, resetsAt: typeof reset === "number" ? new Date(reset * 1000).toISOString() : reset || null, status: used >= 100 ? "exhausted" : "allowed" };
+  };
+  const body = payload.rateLimits ?? payload.limits ?? payload;
+  const primary = win(body.primary ?? body.five_hour ?? body.fiveHour, 300);
+  const secondary = win(body.secondary ?? body.weekly ?? body.week, 10080);
+  if (!primary && !secondary) return null;
+  return { primary, secondary, plan: body.plan ?? body.planType ?? payload.plan ?? null };
+}
+const grokQuotaNote = (err = "") => {
+  const t = String(err);
+  if (t.includes("can't show your plan's usage")) return "needs Grok's background service";
+  if (/not signed in/i.test(t)) return "not signed in";
+  if (t.includes("managed by your team")) return "managed by your team";
+  return "no reading yet";
+};
 // Require the windows a provider actually exposes, retaining that contract if a later
 // partial event omits one. A genuinely single-window provider does not need a weekly window.
 function windowCoverage(quota, at) {
@@ -81,7 +130,7 @@ export const resources = () => singleton;
 
 export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, now = () => Date.now() } = {}) {
   const dir = join(env.DATA_DIR, "resources"), ledgerFile = join(dir, "ledger.jsonl"), latestFile = join(dir, "latest.json"), policyFile = join(dir, "policy.json");
-  let latest = { quota: {} }, seen = new Set(), chain = Promise.resolve(), codexReadAt = 0, codexReading = null;
+  let latest = { quota: {} }, seen = new Set(), chain = Promise.resolve(), codexReadAt = 0, codexReading = null, agyReadAt = 0, agyReading = null, grokReadAt = 0, grokReading = null;
   let db = null, queueSource = null;
   // Claude reports total_cost_usd for the whole session so far; per-message cost is the difference from the last one.
   const sessionCost = new Map(), live = new Map();
@@ -207,6 +256,60 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
       return snap;
     });
     return codexReading;
+  }
+  // One-shot CLI read. Stdout is the JSON; a timeout or a dead binary is an empty result, never a made-up percent.
+  function runCli(bin, args, timeoutMs = 12e3) {
+    return new Promise((resolve) => {
+      let p, settled = false, out = "", err = "";
+      const finish = (code) => { if (settled) return; settled = true; clearTimeout(timer); try { p?.kill(); } catch {} resolve({ code, out, err }); };
+      let timer;
+      try { p = spawnProcess(bin, args, { stdio: ["ignore", "pipe", "pipe"] }); }
+      catch { return resolve({ code: 1, out: "", err: "spawn failed" }); }
+      timer = setTimeout(() => finish(null), timeoutMs);
+      p.stdout?.on("data", (c) => { out += c; if (out.length > 500_000) out = out.slice(0, 500_000); });
+      p.stderr?.on("data", (c) => { err += c; if (err.length > 4000) err = err.slice(-4000); });
+      p.on("error", () => finish(1));
+      p.on("close", (code) => finish(code ?? 1));
+    });
+  }
+  async function readAntigravityQuota({ force = false } = {}) {
+    if (!force && now() - agyReadAt < 5 * 60e3 && latest?.quota?.antigravity) return latest.quota.antigravity;
+    if (agyReading) return agyReading;
+    agyReadAt = now();
+    agyReading = (async () => {
+      const bin = env.AGY_BIN ?? env.ANTIGRAVITY_BIN ?? join(homedir(), ".local/bin/agy");
+      const { code, out } = await runCli(bin, ["usage", "--json"]);
+      agyReading = null;
+      let payload = null; try { payload = JSON.parse(out); } catch {}
+      const groups = code === 0 ? parseAntigravityUsage(payload) : null;
+      if (!groups) return latest?.quota?.antigravity ?? null;
+      const snap = { observedAt: new Date(now()).toISOString(), source: "agy usage --json", status: groups.some((g) => g.primary?.status === "exhausted" || g.secondary?.status === "exhausted") ? "exhausted" : "allowed", plan: null, groups };
+      await setQuota("antigravity", snap);
+      return snap;
+    })();
+    return agyReading;
+  }
+  async function readGrokQuota({ force = false } = {}) {
+    if (!force && now() - grokReadAt < 5 * 60e3 && latest?.quota?.grok) return latest.quota.grok;
+    if (grokReading) return grokReading;
+    grokReadAt = now();
+    grokReading = (async () => {
+      const bin = env.GROK_BIN ?? join(homedir(), ".local/bin/grok");
+      const { code, out, err } = await runCli(bin, ["usage", "--json"]);
+      grokReading = null;
+      let payload = null; try { payload = JSON.parse(out); } catch {}
+      const parsed = code === 0 ? parseGrokUsage(payload) : null;
+      if (!parsed) {
+        if (latest?.quota?.grok?.primary || latest?.quota?.grok?.secondary) return latest.quota.grok;
+        const snap = { observedAt: new Date(now()).toISOString(), source: "grok usage --json", status: null, evidenceKind: "unavailable", note: grokQuotaNote(err), plan: null };
+        await setQuota("grok", snap);
+        return snap;
+      }
+      const snap = { observedAt: new Date(now()).toISOString(), source: "grok usage --json", status: (parsed.primary?.status === "exhausted" || parsed.secondary?.status === "exhausted") ? "exhausted" : "allowed", plan: parsed.plan ?? null, primary: parsed.primary, secondary: parsed.secondary };
+      await setQuota("grok", snap);
+      return snap;
+    })();
+    return grokReading;
   }
 
   // Local machine capacity (and a local LLM, if one is running).
@@ -348,10 +451,19 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
 
   async function status({ refresh = false } = {}) {
     await ensure();
-    if (refresh || !fresh(latest.quota.codex)) await readCodexQuota({ force: refresh }).catch(() => null);
+    await Promise.all([
+      (refresh || !fresh(latest.quota.codex)) ? readCodexQuota({ force: refresh }).catch(() => null) : null,
+      (refresh || !fresh(latest.quota.antigravity)) ? readAntigravityQuota({ force: refresh }).catch(() => null) : null,
+      (refresh || !fresh(latest.quota.grok)) ? readGrokQuota({ force: refresh }).catch(() => null) : null,
+    ]);
     const annotate = (q) => q && { ...q, freshness: fresh(q) ? "fresh" : "stale" };
     return {
-      quota: { claude: annotate(latest.quota.claude) ?? { evidenceKind: "unavailable", note: "appears after the next Claude reply" }, codex: annotate(latest.quota.codex) ?? { evidenceKind: "unavailable" } },
+      quota: {
+        claude: annotate(latest.quota.claude) ?? { evidenceKind: "unavailable", note: "appears after the next Claude reply" },
+        codex: annotate(latest.quota.codex) ?? { evidenceKind: "unavailable" },
+        antigravity: annotate(latest.quota.antigravity) ?? { evidenceKind: "unavailable", note: "no reading yet" },
+        grok: annotate(latest.quota.grok) ?? { evidenceKind: "unavailable", note: "no reading yet" },
+      },
       pools: { codex: "Codex shares its allowance with ChatGPT plan-powered work (official pricing docs); ordinary ChatGPT chat mapping unverified", claude: "Claude Code chats, Together (Claude) and stages share one Claude plan" },
       system: await system(), today: await history(), policy: await policy(), saver: await savings(),
       decisions: { development: await decide({ kind: "development" }), overnight: await decide({ kind: "overnight" }) },
@@ -571,6 +683,6 @@ export function initResources(env, { spawnProcess = spawn, fetchImpl = fetch, no
     }
   };
   const liveEnd = (id) => { setTimeout(() => live.delete(id), 1500).unref?.(); };
-  singleton = { usage, digest, rowsFor, ask, setAsker: (fn) => { asker = fn; }, liveStart, liveTick, liveEnd, setQueueSource: (fn) => { queueSource = fn; }, costPlan, rememberSession, savings, allowances, record, claudeUsage, codexUsage, antigravityUsage, claudeRateLimit, readCodexQuota, system, history, policy, setPolicy, decide, acquire, status, handler, close: () => { try { db?.close(); } catch {} } };
+  singleton = { usage, digest, rowsFor, ask, setAsker: (fn) => { asker = fn; }, liveStart, liveTick, liveEnd, setQueueSource: (fn) => { queueSource = fn; }, costPlan, rememberSession, savings, allowances, record, claudeUsage, codexUsage, antigravityUsage, claudeRateLimit, readCodexQuota, readAntigravityQuota, readGrokQuota, system, history, policy, setPolicy, decide, acquire, status, handler, close: () => { try { db?.close(); } catch {} } };
   return singleton;
 }

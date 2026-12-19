@@ -900,10 +900,10 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
 
   function openPanel(open = !isOpen(panel)) {
     reveal(panel, open); reveal(backdrop, open); topBtn.setAttribute("aria-expanded", String(open));
-    if (open) { loadSessions(); paintActivity(); paintResources(); if (matchMedia("(pointer:fine)").matches) (convoList.querySelector("[aria-current=true]") ?? newChat).focus({ preventScroll: true }); }
+    if (open) { loadSessions(); paintActivity(); paintResources(); const current = convoList.querySelector("[aria-current=true]"); if (matchMedia("(pointer:fine)").matches && current?.offsetParent) current.focus({ preventScroll: true }); }
   }
   topBtn.onclick = (e) => { e.stopPropagation(); openPanel(); };
-  document.addEventListener("click", (e) => { if (isOpen(panel) && !panel.contains(e.target) && !topBtn.contains(e.target)) openPanel(false); });
+  document.addEventListener("click", (e) => { if (isOpen(panel) && !panel.contains(e.target) && !topBtn.contains(e.target) && !e.target.closest(".ct-nav")) openPanel(false); });
   document.addEventListener("keydown", (e) => { if (active && e.key === "Escape" && isOpen(panel)) { openPanel(false); topBtn.focus(); } });
 
   function setTab(id) {
@@ -933,11 +933,11 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const send = el("button", "ct-send"); send.type = "submit"; send.setAttribute("aria-label", "Send"); send.innerHTML = SEND_ICON;
   send.addEventListener("pointerdown", () => holdFocus()); send.addEventListener("mousedown", (e) => e.preventDefault());
   const iconBtn = (cls, label, glyph) => { const b = el("button", `ct-icon ${cls}`, glyph); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; return b; };
-  // ≡ opens the app's own navigation (other pages and tools); + attaches photos and files.
-  const navBtn = iconBtn("ct-nav", "Menu: pages and tools", "≡");
+  // ≡ opens recent conversations. The sheet has its own menu for pages and tools.
+  const navBtn = iconBtn("ct-nav", "Recent conversations", "≡");
   const addBtn = iconBtn("ct-add", "Attach photos or files", "+");
   addBtn.hidden = chat === "local";
-  navBtn.onclick = (e) => { e.stopPropagation(); document.querySelector("#menu-toggle")?.click(); };
+  navBtn.onclick = (e) => { e.stopPropagation(); openPanel(); };
   const addMenu = el("div", "ct-add-menu"); addMenu.hidden = true;
   const picker = (accept, capture) => { const f = el("input"); f.type = "file"; f.multiple = !capture; f.hidden = true; if (accept) f.accept = accept; if (capture) f.capture = "environment"; f.onchange = () => { addFiles([...f.files]); f.value = ""; }; return f; };
   const photoPick = picker("image/*"), cameraPick = picker("image/*", true), filePick = picker("");
@@ -1054,7 +1054,11 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   activity.append(activitySum, activityRows);
   function paintActivity() {
     const rows = sharedTasks() ?? [], running = rows.filter((x) => x.status === "running");
-    activity.hidden = !rows.length;
+    activity.dataset.empty = rows.length ? "0" : "1";
+    activityBtn.hidden = !rows.length;
+    activityMeta.textContent = running.length ? `${running.length} working` : rows.length ? `${rows.length} recent` : "";
+    if (!rows.length && activityBtn.getAttribute("aria-pressed") === "true") showSection("usage");
+    else activity.hidden = activityBtn.getAttribute("aria-pressed") !== "true" || !rows.length;
     activitySum.replaceChildren(el("span", "ct-activity-name", "Activity"), el("span", "ct-activity-peek", running.length ? `${running.length} working now` : `${rows.length} recent`));
     activityRows.replaceChildren(...rows.slice(0, 12).map((x) => {
       const row = el("div", `ct-act is-${x.status}`), ico = el("span", `ct-act-ico ct-v-${x.provider}`); ico.innerHTML = dockIcon(["codex", "antigravity", "grok"].includes(x.provider) ? x.provider : "claude");
@@ -1062,48 +1066,47 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       row.append(ico, main, el("span", "ct-act-state", x.status === "running" ? "working" : x.status)); return row;
     }));
   }
-  // Resources: live allowance windows for both plans + the laptop, folded; summary shows the tightest window.
+  // Resources: live allowance windows for each plan + the laptop, folded; summary shows the tightest window.
   const resBox = el("details", "ct-activity ct-res"), resSum = el("summary"), resBody = el("div", "ct-res-body");
   resBox.append(resSum, resBody); resSum.append(el("span", "ct-activity-name", "Resources"), el("span", "ct-activity-peek", "…"));
+  resBody.append(el("p", "ct-res-note", "Loading usage…"));
   const until = (iso) => { if (!iso) return ""; const m = Math.round((Date.parse(iso) - Date.now()) / 60000); return m <= 0 ? "resetting" : m < 90 ? `resets in ${m}m` : m < 2880 ? `resets in ${Math.round(m / 60)}h` : `resets in ${Math.round(m / 1440)}d`; };
   async function paintResources() {
-    let s; try { const r = await fetch("/local/resources", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { resSum.lastChild.textContent = "unavailable"; return; }
+    let s; try { const r = await fetch("/local/resources", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { resSum.lastChild.textContent = "unavailable"; usageMeta.textContent = "unavailable"; return; }
     const rows = [], tight = [];
-    for (const [id, name] of [["claude", "Claude"], ["codex", "Codex"]]) {
-      const q = s.quota[id], row = el("div", `ct-res-row ct-v-${id}`), head = el("div", "ct-res-head"), ico = el("span", "ct-act-ico"); ico.innerHTML = dockIcon(id);
-      head.append(ico, el("strong", "", name), el("small", "", q?.primary ? `${q.plan ? q.plan + " · " : ""}${q.freshness === "stale" ? "last seen " + new Date(q.observedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "live"}` : "no reading yet"));
-      row.append(head);
-      for (const [w, label] of [[q?.primary, "5 hours"], [q?.secondary, "Week"]]) {
-        if (!w) continue; const used = Math.max(0, Math.min(100, w.usedPercent ?? 0)); tight.push(used);
-        const bar = el("div", "ct-res-bar"), fill = el("i"); fill.style.width = used + "%"; fill.dataset.level = used >= 80 ? "high" : used >= 60 ? "mid" : "low"; bar.append(fill);
-        const line = el("div", "ct-res-line"); line.append(el("span", "", label), bar, el("span", "ct-res-pct", `${Math.round(used)}%`), el("small", "", until(w.resetsAt)));
-        row.append(line);
-      }
+    const quotaSpecs = [["claude", "Claude", s.quota?.claude], ["codex", "Codex", s.quota?.codex]];
+    const ag = s.quota?.antigravity;
+    for (const g of ag?.groups?.length ? ag.groups : [null]) quotaSpecs.push(["antigravity", g?.name || "Antigravity", g ? { ...ag, ...g } : ag]);
+    quotaSpecs.push(["grok", "Grok", s.quota?.grok]);
+    // One line per assistant: its tighter window as a single bar. No reading = not shown.
+    for (const [id, name, q] of quotaSpecs) {
+      const ws = [[q?.primary, "5h"], [q?.secondary, "week"]].filter(([w]) => w && !w.disabled && w.usedPercent != null);
+      if (!ws.length) continue;
+      const [w, label] = ws.reduce((m, x) => (x[0].usedPercent > m[0].usedPercent ? x : m));
+      const used = Math.max(0, Math.min(100, w.usedPercent)); tight.push(used);
+      const row = el("div", `ct-res-row ct-res-one ct-v-${id}`), ico = el("span", "ct-act-ico"); ico.innerHTML = dockIcon(id);
+      const bar = el("div", "ct-res-bar"), fill = el("i"); fill.style.width = used + "%"; fill.dataset.level = used >= 80 ? "high" : used >= 60 ? "mid" : "low"; bar.append(fill);
+      row.title = ws.map(([x, l]) => `${l} ${Math.round(x.usedPercent)}% ${until(x.resetsAt)}`).join(" · ");
+      row.append(ico, el("strong", "", name), bar, el("span", "ct-res-pct", `${Math.round(used)}%`), el("small", "", `${label} · ${until(w.resetsAt).replace("resets in ", "")}`));
       rows.push(row);
     }
-    const sys = s.system, lap = el("div", "ct-res-row"), lh = el("div", "ct-res-head");
-    lh.append(el("strong", "", "Laptop"), el("small", "", `CPU ${Math.round(sys.cpu.loadPerCore * 100)}% · memory ${100 - sys.memory.freePercent}% · ${sys.disk ? sys.disk.freeGb + " GB free" : ""} · local AI ${sys.localLlm.status}`)); lap.append(lh); rows.push(lap);
-    const dev = s.decisions?.development, note = el("p", "ct-res-note", dev?.choice ? `Background work can run on ${dev.choice === "codex" ? "Codex" : "Claude"} now.` : `Background work is waiting: ${dev?.options?.[0]?.reasons?.[0] ?? "no allowance reading"}.`);
-    rows.push(note);
-    // Saver: what's being done automatically to stretch the limits, with an on/off switch.
+    // Saver: just the mode and a switch.
     const sv = s.saver;
     if (sv) {
       const box = el("div", "ct-res-row ct-saver"), head = el("div", "ct-res-head");
       const label = { balanced: "Balanced", saving: "Saving", strict: "Strict", off: "Off" }[sv.mode] ?? sv.mode;
-      const tip = sv.mode === "off" ? "Claude's defaults for everything." : sv.mode === "strict" ? "Limits are tight: every chat uses Sonnet." : sv.mode === "saving" ? "New chats use Sonnet until limits ease." : "Light messages use Sonnet; building and fixing keep the strongest model.";
       const sw = el("button", "ct-saver-toggle", sv.saver === "off" ? "Turn on" : "Turn off"); sw.type = "button";
       sw.onclick = async (e) => { e.stopPropagation(); sw.disabled = true; await post("/local/resources/policy", { saver: sv.saver === "off" ? "auto" : "off" }).catch(() => {}); sw.disabled = false; paintResources(); };
       head.append(el("strong", "", "Saver"), el("span", `ct-saver-mode is-${sv.mode}`, label), sw);
-      box.append(head, el("p", "ct-res-note", `${tip} Chats summarize themselves at ${Math.round(sv.contextCap / 1000)}k tokens of context instead of re-reading everything. Together and planning/review stages use Sonnet.`));
-      const by = s.today?.bySurface ?? {}, parts = Object.entries(by).map(([k, v]) => `${({ "claude-chat": "Claude chat", "antigravity-chat": "Antigravity chat", "codex-chat": "Codex chat", together: "Together", development: "Development" })[k] ?? k} ${v.runs}`);
-      if (parts.length) box.append(el("p", "ct-res-note", `Runs today: ${parts.join(" · ")}`));
-      rows.push(box);
+      box.append(head); rows.push(box);
     }
     rows.push(...costSections(s, await fetch("/local/resources/usage", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).catch(() => null)));
     resBody.replaceChildren(...rows);
     const max = tight.length ? Math.max(...tight) : null;
-    resSum.lastChild.textContent = max == null ? "no readings" : `tightest ${Math.round(max)}%`;
-    resBox.classList.toggle("is-tight", max != null && max >= 80);
+    const tightLabel = max == null ? "no readings" : `tightest ${Math.round(max)}%`;
+    resSum.lastChild.textContent = tightLabel; usageMeta.textContent = tightLabel;
+    const tightOn = max != null && max >= 80;
+    resBox.classList.toggle("is-tight", tightOn); usageBtn.classList.toggle("is-tight", tightOn);
   }
   // Costs: where allowance went (per conversation, work item and message), the wait queue, and the rules.
   const SURF = { "claude-chat": "claude", "antigravity-chat": "antigravity", "grok-chat": "grok", "codex-chat": "codex", together: "together", development: "terminal" };
@@ -1267,7 +1270,38 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     box.querySelectorAll("select").forEach((x) => x.addEventListener("click", (e) => e.stopPropagation()));
     return [box];
   }
-  const panelHead = el("div", "ct-panel-head"); panelHead.append(newChat, convoSearch);
+  const panelMenu = el("button", "ct-panel-menu");
+  panelMenu.type = "button";
+  panelMenu.setAttribute("aria-label", "Menu: pages and tools");
+  panelMenu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Menu</span>';
+  panelMenu.onclick = (e) => { e.stopPropagation(); openPanel(false); document.querySelector("#menu-toggle")?.click(); };
+  const usageMeta = el("small", "", "limits");
+  const chatsMeta = el("small", "", "saved chats");
+  const activityMeta = el("small", "", "");
+  const sheetBtn = (name, meta, id) => {
+    const b = el("button", "ct-sheet-btn"); b.type = "button"; b.dataset.section = id; b.setAttribute("aria-pressed", "false");
+    b.append(el("strong", "", name), meta);
+    b.onclick = (e) => { e.stopPropagation(); showSection(id); };
+    return b;
+  };
+  const usageBtn = sheetBtn("Usage", usageMeta, "usage");
+  const chatsBtn = sheetBtn("Past chats", chatsMeta, "chats");
+  const activityBtn = sheetBtn("Activity", activityMeta, "activity");
+  const settingsBtn = sheetBtn("Settings", el("small", "", "options"), "settings");
+  activityBtn.hidden = true;
+  const sheetNav = el("div", "ct-sheet-nav"); sheetNav.append(usageBtn, chatsBtn, activityBtn, settingsBtn);
+  const chatsPane = el("div", "ct-chats"); chatsPane.append(convoSearch, convoList);
+  function showSection(id) {
+    const panes = { usage: resBox, chats: chatsPane, activity, settings: settingsBox };
+    for (const [key, pane] of Object.entries(panes)) {
+      const on = key === id && pane.dataset.empty !== "1";
+      sheetNav.querySelector(`[data-section="${key}"]`).setAttribute("aria-pressed", on ? "true" : "false");
+      pane.hidden = !on;
+      if ("open" in pane) pane.open = on;
+    }
+  }
+  showSection("usage");
+  const panelHead = el("div", "ct-panel-head"); panelHead.append(panelMenu, newChat, sheetNav);
   // Server update: shown only while a completed build is waiting. Restart is always the owner's tap.
   const upBox = el("div", "ct-upd"); upBox.hidden = true;
   let upBusy = false, upMsg = "", upErr = "", bootSeen = null;
@@ -1306,8 +1340,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   paintUpdate(); setInterval(() => { if (!document.hidden && !upBusy) paintUpdate(); }, 1500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !upBusy) paintUpdate(); });
-  panel.append(el("span", "ct-panel-grip"), panelHead, upBox, convoList, activity, resBox, settingsBox);
-  if (chat === "together" || chat === "local") settingsBox.querySelector(".ct-settings-name").textContent = "Display";
+  panel.append(el("span", "ct-panel-grip"), panelHead, upBox, chatsPane, resBox, activity, settingsBox);
+  if (chat === "together" || chat === "local") { settingsBox.querySelector(".ct-settings-name").textContent = "Display"; settingsBtn.querySelector("strong").textContent = "Display"; }
 
   // Pager: one exchange (your message + the reply) at a time; swipe or tap ‹ › for earlier ones.
   const pager = el("div", "ct-pager"); pager.hidden = true;
@@ -2446,6 +2480,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
         convoList.append(box);
       }
       convoSearch.hidden = sessions.length <= 6; panel.classList.toggle("ct-has-search", !convoSearch.hidden);
+      chatsMeta.textContent = sessions.length ? `${sessions.length} saved` : "none yet";
       if (!sessions.length) convoList.append(el("p", "ct-convo-group", "No conversations yet."));
       filterConvos();
       const selected = sessions.find((s) => s.id === sessionId);

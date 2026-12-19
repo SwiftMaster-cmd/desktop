@@ -10,7 +10,7 @@ import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { readLive, watchTicker } from "./kalshi/live.mjs";
-import { memberKalshiTools } from "./member-kalshi.mjs";
+import { memberKalshiTools, runMemberKalshiCommand } from "./member-kalshi.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = homedir();
@@ -256,9 +256,11 @@ function paperBookTools(book, { runImpl = run } = {}) {
   return { defs, names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; try { const o = await fn(typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}); return clip(typeof o === "string" ? o : JSON.stringify(o)); } catch (e) { return "Tool error: " + clip(e.message, 300); } } };
 }
 
-/** Typed (not AI) commands every chat understands: "approve T-xxxxxx", "my book" / "books". Identity comes from the login. */
-export async function bookCommand(text, who, { runImpl = run } = {}) {
+/** Typed (not AI) commands every chat understands: "approve T-xxxxxx", "my book" / "books",
+ *  and for a member "kalshi …" on that member's own real account. Identity comes from the login. */
+export async function bookCommand(text, who, { runImpl = run, kalshiRun = runMemberKalshiCommand } = {}) {
   const W = join(HOME, ".local/bin/webull"), t = String(text).trim();
+  if (/^(?:\/)?kalshi\b/i.test(t) && /^[a-z]{2,20}$/.test(who) && who !== "owner") return kalshiRun(who, t);
   const pm = t.match(/^approve\s+(p-?[0-9a-f]{6})$/i);
   if (pm) {
     const r = await runImpl(join(HOME, ".local/bin/alpaca"), ["book", "approve", pm[1], "--by", who, "--paper"]);

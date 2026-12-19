@@ -334,14 +334,16 @@ test("paper-book approvals in a door room: owner signs as owner, a Google member
     await t.call(t.O, "/local/door/approve", { body: { code: k.code } });
     const cookie = cookieOf(await t.call(t.P, "/door/api/join", { body: { ticket: k.ticket, name: "Gabe" } }));
     await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "approve T-abc123" } }); await wait();
-    assert.deepEqual(signed, [], "a plain guest can't sign a money move");
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "kalshi positions" } }); await wait();
+    assert.deepEqual(signed, [], "a plain guest can't sign a money move or run Kalshi");
     await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "level up" } }); await wait();
     const { guests: [g] } = await (await t.call(t.O, "/local/door/guests")).json();
     await t.call(t.O, "/local/door/level", { body: { id: g.id } });
     await t.call(t.P, "/door/api/account", { cookie, body: { idToken: "tok-gabe" } });
     await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "Approve t-abc123" } }); await wait();
     await t.call(t.O, `/local/people/send?room=${g.id}`, { body: { text: "approve T-abc123" } }); await wait();
-    assert.deepEqual(signed, [["approve t-abc123", "gabe"], ["approve T-abc123", "owner"]]);
+    await t.call(t.P, "/door/api/chat/send", { cookie, body: { text: "kalshi positions" } }); await wait();
+    assert.deepEqual(signed, [["approve t-abc123", "gabe"], ["approve T-abc123", "owner"], ["kalshi positions", "gabe"]]);
     const hist = (await (await t.call(t.O, `/local/people/history?room=${g.id}`)).json()).messages.map((m) => m.text).join("\n");
     assert.match(hist, /Only members with a paper book/); assert.match(hist, /ok as gabe/);
   } finally { await t.close(); }

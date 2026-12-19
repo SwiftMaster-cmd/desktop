@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memberHome, memberKalshiTools, memberKalshi, saveMemberKalshiKey } from "../local-host/member-kalshi.mjs";
+import { memberHome, memberKalshiTools, memberKalshi, memberKalshiArgv, runMemberKalshiCommand, saveMemberKalshiKey } from "../local-host/member-kalshi.mjs";
 
 test("member Kalshi lives in its own private folder, never the owner's", async () => {
   const root = await mkdtemp(join(tmpdir(), "mk-"));
@@ -20,6 +20,17 @@ test("member Kalshi lives in its own private folder, never the owner's", async (
     assert.match(await t.call("my_kalshi", {}), /"configured": false/);
     await assert.rejects(saveMemberKalshiKey("gabe", { keyId: "x", privateKeyPem: "nope" }, { root }), /key ID/);
     await assert.rejects(saveMemberKalshiKey("gabe", { keyId: "abcdef12-3456", privateKeyPem: "nope" }, { root }), /private key/);
+    assert.equal(memberKalshiArgv("my book", "gabe"), null);
+    assert.equal(memberKalshiArgv("kalshi positions", "owner"), null);
+    assert.deepEqual(memberKalshiArgv('kalshi sell TICK yes 1 0.4 --confirm --by=owner', "gabe"), ["sell", "TICK", "yes", "1", "0.4", "--confirm", "--owner", "--by=gabe"]);
+    assert.match(memberKalshiArgv("kalshi buy T yes 1 0.3; rm -rf /", "gabe").error, /shell/);
+    const rules = await runMemberKalshiCommand("gabe", "kalshi rules", { root });
+    assert.ok(rules.includes(join(root, "gabe/.local/share/kalshi-bot/rules.json")));
+    assert.equal(rules.includes(join(process.env.HOME ?? "", ".local/share/kalshi-bot")), false);
+    assert.match(await runMemberKalshiCommand("gabe", "kalshi set maxDayUSD 12", { root }), /"to": 12/);
+    assert.equal(memberKalshi("gabe", { root }).trader.rules().maxDayUSD, 12, "a typed command changes only Gabe's rules");
+    assert.match(await runMemberKalshiCommand("gabe", "kalshi buy bad! yes 1 0.3", { root }), /Invalid market ticker/);
+    assert.match(await runMemberKalshiCommand("gabe", "hello", { root }) ?? "", /^$/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

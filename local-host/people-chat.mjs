@@ -30,7 +30,7 @@ export const handoffs = (reply, self) => {
 };
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now() }) {
+export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now(), mail = null, mailParty = async (who) => (who === "owner" || who === "gabe" ? who : null) }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
@@ -131,6 +131,23 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     reactionWrites = job.catch(() => {}); return job;
   }
   const touch = (who, typing, visibility) => { const p = presence.get(who) ?? {}; presence.set(who, { at: now(), typing: !!typing, typingAt: typing ? now() : p.typingAt ?? 0, ...(visibility === "owner" ? { visibility } : {}) }); broadcast({ type: "presence" }); };
+  const resolveMailParty = async (who) => {
+    if (!mail) return null;
+    const party = await mailParty(who);
+    return party === "owner" || party === "gabe" ? party : null;
+  };
+  async function routeMail(req, res, who) {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname !== "/local/people/mail" && url.pathname !== "/local/people/mail/read") return false;
+    const party = await resolveMailParty(who);
+    if (!party) return json(res, 404, { error: "No private notes here." }), true;
+    if (req.method === "POST") {
+      const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
+      try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }), true; } catch { return json(res, 403, { error: "Cross-site request rejected." }), true; }
+    }
+    await mail.handle(req, res, party, { agents, asker: () => askerNow(who) });
+    return true;
+  }
   async function transcriptFor(before, visibility) {
     const all = await messages(), stop = before ? all.findIndex((m) => m.id === before) : all.length;
     // Shared invocations never ingest a private turn, even when the owner is speaking.
@@ -144,9 +161,13 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     }
     return lines.join("\n");
   }
+  async function askerNow(who) {
+    const value = await Promise.resolve(askerFor(who));
+    return value && typeof value === "object" ? structuredClone(value) : { role: who === "owner" ? "owner" : "guest", name: names[who] ?? who };
+  }
   async function prepare(who, text, options = {}, auth = {}) {
     await loadState();
-    const asker = structuredClone(askerFor(who)), tag = agentTag(text), ownerDirected = who === "owner" && asker.role === "owner";
+    const asker = await askerNow(who), tag = agentTag(text), ownerDirected = who === "owner" && asker.role === "owner";
     const stickyKey = ownerDirected ? "ownerSticky" : "sticky";
     // When the owner keeps an agent in a shared conversation (@claude! / @codex!), members and guests can talk to it too,
     // each at their own access level. A guest's own @x!! can't switch off the owner's agent.
@@ -184,8 +205,8 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
       announcePermissions(); return proposal;
     });
   }
-  const approvedPlan = (proposal, grant = null) => ({
-    who: "owner", asker: structuredClone(askerFor("owner")), ownerDirected: true, id: proposal.agent,
+  const approvedPlan = async (proposal, grant = null) => ({
+    who: "owner", asker: await askerNow("owner"), ownerDirected: true, id: proposal.agent,
     question: `The owner explicitly approved ${grant ? "this collaborator's owner-tool session" : "this exact collaborator request"}. Carry out the request below using the owner's authorized tools. Results are shared in this room. The original collaborator remains a guest; this approval does not change their account role.\n\n${proposal.name}'s approved request:\n${proposal.question}`,
     visibility: undefined, announcements: [], transcript: "",
     delegation: { id: proposal.id, grantId: grant?.id ?? `request:${proposal.id}`, requester: proposal.requester, name: proposal.name, approvedBy: "owner", scope: "owner-tools", kind: grant ? "session" : "once" },
@@ -252,11 +273,11 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     if (grant && (grants.get(grant.id) !== grant || grant.expires <= now())) {
       await post("system", "That session approval ended before this request started. Ask for approval again.", { kind: "permission" }); return "expired";
     }
-    const plan = approvedPlan(proposal, grant); plan.transcript = await transcriptFor(null, undefined);
+    const plan = await approvedPlan(proposal, grant); plan.transcript = await transcriptFor(null, undefined);
     return runAgent(plan, msg);
   }
   async function permissionAction(who, body) {
-    if (who !== "owner" || askerFor(who)?.role !== "owner") throw Object.assign(new Error("Only the owner can grant permissions."), { status: 403 });
+    if (who !== "owner" || (await askerNow(who))?.role !== "owner") throw Object.assign(new Error("Only the owner can grant permissions."), { status: 403 });
     return permissionSerial(async () => {
       await loadState();
       const { id, version, action } = body;
@@ -301,6 +322,10 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
       try { await permissionAction(who, { id, version: item?.version, action }); }
       catch (e) { await post("system", e.message, { kind: "permission", ...privateExtra }); }
       return;
+    }
+    if (bookCommand && /^(?:\/)?kalshi\b/i.test(String(msg.text ?? "").trim())) {
+      const outcome = await bookCommand(msg.text, who).catch((e) => `Couldn't run that on your Kalshi: ${e.message}`);
+      if (outcome) { await post("system", outcome, { kind: "kalshi", ...privateExtra }); return; }
     }
     const code = approvalCode(msg.text);
     if (code && bookCommand) { const outcome = await bookCommand(`approve ${code}`, who).catch((e) => `Couldn't process ${code}: ${e.message}`); await post("system", `${names[who] ?? who} approved ${code.toUpperCase()}. ${outcome}`, { kind: "approval", code: code.toUpperCase(), ...privateExtra }); }
@@ -390,6 +415,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     const url = new URL(req.url, "http://x"), p = url.pathname;
     if (!p.startsWith("/local/people")) return false;
     try {
+      if (await routeMail(req, res, who)) return true;
       if (p === "/local/people/view-store") { await handleViewStore(req, res, url, who); return true; }
       if (p.startsWith("/local/people/gifs") && req.method === "GET") {
         if (!Object.hasOwn(names, who) || BOTS.has(who)) return json(res, 403, { error: "Sign in to use GIFs." }), true;
@@ -398,7 +424,12 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
         if (p === "/local/people/gifs/search") return json(res, 200, await gifs.search(url.searchParams.get("q") ?? "")), true;
         if (p === "/local/people/gifs/resolve") return json(res, 200, await gifs.resolve(String(url.searchParams.get("ids") ?? "").split(","))), true;
       }
-      if (p === "/local/people/history" && req.method === "GET") { await loadState(); await loadReactions(); touch(who, false); return json(res, 200, { me: who, names, messages: (await messages()).filter((m) => visibleTo(m, who)).slice(-200).map((m) => messageView(m, who)), presence: presenceView(who), ownerAgentRepliesPrivate: false, agents: Object.keys(agents), active: activeFor(who), running: runningView(who), permissions: permissionsView() }), true; }
+      if (p === "/local/people/history" && req.method === "GET") {
+        await loadState(); await loadReactions(); touch(who, false);
+        const party = await resolveMailParty(who);
+        const mailView = party ? { ...(await mail.summary(party)), asks: ["claude", "grok", "codex", "ai"].filter((id) => agents[id]) } : null;
+        return json(res, 200, { me: who, names, messages: (await messages()).filter((m) => visibleTo(m, who)).slice(-200).map((m) => messageView(m, who)), presence: presenceView(who), ownerAgentRepliesPrivate: false, agents: Object.keys(agents), active: activeFor(who), running: runningView(who), permissions: permissionsView(), mail: mailView }), true;
+      }
       if (p === "/local/people/stream" && req.method === "GET") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
         res.write(`data: ${JSON.stringify({ type: "presence", presence: presenceView(who) })}\n\n`);
@@ -406,8 +437,10 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
         res.write(`data: ${JSON.stringify({ type: "agent-state", running: runningView(who) })}\n\n`);
         res.write(`data: ${JSON.stringify({ type: "permissions", permissions: permissionsView() })}\n\n`);
         listeners.set(res, who); touch(who, false);
+        const party = await resolveMailParty(who);
+        if (party) { mail.watch(res, party); res.write(`data: ${JSON.stringify({ type: "mail", unread: await mail.unread(party) })}\n\n`); }
         const beat = setInterval(() => { res.write(": ping\n\n"); touch(who, presence.get(who)?.typing && now() - presence.get(who).typingAt < 6000); }, 20_000); beat.unref?.();
-        req.on("close", () => { clearInterval(beat); listeners.delete(res); });
+        req.on("close", () => { clearInterval(beat); listeners.delete(res); if (party) mail.unwatch(res); });
         return true;
       }
       if (req.method !== "POST") return json(res, 405, { error: "Not allowed." }), true;

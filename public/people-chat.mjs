@@ -17,6 +17,35 @@ export function peoplePromptWithFiles(text, paths) {
   return `${mention}${prompt}\n\nAttached files (on this laptop):\n${paths.map((path) => "- " + path).join("\n")}`;
 }
 
+const messageAt = (m) => { const t = Date.parse(m?.at); return Number.isFinite(t) ? t : 0; };
+const messageStamp = (m) => JSON.stringify([m?.text, m?.reactions, m?.reactionVersion, m?.gif ?? null, m?.replyTo ?? null, m?.reply ?? null]);
+
+// History is the newest 200 messages, not a delta. A catch-up adds what arrived while the phone was asleep,
+// keeps a message the live stream already showed when this snapshot is older, and drops a message only when
+// the window has scrolled past it.
+export function syncRoomMessages(current, incoming) {
+  const cur = Array.isArray(current) ? current.filter((m) => m && typeof m.id === "string") : [];
+  const next = (Array.isArray(incoming) ? incoming : []).filter((m) => m && typeof m.id === "string");
+  const ids = new Set(next.map((m) => m.id));
+  const newest = next.reduce((n, m) => Math.max(n, messageAt(m)), 0);
+  const pending = cur.filter((m) => !ids.has(m.id) && messageAt(m) >= newest);
+  const merged = next.concat(pending);
+  if (merged.length === cur.length && merged.every((m, i) => m.id === cur[i].id && messageStamp(m) === messageStamp(cur[i]))) {
+    return { action: "none", messages: cur, appended: [], updated: [] };
+  }
+  const prefix = cur.length > 0 && merged.length >= cur.length && cur.every((m, i) => m.id === merged[i].id);
+  if (prefix) {
+    const updated = [];
+    const messages = merged.map((m, i) => {
+      if (i < cur.length && messageStamp(m) === messageStamp(cur[i])) return cur[i];
+      if (i < cur.length) updated.push(m);
+      return m;
+    });
+    return { action: "append", messages, appended: merged.slice(cur.length), updated };
+  }
+  return { action: "replace", messages: merged, appended: [], updated: [] };
+}
+
 export function createPeopleStoreClient({ base = "/local/people", accessEpoch, ownerEpoch = accessEpoch, request = (...args) => fetch(...args) }) {
   const queues = new Map();
   return ({ message, room, op, ns, key, value }) => {
@@ -37,6 +66,111 @@ export function createPeopleStoreClient({ base = "/local/people", accessEpoch, o
   };
 }
 
+const ASK_LABEL = { claude: "Ask Claude", grok: "Ask Grok", codex: "Ask Codex", ai: "Ask Local AI" };
+
+// Notes between two people, separate from the side chat. `epoch` drops a fetch from a room you already left.
+function mountDm({ head, base, query, toast, epoch }) {
+  const dm = el("button", "pc-dm", "DM"); dm.type = "button"; dm.hidden = true; dm.setAttribute("aria-expanded", "false"); dm.setAttribute("aria-label", "Private messages");
+  const dot = el("i", "pc-dm-dot"); dot.hidden = true; dm.append(dot);
+  const panel = el("section", "pc-dm-panel"); panel.hidden = true; panel.setAttribute("aria-label", "Private notes");
+  let info = null, open = false, view = "list", threadId = null, ask = null, busy = false;
+  const mailQuery = (extra) => { const params = new URLSearchParams(query().replace(/^\?/, "")); for (const [k, v] of Object.entries(extra ?? {})) if (v) params.set(k, v); const q = params.toString(); return q ? `?${q}` : ""; };
+  const paintDot = (unread) => { const n = Number(unread) || 0; dot.hidden = n < 1; dm.setAttribute("aria-label", n ? `Private messages, ${n} unread` : "Private messages"); };
+  const setOpen = (next) => {
+    open = next; panel.hidden = !next; dm.setAttribute("aria-expanded", String(next));
+    const root = panel.parentElement; if (!root) return;
+    for (const node of root.children) {
+      if (node === panel || node === head || node.classList.contains("pc-rooms")) continue;
+      if (next) { if (!node.hidden) { node.dataset.dmHide = "1"; node.hidden = true; } }
+      else if (node.dataset.dmHide) { node.hidden = false; delete node.dataset.dmHide; }
+    }
+  };
+  async function call(path, body) {
+    const response = await fetch(`${base}/mail${path}${mailQuery()}`, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Couldn't open notes");
+    if (data.unread != null) paintDot(data.unread);
+    return data;
+  }
+  const bar = (title, extra) => {
+    const row = el("div", "pc-dm-bar"), heading = el("strong", "", title), close = el("button", "pc-dm-close", "Close");
+    close.type = "button"; close.onclick = () => setOpen(false); row.append(heading, ...(extra ?? []), close); return row;
+  };
+  const asks = () => {
+    const row = el("div", "pc-dm-asks");
+    for (const id of info?.asks ?? []) {
+      const button = el("button", "pc-dm-ask", ASK_LABEL[id] || id); button.type = "button";
+      button.onclick = () => { ask = ask === id ? null : id; for (const node of row.children) node.setAttribute("aria-pressed", String(node === button && ask === id)); };
+      row.append(button);
+    }
+    return row;
+  };
+  async function showList() {
+    const stamp = epoch(); view = "list"; threadId = null;
+    panel.replaceChildren(bar(`Notes${info?.with ? ` · ${info.with}` : ""}`), el("p", "pc-dm-status", "Opening…"));
+    try {
+      const data = await call("", null); if (!open || view !== "list" || stamp !== epoch()) return;
+      const list = el("div", "pc-dm-list");
+      if (!data.threads?.length) list.append(el("p", "pc-dm-empty", `No notes yet. Send ${info?.with || "them"} something short to open and answer.`));
+      for (const thread of data.threads ?? []) {
+        const button = el("button", "pc-dm-row"); button.type = "button"; if (thread.unread) button.classList.add("pc-dm-unread");
+        button.append(el("strong", "", thread.subject || "Note"), el("span", "pc-dm-preview", thread.preview || ""), el("span", "pc-dm-meta", `${thread.name || ""} · ${ago(thread.at)}`));
+        button.onclick = () => showThread(thread.id); list.append(button);
+      }
+      const fresh = el("button", "pc-dm-new", "New note"); fresh.type = "button"; fresh.onclick = () => showCompose();
+      panel.replaceChildren(bar(`Notes${info?.with ? ` · ${info.with}` : ""}`, [fresh]), list);
+    } catch (error) { if (stamp === epoch()) panel.replaceChildren(bar("Notes"), el("p", "pc-dm-status", error.message)); }
+  }
+  async function showThread(id, refresh = false) {
+    const stamp = epoch(); view = "thread"; threadId = id;
+    if (!refresh) panel.replaceChildren(bar("Note"), el("p", "pc-dm-status", "Opening…"));
+    try {
+      if (!refresh) await call("/read", { thread: id });
+      const data = await fetch(`${base}/mail${mailQuery({ thread: id })}`, { cache: "no-store" }).then(async (response) => { const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || "Couldn't open that note"); return body; });
+      if (!open || view !== "thread" || threadId !== id || stamp !== epoch()) return;
+      if (data.unread != null) paintDot(data.unread);
+      const list = el("div", "pc-dm-read");
+      for (const message of data.messages ?? []) {
+        const card = el("article", message.mine ? "pc-dm-card pc-dm-mine" : "pc-dm-card");
+        card.append(el("span", "pc-dm-meta", `${message.name} · ${ago(message.at)}`), el("p", "pc-dm-body", message.body));
+        list.append(card);
+      }
+      const reply = el("textarea", "pc-dm-input"); reply.rows = 3; reply.maxLength = 2000; reply.placeholder = "Reply"; reply.setAttribute("aria-label", "Reply");
+      const send = el("button", "pc-dm-send", "Send"); send.type = "button";
+      const back = el("button", "pc-dm-new", "Notes"); back.type = "button"; back.onclick = () => showList();
+      send.onclick = async () => {
+        const text = reply.value.trim(); if (!text || busy) return; busy = true; send.disabled = true;
+        try { await call("", { thread: id, body: text, ...(ask ? { ask } : {}) }); ask = null; await showThread(id, true); }
+        catch (error) { toast?.(error.message); }
+        finally { busy = false; send.disabled = false; }
+      };
+      panel.replaceChildren(bar(data.thread?.subject || "Note", [back]), list, asks(), reply, send);
+    } catch (error) { if (stamp === epoch()) panel.replaceChildren(bar("Note"), el("p", "pc-dm-status", error.message)); }
+  }
+  function showCompose() {
+    view = "compose"; threadId = null; ask = null;
+    const subject = el("input", "pc-dm-subject"); subject.maxLength = 80; subject.placeholder = "Subject"; subject.setAttribute("aria-label", "Subject");
+    const body = el("textarea", "pc-dm-input"); body.rows = 5; body.maxLength = 2000; body.placeholder = `Write ${info?.with || "them"} a short note`; body.setAttribute("aria-label", "Note");
+    const send = el("button", "pc-dm-send", "Send"); send.type = "button";
+    const back = el("button", "pc-dm-new", "Notes"); back.type = "button"; back.onclick = () => showList();
+    send.onclick = async () => {
+      if (busy) return; busy = true; send.disabled = true;
+      try { const saved = await call("", { subject: subject.value, body: body.value, ...(ask ? { ask } : {}) }); ask = null; await showThread(saved.thread.id, true); }
+      catch (error) { toast?.(error.message); }
+      finally { busy = false; send.disabled = false; }
+    };
+    panel.replaceChildren(bar("New note", [back]), subject, body, asks(), send);
+    subject.focus();
+  }
+  dm.onclick = () => { if (open) return setOpen(false); setOpen(true); showList(); };
+  return {
+    panel, button: dm,
+    setMail(mail) { info = mail || null; dm.hidden = !info; if (!info) return setOpen(false); paintDot(info.unread); dm.title = info.with ? `Notes with ${info.with}` : "Private messages"; },
+    onEvent(event) { if (event.unread != null) paintDot(event.unread); if (!open || view === "compose") return; if (view === "thread" && threadId) showThread(threadId, true); else showList(); },
+    lock() { info = null; ask = null; setOpen(false); dm.hidden = true; dot.hidden = true; panel.replaceChildren(); },
+  };
+}
+
 // Options: base = API prefix (the public guest page uses "/door/api/chat"); rooms = show the owner's room bar
 // (members + guests from the public door, and visitors waiting at the door with a "Let in" button).
 export function mountPeopleChat({ root, toast, base = "/local/people", rooms = true, emptyText = "Say hi. Approvals like “approve T-3f9a21” and “@ai …” questions work here too." }) {
@@ -52,7 +186,8 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   root.classList.add("pc");
   const head = el("header", "pc-head"), who = el("strong", "pc-who", "People"), status = el("span", "pc-status", "connecting…");
   head.append(who, status);
-  const work = el("span", "pc-work"), stop = el("button", "pc-stop", "Stop"); work.setAttribute("role", "status"); stop.type = "button"; stop.hidden = true; head.append(work, stop);
+  const dm = mountDm({ head, base, query: () => q(), toast, epoch: () => generation });
+  const work = el("span", "pc-work"), stop = el("button", "pc-stop", "Stop"); work.setAttribute("role", "status"); stop.type = "button"; stop.hidden = true; head.append(work, stop, dm.button);
   const log = el("div", "pc-log"); log.setAttribute("role", "log"); log.setAttribute("aria-live", "polite");
   const form = el("form", "pc-compose"), input = el("textarea", "pc-input"), send = el("button", "pc-send", "↑");
   const attach = el("button", "pc-attach", "+"), picker = el("input"), tray = el("div", "pc-attachments");
@@ -81,7 +216,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   attach.classList.add("pc-offstage"); gifButton.classList.add("pc-offstage");
   form.append(plus, attach, picker, gifButton, input, audience, send);
   const bar = el("nav", "pc-rooms"); bar.hidden = true;
-  root.replaceChildren(bar, head, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form);
+  root.replaceChildren(bar, head, dm.panel, approvals, log, tray, draftTray, mentionBar, gifPanel, plusMenu, composeTools, form);
   const sizeInput = () => { input.style.height = "auto"; input.style.height = Math.min(140, input.scrollHeight) + "px"; paintSend(); };
   const paintSend = () => form.classList.toggle("pc-has", !!input.value.trim() || !!gifDraft || attachments.length > 0);
   const richReplies = mountPeopleRich({ root, log,
@@ -90,7 +225,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
       input.value = (/^@(ai|claude|codex|grok)\b/i.test(text) || !agent ? "" : `@${agent} `) + String(text).slice(0, 8000);
       sizeInput(); input.focus({ preventScroll: true });
     },
-    resize() { if (nearBottom()) log.scrollTop = log.scrollHeight; },
+    resize() { if (pinned) stickBottom(); },
     store: createPeopleStoreClient({ base, accessEpoch: () => me ? generation : null }),
   });
   const mountReplies = () => requestAnimationFrame(() => richReplies.mount());
@@ -294,7 +429,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     bar.replaceChildren(...waiting.map(knock), ...levelUps.map(lvl), ...(roomList.length ? [chip("Members"), ...roomList.map((g) => chip(g.name, g.id))] : []));
     const on = bar.querySelector('[aria-current="true"]'); if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = on.offsetLeft - 12;
   }
-  function switchRoom(id) { if (id === room) return; try { if (rooms) id ? localStorage.setItem(ROOM_KEY, id) : localStorage.removeItem(ROOM_KEY); } catch {} generation++; clearFiles(); closeGifs(); closeSheet(); mentionBar.hidden = true; agentIds = []; activeAgent = null; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; input.value = ""; sizeInput(); room = id; me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; es?.close(); es = null; richReplies.cleanup(); log.replaceChildren(); load(); paintRooms(); }
+  function switchRoom(id) { if (id === room) return; pinned = true; clearTimeout(catchTimer); clearTimeout(resumeTimer); try { if (rooms) id ? localStorage.setItem(ROOM_KEY, id) : localStorage.removeItem(ROOM_KEY); } catch {} generation++; clearFiles(); closeGifs(); closeSheet(); mentionBar.hidden = true; agentIds = []; activeAgent = null; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; input.value = ""; sizeInput(); room = id; me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; es?.close(); es = null; richReplies.cleanup(); log.replaceChildren(); load(); paintRooms(); }
 
   function setRunning(value) {
     const next = value && (value.visibility !== "owner" || me === "owner") ? value : null;
@@ -344,6 +479,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
       quote.onclick = () => {
         const original = messageRows.get(m.replyTo || m.reply.id);
         if (!original) { toast?.("The original message is outside this loaded history."); return; }
+        pinned = false;
         original.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
         original.classList.add("pc-highlight"); setTimeout(() => original.classList.remove("pc-highlight"), 1800);
       };
@@ -441,24 +577,127 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     finally { reactionBusy.delete(key); }
   }
 
-  const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  function add(m) { if (messages.some((x) => x.id === m.id) || m.visibility === "owner" && me !== "owner") return; messages.push(m); const follow = nearBottom() || m.from === me; log.querySelector(".pc-empty")?.remove(); const node = bubble(m); if (node) { (node.classList ? node : node.lastElementChild)?.classList.add("pc-new"); log.append(node); } mountReplies(); resolveVisibleGifs(); if (follow) log.scrollTop = log.scrollHeight; }
-  function paintAll() { richReplies.cleanup(); messageRows.clear(); const visible = messages.map(bubble).filter(Boolean); log.replaceChildren(...(visible.length ? visible : [el("p", "pc-empty", emptyText)])); log.scrollTop = log.scrollHeight; paintStatus(); mountReplies(); resolveVisibleGifs(); }
+  let pinned = true, pinning = 0, fromUser = false, userSettle = null, catchTimer = null, resumeTimer = null, catchDelay = 600;
+  const sized = new WeakSet();
+  const grown = typeof ResizeObserver === "function" ? new ResizeObserver(() => { if (pinned && active) stickBottom(); }) : null;
+  const watchSize = () => { if (!grown) return; for (const node of log.children) if (!sized.has(node)) { sized.add(node); grown.observe(node); } };
+  function nearBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 80; }
+  function stickBottom() {
+    if (!pinned) return;
+    const go = () => {
+      if (!pinned) return;
+      const max = Math.max(0, log.scrollHeight - log.clientHeight);
+      if (Math.abs(log.scrollTop - max) < 2) return;
+      pinning++;
+      log.scrollTop = log.scrollHeight;
+      requestAnimationFrame(() => { pinning = Math.max(0, pinning - 1); });
+    };
+    go();
+    requestAnimationFrame(() => { go(); requestAnimationFrame(go); });
+  }
+  const armUserScroll = () => {
+    fromUser = true;
+    clearTimeout(userSettle);
+    userSettle = setTimeout(() => { fromUser = false; pinned = nearBottom(); }, 500);
+  };
+  const noteUserScroll = () => {
+    if (!fromUser || pinning) return;
+    pinned = nearBottom();
+    clearTimeout(userSettle);
+    userSettle = setTimeout(() => { fromUser = false; pinned = nearBottom(); }, 180);
+  };
+  log.style.overflowAnchor = "none";
+  log.addEventListener("touchstart", armUserScroll, { passive: true });
+  log.addEventListener("pointerdown", armUserScroll, { passive: true });
+  log.addEventListener("wheel", armUserScroll, { passive: true });
+  log.addEventListener("scroll", noteUserScroll, { passive: true });
+  log.addEventListener("load", (e) => { if (pinned && e.target?.tagName === "IMG") stickBottom(); }, true);
+  function add(m) {
+    if (messages.some((x) => x.id === m.id) || m.visibility === "owner" && me !== "owner") return;
+    if (m.from === me) pinned = true;
+    messages.push(m);
+    log.querySelector(".pc-empty")?.remove();
+    const node = bubble(m);
+    if (node) { (node.classList ? node : node.lastElementChild)?.classList.add("pc-new"); log.append(node); }
+    mountReplies(); resolveVisibleGifs(); watchSize();
+    if (pinned || m.from === me) stickBottom();
+  }
+  function paintAll() {
+    const follow = pinned, top = log.scrollTop;
+    richReplies.cleanup(); messageRows.clear();
+    const visible = messages.map(bubble).filter(Boolean);
+    log.replaceChildren(...(visible.length ? visible : [el("p", "pc-empty", emptyText)]));
+    if (follow) stickBottom();
+    else { pinning++; log.scrollTop = top; requestAnimationFrame(() => { pinning = Math.max(0, pinning - 1); }); }
+    paintStatus(); mountReplies(); resolveVisibleGifs(); watchSize();
+  }
+  function applySync(result) {
+    if (!result || result.action === "none") return;
+    if (result.action === "append") {
+      for (const message of result.updated) updateMessage(message);
+      for (const message of result.appended) add(message);
+      if (pinned) stickBottom();
+      return;
+    }
+    messages = result.messages;
+    paintAll();
+  }
+  async function catchUp() {
+    if (!active || !me || !root.isConnected || root.hidden || document.hidden) return false;
+    const epoch = generation;
+    try {
+      const r = await fetch(`${base}/history${q()}`, { cache: "no-store" });
+      if (epoch !== generation) return false;
+      if (!r.ok) return false;
+      const d = await r.json();
+      if (epoch !== generation || !d || d.me !== me) return false;
+      const nextAgents = d.agents ?? agentIds, nextActive = d.active ?? null;
+      const agentsChanged = nextActive !== activeAgent || nextAgents.length !== agentIds.length || nextAgents.some((id, i) => id !== agentIds[i]);
+      names = d.names ?? names; agentIds = nextAgents; activeAgent = nextActive; presence = d.presence ?? presence;
+      if (d.running?.id !== running?.id) setRunning(d.running);
+      if (d.permissions && d.permissions.version !== permissions.version) setPermissions(d.permissions);
+      dm.setMail(d.mail);
+      applySync(syncRoomMessages(messages, d.messages));
+      paintStatus();
+      if (agentsChanged) paintMentions();
+      return true;
+    } catch { return false; }
+  }
+  function resumeNow() {
+    if (!active || !root.isConnected || root.hidden || document.hidden) return;
+    if (!me) return load();
+    connect();
+    catchUp();
+  }
+  function resumeSoon() { clearTimeout(resumeTimer); resumeTimer = setTimeout(resumeNow, 200); }
+  function scheduleCatchUp() {
+    clearTimeout(catchTimer);
+    catchTimer = setTimeout(async () => {
+      const ok = await catchUp();
+      catchDelay = ok ? 600 : Math.min(10_000, catchDelay * 2);
+    }, catchDelay);
+  }
 
   async function load() {
     const epoch = generation;
     try {
       const r = await fetch(`${base}/history${q()}`, { cache: "no-store" }); if (!r.ok && room && [403, 404].includes(r.status)) { room = null; try { localStorage.removeItem(ROOM_KEY); } catch {} paintRooms(); return load(); } // that room is gone: back to Members
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "unavailable");
-      const d = await r.json(); if (epoch !== generation) return; me = d.me; attach.hidden = me !== "owner"; audience.hidden = me !== "owner"; setAudience(privateDraft); names = d.names; agentIds = d.agents ?? []; activeAgent = d.active ?? null; messages = d.messages; presence = d.presence; setRunning(d.running); setPermissions(d.permissions); paintAll(); connect();
+      const d = await r.json(); if (epoch !== generation) return; me = d.me; attach.hidden = me !== "owner"; audience.hidden = me !== "owner"; setAudience(privateDraft); names = d.names; agentIds = d.agents ?? []; activeAgent = d.active ?? null; messages = d.messages; presence = d.presence; setRunning(d.running); setPermissions(d.permissions); dm.setMail(d.mail); paintAll(); connect();
     } catch (e) { if (epoch !== generation) return; status.textContent = "can't connect · " + e.message; clearTimeout(retry); retry = setTimeout(load, 10_000); }
   }
   function connect() {
     const epoch = generation;
-    es?.close(); es = new EventSource(`${base}/stream${q()}`);
-    es.onmessage = (e) => { if (epoch !== generation) return; let ev; try { ev = JSON.parse(e.data); } catch { return; } if (ev.type === "message") { add(ev.message); if (ev.message.from !== me && document.hidden && (ev.message.visibility !== "owner" || me === "owner")) toast?.(`${ev.message.name}: ${ev.message.text.slice(0, 60)}`); } if (ev.type === "message-update") updateMessage(ev.message); if (ev.type === "agents") { agentIds = ev.agents ?? agentIds; activeAgent = ev.active ?? null; paintMentions(); } if (ev.type === "presence") { presence = ev.presence; paintStatus(); } if (ev.type === "agent-state") setRunning(ev.running); if (ev.type === "permissions") setPermissions(ev.permissions); };
-    es.onerror = () => { status.textContent = "reconnecting…"; };
+    const prev = es; es = null; prev?.close();
+    const stream = new EventSource(`${base}/stream${q()}`);
+    es = stream;
+    stream.onmessage = (e) => { if (epoch !== generation) return; let ev; try { ev = JSON.parse(e.data); } catch { return; } if (ev.type === "message") { add(ev.message); if (ev.message.from !== me && document.hidden && (ev.message.visibility !== "owner" || me === "owner")) toast?.(`${ev.message.name}: ${ev.message.text.slice(0, 60)}`); } if (ev.type === "message-update") updateMessage(ev.message); if (ev.type === "agents") { agentIds = ev.agents ?? agentIds; activeAgent = ev.active ?? null; paintMentions(); } if (ev.type === "presence") { presence = ev.presence; paintStatus(); } if (ev.type === "agent-state") setRunning(ev.running); if (ev.type === "permissions") setPermissions(ev.permissions); if (ev.type === "mail") dm.onEvent(ev); };
+    stream.onerror = () => { if (epoch !== generation || es !== stream) return; status.textContent = "reconnecting…"; scheduleCatchUp(); if (stream.readyState === 2) connect(); };
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeSoon(); });
+  window.addEventListener("pageshow", () => resumeSoon());
+  window.addEventListener("online", () => resumeSoon());
+  setInterval(() => { if (active && me && root.isConnected && !root.hidden && !document.hidden) catchUp(); }, 12_000);
   input.addEventListener("input", () => {
     sizeInput();
     if (Date.now() - typingSent > 3000 && input.value.trim()) { typingSent = Date.now(); post(`${base}/presence${q()}`, { typing: true }).catch(() => {}); }
@@ -496,7 +735,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
 
   return {
     send(text) { input.value = text; form.requestSubmit(); },
-    show() { root.hidden = false; root.style.display = "flex"; active = true; paintRooms(); if (!me) load(); else if (!es || es.readyState === 2) connect(); mountReplies(); richReplies.visibility(); setTimeout(() => (log.scrollTop = log.scrollHeight), 0); },
+    show() { root.hidden = false; root.style.display = "flex"; active = true; paintRooms(); if (!me) load(); else resumeSoon(); mountReplies(); richReplies.visibility(); if (pinned) stickBottom(); },
     hide() { closeGifs(); closeSheet(); active = false; root.hidden = true; root.style.display = "none"; richReplies.visibility(); },
     isWorking: () => !!running,
     hasPendingInput: () => !!input.value.trim() || !!attachments.length || !!replyDraft || !!gifDraft || sending,
@@ -504,6 +743,6 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     pagerInfo: () => ({ n: 0, at: -1 }),
     page() {}, openPanel() {},
     status: () => ({ working: !!running, label: running ? `${running.provider} working` : "", since: runningSince, steps: 0, title: names[others()[0]] ?? "People" }),
-    lock() { generation++; closeGifs(); closeSheet(); mentionBar.hidden = true; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; es?.close(); es = null; clearTimeout(retry); me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; clearFiles(); input.value = ""; sizeInput(); richReplies.cleanup(); log.replaceChildren(); root.hidden = true; root.style.display = "none"; },
+    lock() { generation++; closeGifs(); closeSheet(); dm.lock(); mentionBar.hidden = true; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; es?.close(); es = null; clearTimeout(retry); clearTimeout(catchTimer); clearTimeout(resumeTimer); me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; clearFiles(); input.value = ""; sizeInput(); richReplies.cleanup(); log.replaceChildren(); root.hidden = true; root.style.display = "none"; },
   };
 }

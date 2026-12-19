@@ -2754,7 +2754,7 @@ body:has(#claude-screen:not([hidden])) #main-content {flex:1;min-height:0;width:
 .ct-key.on {background:var(--action);color:var(--on-action);border-color:var(--action);}
 @media (pointer:fine) and (min-width:900px) {.ct-keys{display:none;}}
 @media (max-width:650px) {
- /* Just the chat: hide the app's top bar and bottom tabs (≡ next to the message box opens the menu). */
+ /* Just the chat: hide the app's top bar and bottom tabs (≡ next to the message box opens recent chats). */
  body:has(#claude-screen:not([hidden])) .topbar,
  body:has(#claude-screen:not([hidden])) .mobile-nav {display:none;}
  body:has(#claude-screen:not([hidden])) #main-content {padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:calc(8px + env(safe-area-inset-bottom));}
@@ -4438,6 +4438,20 @@ body:has(#codex-screen:not([hidden])) #main-content{flex:1;min-height:0;width:10
 .ct-panel{top:48px;width:min(480px,calc(100% - 8px));max-height:min(76dvh,620px);padding:.6rem .6rem .7rem;gap:.35rem;border-radius:18px}
 .ct-panel-grip{display:none}
 .ct-panel-head{display:flex;flex-direction:column;gap:.45rem;position:sticky;top:-.6rem;z-index:1;margin:-.6rem -.6rem 0;padding:.6rem .6rem .35rem;background:var(--surface)}
+.ct-panel-menu{display:flex;align-items:center;gap:.55rem;width:100%;min-height:42px;padding:0 .75rem;border:0;border-radius:12px;background:none;color:var(--text);font:inherit;font-size:.9rem;font-weight:650;text-align:left;cursor:pointer}
+.ct-panel-menu svg{width:18px;height:18px;flex:none}
+.ct-panel-menu:hover{background:var(--tint)}
+@media (min-width:651px){.ct-panel-menu{display:none}}
+.ct-sheet-nav{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}
+.ct-sheet-btn{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:.05rem;min-height:48px;padding:.4rem .75rem;border:0;border-radius:12px;background:var(--tint);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.ct-sheet-btn strong{font-size:.88rem;font-weight:650}
+.ct-sheet-btn small{font-size:.72rem;font-weight:500;color:var(--muted)}
+.ct-sheet-btn[aria-pressed=true]{background:var(--surface);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 42%,transparent)}
+.ct-sheet-btn[hidden]{display:none}
+.ct-sheet-btn.is-tight small{color:#d9a441}
+.ct-chats{display:flex;flex-direction:column;gap:.35rem}
+.ct-chats[hidden]{display:none}
+.ct-panel .ct-res>summary,.ct-panel .ct-activity:not(.ct-res)>summary,.ct-panel .ct-settings-box>summary{display:none}
 .ct-new{display:flex;align-items:center;gap:.6rem;width:100%;min-height:46px;padding:0 .8rem;border-radius:12px;background:var(--tint);color:var(--text);font-weight:650;text-align:left}
 .ct-new:hover{background:var(--ct-soft,var(--tint))}
 .ct-new-ico{display:grid;place-items:center;color:var(--voice)}.ct-new-ico svg{width:18px;height:18px}
@@ -5609,3 +5623,35 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 /* Action row sits above the box in full. The down arrow uses the same bottom offset, so it stays clear of the pills. */
 .claude-screen .ct-quick{flex-wrap:wrap;justify-content:center;overflow:visible;margin:0;padding:4px 8px 6px;scroll-snap-type:none;scroll-padding-inline:0;-webkit-mask:none;mask:none}
 .claude-screen .ct-quick-opt{flex:0 1 auto;max-width:100%;scroll-snap-align:unset}
+
+/* Private notes: a DM button on the People header, separate from the side chat. */
+.pc{position:relative}
+.pc .pc-work{margin-left:0}
+.pc-dm{margin-left:auto;position:relative;flex:none;align-self:center;font:inherit;font-size:13px;font-weight:700;letter-spacing:.04em;padding:5px 12px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--text)}
+.pc-dm-dot{position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-radius:50%;background:#ff453a;box-shadow:0 0 0 2px var(--canvas,#111)}
+.pc-dm-dot[hidden]{display:none}
+.pc-dm-panel{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 14px 14px;background:var(--canvas,#000)}
+.pc-dm-panel[hidden]{display:none}
+.pc-dm-bar{display:flex;align-items:center;gap:8px}
+.pc-dm-bar strong{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-dm-close,.pc-dm-new,.pc-dm-send,.pc-dm-ask{font:inherit;font-size:13px;border:0;border-radius:999px;background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--text);padding:6px 12px}
+.pc-dm-close,.pc-dm-new{margin-left:auto}
+.pc-dm-bar .pc-dm-new{margin-left:auto}
+.pc-dm-bar .pc-dm-close{margin-left:0}
+.pc-dm-list,.pc-dm-read{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.pc-dm-row{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;font:inherit;color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent);border:0;border-radius:14px;padding:10px 12px}
+.pc-dm-row strong{font-size:15px}
+.pc-dm-unread{box-shadow:inset 3px 0 0 #ff453a}
+.pc-dm-preview,.pc-dm-meta,.pc-dm-empty,.pc-dm-status{color:var(--muted);font-size:13px}
+.pc-dm-card{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,transparent)}
+.pc-dm-mine{background:color-mix(in srgb,#0a84ff 22%,transparent)}
+.pc-dm-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.35}
+.pc-dm-subject,.pc-dm-input{font:inherit;font-size:16px;color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent);border:0;border-radius:14px;padding:10px 12px}
+.pc-dm-input{resize:none}
+.pc-dm-asks{display:flex;flex-wrap:wrap;gap:6px}
+.pc-dm-ask[aria-pressed=true]{background:var(--text);color:var(--canvas,#000)}
+.pc-dm-send{align-self:flex-end}
+
+/* Usage: one compact line per assistant */
+.ct-res-one{display:grid;grid-template-columns:20px auto 1fr auto auto;align-items:center;gap:.5rem}
+.ct-res-one strong{font-size:.9rem}.ct-res-one small{color:var(--muted);font-size:.72rem;white-space:nowrap}

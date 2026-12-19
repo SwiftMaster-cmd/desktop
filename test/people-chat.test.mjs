@@ -44,6 +44,29 @@ test("two people chat live; an approval runs as the person who wrote it; @ai ans
   } finally { srv.closeAllConnections(); srv.close(); }
 });
 
+test("a member's typed kalshi command runs as that member and does not wake an agent", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pc-kalshi-")), ran = [];
+  const chat = createPeopleChat({ dataDir, names: { owner: "Boss", gabe: "Gabe" },
+    bookCommand: async (text, who) => who === "owner" ? null : `ran ${text.trim()} for ${who}`,
+    agents: { claude: async () => { ran.push("agent"); return "should not run"; } } });
+  const srv = http.createServer(async (req, res) => { if (!(await chat.handle(req, res, req.headers["x-who"]))) { res.writeHead(404); res.end(); } });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${srv.address().port}`, headers = (who) => ({ "x-who": who, origin: base, "content-type": "application/json" });
+  try {
+    await fetch(base + "/local/people/send", { method: "POST", headers: headers("gabe"), body: JSON.stringify({ text: "kalshi positions" }) });
+    await new Promise((ok) => setTimeout(ok, 80));
+    const hist = await (await fetch(base + "/local/people/history", { headers: headers("owner") })).json();
+    assert.match(hist.messages.map((m) => m.text).join("\n"), /ran kalshi positions for gabe/);
+    assert.deepEqual(ran, []);
+    await fetch(base + "/local/people/send", { method: "POST", headers: headers("owner"), body: JSON.stringify({ text: "kalshi positions" }) });
+    await new Promise((ok) => setTimeout(ok, 80));
+    const after = await (await fetch(base + "/local/people/history", { headers: headers("owner") })).json();
+    assert.equal(after.messages.filter((m) => m.from === "owner").at(-1).text, "kalshi positions");
+    assert.equal(after.messages.some((m) => /for owner/.test(m.text)), false);
+    assert.deepEqual(ran, []);
+  } finally { srv.closeAllConnections(); srv.close(); rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 const waitFor = async (check) => { for (let n = 0; n < 100; n++) { const value = await check(); if (value) return value; await new Promise((r) => setTimeout(r, 10)); } throw new Error("Timed out waiting for room state"); };
 async function fixture({ agent, agents, maxAgentPerHour } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "pc-private-"));

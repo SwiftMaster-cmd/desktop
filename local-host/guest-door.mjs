@@ -78,7 +78,12 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   const refreshBook = (g) => bookOf(g).then((b) => { if (b) books.set(g.id, b); else books.delete(g.id); }, () => {});
   const asker = (g) => (g.level === "member" && g.account ? { role: "member", name: g.name, workspace: workspaceOf(g), ...(books.get(g.id) ? { book: books.get(g.id) } : {}) } : { role: "guest", name: g.name });
   const hooksFor = (g) => (refreshBook(g), {
-    askerFor: (who) => { if (who !== "owner") refreshBook(g); return who === "owner" ? { role: "owner", name: ownerName() } : asker(g); },
+    askerFor: async (who) => {
+      if (who === "owner") return { role: "owner", name: ownerName() };
+      const book = await bookOf(g);
+      if (book) books.set(g.id, book); else books.delete(g.id);
+      return asker(g);
+    },
     levelUp: async (who) => {
       if (who !== "guest") return null;
       if (g.level === "member") return `${g.name} is already a member.`;
@@ -90,9 +95,14 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     approveLevel: async (code, who) => (who === "owner" ? approveLevel(g, code) : `Only ${ownerName()} can approve ${code}.`),
     ...(bookCommand ? { bookCommand: async (text, who) => {
       const book = who === "owner" ? "owner" : await bookOf(g);
-      if (!book) return `Only members with a paper book can approve money moves.`;
+      if (!book) return /^(?:\/)?kalshi\b/i.test(String(text).trim()) ? "This login has no Kalshi account yet." : `Only members with a paper book can approve money moves.`;
       return bookCommand(text, book);
     } } : {}),
+    mailParty: async (who) => {
+      if (who === "owner") return "owner";
+      const book = await bookOf(g);
+      return book === "gabe" ? "gabe" : null;
+    },
   });
   async function bookOf(g) {
     if (g.level !== "member" || g.account?.provider !== "google" || !g.account?.email) return null;
@@ -382,5 +392,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     return n;
   }
   const pushFor = (id) => (msg) => { const g = db.guests.find((x) => x.id === id); if (g) pushGuest(g, msg).catch(() => {}); };
-  return { publicHandle, publicUpgrade, ownerHandle, postForBook, pushFor, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
+  async function notifyBook(book, msg) {
+    await ready;
+    let n = 0;
+    for (const g of db.guests) if ((await bookOf(g)) === book) n += await pushGuest(g, { from: "note", name: msg.name, text: msg.text });
+    return n;
+  }
+  return { publicHandle, publicUpgrade, ownerHandle, postForBook, pushFor, notifyBook, approve: (code) => { const k = knocks.get(code); if (k) k.approved = true; return !!k; } };
 }

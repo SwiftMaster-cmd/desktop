@@ -94,6 +94,42 @@ export async function listGames(sport, { fetchImpl = fetch, now = Date.now(), li
   return clip(JSON.stringify(out.slice(0, 40)));
 }
 const clip = (s, n = 4000) => (s.length > n ? s.slice(0, n) + "…" : s);
+const KALSHI_HELP = "Try: kalshi status | account | positions | history | market T | rules | buy T yes|no N PRICE [--confirm] | sell T yes|no N PRICE [--confirm] | cancel ID T | set KEY VALUE | stop | resume";
+
+/** A typed `kalshi …` line, or null when the text is an ordinary message. Never a shell command. */
+export function memberKalshiArgv(text, book) {
+  const raw = String(text ?? "").trim();
+  const m = /^(?:\/)?kalshi\b(?:\s+([\s\S]*))?$/i.exec(raw);
+  if (!m || !BOOK.test(String(book)) || book === "owner") return null;
+  const body = (m[1] ?? "").trim();
+  if (!body) return [];
+  if (/[\r\n;|&$`]/.test(body)) return { error: "One Kalshi command at a time, with no shell syntax." };
+  const tokens = [];
+  for (const part of body.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) ?? []) {
+    let token = part;
+    if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) token = token.slice(1, -1);
+    tokens.push(token.replace(/\\(["'])/g, "$1"));
+  }
+  const argv = tokens.filter((token) => !/^--by(?:$|=)/.test(token));
+  const cmd = argv[0];
+  if (["sell", "set", "preset", "splits"].includes(cmd) && !argv.includes("--owner")) argv.push("--owner");
+  argv.push("--by=" + book);
+  return argv;
+}
+
+/** Run one typed command on this member's own Kalshi. Null when the text is not a kalshi command. */
+export async function runMemberKalshiCommand(book, text, opts = {}) {
+  const argv = memberKalshiArgv(text, book);
+  if (argv == null) return null;
+  if (argv.error) return argv.error;
+  if (!argv.length) return KALSHI_HELP;
+  try {
+    const { connection, trader } = memberKalshi(book, opts), out = [];
+    await runCli(argv, { connection, trader, stdout: (t) => out.push(String(t)) });
+    const body = out.join("\n").trim();
+    return body ? "```json\n" + clip(body, 3500) + "\n```" : "Done.";
+  } catch (e) { return "Kalshi: " + clip(String(e?.message ?? e).replace(/-----BEGIN[\s\S]*/g, "[redacted]"), 400); }
+}
 async function cli(book, argv, opts) {
   const { connection, trader } = memberKalshi(book, opts), out = [];
   try { await runCli(argv, { connection, trader, stdout: (t) => out.push(String(t)) }); return clip(out.join("\n")); }
