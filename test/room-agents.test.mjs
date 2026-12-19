@@ -181,3 +181,14 @@ test("members run on the lightest models and stop at their weekly allowance (10%
     assert.ok(owner, "the owner is never limited");
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("owner and members get the same game-research standard; guests don't", async () => {
+  const { buildPrompt, GAME_RESEARCH } = await import("../local-host/room-agents.mjs");
+  const base = { label: "Claude", question: "is Carolina a good bet?" };
+  const owner = buildPrompt({ ...base, asker: { name: "Bossman", role: "owner" } });
+  const member = buildPrompt({ ...base, asker: { name: "Gabe", role: "member", book: "gabe" } });
+  const guest = buildPrompt({ ...base, asker: { name: "Sam", role: "guest" } });
+  assert.ok(owner.includes(GAME_RESEARCH) && member.includes(GAME_RESEARCH));
+  assert.ok(!guest.includes(GAME_RESEARCH));
+  assert.match(GAME_RESEARCH, /% likely/);
+});
