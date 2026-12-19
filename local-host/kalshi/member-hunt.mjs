@@ -54,7 +54,7 @@ export function memberHuntPrompt({ name, list, caps, cashUSD, roomUSD, plan = {}
 }
 
 /** Rule mode (no AI): buy the favored side priced minPrice..maxPrice. prob = the market price (the rule trusts the market). */
-export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity }) {
+export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02 }) {
   const picks = [];
   for (const l of list) {
     const parts = String(l).split(" | "), ticker = (/^\[[^\]]+\] (\S+)/.exec(parts[0]) ?? [])[1], q = /YES (\d+)\/(\d+)¢/.exec(l);
@@ -62,7 +62,7 @@ export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPi
     const bid = Number(q[1]) / 100, ask = Number(q[2]) / 100, noAsk = Math.round((1 - bid) * 100) / 100;
     const side = ask >= minPrice && ask <= maxPrice ? "yes" : noAsk >= minPrice && noAsk <= maxPrice ? "no" : null;
     if (!side) continue;
-    const price = side === "yes" ? ask : noAsk, count = Math.floor(perBet / (price + 0.02));
+    const price = Math.min(maxPrice, 0.99, Math.round(((side === "yes" ? ask : noAsk) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
     if (count < 1) continue;
     picks.push({ ticker, side, price, count, prob: price, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
     if (picks.length >= maxPicks) break;
@@ -125,7 +125,7 @@ export async function huntMember(book, { name = book, allowance = null, run = ha
   if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity });
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.02 });
   if (plan.mode === "rule" && !picks.length) return { ok: true, quiet: true, line: "PASS: no side in the price range inside the window." };
   if (!picks) {
   const spots = await cryptoSpots(list, { fetchImpl });
@@ -141,7 +141,8 @@ export async function huntMember(book, { name = book, allowance = null, run = ha
       await runCli(["buy", p.ticker, p.side, String(p.count), String(p.price), `--prob=${p.prob}`, `--why=${p.why}`, "--by=member-hunt", ...(plan.sleeve ? [`--sleeve=${plan.sleeve}`] : []), "--confirm"], { connection, trader, stdout: (t) => out.push(String(t)) });
       const res = out.join("\n"); let v = null; try { v = JSON.parse(res); } catch {}
       const blocked = v?.blocked?.length ? v.blocked.join("; ") : null;
-      if (v?.sent === true) BOUGHT.add(`${book}:${p.ticker}`);
+      const filled = Number(v?.filled ?? v?.fillCount ?? 0); if (v?.sent === true && filled > 0) BOUGHT.add(`${book}:${p.ticker}`);
+      if (!blocked && v?.sent === true && !(filled > 0)) { placed.push(`unfilled ${p.ticker} @${Math.round(p.price * 100)}¢ (price moved; retries next minute)`); continue; }
       placed.push(blocked ? `skipped ${p.ticker} (${blocked.slice(0, 80)})` : `${p.side.toUpperCase()} ${p.ticker} ${p.count}@${Math.round(p.price * 100)}¢`);
     } catch (e) { placed.push(`skipped ${p.ticker} (${String(e.message).slice(0, 80)})`); }
   }

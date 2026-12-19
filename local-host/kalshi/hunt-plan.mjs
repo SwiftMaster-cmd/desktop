@@ -6,7 +6,7 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
 export const planFile = (home = homedir()) => join(home, ".local/share/kalshi-bot/hunt-plan.json");
-const KEYS = { on: "boolean", everyMin: "number", maxRunsPerDay: "number", maxPicks: "number", minEdge: "number", maxPerBetUSD: "number", maxPerRunUSD: "number", hours: "number", minVolume: "number", minPrice: "number", maxPrice: "number", parlays: "boolean", minCloseMin: "number", maxCloseMin: "number", onlySports: "list", model: "string", mode: "string", sleeve: "string", playbook: "string" };
+const KEYS = { on: "boolean", everyMin: "number", maxRunsPerDay: "number", maxPicks: "number", minEdge: "number", maxPerBetUSD: "number", maxPerRunUSD: "number", hours: "number", minVolume: "number", minPrice: "number", maxPrice: "number", parlays: "boolean", minCloseMin: "number", maxCloseMin: "number", onlySports: "list", model: "string", mode: "string", sleeve: "string", slipCents: "number", playbook: "string" };
 
 export function readPlan(home) { try { return JSON.parse(readFileSync(planFile(home), "utf8")); } catch { return {}; } }
 
