@@ -219,7 +219,8 @@ const peopleNames = {};
 // @ai / @claude / @codex / @grok in People rooms. The sender decides the tools (owner: full · member: own book / web · guest: web).
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
-const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: createMemberAllowance({ file: join(dataDir, "members", "allowance.json"), tracker: resources }), replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
+const memberAllowance = createMemberAllowance({ file: join(dataDir, "members", "allowance.json"), tracker: resources });
+const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberAllowance, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
   claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN, grokBin: env.GROK_BIN,
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
@@ -241,6 +242,7 @@ memberSpace.startTracking();
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
   const { antigravityWatch, reviewBetSmart, reviewSwing } = await import('./kalshi/antigravity-watch.mjs');
   const postTrading = (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" });
+  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => postTrading(t) })).catch(e => console.error("member hunt", e.message));
   const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
   createKalshiLive({ connection: kc, trader: liveTrader, dataDir, watcherName: 'Antigravity', push: postTrading, wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => antigravityWatch(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
