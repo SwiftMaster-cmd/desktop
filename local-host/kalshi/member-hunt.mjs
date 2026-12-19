@@ -27,13 +27,23 @@ export function stampList(list, now = Date.now()) {
   });
 }
 
-export function memberHuntPrompt({ name, list, caps, cashUSD, roomUSD, plan = {}, now = Date.now(), override = false }) {
+// Live spot prices for crypto markets on the board (public Coinbase API), so the model doesn't need a web search for the price.
+const COINS = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
+export async function cryptoSpots(list, { fetchImpl = fetch } = {}) {
+  const want = new Set(); for (const l of list) for (const c of COINS) if (String(l).startsWith(`[CRYPTO] KX${c}`)) want.add(c);
+  const out = {};
+  await Promise.all([...want].map(async (c) => { try { const r = await fetchImpl(`https://api.coinbase.com/v2/prices/${c}-USD/spot`, { signal: AbortSignal.timeout(5000) }); const v = Number((await r.json())?.data?.amount); if (v > 0) out[c] = v; } catch {} }));
+  return out;
+}
+
+export function memberHuntPrompt({ name, list, caps, cashUSD, roomUSD, plan = {}, now = Date.now(), override = false, spots = {} }) {
   const lines = stampList(list, now);
   return [
     `You are ${name}'s Kalshi hunter on their own real-money account. Follow their hunt plan below; it is theirs to change.`,
     `Account: cash $${cashUSD.toFixed(2)}. Up to $${roomUSD.toFixed(2)} this round, at most $${caps.perBet.toFixed(2)} per bet.`,
     `Clock: ${new Date(now).toISOString()}. Each market line says "closes in N min". Use that number. Do not guess from the plan's updatedAt.`,
     override ? "OVERRIDE this one run: ignore a 4-to-7 minute entry window. Pick the crypto side that closes soonest and still fits the price rules. One pick is enough." : "",
+    Object.keys(spots).length ? `Live spot prices now (Coinbase): ${Object.entries(spots).map(([c, v]) => `${c} $${v}`).join(", ")}. Compare them with each target or strike and the minutes left.` : "",
     `Hunt plan (JSON): ${JSON.stringify(plan).slice(0, 9000)}`,
     "Open markets ([sport] ticker | YES side | bid/ask | 24h volume | ends | history | closes in):",
     lines.filter((l) => l != null && l !== "").join("\n") || "(none)",
@@ -96,7 +106,8 @@ export async function huntMember(book, { name = book, allowance = null, run = ha
   if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
   if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
-  const r = await run(memberHuntPrompt({ name, list: list.slice(0, 80), caps: { perBet }, cashUSD, roomUSD, plan, now, override }));
+  const spots = await cryptoSpots(list, { fetchImpl });
+  const r = await run(memberHuntPrompt({ name, list: list.slice(0, 80), caps: { perBet }, cashUSD, roomUSD, plan, now, override, spots }));
   if (r.costUSD > 0) await allowance?.add(book, r.costUSD * 100);
   const picks = parsePicks(r.text, { perBet, minEdge: Number(plan.minEdge) || 0, maxPicks: Number(plan.maxPicks) || Infinity });
   if (!picks.length) return { ok: true, line: (r.text.split("\n").reverse().find((l) => /^PASS:/.test(l.trim())) ?? "PASS: nothing cleared the bar.").trim().slice(0, 240) };
