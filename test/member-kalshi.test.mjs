@@ -22,3 +22,13 @@ test("member Kalshi lives in its own private folder, never the owner's", async (
     await assert.rejects(saveMemberKalshiKey("gabe", { keyId: "abcdef12-3456", privateKeyPem: "nope" }, { root }), /private key/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("member Kalshi lists open games from public data, nearest first", async () => {
+  const { listGames } = await import("../local-host/member-kalshi.mjs");
+  const fake = async (url) => ({ ok: true, json: async () => ({ events: /KXNHLGAME/.test(url) ? [
+    { title: "B vs C", event_ticker: "E2", markets: [{ ticker: "E2-B", status: "active", yes_sub_title: "B", yes_ask_dollars: "0.40", close_time: "2026-12-22" }] },
+    { title: "A vs D", event_ticker: "E1", markets: [{ ticker: "E1-A", status: "active", yes_sub_title: "A", yes_ask_dollars: "0.60", close_time: "2026-12-20" }, { ticker: "E1-X", status: "settled" }] }] : [] }) });
+  const out = JSON.parse(await listGames("nhl", { fetchImpl: fake }));
+  assert.deepEqual(out.map((g) => g.event), ["E1", "E2"]); assert.equal(out[0].sides.length, 1);
+  assert.match(await listGames("cricket", { fetchImpl: fake }), /sport is one of/);
+});
