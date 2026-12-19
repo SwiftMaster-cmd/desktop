@@ -32,3 +32,22 @@ test("member Kalshi lists open games from public data, nearest first", async () 
   assert.deepEqual(out.map((g) => g.event), ["E1", "E2"]); assert.equal(out[0].sides.length, 1);
   assert.match(await listGames("cricket", { fetchImpl: fake }), /sport is one of/);
 });
+
+test("member Kalshi games: real start times, live score, finished games dropped, live filter", async () => {
+  const { listGames } = await import("../local-host/member-kalshi.mjs");
+  const now = Date.parse("2026-12-19T02:00:00Z");
+  const fake = async (url) => ({ ok: true, json: async () => {
+    if (/milestones/.test(url)) return { milestones: [
+      { id: "m1", type: "basketball_game", start_date: "2026-12-19T01:00:00Z", related_event_tickers: ["L1"] },
+      { id: "m2", type: "basketball_game", start_date: "2026-12-19T00:30:00Z", related_event_tickers: ["F1"] },
+      { id: "m3", type: "basketball_game", start_date: "2026-12-20T00:00:00Z", related_event_tickers: ["U1"] }] };
+    if (/live_data\/basketball_game\/milestone\/m1/.test(url)) return { live_data: { details: { away_points: 54, home_points: 50, period: 3, period_type: "quarter", period_remaining_time: "5:12", status: "live" } } };
+    if (/live_data\/basketball_game\/milestone\/m2/.test(url)) return { live_data: { details: { status: "closed", widget_status: "finished" } } };
+    if (/KXNBAGAME/.test(url)) return { events: ["U1", "F1", "L1"].map((t) => ({ title: t, event_ticker: t, markets: [{ ticker: t + "-A", status: "active", yes_sub_title: "A", yes_ask_dollars: "0.50" }] })) };
+    return { events: [] };
+  } });
+  const out = JSON.parse(await listGames("nba", { fetchImpl: fake, now }));
+  assert.deepEqual(out.map((g) => [g.event, g.state]), [["L1", "live"], ["U1", "upcoming"]], "live first, finished game dropped");
+  assert.equal(out[0].score, "away 54 - home 50, Q3 5:12");
+  assert.deepEqual(JSON.parse(await listGames("nba", { fetchImpl: fake, now, live: true })).map((g) => g.event), ["L1"]);
+});

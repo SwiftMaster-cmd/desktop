@@ -50,24 +50,48 @@ export async function saveMemberKalshiKey(book, { keyId, privateKeyPem } = {}, o
   return memberKalshiStatus(book, opts);
 }
 
-// Public Kalshi market data (no key): open games per sport, nearest first, with both sides' prices.
+// Public Kalshi market data (no key): open games per sport with real start times (milestones) and,
+// for games already underway, the live score from Kalshi's own live feed. Live games first, then soonest.
 const SERIES = { nba: ["KXNBAGAME"], nfl: ["KXNFLGAME"], nhl: ["KXNHLGAME"], mlb: ["KXMLBGAME"], ncaaf: ["KXNCAAFGAME"], ncaamb: ["KXNCAAMBGAME"], soccer: ["KXEPLGAME", "KXUCLGAME", "KXMLSGAME"] };
-export async function listGames(sport, { fetchImpl = fetch } = {}) {
+const KAPI = "https://api.elections.kalshi.com/trade-api/v2";
+const getJson = async (fetchImpl, url) => { const r = await fetchImpl(url).catch(() => null); return r?.ok ? r.json().catch(() => null) : null; };
+function scoreLine(d) {
+  if (!d) return null;
+  const pts = d.away_points ?? d.away_score, hpts = d.home_points ?? d.home_score;
+  const clock = [d.period != null ? `${d.period_type === "quarter" ? "Q" : d.period_type === "half" ? "H" : "P"}${d.period}` : null, d.period_remaining_time ?? d.clock ?? null].filter(Boolean).join(" ");
+  return [pts != null && hpts != null ? `away ${pts} - home ${hpts}` : null, clock || null].filter(Boolean).join(", ") || null;
+}
+export async function listGames(sport, { fetchImpl = fetch, now = Date.now(), live = false } = {}) {
   const key = String(sport ?? "").toLowerCase().trim(), series = key ? SERIES[key] : Object.values(SERIES).flat();
   if (!series) return "Tool error: sport is one of " + Object.keys(SERIES).join(", ") + ".";
+  // Start times: one milestones sweep (games that started up to 8h ago onward), keyed by event ticker.
+  const starts = new Map();
+  let cursor = "";
+  for (let page = 0; page < 4; page++) {
+    const d = await getJson(fetchImpl, `${KAPI}/milestones?limit=500&category=Sports&minimum_start_date=${new Date(now - 8 * 3600e3).toISOString().replace(/\.\d+Z$/, "Z")}${cursor ? "&cursor=" + encodeURIComponent(cursor) : ""}`);
+    for (const m of d?.milestones ?? []) for (const t of m.related_event_tickers ?? []) if (!starts.has(t)) starts.set(t, m);
+    cursor = d?.cursor ?? ""; if (!cursor) break;
+  }
   const games = [];
   for (const st of series) {
-    const r = await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/events?status=open&with_nested_markets=true&limit=60&series_ticker=${st}`).catch(() => null);
-    const d = r?.ok ? await r.json().catch(() => null) : null;
+    const d = await getJson(fetchImpl, `${KAPI}/events?status=open&with_nested_markets=true&limit=60&series_ticker=${st}`);
     for (const e of d?.events ?? []) {
       const ms = (e.markets ?? []).filter((m) => m.status === "active");
       if (!ms.length) continue;
-      games.push({ game: e.title, event: e.event_ticker, when: e.sub_title ?? null, closes: ms[0].close_time ?? null,
+      const mile = starts.get(e.event_ticker), start = mile?.start_date ?? null;
+      games.push({ game: e.title, event: e.event_ticker, when: e.sub_title ?? null, starts: start, state: start && Date.parse(start) <= now ? "live" : "upcoming", mile, order: start ?? ms[0].occurrence_datetime ?? ms[0].close_time ?? "9",
         sides: ms.map((m) => ({ ticker: m.ticker, side: m.yes_sub_title ?? null, buyYes: m.yes_ask_dollars ?? null, buyNo: m.no_ask_dollars ?? null })) });
     }
   }
-  games.sort((a, b) => String(a.closes).localeCompare(String(b.closes)));
-  return games.length ? clip(JSON.stringify(games.slice(0, 40))) : "No open games found for that sport right now.";
+  // Underway games: ask Kalshi's live feed for the score; a finished game is dropped (nothing left to trade).
+  for (const g of games.filter((x) => x.state === "live").slice(0, 20)) {
+    const ld = (await getJson(fetchImpl, `${KAPI}/live_data/${g.mile.type}/milestone/${g.mile.id}`))?.live_data?.details;
+    if (ld && (ld.status === "closed" || ld.widget_status === "finished")) g.state = "final";
+    else g.score = scoreLine(ld);
+  }
+  const out = games.filter((g) => g.state !== "final" && (!live || g.state === "live")).sort((a, b) => (b.state === "live") - (a.state === "live") || String(a.order).localeCompare(String(b.order))).map(({ mile, order, ...g }) => g);
+  if (!out.length) return live ? "No games are in progress on Kalshi for that sport right now." : "No open games found for that sport right now.";
+  return clip(JSON.stringify(out.slice(0, 40)));
 }
 const clip = (s, n = 4000) => (s.length > n ? s.slice(0, n) + "…" : s);
 async function cli(book, argv, opts) {
@@ -82,7 +106,7 @@ export function memberKalshiTools(book, opts = {}) {
   const s = (props = {}, req = []) => ({ type: "object", properties: props, required: req });
   const defs = [
     { name: "my_kalshi", description: "YOUR own Kalshi account (real money, your key, separate from everyone else's): connection, cash, positions. what = status|account|positions|history.", parameters: s({ what: { type: "string" } }) },
-    { name: "my_kalshi_games", description: "List open Kalshi game markets you can trade, with live prices. sport = nba|nfl|nhl|mlb|ncaaf|ncaamb|soccer (default: all of them). Use this instead of asking for links.", parameters: s({ sport: { type: "string" } }) },
+    { name: "my_kalshi_games", description: "List open Kalshi game markets you can trade, with live prices, real start times, and the live score for games in progress (state live|upcoming; finished games are left out). sport = nba|nfl|nhl|mlb|ncaaf|ncaamb|soccer (default: all of them). live=true for in-progress games only. Use this instead of asking for links.", parameters: s({ sport: { type: "string" }, live: { type: "boolean" } }) },
     { name: "my_kalshi_market", description: "Prices and status of one Kalshi market by ticker.", parameters: s({ ticker: { type: "string" } }, ["ticker"]) },
     { name: "my_kalshi_buy", description: "Buy in YOUR Kalshi. price = that side's price in dollars (0-1). Without confirm it only previews; confirm:true sends a real order inside YOUR rules. prob = your own win chance (0-1), why = reasons.", parameters: s({ ticker: { type: "string" }, side: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, prob: { type: "number" }, why: { type: "string" }, confirm: { type: "boolean" } }, ["ticker", "side", "count", "price"]) },
     { name: "my_kalshi_sell", description: "Sell (reduce only) in YOUR Kalshi. Without confirm it previews; confirm:true sends.", parameters: s({ ticker: { type: "string" }, side: { type: "string", enum: ["yes", "no"] }, count: { type: "number" }, price: { type: "number" }, confirm: { type: "boolean" } }, ["ticker", "side", "count", "price"]) },
@@ -96,7 +120,7 @@ export function memberKalshiTools(book, opts = {}) {
   ];
   const fns = {
     my_kalshi: ({ what = "status" } = {}) => cli(book, [["status", "account", "positions", "history"].includes(what) ? what : "status"], opts),
-    my_kalshi_games: ({ sport } = {}) => listGames(sport, opts),
+    my_kalshi_games: ({ sport, live } = {}) => listGames(sport, { ...opts, live: live === true || live === "true" }),
     my_kalshi_market: ({ ticker }) => cli(book, ["market", String(ticker)], opts),
     my_kalshi_buy: ({ ticker, side, count, price, prob, why, confirm, sleeve }) => cli(book, ["buy", String(ticker), String(side), String(count), String(price), "--by=member", ...(sleeve ? ["--sleeve=" + String(sleeve)] : []),
       ...(prob != null ? ["--prob=" + Number(prob)] : []), ...(why ? ["--why=" + String(why).slice(0, 600)] : []), ...(confirm === true ? ["--confirm"] : [])], opts),
