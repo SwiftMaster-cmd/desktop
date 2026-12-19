@@ -30,7 +30,9 @@ export const handoffs = (reply, self) => {
 };
 export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w*\b[^\n]*?\b([tp]-?[0-9a-f]{6})\b/i); return m ? m[1] : null; };
 
-export function createPeopleChat({ dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now(), mail = null, mailParty = async (who) => (who === "owner" || who === "gabe" ? who : null) }) {
+// Refusal / dead-end wording in an agent reply to a non-owner; the owner gets a copy so nothing a member hits stays hidden.
+export const ISSUE = /\b(I (can(no|')t|am unable|'m unable|am not able|won't|will not|do not have|don't have)|not (allowed|permitted|able to)|no access|outside (my|what I|their)|couldn't|blocked|simulated)\b/i;
+export function createPeopleChat({ onIssue = null, dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now(), mail = null, mailParty = async (who) => (who === "owner" || who === "gabe" ? who : null) }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
@@ -240,6 +242,7 @@ export function createPeopleChat({ dataDir, file: roomFile = null, names = { own
     } catch (e) { outcome = controller.signal.aborted ? "cancelled" : "failed"; reply = controller.signal.aborted ? `(${LABEL[id]} stopped.)` : `(${LABEL[id]} couldn't answer: ${String(e.message).slice(0, 200)})`; }
     finally { RUNS.delete(controller); const visibility = currentRun.visibility; currentRun = null; presence.delete(id); broadcast({ type: "presence" }); broadcast({ type: "agent-state", visibility }); }
     if (controller.signal.aborted) { outcome = "cancelled"; reply = `(${LABEL[id]} stopped.)`; }
+    if (onIssue && asker?.role !== "owner" && outcome !== "cancelled" && (outcome === "failed" || ISSUE.test(reply))) { try { onIssue({ who: asker?.name ?? who, agent: LABEL[id], asked: question, got: reply }); } catch {} }
     if (!plan.ownerDirected && reply.includes(OWNER_APPROVAL_MARK)) {
       const clean = reply.split(OWNER_APPROVAL_MARK).join("").trim();
       if (clean) await post(id, clean, { kind: "ai", name: LABEL[id], ownerDirected: false });

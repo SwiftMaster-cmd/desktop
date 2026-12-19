@@ -2,7 +2,7 @@
 // on Node with a filesystem-backed stand-in for the R2 BUCKET and a fixed local identity.
 // Usage: node serve.mjs   (PORT, HOST, LOCAL_USER, BUCKET_DIR optional)
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile, rm, readdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm, readdir, appendFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -233,9 +233,13 @@ const peoplePush = (roomId, roomName) => (msg) => {
 const { createPeopleMail } = await import("./people-mail.mjs");
 let deliverMailNote = () => {};
 const peopleMail = createPeopleMail({ dir: join(dataDir, "people-mail"), names: peopleNames, onNote: (note) => deliverMailNote(note) });
-const peopleChat = createPeopleChat({ dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: peoplePush(null, () => "Members") });
+// Everything a member hits (refusals, errors) lands in the owner's feed and in members/issues.jsonl.
+const memberIssue = (i) => { const line = { at: new Date().toISOString(), ...i, asked: String(i.asked ?? "").slice(0, 600), got: String(i.got ?? "").slice(0, 1200) };
+  appendFile(join(dataDir, "members", "issues.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 }).catch(() => {});
+  peopleChat.post("system", `🚫 ${line.who} hit a wall (${line.agent})\n**Asked:** ${line.asked.replace(/\s+/g, " ").slice(0, 240)}\n**Got:** ${line.got.replace(/\s+/g, " ").slice(0, 400)}\nReply here to approve a fix.`, { kind: "member-issue", visibility: "owner" }).catch?.(() => {}); };
+const peopleChat = createPeopleChat({ onIssue: memberIssue, dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: peoplePush(null, () => "Members") });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
-const memberSpace = createMemberSpace({ dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
+const memberSpace = createMemberSpace({ memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 { // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; Antigravity manages stop-loss reviews, pre-bet reviews, swing oversight and hunts (with Claude fallback).
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
@@ -272,7 +276,7 @@ const memberKalshiMod = await import("./member-kalshi.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
   memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b) },
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g, hooks) => createPeopleChat({ dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
+  createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
 deliverMailNote = (note) => {
   const body = `${note.subject ? note.subject + " — " : ""}${note.body}`.replace(/\s+/g, " ").trim().slice(0, 180);
   if (note.from !== "owner") notifier.notifyEvent(`mail:${note.id}`, "people", { title: `${note.name} · Note`, body, tag: "people-mail", url: "/?view=claude&chat=people" }).catch(() => {});

@@ -180,3 +180,9 @@ test("members are told their Kalshi is real and automatic; refusals are recogniz
   assert.ok(REFUSAL.test("I am using a simulated environment"));
   assert.ok(!REFUSAL.test("Placed YES on KXNBA at 40¢."));
 });
+
+test("people-chat flags dead-end agent replies to non-owners", async () => {
+  const { ISSUE } = await import("../local-host/people-chat.mjs");
+  assert.ok(ISSUE.test("Gabe, I can't start a run.")); assert.ok(ISSUE.test("I won't set this up yet."));
+  assert.ok(!ISSUE.test("Bought 3 YES at 41¢."));
+});
