@@ -171,3 +171,12 @@ test("a Local answer keeps going when the viewer disconnects, and history shows 
     assert.equal(JSON.parse(readFileSync(join(dataDir, "llm-busy.json"), "utf8")).active, 0);
   } finally { close(); srv.close(); }
 });
+
+test("members are told their Kalshi is real and automatic; refusals are recognized for the owner", async () => {
+  const { MEMBER_FACTS, REFUSAL } = await import("../local-host/member-space.mjs");
+  const f = MEMBER_FACTS("Gabe", { on: true, last: { at: "t", line: "PASS: x" } });
+  assert.match(f, /REAL, LIVE Kalshi/); assert.match(f, /never ask for API keys/); assert.match(f, /Hunter is ON/);
+  assert.ok(REFUSAL.test("No, I cannot connect to your real Kalshi account"));
+  assert.ok(REFUSAL.test("I am using a simulated environment"));
+  assert.ok(!REFUSAL.test("Placed YES on KXNBA at 40¢."));
+});

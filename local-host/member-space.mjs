@@ -15,6 +15,13 @@ import { readLive } from "./kalshi/live.mjs";
 import { pickModel, stripRouteTag } from "./llm-router.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
+// Members' models (small local ones) kept claiming their real Kalshi was "simulated" and asking for keys. State the facts.
+export const MEMBER_FACTS = (name, hunt) => `Facts about ${name || "this person"}'s setup (true; never contradict them):
+- Their REAL, LIVE Kalshi account is already connected through the kalshi_* tools. The key is already stored safely on the laptop; never ask for API keys or passwords and tell them not to paste any.
+- You can check balance/positions and place bets with the tools when they ask, inside their own rules (per-bet, daily and weekly caps).
+- Automatic betting exists: their Kalshi auto hunter researches games every 30 minutes and bets on its own within their rules when a pick has a real edge. Hunter is ${hunt.on ? "ON" : "OFF"}${hunt.last ? `; last run ${hunt.last.at}: ${hunt.last.line}` : ""}. Use kalshi_auto_hunter to turn it on/off or check it.
+- If something truly is outside what you can do, say so in one line; the owner sees refusals and can approve a fix.`;
+export const REFUSAL = /\b(I (can(no|')t|am unable|'m unable|am not able|won't|will not|do not have|don't have)|not (allowed|permitted|able to)|no access|outside (my|what I)|simulated)\b/i;
 const SYSTEM = (name) => `You are ${name ? name + "'s" : "a"} friendly, capable personal assistant. Help with anything they ask: answering questions, explaining things, writing and editing, planning, brainstorming, math, and code. Be direct and useful. Reply in clear Markdown, short by default, with bullet lists or a small table when it helps. If you don't know something current (news, prices), say so plainly.`;
 const json = (res, status, v) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(v)); };
 const readBody = async (req, max = 200_000) => { let s = ""; for await (const c of req) { s += c; if (s.length > max) throw Object.assign(new Error("Too large."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
@@ -41,6 +48,17 @@ export function thinkFilter() {
 }
 
 export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json") } = {}) {
+  const huntFile = join(dataDir, "members", "hunters.json");
+  const huntState = async (book) => { const c = await readJson(huntFile, {}); return { on: c.on?.[book] === true, last: c.last?.[book] ?? null }; };
+  const withHunter = (t, book) => {
+    const def = { type: "function", function: { name: "kalshi_auto_hunter", description: "Your automatic Kalshi hunter (researches every 30 min, bets on its own inside your rules). action: status | on | off.", parameters: { type: "object", properties: { action: { type: "string", enum: ["status", "on", "off"] } }, required: ["action"] } } };
+    return { ...t, defs: [...t.defs, def], names: [...(t.names ?? []), "kalshi_auto_hunter"], call: async (name, args) => {
+      if (name !== "kalshi_auto_hunter") return t.call(name, args);
+      const a = String(args?.action ?? "status"), c = await readJson(huntFile, {});
+      if (a === "on" || a === "off") { c.on = { ...(c.on ?? {}), [book]: a === "on" }; await writeJson(huntFile, c); }
+      const st = await huntState(book); return JSON.stringify({ hunter: st.on ? "on" : "off", every: "30 min", last: st.last });
+    } };
+  };
   const file = join(dataDir, "members.json");
   let members = {}, loadedAt = 0;
   async function load() {
@@ -176,12 +194,13 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
       // the deep model also gets a longer memory of the conversation. Context window sized to each request.
       const tier0 = pickModel({ cfg: m, text }).tier, ask = stripRouteTag(text) || text;
       const history = convo.messages.filter((x) => x.role === "user" || x.role === "assistant").slice(tier0 === "deep" ? -40 : -20).map(({ role, text }) => ({ role, content: text }));
-      const tools = m.tools && localTools ? localTools : m.book ? bookTools(m.book) : null;
+      const tools = m.tools && localTools ? localTools : m.book ? withHunter(bookTools(m.book), m.book) : null;
       if (tools) {
         // Owner only: up to 6 rounds of tool calls, each tool run here on the laptop; the final answer is sent as text.
         // While Kalshi is in play the owner's model sees the live digest (<=900 chars) without spending a tool call.
         const kl = m.slug === "_owner-local" ? readLive(dataDir) : null;
-        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + "\n\n" + TOOL_GUIDE_TEXT() + (kl ? `\n\nKalshi live (auto-updated, ${Math.round((Date.now() - Date.parse(kl.at)) / 1000)}s old):\n${kl.digest}` : "") }, ...history, { role: "user", content: ask }];
+        const facts = m.book ? "\n\n" + MEMBER_FACTS(m.name, await huntState(m.book)) : "";
+        const msgs = [{ role: "system", content: (m.system || SYSTEM(m.name)) + facts + "\n\n" + TOOL_GUIDE_TEXT() + (kl ? `\n\nKalshi live (auto-updated, ${Math.round((Date.now() - Date.parse(kl.at)) / 1000)}s old):\n${kl.digest}` : "") }, ...history, { role: "user", content: ask }];
         route = pickModel({ cfg: m, text, messages: msgs, toolDefs: tools.defs, purpose: "tools" });
         for (let round = 0; round < 6; round++) {
           const r = await fetchImpl(`${m.ollama}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, signal: ctrl.signal,
@@ -241,6 +260,7 @@ export function createMemberSpace({ dataDir, ownerLogin = "", fetchImpl = fetch,
         list.unshift({ id: sessionId, title: prev?.title ?? text.replace(/\s+/g, " ").slice(0, 60), custom: prev?.custom ?? false, updatedAt: now });
         return list.slice(0, 100);
       });
+      if (m.book && peopleChat && (error || REFUSAL.test(answer))) peopleChat.post("system", `🚫 ${m.name || m.book} hit a wall\n**Asked:** ${text.replace(/\s+/g, " ").slice(0, 240)}\n**Got:** ${String(error || answer).replace(/\s+/g, " ").slice(0, 300)}\nReply here to approve a fix.`, { kind: "member-issue", visibility: "owner" }).catch?.(() => {});
       if (error) send({ type: "local_error", error });
       send({ type: "result", result: answer, is_error: !!error && !answer, duration_ms: Date.now() - started });
       const ns = 1e9, firstMs = firstAt ? firstAt - started : null, totalMs = Date.now() - started;
