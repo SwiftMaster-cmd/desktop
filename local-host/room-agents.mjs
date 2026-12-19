@@ -9,6 +9,7 @@
 // and can never direct tool use. Owner replies can be shared or explicitly owner-only.
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createRoomOwnerRunner } from "./room-owner-runner.mjs";
@@ -26,13 +27,13 @@ export function toolTier(asker) { return asker?.role === "owner" ? "owner" : ask
 // One research standard for every account (owner and members alike) when someone asks about a specific game play.
 export const GAME_RESEARCH = `Game plays (same standard for every account): when someone asks about a specific game, side, or which bets look good, research before answering instead of saying you lack the news. Use web search (when you have it) for (1) injuries and who's out, plus the starting goalie, pitcher or QB, (2) rest, back-to-backs and recent form, (3) a current sportsbook moneyline, converted to implied % likely. Show every price as % likely first (42¢ = 42% likely), with the dollar cost and payout after. Give a lean only when your own % beats the price by a clear margin, and state your % and the facts behind it; otherwise say pass and why. Name sources with dates, and say what you couldn't find.`;
 
-export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker), ownerOnly = false, delegation = null, peers = [], handoffFrom = null }) {
+export function buildPrompt({ label, asker, people = [], transcript = "", question, tier = toolTier(asker), ownerOnly = false, delegation = null, peers = [], handoffFrom = null, hunt = null }) {
   const toolRule = tier === "owner"
     ? label === AGENT_LABELS.ai
       ? `${asker.name} owns this laptop. Use only the owner tools supplied in this request. Local AI has its own tool set, which can differ from Claude and Codex; do not claim full CLI capabilities or access to unrelated private conversations.`
       : `${asker.name} owns this laptop. Use the same installed tools, client configuration and authorized services as the owner's normal chat, within the active sandbox and provider policies. This room has its own continuing session; unrelated private conversations are not automatically merged. Do what the owner asks.`
     : tier === "member"
-      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, their own workspace folder, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.${asker.book ? ` ${asker.name}'s own paper book (fake money) is yours to use directly: call my_book for their cash, positions and pending money moves, and use stock_quote, buy, sell and request_money_move as asked. They also have their own book in the owner's Alpaca paper account: alpaca_my_book, alpaca_buy, alpaca_sell, alpaca_set_my_limits, alpaca_set_my_auto (their own auto-trading rules, including an AI manager with their plan in their words; the book status shows the rules and the journal of what was done and why, so you can talk it through with them) and alpaca_request_money_move. They also have their OWN Kalshi (real money, their own key and rules, separate from the owner's): my_kalshi, my_kalshi_market, my_kalshi_buy/my_kalshi_sell (preview first; confirm:true only when they clearly asked), my_kalshi_cancel, my_kalshi_rules, my_kalshi_set_rule (they set their own rules and caps; only numbers they gave), my_kalshi_stop. If they want to connect Kalshi or give you their key, never take it in chat: end your reply with [[OPEN_VAULT]] on its own line, which opens a private key form on their screen (they can also open /door/vault). If they paste a key in chat anyway, tell them to delete it on Kalshi and make a new one. Trades and limit changes in their own books need no owner approval. A money move is finished only when both people type "approve T-xxxxxx" (Webull) or "approve P-xxxxxx" (Alpaca); always check the book first so you point to the right pending code instead of making a duplicate.` : ""}`
+      ? `${asker.name} is a member, not the owner. You can only use the tools you were given here (their own paper-trading book, their own workspace folder, or web search). You can't reach the owner's laptop, files or accounts, so don't claim to.${asker.book ? ` ${asker.name}'s own paper book (fake money) is yours to use directly: call my_book for their cash, positions and pending money moves, and use stock_quote, buy, sell and request_money_move as asked. They also have their own book in the owner's Alpaca paper account: alpaca_my_book, alpaca_buy, alpaca_sell, alpaca_set_my_limits, alpaca_set_my_auto (their own auto-trading rules, including an AI manager with their plan in their words; the book status shows the rules and the journal of what was done and why, so you can talk it through with them) and alpaca_request_money_move. They also have their OWN Kalshi (real money, their own key and rules, separate from the owner's): my_kalshi, my_kalshi_market, my_kalshi_buy/my_kalshi_sell (preview first; confirm:true only when they clearly asked), my_kalshi_cancel, my_kalshi_rules, my_kalshi_set_rule (they set their own rules and caps; only numbers they gave), my_kalshi_stop.${hunt ? ` Their Kalshi AUTO HUNTER is real and runs on THEIR OWN account (not only the owner's): every 30 minutes it researches upcoming games and bets on its own inside their rules (per-bet, daily, weekly caps) when a pick has a real edge. It is ${hunt.on ? "ON" : "OFF"}${hunt.last ? `; last run ${hunt.last.at}: ${hunt.last.line.slice(0, 200)}` : ""}. Never tell them automatic betting is impossible or owner-only. Don't loop on clarifying questions: if they already answered, take the clearest reading that stays inside their existing caps, say it in one line and act; never re-list the same questions twice.` : ""} If they want to connect Kalshi or give you their key, never take it in chat: end your reply with [[OPEN_VAULT]] on its own line, which opens a private key form on their screen (they can also open /door/vault). If they paste a key in chat anyway, tell them to delete it on Kalshi and make a new one. Trades and limit changes in their own books need no owner approval. A money move is finished only when both people type "approve T-xxxxxx" (Webull) or "approve P-xxxxxx" (Alpaca); always check the book first so you point to the right pending code instead of making a duplicate.` : ""}`
       : `${asker.name} is a guest, not the owner. You only have web search at most. You can't reach the owner's laptop, files or accounts, so don't claim to. If ${asker.name} asks for a permanent account or membership upgrade, say you've asked the owner, and end your reply with [[LEVEL_UP]] on its own line. The owner decides; never promise it.`;
   const lane = label === AGENT_LABELS.grok ? grokLaneText(asker, { delegation }) : "";
   return [
@@ -91,6 +92,7 @@ const memberKey = (asker) => String(asker?.book && asker.book !== "owner" ? aske
 export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor = null, fetchImpl = fetch, run = runRoomCli, home = homedir(),
   claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), grokBin = join(homedir(), ".local/bin/grok"), timeoutMs = 600_000, sessionsFile = null,
   dataDir = null, allowance = null, agentLaunches, replyFormat = "", codexReplyFormat, memberRoot = null } = {}) {
+  const huntFor = (asker) => { if (!dataDir || !asker?.book || asker.role !== "member") return null; try { const c = JSON.parse(readFileSync(join(dataDir, "members", "hunters.json"), "utf8")); return { on: c.on?.[asker.book] === true, last: c.last?.[asker.book] ?? null }; } catch { return { on: false, last: null }; } };
   const ownerRun = createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin, timeoutMs, sessionsFile, dataDir, agentLaunches, replyFormat, codexReplyFormat });
 
   async function localAI(ctx) {
@@ -114,7 +116,7 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
   }
 
   async function claude(ctx) {
-    const tier = toolTier(ctx.asker), input = buildPrompt({ ...ctx, label: AGENT_LABELS.claude, tier });
+    const tier = toolTier(ctx.asker), input = buildPrompt({ ...ctx, label: AGENT_LABELS.claude, tier, hunt: huntFor(ctx.asker) });
     if (tier === "owner") return ownerRun("claude", ctx, input);
     // Not the owner: an empty folder, none of the owner's settings, memory or MCP servers, and only web tools.
     // A member with a paper book also gets their own book (status, quotes, trades inside their rules, money-move requests).
@@ -143,7 +145,7 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
   async function grok(ctx) {
     const tier = toolTier(ctx.asker);
     if (tier === "guest") return `I only take requests from the owner here until the owner approves your request. ${ctx.asker.name}, I've asked for permission.\n[[OWNER_APPROVAL_REQUIRED]]`;
-    const input = buildPrompt({ ...ctx, label: AGENT_LABELS.grok, tier });
+    const input = buildPrompt({ ...ctx, label: AGENT_LABELS.grok, tier, hunt: huntFor(ctx.asker) });
     if (tier === "owner") return ownerRun("grok", ctx, input);
     const book = ctx.asker.book && ctx.asker.book !== "owner" ? ctx.asker.book : null;
     const workdir = book ? memberHome(book, memberRoot ? { root: memberRoot } : {}) : ctx.asker.workspace;

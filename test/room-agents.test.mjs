@@ -192,3 +192,9 @@ test("owner and members get the same game-research standard; guests don't", asyn
   assert.ok(!guest.includes(GAME_RESEARCH));
   assert.match(GAME_RESEARCH, /% likely/);
 });
+
+test("member prompt knows their own auto hunter and not to loop on questions", async () => {
+  const { buildPrompt } = await import("../local-host/room-agents.mjs");
+  const p = buildPrompt({ label: "Claude", asker: { role: "member", name: "Gabe", book: "gabe" }, question: "start a run", hunt: { on: true, last: { at: "t", line: "PASS: no edge" } } });
+  assert.match(p, /AUTO HUNTER is real/); assert.match(p, /It is ON; last run t: PASS: no edge/); assert.match(p, /never re-list the same questions/);
+});
