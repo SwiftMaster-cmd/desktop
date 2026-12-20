@@ -172,3 +172,14 @@ test('rule changes and previews never make the watch think something is in play'
   const calls = []; const t = setup({ home, watch: async p => calls.push(p) });
   await t.live.tick(); assert.equal(readLive(t.dataDir), null); assert.equal(calls.length, 0);
 });
+
+test('stopByMin: the stop tightens as the close nears', async () => {
+  const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: null, stopByMin: [{ min: 2, pct: 10 }, { min: 15, pct: 40 }] };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }]; // avg 50¢, bid 40¢
+  s.st.market = { ...s.st.market, close_time: new Date(s.clock.t + 10 * 60_000).toISOString() };
+  await s.live.tick(); s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 0, '10 min left: 40% stop (30¢) not hit at 40¢');
+  s.clock.t += 9 * 60_000; await s.live.tick(); s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1, 'under 2 min left: 10% stop (45¢) hit at 40¢'); assert.equal(orders[0].by, 'auto-stop-loss');
+});

@@ -119,7 +119,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function autoExits(s) {
     if (!trader || !s.held.size) return;
     let R; try { R = trader.rules(); } catch { return; }
-    const sl = num(R.stopLossPct), tp = num(R.takeProfitPct); if (!R.approved || (!(sl > 0) && !(tp > 0))) return;
+    const sl = num(R.stopLossPct), tp = num(R.takeProfitPct); if (!R.approved || (!(sl > 0) && !(tp > 0) && !Array.isArray(R.stopByMin))) return;
     const t = now();
     for (const [tk, p] of s.held) {
       const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
@@ -127,10 +127,13 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       if (t - (exiting.get(tk) ?? 0) < 60_000 || swingOwned(home).has(tk)) continue; // swing positions exit on the swing trader's own rules
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
       if (bid === null || bid <= 0 || bid >= 1) continue;
+      // stopByMin: [{min, pct}] — the stop tightens as the close nears (first step with minutes left <= min); otherwise stopLossPct.
+      const minsToClose = (Date.parse(m.close_time ?? '') - t) / 60_000, stepSl = Array.isArray(R.stopByMin) && Number.isFinite(minsToClose) ? [...R.stopByMin].sort((x, y) => x.min - y.min).find(x => minsToClose <= x.min)?.pct : undefined;
+      const slx = num(stepSl) ?? sl;
       // flat: % of the price paid. risk (default): stop = lose sl% of the room to the nearer edge (min(avg, 1-avg)), so a 70¢ favorite
       // gets a tight stop and a 30¢ longshot a proportionate one; take-profit = capture tp% of the remaining upside (1-avg), always reachable.
       const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
-      const stopAt = risk ? avg - room * sl / 100 : avg * (1 - sl / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
+      const stopAt = risk ? avg - room * slx / 100 : avg * (1 - slx / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
       const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];
       const tierReviewed = watch && (reviewTiers.includes(tierOf) || reviewTiers.includes('all'));
@@ -139,7 +142,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const hadRealGain = peakGainC >= 0.08 || peakGainUSD >= 1.5;
       const pulledBack = tierReviewed && hadRealGain && dropFromPeak >= Math.max(0.05, peakGainC * 0.30) && bid >= avg - 0.02;
       const hitProfitFloor = tierReviewed && (peakGainC >= 0.12 || peakGainUSD >= 2.0) && bid <= avg + 0.03 && bid >= avg - 0.02;
-      const why = sl > 0 && bid <= stopAt + 1e-9 ? 'stop-loss'
+      const why = slx > 0 && bid <= stopAt + 1e-9 ? 'stop-loss'
         : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit'
         : hitProfitFloor ? 'profit-floor'
         : pulledBack ? 'profit-pullback'
