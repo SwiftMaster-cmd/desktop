@@ -78,3 +78,12 @@ test("excludeTickers keeps a banned market (e.g. DOGE) out before any pick", asy
   const res = await huntMember("gabe", { kalshi, run: async () => { ran++; return { text: "" }; }, list, now, plan: { mode: "rule", minPrice: 0.75, excludeTickers: ["KXDOGE"] } });
   assert.equal(ran, 0); assert.equal(res.quiet, true);
 });
+
+test('priceByMin: more time left needs a surer favorite; past the last step is skipped', async () => {
+  const { rulePicks, minPriceFor } = await import('../local-host/kalshi/member-hunt.mjs');
+  const steps = [{ min: 2, price: 0.7 }, { min: 5, price: 0.8 }, { min: 10, price: 0.88 }];
+  assert.equal(minPriceFor(steps, 1, 0.75), 0.7); assert.equal(minPriceFor(steps, 4, 0.75), 0.8); assert.equal(minPriceFor(steps, 12, 0.75), null);
+  const line = (t, bid, ask, n) => `[CRYPTO] ${t} | x | YES ${bid}/${ask}¢ | vol 900 | ends 12-20T21:00Z | closes in ${n} min`;
+  const picks = rulePicks([line('KXBTC15M-26DEC201600-00', 71, 72, 1), line('KXETH15M-26DEC201600-00', 71, 72, 8), line('KXSOL15M-26DEC201600-00', 89, 90, 8), line('KXXRP15M-26DEC201600-00', 95, 96, 12)], { perBet: 10, minPrice: 0.75, priceByMin: steps });
+  assert.deepEqual(picks.map((p) => p.ticker), ['KXBTC15M-26DEC201600-00', 'KXSOL15M-26DEC201600-00']);
+});
