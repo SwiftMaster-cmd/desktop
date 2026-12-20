@@ -485,6 +485,9 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     if (grouped) row.classList.add("pc-cont");
     else if (m.from !== me && m.from !== "system") row.append(el("span", "pc-name", m.from === "ai" ? "Local AI" : m.name));
     if (m.visibility === "owner" && m.kind !== "trading") row.append(el("span", "pc-private", "Only you"));
+    const b = el("div", "pc-bubble", m.text); b.title = time(m.at);
+    const markup = peopleAgentMarkup(m, me);
+    if (markup != null) { b.classList.add("pc-rich", "ct-text"); b.innerHTML = markup; }
     // Kalshi notes (hunter, fills, exits) fold into one row: only the newest shows, "+N earlier" opens the rest.
     if (m.kind === "trading") {
       // Color-coded line: time · badge · short text (full text on tap).
@@ -502,9 +505,6 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
         row.append(more);
       }
     }
-    const b = el("div", "pc-bubble", m.text); b.title = time(m.at);
-    const markup = peopleAgentMarkup(m, me);
-    if (markup != null) { b.classList.add("pc-rich", "ct-text"); b.innerHTML = markup; }
     // Keep the photos in view: system lines are one quiet line (tap to read), "(… couldn't answer)" notes are small,
     // and long agent replies fold to a preview with "More".
     if (m.from === "system") row.addEventListener("click", () => row.classList.toggle("pc-open"));
