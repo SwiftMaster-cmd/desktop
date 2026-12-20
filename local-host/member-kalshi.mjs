@@ -42,12 +42,21 @@ export async function memberKalshiStatus(book, opts = {}) {
 }
 
 /** The member saves (or replaces) their own key. Verified against Kalshi before it is kept. */
+/** Phone pastes often turn the key's line breaks into spaces, add smart dashes or stray characters; rebuild a clean PEM. */
+export function normalizePem(text) {
+  const t = String(text).replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\r/g, "");
+  const m = /-+\s*BEGIN ([A-Z ]*?PRIVATE KEY)\s*-+([\s\S]*?)-+\s*END \1\s*-+/.exec(t);
+  if (!m) return t.trim() + "\n";
+  const body = m[2].replace(/[^A-Za-z0-9+/=]/g, "");
+  return `-----BEGIN ${m[1]}-----\n${body.match(/.{1,64}/g)?.join("\n") ?? ""}\n-----END ${m[1]}-----\n`;
+}
+
 export async function saveMemberKalshiKey(book, { keyId, privateKeyPem } = {}, opts = {}) {
   if (typeof keyId !== "string" || !/^[A-Za-z0-9-]{8,80}$/.test(keyId.trim())) throw Object.assign(new Error("That doesn't look like a Kalshi key ID."), { status: 400 });
-  if (typeof privateKeyPem !== "string" || !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKeyPem) || privateKeyPem.length > 8000) throw Object.assign(new Error("Paste the whole private key, including the BEGIN and END lines."), { status: 400 });
+  if (typeof privateKeyPem !== "string" || !/BEGIN [A-Z ]*PRIVATE KEY/.test(privateKeyPem) || privateKeyPem.length > 8000) throw Object.assign(new Error("Paste the whole private key, including the BEGIN and END lines."), { status: 400 });
   const { connection } = memberKalshi(book, opts);
   const current = await connection.status("live").catch(() => ({ version: "missing" }));
-  await connection.save({ mode: "live", keyId: keyId.trim(), privateKeyPem: privateKeyPem.trim() + "\n", version: current.version ?? "missing" });
+  await connection.save({ mode: "live", keyId: keyId.trim(), privateKeyPem: normalizePem(privateKeyPem), version: current.version ?? "missing" });
   return memberKalshiStatus(book, opts);
 }
 
