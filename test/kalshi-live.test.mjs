@@ -217,3 +217,14 @@ test('stopGraceSec: the standard stop waits that long after a buy before it can 
   s.clock.t += 8000; await s.live.tick(); assert.equal(orders.length, 0, '8s after the buy: no instant sell');
   s.clock.t += 85_000; await s.live.tick(); assert.equal(orders.length, 1, 'after 90s the standard stop applies'); assert.equal(orders[0].by, 'auto-stop-loss');
 });
+
+test('stopHoldPct: no stop-loss while the held side still bids at or above the line (Dec 20: 86¢ BTC Down stopped at 79¢, then won)', async () => {
+  const orders = []; const R = { approved: true, stopLossPct: 35, stopHoldPct: 60 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '55.00', market_exposure_dollars: '47.3000' }]; // paid 86¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.7900', yes_ask_dollars: '0.8000' };
+  await s.live.tick(); s.clock.t += 61_000; await s.live.tick();
+  assert.equal(orders.length, 0, '79¢ is past the 81¢ stop but still above 60%: hold');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5500' }; s.clock.t += 61_000; await s.live.tick();
+  assert.equal(orders.length, 1, 'under 60%: the stop sells'); assert.equal(orders[0].by, 'auto-stop-loss');
+});

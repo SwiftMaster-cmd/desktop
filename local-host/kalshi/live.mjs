@@ -159,6 +159,9 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
         : pulledBack ? 'profit-pullback'
         : null;
       if (!why) continue;
+      // Still a likely winner (owner, Dec 20: "it was still above 60%"): a stop-loss doesn't sell while the held side bids at or
+      // above rules.stopHoldPct (default 60). Below that line the stop works as before. null/0 = off.
+      { const hold = num(R.stopHoldPct); if (why === 'stop-loss' && hold > 0 && bid >= hold / 100 - 1e-9) continue; }
       // 15-min crypto: the contract price swings with every tick, but the bet only pays on where the coin ends vs its target.
       // While the live coin price is still on our side of the target, a stop-loss is noise (Dec 20: BTC Up and HYPE Down were
       // stopped out for -$109 and both settled our way) — hold. Once the coin crosses the target, the stop applies as usual.
