@@ -195,3 +195,16 @@ test('stop is spread-aware: a fresh buy whose bid sits far under the price paid 
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.6900' }; s.clock.t += 3000; await s.live.tick();
   assert.equal(orders.length, 1); assert.equal(orders[0].by, 'auto-stop-loss'); assert.equal(orders[0].price, 0.63);
 });
+
+test('15-min crypto: the stop holds while the coin is still on our side of the target, and sells once it crosses', async () => {
+  const orders = []; const R = { approved: true, stopLossPct: 20 }; let spot = 46_400;
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader, spotPrice: async prod => { assert.equal(prod, 'BTC-USD'); return spot; } });
+  s.st.positions = [{ ticker: 'KXBTC15M-26DEC201715-15', position_fp: '10.00', market_exposure_dollars: '8.5000' }]; // YES (Up) at 85¢
+  s.st.market = { ...s.st.market, ticker: 'KXBTC15M-26DEC201715-15', yes_sub_title: 'Target Price: $46,368.26', yes_bid_dollars: '0.8500', yes_ask_dollars: '0.8700', close_time: new Date(s.clock.t + 8 * 60_000).toISOString() };
+  await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5400' }; s.clock.t += 61_000; await s.live.tick();
+  assert.equal(orders.length, 0, 'BTC still above target: hold through the dip');
+  spot = 46_300; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1, 'BTC under target: the stop sells'); assert.equal(orders[0].by, 'auto-stop-loss');
+});

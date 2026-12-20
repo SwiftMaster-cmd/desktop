@@ -8,6 +8,12 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { swingOwned } from './swing.mjs';
 
+const CRYPTO_SPOT = { KXBTC15M: 'BTC-USD', KXETH15M: 'ETH-USD', KXSOL15M: 'SOL-USD', KXXRP15M: 'XRP-USD', KXDOGE15M: 'DOGE-USD', KXHYPE15M: 'HYPE-USD', KXBNB15M: 'BNB-USD', KXNEAR15M: 'NEAR-USD' };
+async function coinbaseSpot(prod) {
+  const r = await fetch(`https://api.exchange.coinbase.com/products/${prod}/ticker`, { signal: AbortSignal.timeout(4_000), headers: { 'User-Agent': 'desktop-kalshi' } });
+  return Number((await r.json())?.price);
+}
+
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 const money = n => n === null || n === undefined ? '?' : (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
 const cents = n => n === null ? '?' : Math.round(n * 100) + '¢';
@@ -18,12 +24,13 @@ export const LIVE_LIMITS = Object.freeze({ activeMs: 3_000, balanceMs: 15_000, i
   wakeGapMs: 45_000, wakesPerHour: 30, watchGapMs: 60_000, watchBeatMs: 60_000, watchPerHour: 60, reviewEveryMs: 600_000, moveWake: 0.05, moveNote: 0.02, closeSoonMs: 15 * 60_000, recentOrderMs: 2 * 3600_000, accessTtlMs: 5 * 60_000 });
 
 export function createKalshiLive({ connection, trader = null, dataDir, mode = 'live', home = homedir(), now = () => Date.now(), push = async () => {}, wake = async () => null, watch = null, watcherName = 'Claude',
-  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {} } = {}) {
+  setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, limits = {}, spotPrice = coinbaseSpot } = {}) {
   const L = { ...LIVE_LIMITS, ...limits };
   const OUT = path.join(dataDir, 'kalshi-live.json'), WATCH = path.join(dataDir, 'kalshi-watch.json'), TRADES = path.join(home, '.local/state/kalshi-bot/trades.jsonl');
   let access = null, accessAt = 0, balanceAt = 0, balanceVal = null, timer = null, stopped = true, backoff = 0, primed = false;
   let prev = { fills: new Set(), resting: new Map(), positions: new Map(), markets: new Map(), balance: null }, reported = new Map(), closeWarned = new Set();
   const exiting = new Map(); // ticker -> ms of the last auto-exit attempt
+  const coinHeld = new Map(); // ticker -> ms of the last "coin still on our side" hold note
   const peaks = new Map(); // ticker -> { side, entryAvg, peakBid, peakAt }
   const reviewed = new Map(); let forceWatch = null; // situational exit reviews: ticker:kind -> ms; next watch's forced reason
   const watchPending = []; let watchBusy = false, lastWatch = 0, watchTimes = [];
@@ -151,6 +158,19 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
         : pulledBack ? 'profit-pullback'
         : null;
       if (!why) continue;
+      // 15-min crypto: the contract price swings with every tick, but the bet only pays on where the coin ends vs its target.
+      // While the live coin price is still on our side of the target, a stop-loss is noise (Dec 20: BTC Up and HYPE Down were
+      // stopped out for -$109 and both settled our way) — hold. Once the coin crosses the target, the stop applies as usual.
+      if (why === 'stop-loss') {
+        const prod = CRYPTO_SPOT[String(tk).split('-')[0]], target = num(m.floor_strike) ?? num(String(m.yes_sub_title ?? '').replace(/[^0-9.]/g, ''));
+        if (prod && target > 0) {
+          let spot = null; try { spot = num(await spotPrice(prod)); } catch {}
+          if (spot > 0 && (side === 'yes' ? spot >= target : spot < target)) {
+            if (t - (coinHeld.get(tk) ?? 0) >= 60_000) { coinHeld.set(tk, t); add('low', `Holding ${String(tk)}: ${side.toUpperCase()} bid ${cents(bid)} is past the stop, but ${prod.split('-')[0]} $${spot} is still ${side === 'yes' ? 'above' : 'below'} the $${target} target`, t); }
+            continue;
+          }
+        }
+      }
       // Situational review for stops, profit pullbacks, and take-profit zones on covered tiers.
       const reviewTake = why === 'take-profit' && tierReviewed && R.takeReview !== false;
       const reviewStop = why === 'stop-loss' && tierReviewed;
