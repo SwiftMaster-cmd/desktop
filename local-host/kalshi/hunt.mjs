@@ -117,7 +117,7 @@ export function changed(prev, next, moveCents = 3) {
   for (const [t, a] of next) { const b = prev.get(t); if (b === undefined || Math.abs(a - b) >= moveCents) return true; }
   return false;
 }
-export function startHuntSchedule({ planFn = () => readPlan(), dataDir, post, everyMin = 5, maxGapH = 2, perDay = 120, moveCents = 3, rulesFn, deployedFn = null, refusedFn = () => false, fs, path, now = () => Date.now(), fetchImpl = fetch, run }) {
+export function startHuntSchedule({ planFn = () => readPlan(), dataDir, post, everyMin = 5, maxGapH = 2, perDay = 120, moveCents = 3, rulesFn, deployedFn = null, refusedFn = () => false, fs, path, now = () => Date.now(), fetchImpl = fetch, run, ruleHunt = null, tickMin = 1 }) {
   const file = path.join(dataDir, 'kalshi-hunt.json'); let busy = false, lastRun = 0;
   const day = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(t);
   const tick = async () => {
@@ -127,7 +127,15 @@ export function startHuntSchedule({ planFn = () => readPlan(), dataDir, post, ev
     const today = day(t), count = st.day === today ? st.count ?? 0 : 0;
     if (count >= perDay || refusedFn({ now: t })) return; // buying power exhausted: wait 30 min
     let rules; try { rules = rulesFn(); } catch { return; } if (rules.stopped || !rules.approved) return;
-    const plan = planFn(); if (plan.on === false || t - lastRun < (Number(plan.everyMin) || everyMin) * 60_000 || count >= (Number(plan.maxRunsPerDay) || perDay)) return;
+    const plan = planFn(); if (plan.on === false || t - lastRun < (Number(plan.everyMin) || everyMin) * 60_000) return;
+    // Rule mode (no AI, e.g. a setup copied from Gabe): code buys the favored side inside the close window, through the same
+    // guarded trader and splits as a member hunter. No model call, so it never spends a daily hunt slot.
+    if (ruleHunt && (plan.mode === 'rule' || (Array.isArray(plan.lanes) && plan.lanes.some(l => l?.mode === 'rule')))) {
+      busy = true;
+      try { lastRun = t; const res = await ruleHunt(plan); if (res?.line && !res.quiet) await post(`🎯 Rule hunt — ${String(res.line).slice(0, 280)}`); } catch {} finally { busy = false; }
+      return;
+    }
+    if (count >= (Number(plan.maxRunsPerDay) || perDay)) return;
     busy = true;
     try {
       lastRun = t; const list = await candidates({ fetchImpl, now: t, parlayMaxLegs: rules?.caps?.parlayMaxLegs ?? 7, ...planScan(plan) }), key = boardKey(list), prev = st.board ? new Map(st.board) : null;
@@ -143,7 +151,7 @@ export function startHuntSchedule({ planFn = () => readPlan(), dataDir, post, ev
       fs.writeFileSync(file, JSON.stringify({ at: t, day: today, count: res?.ok ? count + 1 : count, board: [...key] }), { mode: 0o600 });
     } catch {} finally { busy = false; }
   };
-  const iv = setInterval(tick, everyMin * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
+  const iv = setInterval(tick, Math.min(everyMin, tickMin) * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
   return { tick, stop: () => clearInterval(iv) };
 }
 

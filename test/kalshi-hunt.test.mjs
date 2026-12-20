@@ -14,7 +14,7 @@ test('hunt candidates: soon, priced and tight-spread markets only', async () => 
 
 test('hunt: research-first prompt, sonnet run, one line to chat; PASS is fine', async () => {
   const runs = [], posts = [];
-  const r = await hunt({ now: NOW, fetchImpl: async u => fetchImpl(u), rules: { judgment: { minEdgePct: 5 } }, post: async t => posts.push(t), run: async a => { runs.push(a); return { code: 0, out: 'thinking...\nPASS: lines look efficient' }; } });
+  const r = await hunt({ plan: {}, now: NOW, fetchImpl: async u => fetchImpl(u), rules: { judgment: { minEdgePct: 5 } }, post: async t => posts.push(t), run: async a => { runs.push(a); return { code: 0, out: 'thinking...\nPASS: lines look efficient' }; } });
   assert.equal(r.ok, true); assert.equal(runs[0].model, 'sonnet'); assert.match(runs[0].prompt, /write your own probability before weighing the price/); assert.match(runs[0].prompt, /Never bet against your own estimate/);
   assert.match(posts[0], /Kalshi hunt — PASS: lines look efficient/);
   assert.match(huntPrompt({ list: [], rules: {} }), /\(none\)/);
@@ -24,7 +24,7 @@ test('schedule: code checks every 15 min; Claude runs only when the board change
   const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, ask = 0.42; const runs = [];
   const fx = async u => ({ json: async () => ({ markets: [mk('G-SOON', ask - 0.02, ask, 3)] }) });
-  const sch = startHuntSchedule({ dataDir, fs, path, refusedFn: () => refused, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, perDay: 3, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
+  const sch = startHuntSchedule({ planFn: () => ({}), dataDir, fs, path, refusedFn: () => refused, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, perDay: 3, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop();
   await sch.tick(); assert.equal(runs.length, 1, 'first look');
   t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 1, 'nothing moved: no model run');
@@ -37,7 +37,7 @@ test('deploy target: under it (e.g. after a game settles) the hunter runs even w
   const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); let t = NOW, inPlay = 4; const runs = [];
   const fx = async u => ({ json: async () => ({ markets: [mk('G-SOON', 0.4, 0.42, 3)] }) });
-  const sch = startHuntSchedule({ dataDir, fs, path, refusedFn: () => refused, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true, caps: { deployTargetPct: 40 } }), deployedFn: async () => ({ valueUSD: 10, inPlayUSD: inPlay }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
+  const sch = startHuntSchedule({ planFn: () => ({}), dataDir, fs, path, refusedFn: () => refused, now: () => t, fetchImpl: fx, rulesFn: () => ({ approved: true, caps: { deployTargetPct: 40 } }), deployedFn: async () => ({ valueUSD: 10, inPlayUSD: inPlay }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop();
   await sch.tick(); assert.equal(runs.length, 1);
   t += 15 * 60_000; await sch.tick(); assert.equal(runs.length, 1, 'fully deployed and nothing moved');
@@ -49,7 +49,7 @@ test('after a Kalshi insufficient_balance refusal the hunter pauses (buying powe
   const fs = await import('node:fs'), path = await import('node:path'), os = await import('node:os');
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kh-')); const runs = []; refused = true;
   const fx = async u => ({ json: async () => ({ markets: [mk('G-SOON', 0.4, 0.42, 3)] }) });
-  const sch = startHuntSchedule({ dataDir, fs, path, refusedFn: () => refused, now: () => NOW, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
+  const sch = startHuntSchedule({ planFn: () => ({}), dataDir, fs, path, refusedFn: () => refused, now: () => NOW, fetchImpl: fx, rulesFn: () => ({ approved: true }), post: async () => {}, run: async a => { runs.push(a); return { code: 0, out: 'PASS: x' }; } });
   sch.stop(); await sch.tick(); assert.equal(runs.length, 0);
   refused = false; await sch.tick(); assert.equal(runs.length, 1);
 });
@@ -75,4 +75,14 @@ test('parlayCandidates scans 2-7 leg MVE parlays, excludes 8+ legs and missed-le
   const all = await candidates({ fetchImpl: fx, now: NOW, skip: new Set(), parlayMaxLegs: 7 });
   assert.equal(all.length, 3);
   assert.match(huntPrompt({ list: all, rules: { caps: { parlayMaxLegs: 7 } } }), /2 up to 7 legs/);
+});
+
+test('owner rule-mode plan runs the code hunter (no AI, no daily slot) and posts its line', async () => {
+  const posts = [], calls = [];
+  const fsm = { readFileSync: () => { throw new Error('none'); }, writeFileSync: () => { throw new Error('should not write'); } };
+  const sch = startHuntSchedule({ dataDir: '/x', fs: fsm, path: { join: (...a) => a.join('/') }, post: async (t) => posts.push(t),
+    rulesFn: () => ({ approved: true }), planFn: () => ({ on: true, mode: 'rule', everyMin: 1 }),
+    run: async () => { throw new Error('AI must not run'); }, ruleHunt: async (plan) => { calls.push(plan.mode); return { line: 'BET: YES KXT 3@80¢' }; } });
+  sch.stop(); await sch.tick();
+  assert.deepEqual(calls, ['rule']); assert.match(posts[0], /Rule hunt — BET: YES KXT/);
 });

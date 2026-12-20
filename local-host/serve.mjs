@@ -286,7 +286,8 @@ memberSpace.startTracking();
   { // Kalshi hunter: round the clock, board check every 15 min; Antigravity hunts when under the deploy target or lines moved (max 48/day).
     const { startHuntSchedule } = await import('./kalshi/hunt.mjs'), fs = await import('node:fs'), path = await import('node:path');
     const tr = createKalshiTrader({ connection: kc });
-    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: postTrading });
+    startHuntSchedule({ dataDir, fs, path, rulesFn: () => tr.status(), deployedFn: () => tr.deployed(), post: postTrading,
+      ruleHunt: async (plan) => (await import('./kalshi/member-hunt.mjs')).huntMember('owner', { plan, name: 'owner', kalshi: () => ({ connection: kc, trader: liveTrader }) }) });
   }
 }
 // Guest door: the public site. Served on its OWN port (DOOR_PORT, default 3010, loopback only) so the Cloudflare
