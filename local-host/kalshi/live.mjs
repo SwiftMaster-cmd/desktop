@@ -91,7 +91,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const side = n > 0 ? 'yes' : 'no', avg = cost / Math.abs(n), bid = num(m[side + '_bid_dollars']);
       if (bid === null || bid <= 0 || bid >= 1) continue;
       const cur = peaks.get(tk);
-      if (!cur || cur.side !== side) peaks.set(tk, { side, entryAvg: avg, peakBid: Math.max(avg, bid), peakAt: t });
+      if (!cur || cur.side !== side) peaks.set(tk, { side, entryAvg: avg, peakBid: Math.max(avg, bid), peakAt: t, firstBid: bid, firstAt: t });
       else { cur.entryAvg = avg; if (bid > cur.peakBid) { cur.peakBid = bid; cur.peakAt = t; } }
     }
   }
@@ -133,7 +133,10 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       // flat: % of the price paid. risk (default): stop = lose sl% of the room to the nearer edge (min(avg, 1-avg)), so a 70¢ favorite
       // gets a tight stop and a 30¢ longshot a proportionate one; take-profit = capture tp% of the remaining upside (1-avg), always reachable.
       const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
-      const stopAt = risk ? avg - room * slx / 100 : avg * (1 - slx / 100), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
+      // Spread-aware stop (Dec 20: six crypto buys were stopped out 8–41s after filling because the bid sat 5–30¢ under the price paid):
+      // measure from the first bid seen after entry (not the ask paid), keep the line at least 5¢ under it, and give a new position 60s.
+      const pk0 = peaks.get(tk), base = Math.min(avg, pk0?.firstBid ?? avg), young = pk0 && t - pk0.firstAt < 60_000;
+      const stopAt = Math.min(risk ? base - room * slx / 100 : base * (1 - slx / 100), base - 0.05), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
       const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];
       const tierReviewed = watch && (reviewTiers.includes(tierOf) || reviewTiers.includes('all'));
@@ -142,7 +145,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const hadRealGain = peakGainC >= 0.08 || peakGainUSD >= 1.5;
       const pulledBack = tierReviewed && hadRealGain && dropFromPeak >= Math.max(0.05, peakGainC * 0.30) && bid >= avg - 0.02;
       const hitProfitFloor = tierReviewed && (peakGainC >= 0.12 || peakGainUSD >= 2.0) && bid <= avg + 0.03 && bid >= avg - 0.02;
-      const why = slx > 0 && bid <= stopAt + 1e-9 ? 'stop-loss'
+      const why = slx > 0 && !young && bid <= stopAt + 1e-9 ? 'stop-loss'
         : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit'
         : hitProfitFloor ? 'profit-floor'
         : pulledBack ? 'profit-pullback'
@@ -179,7 +182,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       try {
         // Exits must fill: an IOC at the exact bid misses whenever the price is falling (0/54 sold on Dec 20). The limit is a floor;
         // Kalshi still fills at the best bids available, so the room below is only used if the book really is that low.
-        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? Math.max(0.10, bid * 0.15) : 0.03)) * 100) / 100);
+        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? Math.max(0.05, bid * 0.08) : 0.03)) * 100) / 100);
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: floor, mode, confirm: true, owner: true, by: 'auto-' + why });
         add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (floor ${cents(floor)}, avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
       } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }

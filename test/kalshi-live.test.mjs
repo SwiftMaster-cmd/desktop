@@ -91,11 +91,12 @@ test('owner stop-loss / take-profit: code sells the whole position with a floor 
   const orders = []; let R = { approved: true, exitMode: 'flat', stopLossPct: 25, takeProfitPct: null };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }]; // avg 50¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5000' };
   await s.live.tick(); assert.equal(orders.length, 0, 'first sample only primes');
-  s.clock.t += 3000; await s.live.tick(); // bid 40¢ > 37.5¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.4000' }; s.clock.t += 61_000; await s.live.tick(); // bid 40¢ > 37.5¢
   assert.equal(orders.length, 0);
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.3500' }; s.clock.t += 3000; await s.live.tick();
-  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.25, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
+  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.3, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
   assert.match(s.pushes.at(-1), /Auto stop-loss: sold 5\/5 YES KX-A @ 35¢/);
   s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 1, 'no repeat within a minute');
   R = { approved: true, exitMode: 'flat', stopLossPct: null, takeProfitPct: 20 }; s.st.market = { ...s.st.market, yes_bid_dollars: '0.6100' }; s.clock.t += 61_000; await s.live.tick();
@@ -106,8 +107,8 @@ test('risk exits scale with the entry price: favorites get tight stops, every ta
   const orders = []; const R = { approved: true, stopLossPct: 35, takeProfitPct: 60 };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '7.0000' }]; // 70¢ favorite
-  s.st.market = { ...s.st.market, yes_bid_dollars: '0.6000', yes_ask_dollars: '0.6200' }; await s.live.tick();
-  s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 0, '60¢ is above the 59.5¢ stop');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.7000', yes_ask_dollars: '0.7200' }; await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.6000' }; s.clock.t += 61_000; await s.live.tick(); assert.equal(orders.length, 0, '60¢ is above the 59.5¢ stop');
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.5900' }; s.clock.t += 3000; await s.live.tick();
   assert.equal(orders.at(-1).by, 'auto-stop-loss');
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.8800' }; s.clock.t += 61_000; await s.live.tick();
@@ -156,7 +157,7 @@ test('longshot stop hit: Claude reviews (with the original reason) instead of a 
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader, watch: async p => { calls.push(p); } });
   s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '2.0000' }]; // 20¢ longshot
-  s.st.market = { ...s.st.market, yes_bid_dollars: '0.1500', yes_ask_dollars: '0.1700' }; await s.live.tick(); calls.length = 0;
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.2000', yes_ask_dollars: '0.2200' }; await s.live.tick(); calls.length = 0;
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.1200' }; s.clock.t += 61_000; await s.live.tick(); // stop = 20 - 35% of 20 = 13¢
   assert.equal(orders.length, 0, 'no blind sell on a longshot');
   assert.match(s.pushes.at(-1), /Stop hit on KX-A \(longshot\).*Claude reviewing/);
@@ -177,9 +178,20 @@ test('stopByMin: the stop tightens as the close nears', async () => {
   const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: null, stopByMin: [{ min: 2, pct: 10 }, { min: 15, pct: 40 }] };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }]; // avg 50¢, bid 40¢
-  s.st.market = { ...s.st.market, close_time: new Date(s.clock.t + 10 * 60_000).toISOString() };
-  await s.live.tick(); s.clock.t += 3000; await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5000', close_time: new Date(s.clock.t + 10 * 60_000).toISOString() };
+  await s.live.tick(); s.st.market = { ...s.st.market, yes_bid_dollars: '0.4000' }; s.clock.t += 61_000; await s.live.tick();
   assert.equal(orders.length, 0, '10 min left: 40% stop (30¢) not hit at 40¢');
   s.clock.t += 9 * 60_000; await s.live.tick(); s.clock.t += 3000; await s.live.tick();
   assert.equal(orders.length, 1, 'under 2 min left: 10% stop (45¢) hit at 40¢'); assert.equal(orders[0].by, 'auto-stop-loss');
+});
+
+test('stop is spread-aware: a fresh buy whose bid sits far under the price paid is not dumped (Dec 20 crypto stop-outs)', async () => {
+  const orders = []; const R = { approved: true, stopLossPct: 20 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '50.00', market_exposure_dollars: '47.5000' }]; // paid 95¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.7500', yes_ask_dollars: '0.9500', close_time: new Date(s.clock.t + 10 * 60_000).toISOString() };
+  await s.live.tick(); s.clock.t += 9000; await s.live.tick(); assert.equal(orders.length, 0, 'inside the 60s grace');
+  s.clock.t += 61_000; await s.live.tick(); assert.equal(orders.length, 0, 'bid still at its first 75¢: stop is 70¢, measured from there');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.6900' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1); assert.equal(orders[0].by, 'auto-stop-loss'); assert.equal(orders[0].price, 0.63);
 });
