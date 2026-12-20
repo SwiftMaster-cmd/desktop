@@ -78,3 +78,29 @@ export function effectiveRules(R, sleeve = null) {
   for (const k of SCALE_USD) if (out[k] != null) out[k] = Math.round(out[k] * f * 100) / 100;
   return out;
 }
+
+// Saved setups: a full snapshot of one account's rules (incl. splits) and hunt plan, loadable later by name.
+// Loading keeps the target's own approval and mode; everything else is replaced by the snapshot.
+export const setupsFile = (home = homedir()) => path.join(home, '.local/state/desktop-members/_setups.json');
+const rulesPath = (home) => path.join(home, '.local/share/kalshi-bot/rules.json');
+const planPath = (home) => path.join(home, '.local/share/kalshi-bot/hunt-plan.json');
+const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJson = (f, v) => { const tmp = f + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(tmp, f); };
+export function listSetups({ file = setupsFile() } = {}) { return (readJson(file, {}).setups ?? []).map(({ name, by, from, at }) => ({ name, by, from, at })); }
+export function saveSetup({ name, by, from, home }, { file = setupsFile(), now = () => Date.now() } = {}) {
+  if (!NAME.test(String(name ?? ''))) throw new Error('Setup name: 1-32 letters, numbers, spaces, dashes.');
+  const raw = readJson(rulesPath(home), null); if (!raw) throw new Error('No rules to save.');
+  const rules = Object.fromEntries(Object.entries(raw).filter(([k]) => !NOT_SHARED.has(k)));
+  const d = { setups: readJson(file, {}).setups ?? [] }, i = d.setups.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+  const s = { name, by, from, at: new Date(now()).toISOString(), rules, plan: readJson(planPath(home), {}) };
+  if (i >= 0) d.setups[i] = s; else d.setups.push(s);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); writeJson(file, d); return { name, from, at: s.at, keys: Object.keys(rules).length };
+}
+export function loadSetup({ name, home }, { file = setupsFile() } = {}) {
+  const s = (readJson(file, {}).setups ?? []).find((x) => x.name.toLowerCase() === String(name).toLowerCase());
+  if (!s) throw new Error(`No setup named "${name}".`);
+  const cur = readJson(rulesPath(home), {});
+  writeJson(rulesPath(home), { ...s.rules, approved: cur.approved === true, mode: cur.mode ?? 'live' });
+  writeJson(planPath(home), s.plan ?? {});
+  return { loaded: s.name, from: s.from, savedAt: s.at };
+}
