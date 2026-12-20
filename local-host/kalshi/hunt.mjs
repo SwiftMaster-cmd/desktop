@@ -53,17 +53,41 @@ export async function parlayCandidates({ fetchImpl = fetch, now = Date.now(), mi
 
 // Whole-exchange scan (public data): every open market that is live (ends within ~3.5h), priced and tight, then diversified —
 // at most `perSport` per sport, most-traded first — plus tight-spread 2..parlayMaxLegs live parlays (KXMVE*).
+// One shared scan of every open market: all hunters (owner + members) reuse it for 40 s, so four hunters cost one scan,
+// and a 429 waits and retries instead of silently cutting the list short (that made hunters miss markets on Dec 20).
+const SCAN = { at: 0, list: null, busy: null };
+export async function openMarkets({ fetchImpl = fetch, maxPages = 80, ttlMs = 40_000 } = {}) {
+  const shared = fetchImpl === fetch;
+  if (shared && SCAN.list && Date.now() - SCAN.at < ttlMs) return SCAN.list;
+  if (shared && SCAN.busy) return SCAN.busy;
+  const run = (async () => {
+    const out = []; let cursor = '';
+    for (let page = 0; page < maxPages; page++) {
+      let d = null;
+      for (let i = 0; i < 4 && !d; i++) {
+        try {
+          const r = await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?limit=1000&status=open&mve_filter=exclude${cursor ? '&cursor=' + cursor : ''}`, { signal: AbortSignal.timeout(20_000) });
+          if (r.status === 429) { await new Promise(res => setTimeout(res, 1000 * (i + 1))); continue; }
+          d = await r.json();
+        } catch { break; }
+      }
+      if (!d) break;
+      out.push(...(d.markets ?? []));
+      cursor = d.cursor || ''; if (!cursor) break;
+    }
+    if (shared && out.length) { SCAN.list = out; SCAN.at = Date.now(); }
+    return out;
+  })();
+  if (shared) { SCAN.busy = run; try { return await run; } finally { SCAN.busy = null; } }
+  return run;
+}
 export async function candidates({ fetchImpl = fetch, now = Date.now(), hours = 5, skip = refusedSeries({ now }), perSport = 8, maxPages = 80, minVol = 500, minAsk = 0.12, includeParlays = true, parlayMaxLegs = 7 } = {}) {
   const live = []; let cursor = '';
-  for (let page = 0; page < maxPages; page++) {
-    let d; try { d = await (await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?limit=1000&status=open&mve_filter=exclude${cursor ? '&cursor=' + cursor : ''}`, { signal: AbortSignal.timeout(20_000) })).json(); } catch { break; }
-    for (const m of d.markets ?? []) {
-      const exp = Date.parse(m.expected_expiration_time ?? m.close_time ?? ''), bid = Number(m.yes_bid_dollars), ask = Number(m.yes_ask_dollars), sport = sportOf(m.ticker);
-      const vol24 = Number(m.volume_24h_fp) || 0; // thin, obscure markets (unknown players, no info) are where research finds nothing
-      if (!(exp > now && exp - now < hours * 3600_000) || !(ask >= minAsk && ask < 0.97) || ask - bid > 0.06 || vol24 < minVol || skip.has(sport)) continue;
-      live.push({ m, sport, exp, bid, ask, vol: Number(m.volume_24h_fp) || 0 });
-    }
-    cursor = d.cursor || ''; if (!cursor) break;
+  for (const m of await openMarkets({ fetchImpl, maxPages })) {
+    const exp = Date.parse(m.expected_expiration_time ?? m.close_time ?? ''), bid = Number(m.yes_bid_dollars), ask = Number(m.yes_ask_dollars), sport = sportOf(m.ticker);
+    const vol24 = Number(m.volume_24h_fp) || 0; // thin, obscure markets (unknown players, no info) are where research finds nothing
+    if (!(exp > now && exp - now < hours * 3600_000) || !(ask >= minAsk && ask < 0.97) || ask - bid > 0.06 || vol24 < minVol || skip.has(sport)) continue;
+    live.push({ m, sport, exp, bid, ask, vol: Number(m.volume_24h_fp) || 0 });
   }
   const bySport = new Map();
   for (const x of live.sort((a, b) => b.vol - a.vol)) { const l = bySport.get(x.sport) ?? []; if (l.length < perSport) { l.push(x); bySport.set(x.sport, l); } }
