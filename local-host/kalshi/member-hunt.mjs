@@ -144,7 +144,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   const cashUSD = Number(acct.balanceUSD) || 0;
   const raw = trader.rules?.() ?? {};
   const laneRules = plan.sleeve ? (raw.splits ?? []).find((x) => x.name === plan.sleeve)?.rules ?? {} : {};
-  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, cashUSD));
+  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, Number(plan.maxPerBetPct) > 0 ? cashUSD * Number(plan.maxPerBetPct) / 100 : Infinity, cashUSD));
   const dayLeft = raw.maxDayUSD != null ? Math.max(0, Number(raw.maxDayUSD) - Number(rules.spent?.todayUSD ?? 0)) : cashUSD;
   const roomUSD = Math.min(cashUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };

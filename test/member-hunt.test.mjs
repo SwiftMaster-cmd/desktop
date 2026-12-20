@@ -87,3 +87,11 @@ test('priceByMin: more time left needs a surer favorite; past the last step is s
   const picks = rulePicks([line('KXBTC15M-26DEC201600-00', 71, 72, 1), line('KXETH15M-26DEC201600-00', 71, 72, 8), line('KXSOL15M-26DEC201600-00', 89, 90, 8), line('KXXRP15M-26DEC201600-00', 95, 96, 12)], { perBet: 10, minPrice: 0.75, priceByMin: steps });
   assert.deepEqual(picks.map((p) => p.ticker), ['KXBTC15M-26DEC201600-00', 'KXSOL15M-26DEC201600-00']);
 });
+
+test("maxPerBetPct: a small-coin lane bets a smaller share of cash at a lower price floor", async () => {
+  const orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 100 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 100 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 62/63¢ | vol 9 | ends x", "[CRYPTO] KXBTC15M-26DEC191745-45 | up | YES 62/63¢ | vol 9 | ends x"];
+  await huntMember("ss", { kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.75, slipCents: 2, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], excludeTickers: ["KXSOL"] }, { name: "small", onlySports: ["CRYPTO"], excludeTickers: ["KXBTC"], minPrice: 0.6, maxPerBetPct: 25 }] } });
+  assert.deepEqual(orders.map((o) => [o.ticker, Number(o.count)]), [["KXSOL15M-26DEC191745-45", 37]]); // $25 / (65¢ + 2¢)
+});
