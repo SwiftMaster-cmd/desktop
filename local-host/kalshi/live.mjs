@@ -143,7 +143,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       // Spread-aware stop (Dec 20: six crypto buys were stopped out 8–41s after filling because the bid sat 5–30¢ under the price paid):
       // measure from the first bid seen after entry (not the ask paid), keep the line at least 5¢ under it, and give a new position 60s.
       // Opt-in (rules.smartStop = true); off = the standard stop measured from the price paid.
-      const smart = R.smartStop === true, pk0 = peaks.get(tk), base = smart ? Math.min(avg, pk0?.firstBid ?? avg) : avg, young = smart && pk0 && t - pk0.firstAt < 60_000;
+      const smart = R.smartStop === true, pk0 = peaks.get(tk), base = smart ? Math.min(avg, pk0?.firstBid ?? avg) : avg, graceMs = smart ? 60_000 : Math.max(0, Number(R.stopGraceSec) || 0) * 1000, young = graceMs > 0 && pk0 && t - pk0.firstAt < graceMs; // stopGraceSec: no stop-loss sell this soon after a buy
       const stopRaw = risk ? base - room * slx / 100 : base * (1 - slx / 100), stopAt = smart ? Math.min(stopRaw, base - 0.05) : stopRaw, takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
       const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];

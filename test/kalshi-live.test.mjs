@@ -208,3 +208,12 @@ test('15-min crypto: the stop holds while the coin is still on our side of the t
   spot = 46_300; s.clock.t += 3000; await s.live.tick();
   assert.equal(orders.length, 1, 'BTC under target: the stop sells'); assert.equal(orders[0].by, 'auto-stop-loss');
 });
+
+test('stopGraceSec: the standard stop waits that long after a buy before it can sell', async () => {
+  const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: 25, stopGraceSec: 90 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }];
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3000' }; await s.live.tick();
+  s.clock.t += 8000; await s.live.tick(); assert.equal(orders.length, 0, '8s after the buy: no instant sell');
+  s.clock.t += 85_000; await s.live.tick(); assert.equal(orders.length, 1, 'after 90s the standard stop applies'); assert.equal(orders[0].by, 'auto-stop-loss');
+});
