@@ -40,6 +40,13 @@ export const DOOR_MODULES = ["agreement-gate.mjs", "people-chat.mjs", "people-gi
 const here = dirname(fileURLToPath(import.meta.url));
 const KNOCK_TTL = 30 * 60e3, HOUR = 3600e3;
 const json = (res, status, v, headers = {}) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers }); res.end(JSON.stringify(v)); };
+const VAULT_FORM = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Kalshi key</title>
+<style>body{font:16px -apple-system,system-ui,sans-serif;background:#000;color:#eee;margin:0;padding:20px;max-width:520px}h1{font-size:20px;margin:8px 0 16px}label{display:block;margin:14px 0 6px;color:#aaa;font-size:14px}input,textarea{width:100%;box-sizing:border-box;background:#161616;color:#eee;border:1px solid #333;border-radius:12px;padding:12px;font:15px ui-monospace,monospace}textarea{height:150px}button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:14px;background:#eee;color:#000;font-size:16px;font-weight:600}#out{margin-top:14px;min-height:1.4em}</style>
+<h1>Kalshi key for __BOOK__</h1>
+<label for=k>API key ID</label><input id=k autocomplete=off autocapitalize=off spellcheck=false>
+<label for=p>Private key</label><textarea id=p autocomplete=off autocapitalize=off spellcheck=false></textarea>
+<button id=go>Check with Kalshi and save</button><div id=out></div>
+<script>go.onclick=async()=>{go.disabled=true;out.textContent="Checking with Kalshi…";try{const r=await fetch("/local/door/vault",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({book:"__BOOK__",keyId:k.value,privateKeyPem:p.value})}),j=await r.json();if(r.ok){out.textContent="Saved. Kalshi accepted the key"+(j.kalshi.balanceUSD!=null?" · cash $"+Number(j.kalshi.balanceUSD).toFixed(2):"")+".";p.value="";}else out.textContent=j.error||"Couldn't save.";}catch(e){out.textContent="Couldn't reach Desktop.";}go.disabled=false;};</script>`;
 const readBody = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 4000) throw Object.assign(new Error("Too long."), { status: 413 }); } return s ? JSON.parse(s) : {}; };
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const same = (a, b) => { const x = Buffer.from(a, "hex"), y = Buffer.from(b, "hex"); return x.length === y.length && timingSafeEqual(x, y); };
@@ -395,6 +402,20 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const b = await readBody(req), g = db.guests.find((x) => x.id === b.id || x.code === String(b.code ?? ""));
         if (!g) return json(res, 404, { error: "No such guest." }), true;
         g.role = b.role === "owner" ? "owner" : "guest"; await save(); return json(res, 200, { ok: true, name: g.name, role: g.role }), true;
+      }
+      // Owner pastes a member's Kalshi key for them: a small form page, then a save that Kalshi verifies first.
+      if (p === "/local/door/vault" && req.method === "GET") {
+        const book = String(url.searchParams.get("book") ?? "").replace(/[^a-z0-9_-]/gi, "").slice(0, 40);
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'" });
+        return res.end(VAULT_FORM.replace(/__BOOK__/g, book)), true;
+      }
+      if (p === "/local/door/vault" && req.method === "POST") {
+        if (!memberVault) return json(res, 404, { error: "No member vaults here." }), true;
+        const b = await readBody(req), book = String(b.book ?? "");
+        const raw = JSON.parse(await readFile(join(dataDir, "members.json"), "utf8").catch(() => "{}"));
+        if (!Object.entries(raw).some(([k, v]) => k !== "_owner" && v?.book === book)) return json(res, 404, { error: "No member with that book." }), true;
+        try { const k = await memberVault.saveKalshi(book, { keyId: b.keyId, privateKeyPem: b.privateKeyPem }); return json(res, 200, { ok: true, kalshi: { configured: !!k?.configured, state: k?.state ?? null, balanceUSD: k?.balanceUSD ?? k?.account?.balanceUSD ?? null } }), true; }
+        catch (e) { return json(res, e.status && e.status < 500 ? e.status : 400, { error: String(e.message ?? "Couldn't save.").slice(0, 200) }), true; }
       }
       if (p === "/local/door/approve" && req.method === "POST") {
         const code = String((await readBody(req)).code ?? "").replace(/\D/g, ""), k = knocks.get(code);
