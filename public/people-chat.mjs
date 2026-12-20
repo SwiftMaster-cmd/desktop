@@ -12,7 +12,8 @@ const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; return s
 
 // Kalshi note → plain sentence. Only won/lost carry color; everything else is neutral.
 const COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", ZEC: "Zcash", NEAR: "NEAR", ADA: "Cardano", LTC: "Litecoin" };
-const TICKER = /\bKX[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9.]+)?/g;
+const LEAGUES = { NCAAF: "College football", FTOTAL: "College football", F: "Football", NFL: "NFL", NBA: "NBA", NCAAMB: "College basketball", NCAAB: "College basketball", NHL: "NHL", MLB: "MLB", EPL: "Premier League", UCL: "Champions League" };
+const TICKER = /(?:\bKX|…|\.\.\.)[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9.]+)?/g;
 const money = (v) => { const n = Number(String(v).replace(/[^\d.]/g, "")); return Number.isFinite(n) ? "$" + n.toLocaleString("en-US", { maximumFractionDigits: n % 1 > 0.98 || n % 1 < 0.02 ? 0 : 2 }) : v; };
 // Readable market name: the public title when the server attached it, else a decoded ticker.
 export function marketName(ticker, markets) {
@@ -23,24 +24,26 @@ export function marketName(ticker, markets) {
     const t = m.title.replace(/\?$/, "");
     return m.sub && !t.toLowerCase().includes(m.sub.toLowerCase()) ? `${t} · ${m.sub}` : t;
   }
-  const p = /^KX([A-Z]+?)(15M)?D?-\d{2}[A-Z]{3}\d{2,6}[A-Z]*-?([A-Z0-9.]*)$/.exec(String(ticker));
+  const sp = /^(?:KX|…|\.\.\.)?([A-Z]*?)(TOTAL|SPREAD|GAME|ML)-\d{2}[A-Z]{3}\d{2}[A-Z]*-?([A-Z0-9.]*)$/.exec(String(ticker));
+  if (sp) { const lg = LEAGUES[sp[1]] ?? LEAGUES[Object.keys(LEAGUES).find((k) => sp[1].endsWith(k))] ?? "Game"; return sp[2] === "TOTAL" ? `${lg} total ${sp[3] ? "over " + sp[3] : "points"}` : sp[2] === "SPREAD" ? `${lg} spread${sp[3] ? " " + sp[3] : ""}` : `${lg} winner${sp[3] ? " " + sp[3] : ""}`; }
+  const p = /^(?:KX|…|\.\.\.)([A-Z]+?)(15M)?D?-\d{2}[A-Z]{3}\d{2,6}[A-Z]*-?([A-Z0-9.]*)$/.exec(String(ticker));
   if (!p) return String(ticker);
   const [, code, quick, rest] = p, coin = COINS[code];
-  if (coin && quick) return `${coin} 15-min`;
+  if (quick) return `${coin ?? code} 15-min`;
   if (coin && /^T\d/.test(rest)) return `${coin} ${money(Math.round(Number(rest.slice(1))))} or above`;
   if (coin && /^B\d/.test(rest)) return `${coin} near ${money(rest.slice(1))}`;
   return coin ? `${coin} ${rest}`.trim() : `${code}${rest && !/^\d+$/.test(rest) ? " " + rest : ""}`;
 }
 const firstSentence = (s) => { s = String(s).trim(); const m = /^(.{20,160}?[.;])(\s|$)/.exec(s); return m ? m[1].replace(/;$/, ".") : s.length > 160 ? s.slice(0, 157) + "…" : s; };
 const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
-const REASONS = [[/rate limit/i, "Kalshi was busy"], [/price moved/i, "price moved"], [/no room|cap/i, "no room left today"], [/cash/i, "not enough cash"]];
-const why = (r) => (REASONS.find(([re]) => re.test(r))?.[1]) ?? String(r).replace(/\.$/, "");
+const REASONS = [[/daily cap \$([\d.]+)/i, (m) => `over today\'s $${m[1]} cap`], [/all bets together|over \d+% of/i, "over its share of the account"], [/rate limit/i, "Kalshi was busy"], [/price moved/i, "price moved"], [/no room|cap/i, "no room left today"], [/cash/i, "not enough cash"]];
+const why = (r) => { for (const [re, out] of REASONS) { const m = re.exec(r); if (m) return typeof out === "function" ? out(m) : out; } return String(r).replace(/\.$/, ""); };
 function betPart(part, nm) {
   part = part.trim();
-  let m = /^(YES|NO) (KX\S+) ([\d.]+)@(\d+)¢/.exec(part);
+  let m = /^(YES|NO) ((?:KX|…|\.\.\.)\S+) ([\d.]+)@(\d+)¢/.exec(part);
   if (m) return { kind: "buy", text: `Bought ${m[3]} ${m[1]} on ${nm(m[2])} at ${m[4]}¢` };
-  if ((m = /^unfilled (KX\S+) @(\d+)¢\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Order on ${nm(m[1])} at ${m[2]}¢ didn't fill (${why(m[3])}), trying again` };
-  if ((m = /^skipped (KX\S+)\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Skipped ${nm(m[1])} (${why(m[2])})` };
+  if ((m = /^unfilled ((?:KX|…|\.\.\.)\S+) @(\d+)¢\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Order on ${nm(m[1])} at ${m[2]}¢ didn't fill (${why(m[3])}), trying again` };
+  if ((m = /^skipped ((?:KX|…|\.\.\.)\S+)\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Skipped ${nm(m[1])} (${why(m[2])})` };
   return { kind: "info", text: part.replace(TICKER, (t) => nm(t)) };
 }
 // → { kind, text, lines? } kind ∈ won|lost|buy|sell|skip|pass|alert|watch|info
@@ -50,11 +53,14 @@ export function humanTrade(raw, markets) {
   const who = /^(Claude|Antigravity|Grok|Codex)\b/.exec(t)?.[1];
   t = t.replace(/^(?:(?:Claude|Antigravity)\s*·\s*)?Kalshi(?: hunt)?\s*[—:-]\s*/i, "");
   let m;
-  if ((m = /^(Won|Lost): (KX\S+) (YES|NO) ([\d.]+) · cost (\$[\d.]+) → (\$[\d.]+) \(([+-]\$[\d.]+)\)/.exec(t))) return { kind: m[1].toLowerCase(), text: `${m[1]} ${m[7]} on ${nm(m[2])}`, lines: [`${m[4]} ${m[3]} · paid ${m[5]}, paid out ${m[6]}`] };
-  if ((m = /^Filled: (buy|sell) ([\d.]+) (YES|NO) (KX\S+) @ (\d+)¢/.exec(t))) return { kind: m[1], text: `${m[1] === "buy" ? "Bought" : "Sold"} ${m[2]} ${m[3]} on ${nm(m[4])} at ${m[5]}¢`, lines: [`${m[1] === "buy" ? "Cost" : "Got"} about $${((Number(m[2]) * Number(m[5])) / 100).toFixed(2)}`] };
-  if ((m = /^(KX\S+) closes in (\d+) min/.exec(t))) return { kind: "alert", text: `${nm(m[1])} closes in ${m[2]} min` };
-  if ((m = /^(KX\S+) is now closed/.exec(t))) return { kind: "info", text: `${nm(m[1])} closed, waiting for the result` };
-  if ((m = /^Stop hit on (KX\S+)[^:]*: (YES|NO) (\d+)¢ vs avg (\d+)¢/.exec(t))) return { kind: "alert", text: `Stop-loss on ${nm(m[1])}: ${m[2]} fell to ${m[3]}¢ (bought at ${m[4]}¢)`, lines: [t.split(" — ")[1] ?? ""].filter(Boolean) };
+  if ((m = /^(Won|Lost): ((?:KX|…|\.\.\.)\S+) (YES|NO) ([\d.]+) · cost (\$[\d.]+) → (\$[\d.]+) \(([+-]\$[\d.]+)\)/.exec(t))) return { kind: m[1].toLowerCase(), text: `${m[1]} ${m[7]} on ${nm(m[2])}`, lines: [`${m[4]} ${m[3]} · paid ${m[5]}, paid out ${m[6]}`] };
+  if ((m = /^Filled: (buy|sell) ([\d.]+) (YES|NO) ((?:KX|…|\.\.\.)\S+) @ (\d+)¢/.exec(t))) return { kind: m[1], text: `${m[1] === "buy" ? "Bought" : "Sold"} ${m[2]} ${m[3]} on ${nm(m[4])} at ${m[5]}¢`, lines: [`${m[1] === "buy" ? "Cost" : "Got"} about $${((Number(m[2]) * Number(m[5])) / 100).toFixed(2)}`] };
+  if ((m = /^((?:KX|…|\.\.\.)\S+) closes in (\d+) min/.exec(t))) return { kind: "alert", text: `${nm(m[1])} closes in ${m[2]} min` };
+  if ((m = /^((?:KX|…|\.\.\.)\S+) is now determined \(result (\w+)\)/.exec(t))) return { kind: "info", text: `${nm(m[1])} settled ${m[2].toUpperCase()}` };
+  if ((m = /^Auto (stop-loss|take-profit): sold ([\d.]+)(?:\/[\d.]+)? (YES|NO) ((?:KX|…|\.\.\.)\S+) @ (\d+)¢(?: \(avg (\d+)¢\))?/i.exec(t))) return { kind: /stop/i.test(m[1]) ? "lost" : "won", text: `${/stop/i.test(m[1]) ? "Stop-loss" : "Take-profit"} sold ${m[2]} ${m[3]} on ${nm(m[4])} at ${m[5]}¢${m[6] ? ` (bought at ${m[6]}¢)` : ""}` };
+  if ((m = /^📈 Auto rule [\w-]+: (.*)/u.exec(t))) return { kind: "info", text: m[1].replace(/\.$/, "") };
+  if ((m = /^((?:KX|…|\.\.\.)\S+) is now closed/.exec(t))) return { kind: "info", text: `${nm(m[1])} closed, waiting for the result` };
+  if ((m = /^Stop hit on ((?:KX|…|\.\.\.)\S+)[^:]*: (YES|NO) (\d+)¢ vs avg (\d+)¢/.exec(t))) return { kind: "alert", text: `Stop-loss on ${nm(m[1])}: ${m[2]} fell to ${m[3]}¢ (bought at ${m[4]}¢)`, lines: [t.split(" — ")[1] ?? ""].filter(Boolean) };
   if ((m = /^(\w+) on watch — (HELD|ACTED): ([\s\S]*)/.exec(t))) return { kind: "watch", text: `${m[1]} ${m[2] === "HELD" ? "is holding" : "acted"}: ${firstSentence(m[3].replace(TICKER, (x) => nm(x)))}` };
   // Hunter run: optional "lane: " sections, each BET or PASS.
   const sections = t.split(/\s·\s(?=(?:crypto|sports|[a-z]+): (?:BET|PASS):)/).map((s) => s.trim());
@@ -534,7 +540,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
       const h = humanTrade(m.text, m.markets), raw = String(m.text ?? "");
       const tickers = [...new Set(raw.match(/\bKX[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9.]+)?/g) ?? [])];
       b.textContent = ""; b.title = "";
-      const line = el("div", "pc-tk-line"); line.append(el("span", "pc-tk-time", time(m.at)), el("span", "pc-tk-text", h.text)); b.append(line);
+      const line = el("div", "pc-tk-line"); line.append(el("span", "pc-tk-time pc-tk-" + (["won", "buy"].includes(h.kind) ? "good" : h.kind === "lost" ? "bad" : "info"), time(m.at)), el("span", "pc-tk-text", h.text)); b.append(line);
       const more = el("div", "pc-tk-more");
       for (const l of h.lines ?? []) if (l && l !== h.text) more.append(el("div", "pc-tk-sub", l));
       for (const tk of tickers) { const mk = m.markets?.[tk]; more.append(el("div", "pc-tk-kv", `${mk?.title ? mk.title.replace(/\?$/, "") + (mk.sub ? " · " + mk.sub : "") + " — " : ""}${tk}`)); }
@@ -544,9 +550,12 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
       if (m.from !== "system") row.addEventListener("click", () => row.classList.toggle("pc-open"));
       row.classList.add("pc-trade-" + kind);
       const pr = prev?.kind === "trading" ? messageRows.get(prev.id) : null;
-      const n = pr ? Number(pr.dataset.trades || 1) + 1 : 1, run = pr?.dataset.run || m.id;
+      // Same note again within 10 min (e.g. two "closes in 2 min") stays hidden and isn't counted.
+      const dup = pr && prev.text === m.text && gap < 10 * 60e3;
+      const n = pr ? Number(pr.dataset.trades || 1) + (dup ? 0 : 1) : 1, run = pr?.dataset.run || m.id;
+      if (dup) row.classList.add("pc-trade-dup");
       row.dataset.trades = String(n); row.dataset.run = run;
-      if (pr) { pr.classList.add("pc-trade-old"); pr.querySelector(".pc-trade-count")?.remove(); }
+      if (pr) { pr.classList.add("pc-trade-old"); log.querySelectorAll(`.pc-row[data-run="${run}"] .pc-trade-count`).forEach((x) => x.remove()); }
       if (n > 1) {
         const more = el("button", "pc-trade-count", `+${n - 1} earlier`); more.type = "button";
         more.onclick = (e) => { e.stopPropagation(); const open = more.classList.toggle("on"); log.querySelectorAll(`.pc-trade-old[data-run="${run}"]`).forEach((r) => r.classList.toggle("pc-trade-show", open)); more.textContent = open ? "Hide earlier" : `+${n - 1} earlier`; };
