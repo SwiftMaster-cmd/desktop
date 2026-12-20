@@ -174,8 +174,11 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       }
       exiting.set(tk, t);
       try {
-        const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: bid, mode, confirm: true, owner: true, by: 'auto-' + why });
-        add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
+        // Exits must fill: an IOC at the exact bid misses whenever the price is falling (0/54 sold on Dec 20). The limit is a floor;
+        // Kalshi still fills at the best bids available, so the room below is only used if the book really is that low.
+        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? Math.max(0.10, bid * 0.15) : 0.03)) * 100) / 100);
+        const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: floor, mode, confirm: true, owner: true, by: 'auto-' + why });
+        add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (floor ${cents(floor)}, avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
       } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }
     }
   }

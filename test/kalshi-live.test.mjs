@@ -87,7 +87,7 @@ test('ownerWake: tiny prompt for a 4k model, read-only tools, saved in a "Kalshi
   assert.equal(sessions[0].id, sid); assert.equal(sessions[0].title, 'Kalshi live');
 });
 
-test('owner stop-loss / take-profit: code sells the whole position at the bid, once per minute', async () => {
+test('owner stop-loss / take-profit: code sells the whole position with a floor below the bid (so a falling market still fills), once per minute', async () => {
   const orders = []; let R = { approved: true, exitMode: 'flat', stopLossPct: 25, takeProfitPct: null };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '5.00', market_exposure_dollars: '2.5000' }]; // avg 50¢
@@ -95,7 +95,7 @@ test('owner stop-loss / take-profit: code sells the whole position at the bid, o
   s.clock.t += 3000; await s.live.tick(); // bid 40¢ > 37.5¢
   assert.equal(orders.length, 0);
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.3500' }; s.clock.t += 3000; await s.live.tick();
-  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.35, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
+  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.25, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
   assert.match(s.pushes.at(-1), /Auto stop-loss: sold 5\/5 YES KX-A @ 35¢/);
   s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 1, 'no repeat within a minute');
   R = { approved: true, exitMode: 'flat', stopLossPct: null, takeProfitPct: 20 }; s.st.market = { ...s.st.market, yes_bid_dollars: '0.6100' }; s.clock.t += 61_000; await s.live.tick();
