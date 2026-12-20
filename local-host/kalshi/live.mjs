@@ -68,6 +68,10 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     }
     for (const [tk, m] of s.markets) {
       const old = prev.markets.get(tk);
+      if (primed && old && old.status !== m.status && m.result && (prev.positions.has(tk) || s.held.has(tk))) {
+        const p = prev.positions.get(tk) ?? s.held.get(tk), n = num(p?.position_fp) ?? num(p?.position) ?? 0, cost = Math.abs(num(p?.market_exposure_dollars) ?? 0);
+        if (n) { const side = n > 0 ? 'yes' : 'no', won = String(m.result).toLowerCase() === side, pay = won ? Math.abs(n) : 0; add('high', `${won ? 'Won' : 'Lost'}: ${short(tk)} ${side.toUpperCase()} ${Math.abs(n)} · cost ${money(cost)} → ${money(pay)} (${pay - cost >= 0 ? '+' : '-'}${money(Math.abs(pay - cost))})`, t); }
+      }
       if (primed && old && old.status !== m.status && m.status) add(['closed', 'determined', 'finalized', 'settled'].includes(m.status) ? 'high' : 'med', `${short(tk)} is now ${m.status}${m.result ? ' (result ' + m.result + ')' : ''}`, t);
       const close = Date.parse(m.close_time ?? ''); if (s.held.has(tk) && close && close - t > 0 && close - t <= L.closeSoonMs && !closeWarned.has(tk)) { closeWarned.add(tk); add('high', `${short(tk)} closes in ${Math.round((close - t) / 60000)} min`, t); }
       const p = s.held.get(tk), side = p ? ((num(p.position_fp) ?? num(p.position)) > 0 ? 'yes' : 'no') : 'yes';

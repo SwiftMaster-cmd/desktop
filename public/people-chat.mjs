@@ -10,6 +10,27 @@ const post = (path, body) => fetch(path, { method: "POST", headers: { "content-t
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); };
 
+// Kalshi note → kind (drives the badge color).
+const TRADE_LABEL = { won: "WON", lost: "LOST", buy: "BUY", sell: "SELL", skip: "SKIP", pass: "PASS", alert: "ALERT", info: "INFO" };
+// KXBTC15M-26DEC191800-00 → "BTC 15m", KXBTCD-26DEC1919-T46999.99 → "BTC ≥46999.99", game tickers keep their last part; drop words the badge already says.
+export function prettyTrade(t) {
+  return String(t ?? "")
+    .replace(/\b(crypto|sports): (?:BET|PASS): /g, "$1 · ").replace(/^(?:BET|Filled|Won|Lost|PASS):\s*/, "")
+    .replace(/(?:…|\.\.\.)?\bKX([A-Z]+?)(15M)?D?-\d{2}[A-Z]{3}\d{2,6}[A-Z]*-?([A-Z0-9.]*)/g, (_, n, q, rest) => `${n}${q ? " 15m" : ""}${/^T\d/.test(rest) ? " ≥" + rest.slice(1) : rest && !/^\d+$/.test(rest) ? " " + rest : ""}`)
+    .replace(/\s{2,}/g, " ").trim();
+}
+export function tradeKind(t) {
+  t = String(t ?? "");
+  if (/\bWon:/.test(t)) return "won";
+  if (/\bLost:|Stop hit|stop-loss/i.test(t)) return "lost";
+  if (/Filled: sell|Auto (stop|take|profit)/i.test(t)) return "sell";
+  if (/Filled: buy/i.test(t)) return "buy";
+  if (/BET:/.test(t)) return /\b(YES|NO) [A-Z0-9][\w.-]+ [\d.]+@\d+¢/.test(t) ? "buy" : "skip";
+  if (/skipped|unfilled|couldn't|failed|rate limited|canceled|expired/i.test(t)) return "skip";
+  if (/\bPASS\b/.test(t)) return "pass";
+  if (/closes in|Take-profit|pulling back/i.test(t)) return "alert";
+  return "info";
+}
 export function peoplePromptWithFiles(text, paths) {
   if (!paths.length) return text;
   const prompt = text || "Take a look at the attached file(s).";
@@ -466,7 +487,11 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     if (m.visibility === "owner" && m.kind !== "trading") row.append(el("span", "pc-private", "Only you"));
     // Kalshi notes (hunter, fills, exits) fold into one row: only the newest shows, "+N earlier" opens the rest.
     if (m.kind === "trading") {
-      row.classList.add("pc-trade");
+      // Color-coded line: time · badge · short text (full text on tap).
+      const raw = String(m.text ?? ""), kind = tradeKind(raw), clean = raw.replace(/^[a-z]{2,20}:\s*/i, "").replace(/^🎯\s*/u, "").replace(/^(?:(?:Claude|Antigravity)\s*·\s*)?Kalshi(?: hunt)?\s*[—:-]\s*/i, "");
+      const short = prettyTrade(clean); b.title = clean;
+      b.textContent = ""; b.append(el("span", "pc-tk-time", time(m.at)), el("span", "pc-tk pc-tk-" + kind, TRADE_LABEL[kind]), el("span", "pc-tk-text", short));
+      row.classList.add("pc-trade-" + kind);
       const pr = prev?.kind === "trading" ? messageRows.get(prev.id) : null;
       const n = pr ? Number(pr.dataset.trades || 1) + 1 : 1, run = pr?.dataset.run || m.id;
       row.dataset.trades = String(n); row.dataset.run = run;
