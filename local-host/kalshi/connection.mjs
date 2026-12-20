@@ -90,6 +90,11 @@ export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, no
       return good(mode, await load(mode), v);
     });
   }
+  // Forget the saved key (the person asked to remove it). Returns the now-missing status.
+  async function remove(mode = 'live') {
+    validateMode(mode);
+    return locked(async dir => { await unlink(`/proc/self/fd/${dir.fd}/${fileName(mode)}`).catch(e => { if (e.code !== 'ENOENT') throw e; }); await dir.sync(); return base(mode, null); });
+  }
   async function snapshot(mode = 'live') {
     validateMode(mode); const d = await load(mode); if (!d) return { ...base(mode, d), coverage: {}, historyNotice: 'Connect privately before reading account data.' };
     const v = await verified(d), result = good(mode, d, v); result.coverage = { balance: true };
@@ -118,5 +123,5 @@ export function createKalshiConnection({ home = homedir(), fetchImpl = fetch, no
     await fresh(mode, d);
     return { mode, subaccount: v.subaccount, balanceUSD: v.account.balanceUSD, portfolioValueUSD: v.account.portfolioValueUSD, reader: v.c, writer: new KalshiTradeClient({ mode, keyId: d.keyId, privateKeyPem: d.privateKeyPem, fetchImpl, now }) };
   }
-  return { status, save, snapshot, tradeAccess };
+  return { status, save, remove, snapshot, tradeAccess };
 }

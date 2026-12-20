@@ -33,8 +33,9 @@ export async function verifyGoogleToken(idToken, { fetchImpl = fetch } = {}) {
 }
 import { request as httpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
+import { agreementText } from "./member-agreement.mjs";
 // Every module the guest chat page loads (people-chat.mjs and everything it imports). A missing one breaks the guest chat.
-export const DOOR_MODULES = ["people-chat.mjs", "people-giphy.mjs", "chat-gestures.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"];
+export const DOOR_MODULES = ["agreement-gate.mjs", "people-chat.mjs", "people-giphy.mjs", "chat-gestures.mjs", "chat-rich.mjs", "people-rich.mjs", "ct-kit.mjs", "ct-viz.mjs"];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const KNOCK_TTL = 30 * 60e3, HOUR = 3600e3;
@@ -50,17 +51,21 @@ const VAULT_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name=
 label{display:block;margin:14px 0 6px;color:#ccc}input,textarea{width:100%;box-sizing:border-box;background:#111;color:#eee;border:1px solid #333;border-radius:10px;padding:10px;font:14px ui-monospace,monospace}
 textarea{height:140px}button{margin-top:16px;background:#eee;color:#000;border:0;border-radius:10px;padding:12px 18px;font:600 15px system-ui}#st{margin:10px 0;padding:10px;border-radius:10px;background:#111}</style></head>
 <body><h1>My vault</h1><p>Only you can see this page. Keys saved here are used only for your own accounts.</p><div id="st">Checking…</div>
-<form id="f"><label>Kalshi key ID</label><input id="k" autocomplete="off" spellcheck="false"><label>Kalshi private key</label><textarea id="pem" autocomplete="off" spellcheck="false" placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea><button>Save Kalshi key</button></form>
+<button id="rm" type="button" hidden style="background:#2c2c2e;color:#ff6961;margin:0 0 6px">Remove my key</button><form id="f"><label>Kalshi key ID</label><input id="k" autocomplete="off" spellcheck="false"><label>Kalshi private key</label><textarea id="pem" autocomplete="off" spellcheck="false" placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea><button>Save Kalshi key</button></form>
 <script>
 const st=document.getElementById('st');
 const show=(j)=>{const k=j.kalshi||{};st.textContent=j.error?j.error:k.connected?('Kalshi connected · cash $'+(k.balanceUSD??0).toFixed(2)):k.configured?('Kalshi saved, not connected ('+(k.state||'?')+')'):'Kalshi not connected yet';};
 fetch('/door/api/vault').then(r=>r.json()).then(show).catch(()=>st.textContent='Sign in on the door first.');
+const rm=document.getElementById('rm');
+const paintRm=(j)=>{rm.hidden=!(j&&j.kalshi&&j.kalshi.configured);};
+fetch('/door/api/vault').then(r=>r.json()).then(paintRm).catch(()=>{});
+rm.onclick=async()=>{if(!confirm('Remove your Kalshi key from this laptop? Your bots stop trading until you add a key again.'))return;st.textContent='Removing…';const r=await fetch('/door/api/vault/kalshi',{method:'DELETE'});const j=await r.json();show(j);paintRm(j);};
 document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();st.textContent='Checking with Kalshi…';
 const r=await fetch('/door/api/vault/kalshi',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:k.value,privateKeyPem:pem.value})});
-const j=await r.json();if(r.ok){pem.value='';k.value='';if(parent!==window&&j.kalshi&&j.kalshi.connected)setTimeout(()=>parent.postMessage('vault-saved',location.origin),1200);}show(j);};
+const j=await r.json();paintRm(j);if(r.ok){pem.value='';k.value='';if(parent!==window&&j.kalshi&&j.kalshi.connected)setTimeout(()=>parent.postMessage('vault-saved',location.origin),1200);}show(j);};
 </script></body></html>`;
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null, agreements = null }) {
   // memberVault: { status(book), saveKalshi(book, body) } — a member's own key vault, reachable only from their own door login.
   // bookCommand(text, book): typed "approve T-xxxxxx" for paper-book money moves. Identity comes from the door login:
   // the owner signs as "owner"; a guest only as the book of the member they verified as (members.json, by Google email).
@@ -144,6 +149,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   }
 
   const isOwnerGuest = (g) => g?.role === "owner" && app?.login?.();
+  // Agreement (member-agreement.mjs): everyone but the owner accepts it before chatting or saving keys.
+  // Members share one acceptance with their Tailscale login (by book); other guests by their door id.
+  const agreementKey = async (g) => { const book = await bookOf(g).catch(() => null); return book ? `book:${book}` : `door:${g.id}`; };
+  const agreementNeeded = async (g) => !!agreements && !!g && g.role !== "owner" && (await agreements.ready, agreements.needs(await agreementKey(g)));
+  const blockUnagreed = async (g, res) => (await agreementNeeded(g) ? (json(res, 428, { error: "Read and accept the agreement first.", agreement: true }), true) : false);
   const meOf = (g) => ({ in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest", level: g.level ?? "guest", needsAccount: g.upgrade?.status === "approved" && !g.account, upgrade: g.upgrade?.status ?? null, vaultPrompt: g.vaultPrompt ?? null });
   // Rebuild headers for the main app: nothing identity-like from the internet survives; the owner's login is set by us.
   function ownerHeaders(req) {
@@ -221,6 +231,11 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     }
     if (!g) return json(res, 401, { error: "Not signed in." });
     if (!book || !memberVault) return json(res, 403, { error: "Only members with their own space have a vault." });
+    if (await blockUnagreed(g, res)) return;
+    if (req.method === "DELETE" && p === "/door/api/vault/kalshi") {
+      if (!memberVault.removeKalshi) return json(res, 404, { error: "Not found." });
+      try { return json(res, 200, { kalshi: await memberVault.removeKalshi(book) }); } catch (e) { return json(res, 400, { error: String(e.message ?? "Couldn't remove.").slice(0, 200) }); }
+    }
     if (req.method === "GET" && p === "/door/api/vault") return json(res, 200, { name: g.name, kalshi: await memberVault.status(book).catch((e) => ({ configured: false, error: e.message })) });
     if (req.method === "POST" && p === "/door/api/vault/kalshi") {
       let s = ""; for await (const c of req) { s += c; if (s.length > 16000) return json(res, 413, { error: "Too long." }); }
@@ -285,6 +300,16 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
         try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }); } catch { return json(res, 403, { error: "Cross-site request rejected." }); }
       }
+      if (p === "/door/api/agreement") {
+        const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
+        if (req.method === "GET") return json(res, 200, { needed: await agreementNeeded(g), ...agreementText(ownerName()) });
+        if (req.method === "POST") {
+          if (!agreements) return json(res, 200, { ok: true });
+          const b = await readBody(req).catch(() => ({}));
+          try { await agreements.accept(await agreementKey(g), { name: g.name, version: b.version, confirms: b.confirms }); return json(res, 200, { ok: true }); }
+          catch (e) { return json(res, e.status ?? 400, { ok: false, error: e.message }); }
+        }
+      }
       if (p === "/door/vault" || p.startsWith("/door/api/vault")) return vaultRoute(req, res, p);
       if (p === "/door/api/knock" && req.method === "POST") {
         const ip = ipOf(req), mine = recent(hits.knock, ip, 10 * 60e3);
@@ -338,6 +363,7 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       }
       if (p.startsWith("/door/api/chat/")) {
         const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
+        if (await blockUnagreed(g, res)) return;
         req.url = "/local/people/" + p.slice("/door/api/chat/".length);
         // Bind temporary room grants to this verified browser sign-in, never to a body field or
         // to every future device that knows the guest's number. The raw cookie stays in the door.

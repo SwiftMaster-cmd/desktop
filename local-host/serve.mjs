@@ -240,7 +240,9 @@ const memberIssue = (i) => { const line = { at: new Date().toISOString(), ...i, 
   peopleChat.post("system", `🚫 ${line.who} hit a wall (${line.agent})\n**Asked:** ${line.asked.replace(/\s+/g, " ").slice(0, 240)}\n**Got:** ${line.got.replace(/\s+/g, " ").slice(0, 400)}\nReply here to approve a fix.`, { kind: "member-issue", visibility: "owner" }).catch?.(() => {}); };
 const peopleChat = createPeopleChat({ onIssue: memberIssue, dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: peoplePush(null, () => "Members") });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
-const memberSpace = createMemberSpace({ memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
+const { createAgreements } = await import("./member-agreement.mjs");
+const agreements = createAgreements({ file: join(dataDir, "agreements.json") });   // everyone but the owner accepts this first
+const memberSpace = createMemberSpace({ agreements, ownerName: () => peopleNames.owner ?? "the owner", memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 { // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; Antigravity manages stop-loss reviews, pre-bet reviews, swing oversight and hunts (with Claude fallback).
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
@@ -288,7 +290,7 @@ memberSpace.startTracking();
 const { createGuestDoor } = await import("./guest-door.mjs");
 const memberKalshiMod = await import("./member-kalshi.mjs");
 const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
-  memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b) },
+  memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b), removeKalshi: (book) => memberKalshiMod.removeMemberKalshiKey(book) }, agreements,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
 postMemberHunt = async (book, text) => door.postForBook(book, text, { markets: await (await import("./kalshi/market-names.mjs")).marketNames(text).catch(() => ({})) });

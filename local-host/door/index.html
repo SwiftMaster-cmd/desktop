@@ -75,6 +75,8 @@ let chatUI = null, watch = null;
 async function enter(d) {
   clearInterval(poll); localStorage.removeItem("door-ticket");
   if (d.needsAccount) { show("acct"); warmGoogle(); return; }
+  // The agreement comes first for everyone who hasn't accepted the current version (the owner never sees it).
+  if (d.role !== "owner") { const { agreementGate } = await import("/door/agreement-gate.mjs"); await agreementGate({ load: () => fetch("/door/api/agreement", { cache: "no-store" }).then((r) => r.json()), accept: (b) => post("/door/api/agreement", b) }); }
   show("chat");
   clearInterval(watch); watch = setInterval(async () => { const m = await fetch("/door/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({})); if (m.needsAccount) { clearInterval(watch); show("acct"); warmGoogle(); } vaultCheck(m); }, 3000);
   if (chatUI) return chatUI.show();

@@ -51,6 +51,13 @@ export async function saveMemberKalshiKey(book, { keyId, privateKeyPem } = {}, o
   return memberKalshiStatus(book, opts);
 }
 
+/** The member removes their own key from this laptop. */
+export async function removeMemberKalshiKey(book, opts = {}) {
+  const { connection } = memberKalshi(book, opts);
+  await connection.remove("live");
+  return memberKalshiStatus(book, opts);
+}
+
 // Public Kalshi market data (no key): open games per sport with real start times (milestones) and,
 // for games already underway, the live score from Kalshi's own live feed. Live games first, then soonest.
 const SERIES = { nba: ["KXNBAGAME"], nfl: ["KXNFLGAME"], nhl: ["KXNHLGAME"], mlb: ["KXMLBGAME"], ncaaf: ["KXNCAAFGAME"], ncaamb: ["KXNCAAMBGAME"], soccer: ["KXEPLGAME", "KXUCLGAME", "KXMLSGAME"] };

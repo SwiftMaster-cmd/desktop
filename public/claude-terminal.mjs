@@ -1,6 +1,7 @@
 import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp, calcRows, blocks, renderInto, viewSource } from "./chat-rich.mjs";
 import { mountPeopleChat } from "./people-chat.mjs";
 import { createChatGestures } from "./chat-gestures.mjs";
+import { agreementGate } from "./agreement-gate.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
@@ -2926,6 +2927,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if (epoch !== generation) return;
       if (r.status === 404 || !data.available) throw Object.assign(new Error(data.error ?? "This only works on your laptop's Tailscale address."), { hard: r.status === 404 });
       available = true; notice.hidden = true; claudePane.classList.remove("ct-disabled"); termPane.classList.remove("ct-disabled");
+      // Members (never the owner) accept the use-at-your-own-risk agreement before anything else.
+      if (data.agreement?.needed) await agreementGate({ load: () => fetch("/local/agreement", { cache: "no-store" }).then((r) => r.json()),
+        accept: (b) => fetch("/local/agreement", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(async (r) => ({ ok: r.ok, ...(await r.json().catch(() => ({}))) })) });
       if (data.version && !bootVersion) bootVersion = data.version;
       loadSessions().then(() => { if (!running) loadHistory(sessionId); });
     } catch (e) {

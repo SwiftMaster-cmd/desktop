@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
 import { readLive } from "./kalshi/live.mjs";
 import { pickModel, stripRouteTag } from "./llm-router.mjs";
+import { agreementText } from "./member-agreement.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 // Members' models (small local ones) kept claiming their real Kalshi was "simulated" and asking for keys. State the facts.
@@ -47,7 +48,7 @@ export function thinkFilter() {
   };
 }
 
-export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json") } = {}) {
+export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json"), agreements = null, ownerName = () => "the owner" } = {}) {
   const huntFile = join(dataDir, "members", "hunters.json");
   const huntState = async (book) => { const c = await readJson(huntFile, {}); return { on: c.on?.[book] === true, last: c.last?.[book] ?? null }; };
   const withHunter = (t, book) => {
@@ -295,8 +296,20 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
       const origin = req.headers.origin, host = req.headers["x-forwarded-host"] ?? req.headers.host;
       try { if (!origin || new URL(origin).host !== host) return json(res, 403, { error: "Cross-site request rejected." }), true; } catch { return json(res, 403, { error: "Cross-site request rejected." }), true; }
     }
+    // The agreement (member-agreement.mjs) comes first: one acceptance per person, shared with their door login by book.
+    const agreeKey = m.book ? `book:${m.book}` : `member:${m.slug}`;
+    if (agreements) await agreements.ready;
+    const unagreed = !!agreements && agreements.needs(agreeKey);
     try {
-      if (p === "/local/status" && req.method === "GET") return json(res, 200, { available: true, version: "member", terminals: [], member: m.name }), true;
+      if (p === "/local/agreement" && req.method === "GET") return json(res, 200, { needed: unagreed, ...agreementText(ownerName()) }), true;
+      if (p === "/local/agreement" && req.method === "POST") {
+        if (!agreements) return json(res, 200, { ok: true }), true;
+        const b = await readBody(req).catch(() => ({}));
+        try { await agreements.accept(agreeKey, { name: m.name, version: b.version, confirms: b.confirms }); return json(res, 200, { ok: true }), true; }
+        catch (e) { return json(res, e.status ?? 400, { ok: false, error: e.message }), true; }
+      }
+      if (unagreed && req.method !== "GET") return json(res, 428, { error: "Read and accept the agreement first.", agreement: true }), true;
+      if (p === "/local/status" && req.method === "GET") return json(res, 200, { available: true, version: "member", terminals: [], member: m.name, agreement: { needed: unagreed } }), true;
       if (p === "/local/update-status" && req.method === "GET") return json(res, 200, { state: "current", automaticRefresh: false }), true;
       if (p === "/local/agents/tasks" && req.method === "GET") return json(res, 200, { tasks: [] }), true;
       if (p === "/local/claude" && req.method === "POST") return await chat(req, res, m), true;
