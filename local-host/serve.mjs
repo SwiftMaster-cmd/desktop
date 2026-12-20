@@ -251,16 +251,20 @@ memberSpace.startTracking();
   const { marketNames } = await import("./kalshi/market-names.mjs");
   const postTrading = async (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner", markets: await marketNames(text).catch(() => ({})) });
   // Members' own live watch (fills, closes, and their stopLossPct/takeProfitPct exits) for every member whose hunter is on; slower polling to spare their key.
-  (async () => { try {
+  // Rechecked every minute so a member added (or switched on) after startup gets their stop-loss watch without a restart.
+  const memberWatches = new Set();
+  const startMemberWatches = async () => { try {
     const cfg = JSON.parse(await readFile(join(dataDir, "members", "hunters.json"), "utf8").catch(() => "{}"));
     const { memberKalshi } = await import("./member-kalshi.mjs");
     for (const [book, on] of Object.entries(cfg.on ?? {})) {
-      if (!on || !/^[a-z]{2,20}$/.test(book) || book === "owner") continue;
+      if (!on || !/^[a-z]{2,20}$/.test(book) || book === "owner" || memberWatches.has(book)) continue;
+      memberWatches.add(book);
       const { home, connection, trader } = memberKalshi(book);
       createKalshiLive({ connection, trader, dataDir: join(home, ".local/state/kalshi-live"), home, watcherName: "Watch",
         push: (t) => postMemberHunt(book, t).catch?.(() => {}), limits: { activeMs: 10_000, balanceMs: 60_000, idleMs: 120_000 } }).start();
     }
-  } catch (e) { console.error("member live", e.message); } })();
+  } catch (e) { console.error("member live", e.message); } };
+  startMemberWatches(); setInterval(startMemberWatches, 60_000).unref?.();
   // Hunt notes go to that member's shared chat (the Gabe room), not the unused Members room.
   import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => postMemberHunt(book, t) })).catch(e => console.error("member hunt", e.message));
   const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
