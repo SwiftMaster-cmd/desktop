@@ -70,3 +70,11 @@ test("lanes: crypto and sports each run the rule on their own split, sharing one
   assert.deepEqual(orders.map((o) => [o.ticker, o.sleeve, Number(o.count)]), [["KXDOGE15M-26DEC191745-45", "crypto", 3], ["KXNHLGAME-26DEC19BOSNJ-BOS", "sports", 11]]);
   assert.match(r.line, /crypto: BET.*sports: BET/);
 });
+
+test("excludeTickers keeps a banned market (e.g. DOGE) out before any pick", async () => {
+  const now = Date.parse("2026-12-19T21:55:00Z"); let ran = 0;
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5 }) } });
+  const list = ["[CRYPTO] KXDOGE15M-26DEC191700-00 | up | YES 90/91¢ | vol 9 | ends 12-19T22:00Z"];
+  const res = await huntMember("gabe", { kalshi, run: async () => { ran++; return { text: "" }; }, list, now, plan: { mode: "rule", minPrice: 0.75, excludeTickers: ["KXDOGE"] } });
+  assert.equal(ran, 0); assert.equal(res.quiet, true);
+});
