@@ -142,8 +142,9 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
       // Spread-aware stop (Dec 20: six crypto buys were stopped out 8–41s after filling because the bid sat 5–30¢ under the price paid):
       // measure from the first bid seen after entry (not the ask paid), keep the line at least 5¢ under it, and give a new position 60s.
-      const pk0 = peaks.get(tk), base = Math.min(avg, pk0?.firstBid ?? avg), young = pk0 && t - pk0.firstAt < 60_000;
-      const stopAt = Math.min(risk ? base - room * slx / 100 : base * (1 - slx / 100), base - 0.05), takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
+      // Opt-in (rules.smartStop = true); off = the standard stop measured from the price paid.
+      const smart = R.smartStop === true, pk0 = peaks.get(tk), base = smart ? Math.min(avg, pk0?.firstBid ?? avg) : avg, young = smart && pk0 && t - pk0.firstAt < 60_000;
+      const stopRaw = risk ? base - room * slx / 100 : base * (1 - slx / 100), stopAt = smart ? Math.min(stopRaw, base - 0.05) : stopRaw, takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
       const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];
       const tierReviewed = watch && (reviewTiers.includes(tierOf) || reviewTiers.includes('all'));
@@ -161,7 +162,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       // 15-min crypto: the contract price swings with every tick, but the bet only pays on where the coin ends vs its target.
       // While the live coin price is still on our side of the target, a stop-loss is noise (Dec 20: BTC Up and HYPE Down were
       // stopped out for -$109 and both settled our way) — hold. Once the coin crosses the target, the stop applies as usual.
-      if (why === 'stop-loss') {
+      if (why === 'stop-loss' && R.smartStop === true) {
         const prod = CRYPTO_SPOT[String(tk).split('-')[0]], target = num(m.floor_strike) ?? num(String(m.yes_sub_title ?? '').replace(/[^0-9.]/g, ''));
         if (prod && target > 0) {
           let spot = null; try { spot = num(await spotPrice(prod)); } catch {}
@@ -202,7 +203,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       try {
         // Exits must fill: an IOC at the exact bid misses whenever the price is falling (0/54 sold on Dec 20). The limit is a floor;
         // Kalshi still fills at the best bids available, so the room below is only used if the book really is that low.
-        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? Math.max(0.05, bid * 0.08) : 0.03)) * 100) / 100);
+        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? (R.smartStop === true ? Math.max(0.05, bid * 0.08) : Math.max(0.10, bid * 0.15)) : 0.03)) * 100) / 100);
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: floor, mode, confirm: true, owner: true, by: 'auto-' + why });
         add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (floor ${cents(floor)}, avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
       } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }

@@ -96,7 +96,7 @@ test('owner stop-loss / take-profit: code sells the whole position with a floor 
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.4000' }; s.clock.t += 61_000; await s.live.tick(); // bid 40¢ > 37.5¢
   assert.equal(orders.length, 0);
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.3500' }; s.clock.t += 3000; await s.live.tick();
-  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.3, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
+  assert.equal(orders.length, 1); assert.deepEqual({ ...orders[0] }, { action: 'sell', outcome: 'yes', ticker: 'KX-A', count: 5, price: 0.25, mode: 'live', confirm: true, owner: true, by: 'auto-stop-loss' });
   assert.match(s.pushes.at(-1), /Auto stop-loss: sold 5\/5 YES KX-A @ 35¢/);
   s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 1, 'no repeat within a minute');
   R = { approved: true, exitMode: 'flat', stopLossPct: null, takeProfitPct: 20 }; s.st.market = { ...s.st.market, yes_bid_dollars: '0.6100' }; s.clock.t += 61_000; await s.live.tick();
@@ -186,7 +186,7 @@ test('stopByMin: the stop tightens as the close nears', async () => {
 });
 
 test('stop is spread-aware: a fresh buy whose bid sits far under the price paid is not dumped (Dec 20 crypto stop-outs)', async () => {
-  const orders = []; const R = { approved: true, stopLossPct: 20 };
+  const orders = []; const R = { approved: true, stopLossPct: 20, smartStop: true };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '50.00', market_exposure_dollars: '47.5000' }]; // paid 95¢
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.7500', yes_ask_dollars: '0.9500', close_time: new Date(s.clock.t + 10 * 60_000).toISOString() };
@@ -197,7 +197,7 @@ test('stop is spread-aware: a fresh buy whose bid sits far under the price paid 
 });
 
 test('15-min crypto: the stop holds while the coin is still on our side of the target, and sells once it crosses', async () => {
-  const orders = []; const R = { approved: true, stopLossPct: 20 }; let spot = 46_400;
+  const orders = []; const R = { approved: true, stopLossPct: 20, smartStop: true }; let spot = 46_400;
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
   const s = setup({ trader, spotPrice: async prod => { assert.equal(prod, 'BTC-USD'); return spot; } });
   s.st.positions = [{ ticker: 'KXBTC15M-26DEC201715-15', position_fp: '10.00', market_exposure_dollars: '8.5000' }]; // YES (Up) at 85¢
