@@ -36,7 +36,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function getAccess() { if (!access || now() - accessAt > L.accessTtlMs) { access = await connection.tradeAccess(mode); accessAt = now(); if (access.balanceUSD != null) { balanceVal = access.balanceUSD; balanceAt = now(); } } return access; }
   const list = async (a, name, limit) => { const d = await a.reader.read(`/portfolio/${name}?` + new URLSearchParams({ subaccount: String(a.subaccount), limit: String(limit) })); return d[name === 'positions' ? 'market_positions' : name] ?? []; };
 
-  function add(sev, text, t = now()) { const e = { at: new Date(t).toISOString(), sev, text: text.slice(0, 160) }; events.push(e); if (events.length > L.events) events.shift(); if (sev !== 'low') { pending.push(e); if (pending.length > 20) pending.shift(); if (watch) { watchPending.push(e); if (watchPending.length > 20) watchPending.shift(); } } return e; }
+  function add(sev, text, t = now()) { const e = { at: new Date(t).toISOString(), sev, text: text.slice(0, 260) }; events.push(e); if (events.length > L.events) events.shift(); if (sev !== 'low') { pending.push(e); if (pending.length > 20) pending.shift(); if (watch) { watchPending.push(e); if (watchPending.length > 20) watchPending.shift(); } } return e; }
 
   async function sample(full) {
     const a = await getAccess(), [orders, positions] = await Promise.all([list(a, 'orders', 100), list(a, 'positions', 100)]);
@@ -58,22 +58,22 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const id = f.fill_id ?? f.trade_id; if (!id || prev.fills.has(id)) continue; prev.fills.add(id);
       if (!primed) continue;
       const side = f.side ?? f.outcome_side ?? '', p = side === 'no' ? num(f.no_price_dollars) : num(f.yes_price_dollars);
-      add('high', `Filled: ${f.action ?? ''} ${qty(f)} ${side.toUpperCase()} ${short(f.ticker)} @ ${cents(p)}`, t);
+      add('high', `Filled: ${f.action ?? ''} ${qty(f)} ${side.toUpperCase()} ${String(f.ticker)} @ ${cents(p)}`, t);
     }
     if (primed) {
-      for (const [id, o] of prev.resting) if (!s.resting.has(id)) { const filled = s.fills?.some(f => f.order_id === id); if (!filled) add('med', `Order ended (canceled/expired): ${o.action ?? ''} ${(o.side ?? '').toUpperCase()} ${short(o.ticker)}`, t); }
-      for (const [id, o] of s.resting) if (!prev.resting.has(id)) add('low', `Resting: ${o.action ?? ''} ${qty(o)} ${(o.side ?? '').toUpperCase()} ${short(o.ticker)} @ ${cents(num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars))}`, t);
-      for (const tk of prev.positions.keys()) if (!s.held.has(tk)) add('med', `Position closed: ${short(tk)}`, t);
+      for (const [id, o] of prev.resting) if (!s.resting.has(id)) { const filled = s.fills?.some(f => f.order_id === id); if (!filled) add('med', `Order ended (canceled/expired): ${o.action ?? ''} ${(o.side ?? '').toUpperCase()} ${String(o.ticker)}`, t); }
+      for (const [id, o] of s.resting) if (!prev.resting.has(id)) add('low', `Resting: ${o.action ?? ''} ${qty(o)} ${(o.side ?? '').toUpperCase()} ${String(o.ticker)} @ ${cents(num(o.side === 'no' ? o.no_price_dollars : o.yes_price_dollars))}`, t);
+      for (const tk of prev.positions.keys()) if (!s.held.has(tk)) add('med', `Position closed: ${String(tk)}`, t);
       if (s.balance !== null && prev.balance !== null && Math.abs(s.balance - prev.balance) >= 0.01) add('low', `Cash ${money(prev.balance)} → ${money(s.balance)}`, t);
     }
     for (const [tk, m] of s.markets) {
       const old = prev.markets.get(tk);
       if (primed && old && old.status !== m.status && m.result && (prev.positions.has(tk) || s.held.has(tk))) {
         const p = prev.positions.get(tk) ?? s.held.get(tk), n = num(p?.position_fp) ?? num(p?.position) ?? 0, cost = Math.abs(num(p?.market_exposure_dollars) ?? 0);
-        if (n) { const side = n > 0 ? 'yes' : 'no', won = String(m.result).toLowerCase() === side, pay = won ? Math.abs(n) : 0; add('high', `${won ? 'Won' : 'Lost'}: ${short(tk)} ${side.toUpperCase()} ${Math.abs(n)} · cost ${money(cost)} → ${money(pay)} (${pay - cost >= 0 ? '+' : '-'}${money(Math.abs(pay - cost))})`, t); }
+        if (n) { const side = n > 0 ? 'yes' : 'no', won = String(m.result).toLowerCase() === side, pay = won ? Math.abs(n) : 0; add('high', `${won ? 'Won' : 'Lost'}: ${String(tk)} ${side.toUpperCase()} ${Math.abs(n)} · cost ${money(cost)} → ${money(pay)} (${pay - cost >= 0 ? '+' : '-'}${money(Math.abs(pay - cost))})`, t); }
       }
       if (primed && old && old.status !== m.status && m.status) add(['closed', 'determined', 'finalized', 'settled'].includes(m.status) ? 'high' : 'med', `${short(tk)} is now ${m.status}${m.result ? ' (result ' + m.result + ')' : ''}`, t);
-      const close = Date.parse(m.close_time ?? ''); if (s.held.has(tk) && close && close - t > 0 && close - t <= L.closeSoonMs && !closeWarned.has(tk)) { closeWarned.add(tk); add('high', `${short(tk)} closes in ${Math.round((close - t) / 60000)} min`, t); }
+      const close = Date.parse(m.close_time ?? ''); if (s.held.has(tk) && close && close - t > 0 && close - t <= L.closeSoonMs && !closeWarned.has(tk)) { closeWarned.add(tk); add('high', `${String(tk)} closes in ${Math.round((close - t) / 60000)} min`, t); }
       const p = s.held.get(tk), side = p ? ((num(p.position_fp) ?? num(p.position)) > 0 ? 'yes' : 'no') : 'yes';
       const bid = num(m[side + '_bid_dollars']), ask = num(m[side + '_ask_dollars']), mid = bid !== null && ask !== null ? (bid + ask) / 2 : bid ?? ask;
       if (mid !== null) { const r = reported.get(tk); if (r === undefined) reported.set(tk, mid); else if (Math.abs(mid - r) >= L.moveNote) { const big = Math.abs(mid - r) >= L.moveWake; add(big && p ? 'med' : 'low', `${short(tk)} ${side.toUpperCase()} ${cents(r)} → ${cents(mid)}`, t); reported.set(tk, mid); } }
@@ -160,14 +160,14 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
         const peakNote = pk > avg + 0.01 ? ` (peaked ${cents(pk)}, +${money(peakGainUSD)}; now ${curGainUSD >= 0 ? '+' : ''}${money(curGainUSD)})` : '';
         const ctx = `${tk} (${tierOf}): you hold ${count} ${side.toUpperCase()} at avg ${cents(avg)}, bid/ask now ${cents(bid)}/${cents(ask)}${peakNote}${minsLeft !== null ? `, closes in ${minsLeft}m` : ''}. ${thesis ? 'Original reason: "' + thesis + '". ' : ''}`;
         if (reviewStop) {
-          add('high', `Stop hit on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing, not auto-selling`, t);
+          add('high', `Stop hit on ${String(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing, not auto-selling`, t);
           forceWatch = `STOP-LOSS REVIEW for ${ctx}(past the ${sl}% stop). Re-research live facts now (live spot price vs strike, score, game state, news). If the facts still say this side can win (a winner in a losing position or noisy dip), HOLD. Only if live facts clearly show it loses, SELL all ${count} at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}). Say which and why`;
         } else if (reviewTake) {
-          add('high', `Take-profit zone on ${short(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing`, t);
+          add('high', `Take-profit zone on ${String(tk)} (${tierOf}): ${side.toUpperCase()} ${cents(bid)} vs avg ${cents(avg)} — ${watcherName} reviewing`, t);
           forceWatch = `TAKE-PROFIT REVIEW for ${ctx}(reached ${tp}% take-profit zone). Weigh the gain already on the table against the risk of holding to close. If live facts make this a near-certainty worth riding to $1, HOLD. If momentum can still swing or the remaining upside is not worth risking this profit, SELL (all or partial) at the bid (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}). Say which and why`;
         } else {
           const kind = why === 'profit-floor' ? 'PROFIT-FLOOR REVIEW' : 'PROFIT-PROTECT REVIEW';
-          add('high', `Gain pulling back on ${short(tk)}: ${side.toUpperCase()} peaked ${cents(pk)}, now ${cents(bid)} (avg ${cents(avg)}) — ${watcherName} reviewing`, t);
+          add('high', `Gain pulling back on ${String(tk)}: ${side.toUpperCase()} peaked ${cents(pk)}, now ${cents(bid)} (avg ${cents(avg)}) — ${watcherName} reviewing`, t);
           forceWatch = `${kind} for ${ctx}This position was solidly up and is giving back gains. Check live facts right now: is the remaining upside worth risking the profit left on the table, or could this turn into a loss? If risk is high or close is a coin-flip, SELL now to lock in profit (kalshi sell ${tk} ${side} ${count} <bid> --confirm --by=${byTag}); only HOLD if live facts strongly favor winning. Say which and why`;
         }
         continue;
@@ -175,8 +175,8 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       exiting.set(tk, t);
       try {
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: bid, mode, confirm: true, owner: true, by: 'auto-' + why });
-        add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${short(tk)} @ ${cents(bid)} (avg ${cents(avg)})` : `Auto ${why} blocked on ${short(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
-      } catch (e) { add('high', `Auto ${why} failed on ${short(tk)}: ${String(e?.message ?? e)}`, t); }
+        add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
+      } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }
     }
   }
 

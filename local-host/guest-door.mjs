@@ -385,10 +385,10 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
     } catch (e) { return json(res, e.status ?? 500, { error: e.message }), true; }
   }
   // Trading news for a paper book goes to the chat thread of the member who verified as that book (Google login).
-  async function postForBook(book, text) {
+  async function postForBook(book, text, extra = {}) {
     await ready;
     let n = 0;
-    for (const g of db.guests) if ((await bookOf(g)) === book) { await room(g).post("system", text, { kind: "trading" }); n++; }
+    for (const g of db.guests) if ((await bookOf(g)) === book) { await room(g).post("system", text, { ...extra, kind: "trading" }); n++; }
     return n;
   }
   const pushFor = (id) => (msg) => { const g = db.guests.find((x) => x.id === id); if (g) pushGuest(g, msg).catch(() => {}); };

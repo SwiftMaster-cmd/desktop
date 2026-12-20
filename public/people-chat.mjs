@@ -10,27 +10,67 @@ const post = (path, body) => fetch(path, { method: "POST", headers: { "content-t
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); };
 
-// Kalshi note → kind (drives the badge color).
-const TRADE_LABEL = { won: "WON", lost: "LOST", buy: "BUY", sell: "SELL", skip: "SKIP", pass: "PASS", alert: "ALERT", info: "INFO" };
-// KXBTC15M-26DEC191800-00 → "BTC 15m", KXBTCD-26DEC1919-T46999.99 → "BTC ≥46999.99", game tickers keep their last part; drop words the badge already says.
-export function prettyTrade(t) {
-  return String(t ?? "")
-    .replace(/\b(crypto|sports): (?:BET|PASS): /g, "$1 · ").replace(/^(?:BET|Filled|Won|Lost|PASS):\s*/, "")
-    .replace(/(?:…|\.\.\.)?\bKX([A-Z]+?)(15M)?D?-\d{2}[A-Z]{3}\d{2,6}[A-Z]*-?([A-Z0-9.]*)/g, (_, n, q, rest) => `${n}${q ? " 15m" : ""}${/^T\d/.test(rest) ? " ≥" + rest.slice(1) : rest && !/^\d+$/.test(rest) ? " " + rest : ""}`)
-    .replace(/\s{2,}/g, " ").trim();
+// Kalshi note → plain sentence. Only won/lost carry color; everything else is neutral.
+const COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", ZEC: "Zcash", NEAR: "NEAR", ADA: "Cardano", LTC: "Litecoin" };
+const TICKER = /\bKX[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9.]+)?/g;
+const money = (v) => { const n = Number(String(v).replace(/[^\d.]/g, "")); return Number.isFinite(n) ? "$" + n.toLocaleString("en-US", { maximumFractionDigits: n % 1 > 0.98 || n % 1 < 0.02 ? 0 : 2 }) : v; };
+// Readable market name: the public title when the server attached it, else a decoded ticker.
+export function marketName(ticker, markets) {
+  const m = markets?.[ticker];
+  if (m?.title) {
+    const coin = /^(.+?) price\b/i.exec(m.title)?.[1];
+    if (coin && m.sub) return `${coin} ${m.sub}`;
+    const t = m.title.replace(/\?$/, "");
+    return m.sub && !t.toLowerCase().includes(m.sub.toLowerCase()) ? `${t} · ${m.sub}` : t;
+  }
+  const p = /^KX([A-Z]+?)(15M)?D?-\d{2}[A-Z]{3}\d{2,6}[A-Z]*-?([A-Z0-9.]*)$/.exec(String(ticker));
+  if (!p) return String(ticker);
+  const [, code, quick, rest] = p, coin = COINS[code];
+  if (coin && quick) return `${coin} 15-min`;
+  if (coin && /^T\d/.test(rest)) return `${coin} ${money(Math.round(Number(rest.slice(1))))} or above`;
+  if (coin && /^B\d/.test(rest)) return `${coin} near ${money(rest.slice(1))}`;
+  return coin ? `${coin} ${rest}`.trim() : `${code}${rest && !/^\d+$/.test(rest) ? " " + rest : ""}`;
 }
-export function tradeKind(t) {
-  t = String(t ?? "");
-  if (/\bWon:/.test(t)) return "won";
-  if (/\bLost:|Stop hit|stop-loss/i.test(t)) return "lost";
-  if (/Filled: sell|Auto (stop|take|profit)/i.test(t)) return "sell";
-  if (/Filled: buy/i.test(t)) return "buy";
-  if (/BET:/.test(t)) return /\b(YES|NO) [A-Z0-9][\w.-]+ [\d.]+@\d+¢/.test(t) ? "buy" : "skip";
-  if (/skipped|unfilled|couldn't|failed|rate limited|canceled|expired/i.test(t)) return "skip";
-  if (/\bPASS\b/.test(t)) return "pass";
-  if (/closes in|Take-profit|pulling back/i.test(t)) return "alert";
-  return "info";
+const firstSentence = (s) => { s = String(s).trim(); const m = /^(.{20,160}?[.;])(\s|$)/.exec(s); return m ? m[1].replace(/;$/, ".") : s.length > 160 ? s.slice(0, 157) + "…" : s; };
+const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+const REASONS = [[/rate limit/i, "Kalshi was busy"], [/price moved/i, "price moved"], [/no room|cap/i, "no room left today"], [/cash/i, "not enough cash"]];
+const why = (r) => (REASONS.find(([re]) => re.test(r))?.[1]) ?? String(r).replace(/\.$/, "");
+function betPart(part, nm) {
+  part = part.trim();
+  let m = /^(YES|NO) (KX\S+) ([\d.]+)@(\d+)¢/.exec(part);
+  if (m) return { kind: "buy", text: `Bought ${m[3]} ${m[1]} on ${nm(m[2])} at ${m[4]}¢` };
+  if ((m = /^unfilled (KX\S+) @(\d+)¢\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Order on ${nm(m[1])} at ${m[2]}¢ didn't fill (${why(m[3])}), trying again` };
+  if ((m = /^skipped (KX\S+)\s*\(([^)]*)\)/.exec(part))) return { kind: "skip", text: `Skipped ${nm(m[1])} (${why(m[2])})` };
+  return { kind: "info", text: part.replace(TICKER, (t) => nm(t)) };
 }
+// → { kind, text, lines? } kind ∈ won|lost|buy|sell|skip|pass|alert|watch|info
+export function humanTrade(raw, markets) {
+  const nm = (t) => marketName(t, markets);
+  let t = String(raw ?? "").replace(/^[a-z]{2,20}:\s*/i, "").replace(/^[🎯🔍]\s*/u, "").trim();
+  const who = /^(Claude|Antigravity|Grok|Codex)\b/.exec(t)?.[1];
+  t = t.replace(/^(?:(?:Claude|Antigravity)\s*·\s*)?Kalshi(?: hunt)?\s*[—:-]\s*/i, "");
+  let m;
+  if ((m = /^(Won|Lost): (KX\S+) (YES|NO) ([\d.]+) · cost (\$[\d.]+) → (\$[\d.]+) \(([+-]\$[\d.]+)\)/.exec(t))) return { kind: m[1].toLowerCase(), text: `${m[1]} ${m[7]} on ${nm(m[2])}`, lines: [`${m[4]} ${m[3]} · paid ${m[5]}, paid out ${m[6]}`] };
+  if ((m = /^Filled: (buy|sell) ([\d.]+) (YES|NO) (KX\S+) @ (\d+)¢/.exec(t))) return { kind: m[1], text: `${m[1] === "buy" ? "Bought" : "Sold"} ${m[2]} ${m[3]} on ${nm(m[4])} at ${m[5]}¢`, lines: [`${m[1] === "buy" ? "Cost" : "Got"} about $${((Number(m[2]) * Number(m[5])) / 100).toFixed(2)}`] };
+  if ((m = /^(KX\S+) closes in (\d+) min/.exec(t))) return { kind: "alert", text: `${nm(m[1])} closes in ${m[2]} min` };
+  if ((m = /^(KX\S+) is now closed/.exec(t))) return { kind: "info", text: `${nm(m[1])} closed, waiting for the result` };
+  if ((m = /^Stop hit on (KX\S+)[^:]*: (YES|NO) (\d+)¢ vs avg (\d+)¢/.exec(t))) return { kind: "alert", text: `Stop-loss on ${nm(m[1])}: ${m[2]} fell to ${m[3]}¢ (bought at ${m[4]}¢)`, lines: [t.split(" — ")[1] ?? ""].filter(Boolean) };
+  if ((m = /^(\w+) on watch — (HELD|ACTED): ([\s\S]*)/.exec(t))) return { kind: "watch", text: `${m[1]} ${m[2] === "HELD" ? "is holding" : "acted"}: ${firstSentence(m[3].replace(TICKER, (x) => nm(x)))}` };
+  // Hunter run: optional "lane: " sections, each BET or PASS.
+  const sections = t.split(/\s·\s(?=(?:crypto|sports|[a-z]+): (?:BET|PASS):)/).map((s) => s.trim());
+  if (sections.some((s) => /^(?:[a-z]+: )?(?:BET|PASS):/.test(s))) {
+    const parts = [];
+    for (const s of sections) {
+      const sm = /^(?:([a-z]+): )?(BET|PASS):\s*([\s\S]*)/.exec(s); if (!sm) continue;
+      if (sm[2] === "PASS") parts.push({ kind: "pass", text: `No bet${sm[1] ? " in " + sm[1] : ""}: ${lower(firstSentence(sm[3].replace(TICKER, (x) => nm(x))))}` });
+      else for (const p of sm[3].split(/\s·\s/)) parts.push(betPart(p, nm));
+    }
+    const lead = parts.find((p) => p.kind === "buy") ?? parts.find((p) => p.kind === "skip") ?? parts[0];
+    return { kind: lead.kind, text: lead.text + (parts.length > 1 ? ` (+${parts.length - 1} more)` : ""), lines: parts.length > 1 ? parts.map((p) => p.text) : [] };
+  }
+  return { kind: who ? "watch" : "info", text: firstSentence(t.replace(TICKER, (x) => nm(x))) };
+}
+export const tradeKind = (t) => humanTrade(t).kind;
 export function peoplePromptWithFiles(text, paths) {
   if (!paths.length) return text;
   const prompt = text || "Take a look at the attached file(s).";
@@ -490,10 +530,18 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     if (markup != null) { b.classList.add("pc-rich", "ct-text"); b.innerHTML = markup; }
     // Kalshi notes (hunter, fills, exits) fold into one row: only the newest shows, "+N earlier" opens the rest.
     if (m.kind === "trading") {
-      // Color-coded line: time · badge · short text (full text on tap).
-      const raw = String(m.text ?? ""), kind = tradeKind(raw), clean = raw.replace(/^[a-z]{2,20}:\s*/i, "").replace(/^🎯\s*/u, "").replace(/^(?:(?:Claude|Antigravity)\s*·\s*)?Kalshi(?: hunt)?\s*[—:-]\s*/i, "");
-      const short = prettyTrade(clean); b.title = clean;
-      b.textContent = ""; b.append(el("span", "pc-tk-time", time(m.at)), el("span", "pc-tk pc-tk-" + kind, TRADE_LABEL[kind]), el("span", "pc-tk-text", short));
+      // Plain sentence; tap opens the details in place. Only won/lost are colored.
+      const h = humanTrade(m.text, m.markets), raw = String(m.text ?? "");
+      const tickers = [...new Set(raw.match(/\bKX[A-Z0-9]+-[A-Z0-9]+(?:-[A-Z0-9.]+)?/g) ?? [])];
+      b.textContent = ""; b.title = "";
+      const line = el("div", "pc-tk-line"); line.append(el("span", "pc-tk-time", time(m.at)), el("span", "pc-tk-text", h.text)); b.append(line);
+      const more = el("div", "pc-tk-more");
+      for (const l of h.lines ?? []) if (l && l !== h.text) more.append(el("div", "pc-tk-sub", l));
+      for (const tk of tickers) { const mk = m.markets?.[tk]; more.append(el("div", "pc-tk-kv", `${mk?.title ? mk.title.replace(/\?$/, "") + (mk.sub ? " · " + mk.sub : "") + " — " : ""}${tk}`)); }
+      more.append(el("div", "pc-tk-raw", raw.replace(/^[a-z]{2,20}:\s*/i, "").replace(/^[🎯🔍]\s*/u, "")), el("div", "pc-tk-kv", new Date(m.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })));
+      b.append(more);
+      const kind = h.kind; row.classList.add("pc-trade");
+      if (m.from !== "system") row.addEventListener("click", () => row.classList.toggle("pc-open"));
       row.classList.add("pc-trade-" + kind);
       const pr = prev?.kind === "trading" ? messageRows.get(prev.id) : null;
       const n = pr ? Number(pr.dataset.trades || 1) + 1 : 1, run = pr?.dataset.run || m.id;

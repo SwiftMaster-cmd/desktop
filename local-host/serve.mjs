@@ -246,7 +246,8 @@ memberSpace.startTracking();
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
   const kc = createKalshiConnection(), { createKalshiTrader } = await import('./kalshi/trade.mjs');
   const { antigravityWatch, reviewBetSmart, reviewSwing } = await import('./kalshi/antigravity-watch.mjs');
-  const postTrading = (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner" });
+  const { marketNames } = await import("./kalshi/market-names.mjs");
+  const postTrading = async (text) => peopleChat.post("system", text, { kind: "trading", visibility: "owner", markets: await marketNames(text).catch(() => ({})) });
   // Members' own live watch (fills, closes, and their stopLossPct/takeProfitPct exits) for every member whose hunter is on; slower polling to spare their key.
   (async () => { try {
     const cfg = JSON.parse(await readFile(join(dataDir, "members", "hunters.json"), "utf8").catch(() => "{}"));
@@ -290,7 +291,7 @@ const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "O
   memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b) },
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
   createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
-postMemberHunt = (book, text) => door.postForBook(book, text);
+postMemberHunt = async (book, text) => door.postForBook(book, text, { markets: await (await import("./kalshi/market-names.mjs")).marketNames(text).catch(() => ({})) });
 deliverMailNote = (note) => {
   const body = `${note.subject ? note.subject + " — " : ""}${note.body}`.replace(/\s+/g, " ").trim().slice(0, 180);
   if (note.from !== "owner") notifier.notifyEvent(`mail:${note.id}`, "people", { title: `${note.name} · Note`, body, tag: "people-mail", url: "/?view=claude&chat=people" }).catch(() => {});
