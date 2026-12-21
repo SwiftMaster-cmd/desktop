@@ -130,3 +130,15 @@ test("lane maxOpenPct: each style gets its own budget of the account", async () 
   assert.ok(cost("KXBTC") <= 87 - 45 + 0.01, "favorites: 60% of $145 minus $45 already open"); assert.ok(cost("KXBTC") > 30);
   assert.ok(cost("KXSOL") > 20 && cost("KXSOL") <= (100 + 45 + cost("KXBTC")) * 0.3 + 0.01, "swing: its own 30% budget, not blocked by favorites");
 });
+
+test("dayLossPct: no new bets once the account is down that much today", async () => {
+  const fsm = await import("node:fs"), osm = await import("node:os"), stateDir = fsm.mkdtempSync(osm.tmpdir() + "/dl-");
+  let cash = 100; const orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: cash } }), snapshot: async () => ({ positions: { rows: [] } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 10 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan = { mode: "rule", minPrice: 0.8, dayLossPct: 15 }, now = Date.parse("2026-12-21T15:00:00Z");
+  await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(orders.length, 1);
+  cash = 84; const r = await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) });
+  assert.equal(orders.length, 1); assert.match(r.line, /daily loss limit/); assert.equal(r.quiet, false);
+  const r2 = await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(r2.quiet, true);
+  await huntMember("dl", { kalshi, list: ["[CRYPTO] KXETH15M-26DEC201745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan, stateDir, now: now + 86_400_000, run: async () => ({ text: "" }) }); assert.equal(orders.length, 2, "new day, new start");
+});

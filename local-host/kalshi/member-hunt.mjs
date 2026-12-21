@@ -112,9 +112,29 @@ export async function haikuRun(prompt, { model = "haiku", claudeBin = join(homed
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+// dayLossPct: once the account (cash + money in open bets) is down this % from where it started the day (Central time),
+// no new bets until tomorrow. Open bets still exit on their own rules. State: <home>/.local/state/kalshi-bot/day-start.json.
+async function dayLossStop(book, plan, opts) {
+  const pct = Number(plan.dayLossPct); if (!(pct > 0)) return null;
+  try {
+    const { connection } = (opts.kalshi ?? memberKalshi)(book);
+    const cash = Number((await connection.status("live"))?.account?.balanceUSD) || 0;
+    const rows = (await connection.snapshot("live"))?.positions?.rows ?? [];
+    const value = cash + rows.reduce((a, p) => a + Math.abs(Number(p.market_exposure_dollars) || 0), 0);
+    const day = new Date(opts.now ?? Date.now()).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+    const file = join(opts.stateDir ?? join(memberHome(book), ".local/state/kalshi-bot"), "day-start.json");
+    let st = null; try { st = JSON.parse(await readFile(file, "utf8")); } catch {}
+    if (!st || st.day !== day || !(st.startUSD > 0)) { st = { day, startUSD: value, tripped: false }; await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(st)); }
+    if (value > st.startUSD * (1 - pct / 100)) return null;
+    const first = !st.tripped; if (first) { st.tripped = true; await writeFile(file, JSON.stringify(st)); }
+    return { ok: true, quiet: !first, line: `PASS: daily loss limit hit (down ${(100 - value / st.startUSD * 100).toFixed(0)}% from $${st.startUSD.toFixed(2)} today). No new bets until tomorrow.` };
+  } catch { return null; }
+}
+
 /** A plan with lanes (e.g. crypto + sports, each on its own split) runs one hunt per lane. */
 export async function huntMember(book, opts = {}) {
   let plan = opts.plan ?? (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
+  const stop = await dayLossStop(book, plan, opts); if (stop) return stop;
   if (!Array.isArray(plan.lanes) || !plan.lanes.length) return huntLane(book, { ...opts, plan });
   const { lanes, ...base } = plan, out = [];
   // One market scan shared by every lane (lanes only filter it).
