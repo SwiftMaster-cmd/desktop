@@ -244,3 +244,15 @@ test('swing preset exits: 5% stop from the first bid, trailing take-profit off t
   s2.st.market = { ...s2.st.market, yes_bid_dollars: '0.3700' }; s2.clock.t += 30_000; await s2.live.tick();
   assert.equal(o2.length, 1); assert.equal(o2[0].by, 'auto-stop-loss');
 });
+
+test('sellSlipCents: exits sell within N cents of the bid and retry 10s later instead of dumping into a thin book', async () => {
+  const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: 5, sellSlipCents: 2 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: 0 }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '4.0000' }]; // 40¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.4000' }; await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3700' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1); assert.equal(orders[0].price, 0.35);
+  s.clock.t += 5000; await s.live.tick(); assert.equal(orders.length, 1, 'no retry before 10s');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3600' }; s.clock.t += 6000; await s.live.tick();
+  assert.equal(orders.length, 2); assert.equal(orders[1].price, 0.34);
+});

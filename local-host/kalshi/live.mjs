@@ -131,7 +131,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
     for (const [tk, p] of s.held) {
       const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
       if (!m || m.status !== 'active' || !n || !Number.isFinite(cost) || cost <= 0) continue;
-      if (t - (exiting.get(tk) ?? 0) < 60_000 || swingOwned(home).has(tk)) continue; // swing positions exit on the swing trader's own rules
+      if (t - (exiting.get(tk) ?? 0) < (num(R.sellSlipCents) !== null ? 10_000 : 60_000) || swingOwned(home).has(tk)) continue; // tight sells retry every 10s // swing positions exit on the swing trader's own rules
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
       if (bid === null || bid <= 0 || bid >= 1) continue;
       // stopByMin: [{min, pct}] — the stop tightens as the close nears (first step with minutes left <= min); otherwise stopLossPct.
@@ -210,7 +210,8 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       try {
         // Exits must fill: an IOC at the exact bid misses whenever the price is falling (0/54 sold on Dec 20). The limit is a floor;
         // Kalshi still fills at the best bids available, so the room below is only used if the book really is that low.
-        const floor = Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? (R.smartStop === true ? Math.max(0.05, bid * 0.08) : Math.max(0.10, bid * 0.15)) : 0.03)) * 100) / 100);
+        const slipC = num(R.sellSlipCents); // sellSlipCents: sell within N¢ of the best bid only; unfilled → retried 10s later at the new bid
+        const floor = slipC !== null ? Math.max(0.01, Math.round((bid - slipC / 100) * 100) / 100) : Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? (R.smartStop === true ? Math.max(0.05, bid * 0.08) : Math.max(0.10, bid * 0.15)) : 0.03)) * 100) / 100);
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: floor, mode, confirm: true, owner: true, by: 'auto-' + why });
         add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (floor ${cents(floor)}, avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
       } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }
