@@ -119,12 +119,23 @@ export async function huntMember(book, opts = {}) {
   const { lanes, ...base } = plan, out = [];
   // One market scan shared by every lane (lanes only filter it).
   const list = opts.list ?? await candidates({ fetchImpl: opts.fetchImpl ?? fetch, now: opts.now ?? Date.now(), skip: new Set(), includeParlays: base.parlays === true, ...(base.hours ? { hours: base.hours } : {}), ...(base.minVolume != null ? { minVol: base.minVolume } : {}), minAsk: 0.01 });
-  for (const lane of lanes) { const r = await huntLane(book, { ...opts, list: [...list], plan: { ...base, ...lane } }).catch((e) => ({ ok: false, line: `couldn't finish: ${String(e.message).slice(0, 100)}` })); out.push({ name: lane.name ?? lane.sleeve ?? "lane", ...r }); }
+  // maxOpenPct on a lane: total money open in that lane's price band (its min..max price ±10¢) stays under N% of the account
+  // (cash + open positions). Lets two styles (e.g. 80%+ favorites and 30–50¢ swings) run side by side with separate budgets.
+  let held = null;
+  if (lanes.some((l) => Number(l?.maxOpenPct) > 0)) { try { const snap = await (opts.kalshi ?? memberKalshi)(book).connection.snapshot("live"); held = (snap?.positions?.rows ?? []).map((p) => { const n = Math.abs(Number(p.position_fp ?? p.position) || 0), c = Math.abs(Number(p.market_exposure_dollars) || 0); return n > 0 && c > 0 ? { avg: c / n, cost: c } : null; }).filter(Boolean); } catch { held = null; } }
+  for (const lane of lanes) {
+    const lp = { ...base, ...lane }, lo = (Number(lp.minPrice) || 0) - 0.1, hi = (Number(lp.maxPrice) || 0.99) + 0.1;
+    const band = held && Number(lp.maxOpenPct) > 0 ? { openUSD: held.filter((h) => h.avg >= lo && h.avg <= hi).reduce((a, h) => a + h.cost, 0), allOpenUSD: held.reduce((a, h) => a + h.cost, 0) } : null;
+    if (Number(lp.maxOpenPct) > 0 && !band) { out.push({ name: lane.name ?? lane.sleeve ?? "lane", ok: true, quiet: true, line: "PASS: couldn't read open bets for the lane budget." }); continue; }
+    const r = await huntLane(book, { ...opts, list: [...list], plan: lp, band }).catch((e) => ({ ok: false, line: `couldn't finish: ${String(e.message).slice(0, 100)}` }));
+    if (held && r?.picks?.length) for (const pk of r.picks) held.push({ avg: Number(pk.price) || 0.5, cost: (Number(pk.count) || 0) * (Number(pk.price) || 0) });
+    out.push({ name: lane.name ?? lane.sleeve ?? "lane", ...r });
+  }
   const loud = out.filter((r) => !r.quiet);
   return { ok: out.every((r) => r.ok !== false), quiet: !loud.length, line: (loud.length ? loud : out).map((r) => `${r.name}: ${r.line}`).join(" · ").slice(0, 500), picks: out.flatMap((r) => r.picks ?? []) };
 }
 
-async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false } = {}) {
+async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
   if (allowance && plan.mode !== "rule") { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
@@ -143,7 +154,10 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   const acct = (await connection.status("live"))?.account ?? {};
   const cashUSD = Number(acct.balanceUSD) || 0;
   // floorUSD: never spend cash below this line, so even if every open bet went to zero the account keeps at least the floor.
-  const floorUSD = Math.max(0, Number(plan.floorUSD) || 0), freeUSD = Math.max(0, cashUSD - floorUSD);
+  const floorUSD = Math.max(0, Number(plan.floorUSD) || 0);
+  const bandRoom = band ? Math.max(0, (cashUSD + band.allOpenUSD) * Number(plan.maxOpenPct) / 100 - band.openUSD) : Infinity;
+  if (band && bandRoom < 0.5) return { ok: true, quiet: true, line: `PASS: this lane's ${plan.maxOpenPct}% budget is in use ($${band.openUSD.toFixed(2)} open).` };
+  const freeUSD = Math.min(bandRoom, Math.max(0, cashUSD - floorUSD));
   if (floorUSD > 0 && freeUSD < 0.5) return { ok: true, quiet: true, line: `PASS: cash $${cashUSD.toFixed(2)} is at the $${floorUSD.toFixed(0)} floor; no new bets.` };
   const raw = trader.rules?.() ?? {};
   const laneRules = plan.sleeve ? (raw.splits ?? []).find((x) => x.name === plan.sleeve)?.rules ?? {} : {};

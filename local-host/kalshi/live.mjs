@@ -126,27 +126,31 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
   async function autoExits(s) {
     if (!trader || !s.held.size) return;
     let R; try { R = trader.rules(); } catch { return; }
-    const sl = num(R.stopLossPct), tp = num(R.takeProfitPct); if (!R.approved || (!(sl > 0) && !(tp > 0) && !Array.isArray(R.stopByMin))) return;
+    const sl = num(R.stopLossPct), tp = num(R.takeProfitPct); if (!R.approved || (!(sl > 0) && !(tp > 0) && !Array.isArray(R.stopByMin) && !R.swingExits)) return;
     const t = now();
     for (const [tk, p] of s.held) {
       const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
       if (!m || m.status !== 'active' || !n || !Number.isFinite(cost) || cost <= 0) continue;
-      if (t - (exiting.get(tk) ?? 0) < (num(R.sellSlipCents) !== null ? 10_000 : 60_000) || swingOwned(home).has(tk)) continue; // tight sells retry every 10s // swing positions exit on the swing trader's own rules
+      if (t - (exiting.get(tk) ?? 0) < (num(R.sellSlipCents ?? R.swingExits?.sellSlipCents) !== null ? 10_000 : 60_000) || swingOwned(home).has(tk)) continue; // tight sells retry every 10s // swing positions exit on the swing trader's own rules
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
+      // swingExits: positions bought under swingMaxAvg (default 60¢) exit on their own rules (e.g. 5% stop + trailing take),
+      // so favorites and swing bets can run side by side on one account. Other positions use the account rules.
+      const Rp = R.swingExits && typeof R.swingExits === 'object' && avg < (num(R.swingMaxAvg) ?? 0.6) ? { ...R, ...R.swingExits } : R;
+      const sl = num(Rp.stopLossPct), tp = num(Rp.takeProfitPct);
       if (bid === null || bid <= 0 || bid >= 1) continue;
       // stopByMin: [{min, pct}] — the stop tightens as the close nears (first step with minutes left <= min); otherwise stopLossPct.
-      const minsToClose = (Date.parse(m.close_time ?? '') - t) / 60_000, stepSl = Array.isArray(R.stopByMin) && Number.isFinite(minsToClose) ? [...R.stopByMin].sort((x, y) => x.min - y.min).find(x => minsToClose <= x.min)?.pct : undefined;
+      const minsToClose = (Date.parse(m.close_time ?? '') - t) / 60_000, stepSl = Array.isArray(Rp.stopByMin) && Number.isFinite(minsToClose) ? [...Rp.stopByMin].sort((x, y) => x.min - y.min).find(x => minsToClose <= x.min)?.pct : undefined;
       const slx = num(stepSl) ?? sl;
       // flat: % of the price paid. risk (default): stop = lose sl% of the room to the nearer edge (min(avg, 1-avg)), so a 70¢ favorite
       // gets a tight stop and a 30¢ longshot a proportionate one; take-profit = capture tp% of the remaining upside (1-avg), always reachable.
-      const risk = R.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
+      const risk = Rp.exitMode !== 'flat', room = Math.min(avg, 1 - avg);
       // Spread-aware stop (Dec 20: six crypto buys were stopped out 8–41s after filling because the bid sat 5–30¢ under the price paid):
       // measure from the first bid seen after entry (not the ask paid), keep the line at least 5¢ under it, and give a new position 60s.
       // Opt-in (rules.smartStop = true); off = the standard stop measured from the price paid.
-      const smart = R.smartStop === true, pk0 = peaks.get(tk), base = smart || R.stopFrom === 'bid' ? Math.min(avg, pk0?.firstBid ?? avg) : avg, graceMs = smart ? 60_000 : Math.max(0, Number(R.stopGraceSec) || 0) * 1000, young = graceMs > 0 && pk0 && t - pk0.firstAt < graceMs; // stopGraceSec: no stop-loss sell this soon after a buy
+      const smart = Rp.smartStop === true, pk0 = peaks.get(tk), base = smart || Rp.stopFrom === 'bid' ? Math.min(avg, pk0?.firstBid ?? avg) : avg, graceMs = smart ? 60_000 : Math.max(0, Number(Rp.stopGraceSec) || 0) * 1000, young = graceMs > 0 && pk0 && t - pk0.firstAt < graceMs; // stopGraceSec: no stop-loss sell this soon after a buy
       const stopRaw = risk ? base - room * slx / 100 : base * (1 - slx / 100), stopAt = smart ? Math.min(stopRaw, base - 0.05) : stopRaw, takeAt = risk ? avg + (1 - avg) * tp / 100 : avg * (1 + tp / 100);
       const tierOf = avg < 0.35 ? 'longshot' : avg <= 0.65 ? 'tossup' : 'favorite';
-      const reviewTiers = R.stopReview === undefined ? ['longshot'] : R.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(R.stopReview) ? R.stopReview : [];
+      const reviewTiers = Rp.stopReview === undefined ? ['longshot'] : Rp.stopReview === 'all' ? ['longshot', 'tossup', 'favorite'] : Array.isArray(Rp.stopReview) ? Rp.stopReview : [];
       const tierReviewed = watch && (reviewTiers.includes(tierOf) || reviewTiers.includes('all'));
       const pk = Math.max(peaks.get(tk)?.peakBid ?? avg, bid);
       const peakGainC = pk - avg, peakGainUSD = peakGainC * count, curGainUSD = (bid - avg) * count, dropFromPeak = pk - bid;
@@ -155,7 +159,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const hitProfitFloor = tierReviewed && (peakGainC >= 0.12 || peakGainUSD >= 2.0) && bid <= avg + 0.03 && bid >= avg - 0.02;
       // trailPct: once a position is up at least trailMinPct% of the price paid (min 2¢), sell when the bid gives back trailPct% of
       // the best gain it reached (peak 50¢ on a 40¢ buy, trail 30 → sells at 47¢). Code sells; no review.
-      const trail = num(R.trailPct), trailed = trail > 0 && peakGainC >= Math.max(0.02, avg * (num(R.trailMinPct) ?? 0) / 100) - 1e-9 && dropFromPeak >= peakGainC * trail / 100 - 1e-9 && bid > avg;
+      const trail = num(Rp.trailPct), trailed = trail > 0 && peakGainC >= Math.max(0.02, avg * (num(Rp.trailMinPct) ?? 0) / 100) - 1e-9 && dropFromPeak >= peakGainC * trail / 100 - 1e-9 && bid > avg;
       const why = slx > 0 && !young && bid <= stopAt + 1e-9 ? 'stop-loss'
         : tp > 0 && bid >= takeAt - 1e-9 ? 'take-profit'
         : trailed ? 'trail-profit'
@@ -165,11 +169,11 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       if (!why) continue;
       // Still a likely winner (owner, Dec 20: "it was still above 60%"): a stop-loss doesn't sell while the held side bids at or
       // above rules.stopHoldPct (default 60). Below that line the stop works as before. null/0 = off.
-      { const hold = num(R.stopHoldPct); if (why === 'stop-loss' && hold > 0 && bid >= hold / 100 - 1e-9) continue; }
+      { const hold = num(Rp.stopHoldPct); if (why === 'stop-loss' && hold > 0 && bid >= hold / 100 - 1e-9) continue; }
       // 15-min crypto: the contract price swings with every tick, but the bet only pays on where the coin ends vs its target.
       // While the live coin price is still on our side of the target, a stop-loss is noise (Dec 20: BTC Up and HYPE Down were
       // stopped out for -$109 and both settled our way) — hold. Once the coin crosses the target, the stop applies as usual.
-      if (why === 'stop-loss' && R.smartStop === true) {
+      if (why === 'stop-loss' && Rp.smartStop === true) {
         const prod = CRYPTO_SPOT[String(tk).split('-')[0]], target = num(m.floor_strike) ?? num(String(m.yes_sub_title ?? '').replace(/[^0-9.]/g, ''));
         if (prod && target > 0) {
           let spot = null; try { spot = num(await spotPrice(prod)); } catch {}
@@ -180,7 +184,7 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
         }
       }
       // Situational review for stops, profit pullbacks, and take-profit zones on covered tiers.
-      const reviewTake = why === 'take-profit' && tierReviewed && R.takeReview !== false;
+      const reviewTake = why === 'take-profit' && tierReviewed && Rp.takeReview !== false;
       const reviewStop = why === 'stop-loss' && tierReviewed;
       const reviewGain = (why === 'profit-pullback' || why === 'profit-floor') && tierReviewed;
       if (reviewStop || reviewTake || reviewGain) {
@@ -210,8 +214,8 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       try {
         // Exits must fill: an IOC at the exact bid misses whenever the price is falling (0/54 sold on Dec 20). The limit is a floor;
         // Kalshi still fills at the best bids available, so the room below is only used if the book really is that low.
-        const slipC = num(R.sellSlipCents); // sellSlipCents: sell within N¢ of the best bid only; unfilled → retried 10s later at the new bid
-        const floor = slipC !== null ? Math.max(0.01, Math.round((bid - slipC / 100) * 100) / 100) : Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? (R.smartStop === true ? Math.max(0.05, bid * 0.08) : Math.max(0.10, bid * 0.15)) : 0.03)) * 100) / 100);
+        const slipC = num(Rp.sellSlipCents); // sellSlipCents: sell within N¢ of the best bid only; unfilled → retried 10s later at the new bid
+        const floor = slipC !== null ? Math.max(0.01, Math.round((bid - slipC / 100) * 100) / 100) : Math.max(0.01, Math.round((bid - (why === 'stop-loss' ? (Rp.smartStop === true ? Math.max(0.05, bid * 0.08) : Math.max(0.10, bid * 0.15)) : 0.03)) * 100) / 100);
         const r = await trader.order({ action: 'sell', outcome: side, ticker: tk, count, price: floor, mode, confirm: true, owner: true, by: 'auto-' + why });
         add('high', r.sent ? `Auto ${why}: sold ${r.filled ?? 0}/${count} ${side.toUpperCase()} ${String(tk)} @ ${cents(bid)} (floor ${cents(floor)}, avg ${cents(avg)})` : `Auto ${why} blocked on ${String(tk)}: ${(r.blocked ?? []).join('; ')}`, t);
       } catch (e) { add('high', `Auto ${why} failed on ${String(tk)}: ${String(e?.message ?? e)}`, t); }

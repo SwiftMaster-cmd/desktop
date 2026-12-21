@@ -119,3 +119,14 @@ test("floorUSD: bets only use cash above the floor, and stop at it", async () =>
   cash = 50.2; const r = await huntMember("fl2", { kalshi, list, run: async () => ({ text: "" }), plan });
   assert.equal(orders.length, 1); assert.match(r.line, /at the \$50 floor/);
 });
+
+test("lane maxOpenPct: each style gets its own budget of the account", async () => {
+  const orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 100 } }), snapshot: async () => ({ positions: { rows: [{ position_fp: "50", market_exposure_dollars: "45" }] } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 1000 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 40/41¢ | vol 9 | ends x", "[CRYPTO] KXBTC15M-26DEC191745-45 | up | YES 90/91¢ | vol 9 | ends x"];
+  const plan = { mode: "rule", slipCents: 0, lanes: [{ name: "fav", minPrice: 0.8, maxPrice: 0.99, maxOpenPct: 60 }, { name: "swing", minPrice: 0.3, maxPrice: 0.5, maxOpenPct: 30 }] };
+  await huntMember("bb", { kalshi, list, run: async () => ({ text: "" }), plan, now: Date.now() });
+  const cost = (t) => orders.filter((o) => o.ticker.startsWith(t)).reduce((a, o) => a + Number(o.count) * o.price, 0);
+  assert.ok(cost("KXBTC") <= 87 - 45 + 0.01, "favorites: 60% of $145 minus $45 already open"); assert.ok(cost("KXBTC") > 30);
+  assert.ok(cost("KXSOL") > 20 && cost("KXSOL") <= (100 + 45 + cost("KXBTC")) * 0.3 + 0.01, "swing: its own 30% budget, not blocked by favorites");
+});

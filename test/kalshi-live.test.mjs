@@ -256,3 +256,17 @@ test('sellSlipCents: exits sell within N cents of the bid and retry 10s later in
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.3600' }; s.clock.t += 6000; await s.live.tick();
   assert.equal(orders.length, 2); assert.equal(orders[1].price, 0.34);
 });
+
+test('swingExits: cheap positions use the swing exits, favorites keep the account stop', async () => {
+  const orders = []; const R = { approved: true, stopLossPct: 50, swingExits: { exitMode: 'flat', stopLossPct: 5, stopByMin: null } };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '4.0000' }]; // 40¢ swing
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.4000' }; await s.live.tick();
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3700' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1, '40¢ → 37¢ is past the 5% swing stop');
+  const o2 = []; const s2 = setup({ trader: { rules: () => R, order: async o => { o2.push(o); return { sent: true, filled: o.count }; } } });
+  s2.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '9.0000' }]; // 90¢ favorite
+  s2.st.market = { ...s2.st.market, yes_bid_dollars: '0.9000' }; await s2.live.tick();
+  s2.st.market = { ...s2.st.market, yes_bid_dollars: '0.8600' }; s2.clock.t += 3000; await s2.live.tick();
+  assert.equal(o2.length, 0, '90¢ → 86¢ is inside the 50% risk stop (85¢)');
+});
