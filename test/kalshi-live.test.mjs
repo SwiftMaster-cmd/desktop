@@ -228,3 +228,19 @@ test('stopHoldPct: no stop-loss while the held side still bids at or above the l
   s.st.market = { ...s.st.market, yes_bid_dollars: '0.5500' }; s.clock.t += 61_000; await s.live.tick();
   assert.equal(orders.length, 1, 'under 60%: the stop sells'); assert.equal(orders[0].by, 'auto-stop-loss');
 });
+
+test('swing preset exits: 5% stop from the first bid, trailing take-profit off the peak', async () => {
+  const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: 5, stopFrom: 'bid', stopGraceSec: 20, trailPct: 30, trailMinPct: 10, takeProfitPct: 60 };
+  const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+  const s = setup({ trader }); s.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '4.0000' }]; // paid 40¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3900', yes_ask_dollars: '0.4000' }; await s.live.tick(); // first bid 39¢ → stop 37.05¢
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.3800' }; s.clock.t += 30_000; await s.live.tick(); assert.equal(orders.length, 0, '38¢: the spread alone does not stop it');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.5000' }; s.clock.t += 3000; await s.live.tick(); assert.equal(orders.length, 0, 'rising: hold');
+  s.st.market = { ...s.st.market, yes_bid_dollars: '0.4700' }; s.clock.t += 3000; await s.live.tick();
+  assert.equal(orders.length, 1, 'gave back 30% of the 10¢ peak gain'); assert.equal(orders[0].by, 'auto-trail-profit');
+  const o2 = []; const R2 = { ...R }; const s2 = setup({ trader: { rules: () => R2, order: async o => { o2.push(o); return { sent: true, filled: o.count }; } } });
+  s2.st.positions = [{ ticker: 'KX-A', position_fp: '10.00', market_exposure_dollars: '4.0000' }];
+  s2.st.market = { ...s2.st.market, yes_bid_dollars: '0.3900', yes_ask_dollars: '0.4000' }; await s2.live.tick();
+  s2.st.market = { ...s2.st.market, yes_bid_dollars: '0.3700' }; s2.clock.t += 30_000; await s2.live.tick();
+  assert.equal(o2.length, 1); assert.equal(o2[0].by, 'auto-stop-loss');
+});
