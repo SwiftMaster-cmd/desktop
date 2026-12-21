@@ -6,6 +6,8 @@ import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 
 export const planFile = (home = homedir()) => join(home, ".local/share/kalshi-bot/hunt-plan.json");
+// A list may arrive as a JSON array string ('["KXDOGE","KXGOLD"]'); parse it instead of splitting it into bracketed junk.
+const listOf = (v) => { const s = String(v).trim(); if (s.startsWith("[")) { try { const a = JSON.parse(s); if (Array.isArray(a)) return a; } catch {} } return s.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")); };
 const KEYS = { on: "boolean", everyMin: "number", maxRunsPerDay: "number", maxPicks: "number", minEdge: "number", maxPerBetUSD: "number", maxPerBetPct: "number", maxPerRunUSD: "number", hours: "number", minVolume: "number", minPrice: "number", maxPrice: "number", parlays: "boolean", minCloseMin: "number", maxCloseMin: "number", onlySports: "list", excludeTickers: "list", priceByMin: "steps", excludeSports: "list", lanes: "lanes", model: "string", mode: "string", sleeve: "string", slipCents: "number", playbook: "string" };
 
 export function readPlan(home) { try { return JSON.parse(readFileSync(planFile(home), "utf8")); } catch { return {}; } }
@@ -16,7 +18,7 @@ export function writePlan(home, patch = {}) {
   for (const [k, v] of Object.entries(patch ?? {})) {
     if (!(k in KEYS)) continue;
     if (v === null || v === "") { delete plan[k]; continue; }
-    const t = KEYS[k], val = t === "steps" ? (Array.isArray(v) ? v.map((x) => Array.isArray(x) ? { min: Number(x[0]), price: Number(x[1]) } : { min: Number(x?.min), price: Number(x?.price) }).filter((x) => x.min > 0 && x.price >= 0.5 && x.price <= 0.99).sort((a, b) => a.min - b.min).slice(0, 8) : null) : t === "number" ? Number(v) : t === "boolean" ? v === true || v === "true" : t === "lanes" ? (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, 6).map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k === "name" || (k in KEYS && k !== "lanes")))) : null) : t === "list" ? (Array.isArray(v) ? v : String(v).split(",")).map((x) => String(x).trim().toUpperCase()).filter(Boolean).slice(0, 20) : String(v).slice(0, 8000);
+    const t = KEYS[k], val = t === "steps" ? (Array.isArray(v) ? v.map((x) => Array.isArray(x) ? { min: Number(x[0]), price: Number(x[1]) } : { min: Number(x?.min), price: Number(x?.price) }).filter((x) => x.min > 0 && x.price >= 0.5 && x.price <= 0.99).sort((a, b) => a.min - b.min).slice(0, 8) : null) : t === "number" ? Number(v) : t === "boolean" ? v === true || v === "true" : t === "lanes" ? (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, 6).map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k === "name" || (k in KEYS && k !== "lanes")))) : null) : t === "list" ? (Array.isArray(v) ? v : listOf(v)).map((x) => String(x).trim().toUpperCase()).filter(Boolean).slice(0, 20) : String(v).slice(0, 8000);
     if (t === "number" && !Number.isFinite(val)) continue;
     if (t === "steps" && !val?.length) continue;
     plan[k] = val;

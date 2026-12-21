@@ -95,3 +95,16 @@ test("maxPerBetPct: a small-coin lane bets a smaller share of cash at a lower pr
   await huntMember("ss", { kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.75, slipCents: 2, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], excludeTickers: ["KXSOL"] }, { name: "small", onlySports: ["CRYPTO"], excludeTickers: ["KXBTC"], minPrice: 0.6, maxPerBetPct: 25 }] } });
   assert.deepEqual(orders.map((o) => [o.ticker, Number(o.count)]), [["KXSOL15M-26DEC191745-45", 37]]); // $25 / (65¢ + 2¢)
 });
+
+import { writePlan as _wp, readPlan as _rp } from "../local-host/kalshi/hunt-plan.mjs";
+import { mkdtempSync as _mk } from "node:fs";
+import { tmpdir as _td } from "node:os";
+import _t from "node:test";
+import _a from "node:assert/strict";
+_t("excludeTickers given as a JSON array string is parsed, not split into bracketed junk", () => {
+  const d = _mk(_td() + "/hp-");
+  _wp(d, { excludeTickers: '["KXDOGE","KXGOLD","KXWTI"]' });
+  _a.deepEqual(_rp(d).excludeTickers, ["KXDOGE", "KXGOLD", "KXWTI"]);
+  _wp(d, { excludeTickers: "kxa, KXB" });
+  _a.deepEqual(_rp(d).excludeTickers, ["KXA", "KXB"]);
+});
