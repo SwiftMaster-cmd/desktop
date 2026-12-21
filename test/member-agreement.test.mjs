@@ -52,3 +52,15 @@ test("door: a guest can't chat until they accept; then they can", async () => {
     assert.equal((await call(P, "/door/agreement-gate.mjs")).status, 200);
   } finally { pub.closeAllConnections(); own.closeAllConnections(); pub.close(); own.close(); await rm(dataDir, { recursive: true, force: true }); }
 });
+
+test("agreement: the owner sees a member's Kalshi only after they accept the version that says so", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agree-share-"));
+  try {
+    const a = createAgreements({ file: join(dir, "agreements.json") }); await a.ready;
+    assert.equal(a.sharesWithOwner("gabe"), false);
+    assert.match(agreementText("Boss").points.map((p) => p.join(" ")).join(" "), /Boss can see your Kalshi/);
+    await a.accept("book:gabe", { version: AGREEMENT_VERSION, confirms: all() });
+    assert.equal(a.sharesWithOwner("gabe"), true);
+    assert.equal(a.sharesWithOwner("dan"), false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -5,7 +5,9 @@
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
-export const AGREEMENT_VERSION = "2026-12-20";
+export const AGREEMENT_VERSION = "2026-12-21";
+// Accepting this version (or later) is what lets the owner see a member's Kalshi (balance, open bets, bot trades).
+export const SHARE_SINCE = "2026-12-21";
 
 export const agreementText = (owner = "the owner") => ({
   version: AGREEMENT_VERSION,
@@ -17,6 +19,7 @@ export const agreementText = (owner = "the owner") => ({
     ["Not financial advice", "The app and its AIs share ideas and automation; you choose to use them. Trades and bets can lose everything you put in. Past results don't predict future ones."],
     ["No guarantees", `Bugs, outages, wrong data or AI mistakes can cause losses. You use it at your own risk and won't hold ${owner} responsible for losses.`],
     ["You're allowed to", "You're 18 or older, allowed to use Kalshi (or your broker) where you live, and you follow their rules."],
+    [`${owner} can see your Kalshi`, `${owner} runs this, so to keep the bots working ${owner} can see your Kalshi balance, open bets and what the bot traded. Never your key, and ${owner} can't move your money.`],
     ["Keep it to yourself", "Don't copy or share the system's rules, prompts or code."],
   ],
   keys: [
@@ -52,5 +55,7 @@ export function createAgreements({ file, now = () => Date.now() } = {}) {
       return db.people[key];
     },
     list: () => ({ ...db.people }),
+    /** the member accepted a version that includes owner visibility */
+    sharesWithOwner: (book) => String(db.people[`book:${book}`]?.version ?? "") >= SHARE_SINCE,
   };
 }

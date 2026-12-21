@@ -339,6 +339,20 @@ const server = createServer(async (req, res) => {
     else if ((req.url.startsWith("/local/door") || /^\/local\/people[^?]*\?(.*&)?room=/.test(req.url)) && (await refreshPeopleNames(), await door.ownerHandle(req, res))) return; // guests from the public door
     else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
+    // Owner view of members' Kalshi: only for members who accepted the agreement version that says the owner can see it.
+    if(req.url.split('?')[0]==='/local/kalshi/members'&&req.method==='GET'){
+      const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');const send=(c,b)=>{res.writeHead(c,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(b));};
+      if(denied)return send(403,{error:denied});
+      await agreements.ready;const { readdirSync } = await import('node:fs');const root=memberKalshiMod.MEMBER_ROOT();let books=[];try{books=readdirSync(root).filter(b=>/^[a-z]{2,20}$/.test(b)&&b!=='owner');}catch{}
+      const out=await Promise.all(books.map(async(book)=>{
+        if(!agreements.sharesWithOwner(book))return{book,shared:false};
+        try{const { connection }=memberKalshiMod.memberKalshi(book);const snap=await connection.snapshot('live');
+          let cash=snap.account?.balanceUSD??null;try{const a=await connection.tradeAccess('live');cash=[...(await a.writer.shardBalances(a.subaccount)).values()].reduce((x,y)=>x+y,0);}catch{}
+          return{book,shared:true,connected:!!snap.connected,cashUSD:cash,positionsValueUSD:snap.account?.portfolioValueUSD??null,positions:(snap.positions?.rows??[]).filter(r=>Number(r.position_fp??r.position)).map(r=>({ticker:r.ticker,count:Number(r.position_fp??r.position),exposureUSD:Number(r.market_exposure_dollars??0)}))};}
+        catch(e){return{book,shared:true,connected:false,error:String(e.message).slice(0,120)};}
+      }));
+      return send(200,{members:out});
+    }
     if(req.url.split('?')[0]==='/local/rooms/active'&&req.method==='GET'){res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({runs:Array.from({length:peopleRunsActive()},()=>({}))}));return;}
     if(req.url.split('?')[0]==='/local/update-status'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');
