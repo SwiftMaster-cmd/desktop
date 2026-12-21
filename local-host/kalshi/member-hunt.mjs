@@ -142,11 +142,14 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (rules.stopped || !rules.approved) return { ok: false, line: `PASS: ${name}'s Kalshi is stopped or not approved.` };
   const acct = (await connection.status("live"))?.account ?? {};
   const cashUSD = Number(acct.balanceUSD) || 0;
+  // floorUSD: never spend cash below this line, so even if every open bet went to zero the account keeps at least the floor.
+  const floorUSD = Math.max(0, Number(plan.floorUSD) || 0), freeUSD = Math.max(0, cashUSD - floorUSD);
+  if (floorUSD > 0 && freeUSD < 0.5) return { ok: true, quiet: true, line: `PASS: cash $${cashUSD.toFixed(2)} is at the $${floorUSD.toFixed(0)} floor; no new bets.` };
   const raw = trader.rules?.() ?? {};
   const laneRules = plan.sleeve ? (raw.splits ?? []).find((x) => x.name === plan.sleeve)?.rules ?? {} : {};
-  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, Number(plan.maxPerBetPct) > 0 ? cashUSD * Number(plan.maxPerBetPct) / 100 : Infinity, cashUSD));
+  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, Number(plan.maxPerBetPct) > 0 ? cashUSD * Number(plan.maxPerBetPct) / 100 : Infinity, cashUSD, freeUSD));
   const dayLeft = raw.maxDayUSD != null ? Math.max(0, Number(raw.maxDayUSD) - Number(rules.spent?.todayUSD ?? 0)) : cashUSD;
-  const roomUSD = Math.min(cashUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
+  const roomUSD = Math.min(cashUSD, freeUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;

@@ -108,3 +108,14 @@ _t("excludeTickers given as a JSON array string is parsed, not split into bracke
   _wp(d, { excludeTickers: "kxa, KXB" });
   _a.deepEqual(_rp(d).excludeTickers, ["KXA", "KXB"]);
 });
+
+test("floorUSD: bets only use cash above the floor, and stop at it", async () => {
+  const orders = []; let cash = 70;
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: cash } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 100 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 40/41¢ | vol 9 | ends x"];
+  const plan = { mode: "rule", minPrice: 0.3, maxPrice: 0.5, slipCents: 2, floorUSD: 50 };
+  await huntMember("fl", { kalshi, list, run: async () => ({ text: "" }), plan });
+  assert.equal(orders.length, 1); assert.ok(Number(orders[0].count) * orders[0].price <= 20.01, "spends at most $20 (70 - 50)");
+  cash = 50.2; const r = await huntMember("fl2", { kalshi, list, run: async () => ({ text: "" }), plan });
+  assert.equal(orders.length, 1); assert.match(r.line, /at the \$50 floor/);
+});
