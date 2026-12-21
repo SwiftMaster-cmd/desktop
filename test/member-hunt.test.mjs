@@ -142,3 +142,13 @@ test("dayLossPct: no new bets once the account is down that much today", async (
   const r2 = await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(r2.quiet, true);
   await huntMember("dl", { kalshi, list: ["[CRYPTO] KXETH15M-26DEC201745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan, stateDir, now: now + 86_400_000, run: async () => ({ text: "" }) }); assert.equal(orders.length, 2, "new day, new start");
 });
+
+test("activeHours: no new bets outside the Central-time window", async () => {
+  const orders = [];
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 50 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 5 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
+  const list = ["[NHL] KXNHLGAME-26DEC21BOSNJ-BOS | Boston | YES 85/86¢ | vol 9 | ends x"], plan = { mode: "rule", minPrice: 0.8, activeHours: [8, 24] };
+  const night = await huntMember("ah", { kalshi, list, plan, now: Date.parse("2026-12-21T06:30:00Z"), run: async () => ({ text: "" }) });
+  assert.equal(orders.length, 0); assert.match(night.line, /outside betting hours/);
+  await huntMember("ah", { kalshi, list, plan, now: Date.parse("2026-12-21T16:30:00Z"), run: async () => ({ text: "" }) });
+  assert.equal(orders.length, 1);
+});

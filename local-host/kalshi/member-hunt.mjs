@@ -134,6 +134,12 @@ async function dayLossStop(book, plan, opts) {
 /** A plan with lanes (e.g. crypto + sports, each on its own split) runs one hunt per lane. */
 export async function huntMember(book, opts = {}) {
   let plan = opts.plan ?? (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
+  // activeHours [start, end] in Central time (24h): no new bets outside it (Dec 21: thin overnight markets did most of the damage).
+  if (Array.isArray(plan.activeHours) && plan.activeHours.length === 2) {
+    const h = Number(new Date(opts.now ?? Date.now()).toLocaleString("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" }));
+    const [a, b] = plan.activeHours.map(Number), inside = a <= b ? h >= a && h < b : h >= a || h < b;
+    if (!inside) return { ok: true, quiet: true, line: `PASS: outside betting hours (${a}:00-${b}:00 Central).` };
+  }
   const stop = await dayLossStop(book, plan, opts); if (stop) return stop;
   if (!Array.isArray(plan.lanes) || !plan.lanes.length) return huntLane(book, { ...opts, plan });
   const { lanes, ...base } = plan, out = [];
