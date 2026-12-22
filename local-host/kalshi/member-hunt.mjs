@@ -169,6 +169,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (plan.maxPrice != null && plan.mode !== "rule") list = list.filter((l) => { const m = /(\d+)¢/.exec(String(l).split(" | ")[2] ?? ""); return !m || Number(m[1]) / 100 <= plan.maxPrice; });
   // Plan-driven prefilters (no model call when nothing fits): only these [sport] tags, and only markets closing inside the window.
   if (Array.isArray(plan.onlySports) && plan.onlySports.length) { const want = new Set(plan.onlySports.map((x) => String(x).toUpperCase())); list = list.filter((l) => want.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
+  if (!(plan.onlySports ?? []).map((x) => String(x).toUpperCase()).includes("WEATHER")) list = list.filter((l) => (/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase() !== "WEATHER"); // owner: no weather for anyone
   if (Array.isArray(plan.excludeSports) && plan.excludeSports.length) { const no = new Set(plan.excludeSports.map((x) => String(x).toUpperCase())); list = list.filter((l) => !no.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
   // Markets the member said never to trade (ticker prefixes, e.g. "KXDOGE"): enforced in code, not left to the playbook text.
   if (Array.isArray(plan.excludeTickers) && plan.excludeTickers.length) { const no = plan.excludeTickers.map((x) => String(x).toUpperCase()); list = list.filter((l) => { const t = String(l).replace(/^\[[^\]]+\]\s*/, "").split(/[\s|]/)[0].toUpperCase(); return !no.some((x) => t.startsWith(x)); }); }

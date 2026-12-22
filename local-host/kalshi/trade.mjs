@@ -29,13 +29,14 @@ export const DEFAULT_RULES = Object.freeze({ approved: false, mode: 'live', maxO
   forceDeploy: false, // hunter must fill the deploy target even without an edge (owner choice); stop-loss still cuts losers
   deployTargetPct: null, // the hunter keeps about this much of the account in play (re-hunts whenever below it, e.g. after a game settles)
   maxPerSeries: null, // at most this many markets held at once in one sport/series (variety)
+  allowWeather: false, // owner: no weather markets (temperature, rain, snow, storms) for anyone
   maxOpenMarkets: null, maxTotalPct: null, // how many markets at once (held or resting), and all of them together as % of account value
   note: 'Owner must agree to these numbers in chat before approved=true. Caps count worst-case cost (contracts x price + estimated fee).' });
 const usd = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 // Sport of a market from its series ticker (KXNBAPTS -> NBA, KXBTC15M -> CRYPTO, KXESOCCERGAME -> ESOCCER); game = the shared game code (26DEC13NOPSAC).
 const SPORTS = ['NCAAMB', 'NCAAWB', 'NCAAF', 'NBA', 'WNBA', 'NFL', 'NHL', 'MLB', 'EUROLEAGUE', 'ESOCCER', 'EPL', 'UCL', 'LALIGA', 'SERIEA', 'BUNDESLIGA', 'LIGAMX', 'MLS', 'ATP', 'WTA', 'ITF', 'UFC', 'BOXING', 'VOLLEYBALL', 'DOTA2', 'LOL', 'CS2', 'VALORANT', 'EBASKETBALL', 'EFOOTBALL', 'T20', 'CRICKET'];
-const CRYPTO = /^KX(BTC|ETH|SOL|XRP|BCH|DOGE|LTC|ADA|AVAX|LINK|SHIBA|HYPE|BNB|ZEC|NEAR|CRYPTOLEAD)/, FX = /^KX(EURUSD|EURJPY|EURGBP|USD|GBP|AUD|JPY|CAD|MXN|CNH)/, COMMOD = /^KX(GOLD|SILVER|WTI|BRENT|NATGAS|COPPER|PLATINUM|PALLADIUM)/;
-export const sportOf = ticker => { const s = String(ticker).split('-')[0]; if (/^KXMVE/.test(s)) return 'PARLAY'; if (CRYPTO.test(s)) return 'CRYPTO'; if (FX.test(s)) return 'FX'; if (COMMOD.test(s)) return 'COMMOD'; const hit = SPORTS.find(x => s.startsWith('KX' + x)); return hit ?? s; };
+const CRYPTO = /^KX(BTC|ETH|SOL|XRP|BCH|DOGE|LTC|ADA|AVAX|LINK|SHIBA|HYPE|BNB|ZEC|NEAR|CRYPTOLEAD)/, FX = /^KX(EURUSD|EURJPY|EURGBP|USD|GBP|AUD|JPY|CAD|MXN|CNH)/, COMMOD = /^KX(GOLD|SILVER|WTI|BRENT|NATGAS|COPPER|PLATINUM|PALLADIUM)/, WEATHER = /^(KX)?(TEMP|HIGH|LOW|RAIN|SNOW|YEARLOW|AVGT|WINDSPEED|WEEKHT|CDD|HDD|FIRSTSNOW|HUR|TROPSTORM|DROUGHT|MSPDAILYSNOW|SLCSNOW|USCLIMATE)/;
+export const sportOf = ticker => { const s = String(ticker).split('-')[0]; if (/^KXMVE/.test(s)) return 'PARLAY'; if (CRYPTO.test(s)) return 'CRYPTO'; if (FX.test(s)) return 'FX'; if (COMMOD.test(s)) return 'COMMOD'; if (WEATHER.test(s)) return 'WEATHER'; const hit = SPORTS.find(x => s.startsWith('KX' + x)); return hit ?? s; };
 export const gameOf = ticker => String(ticker).split('-')[1] ?? null;
 export const oddsTier = p => p < 0.35 ? 'longshot' : p <= 0.65 ? 'tossup' : 'favorite';
 const fixed4 = n => (Math.round(n * 10000) / 10000).toFixed(4);
@@ -171,6 +172,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
     }
     if (action === 'buy' && (outcome === 'yes' ? held < 0 : held > 0)) why.push(`you hold ${Math.abs(held)} ${held > 0 ? 'YES' : 'NO'} here; this would close it instead of buying ${outcome.toUpperCase()} — sell first`);
     if (action === 'sell' && (outcome === 'yes' ? held < count : -held < count)) why.push(`you hold ${outcome === 'yes' ? Math.max(held, 0) : Math.max(-held, 0)} ${outcome.toUpperCase()}; cannot sell ${count}`);
+    if (action === 'buy' && !R.allowWeather && sportOf(ticker) === 'WEATHER') why.push(`${ticker} is a weather market; weather betting is off`);
     if (action === 'buy') {
       const s = spent(mode, R.sleeve ?? null);
       const tier = parlay ? 'parlay' : oddsTier(price), T = tier[0].toUpperCase() + tier.slice(1), tierPct = R['max' + T + 'Pct'];
@@ -314,7 +316,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
   const stop = () => { ensure(); fs.writeFileSync(STOP, new Date(now()).toISOString() + '\n', { mode: 0o600 }); return { stopped: true }; };
   const resume = () => { try { fs.unlinkSync(STOP); } catch {} return { stopped: false }; };
   // Owner-only: change one rule parameter (the owner said the number in chat). Caps/percentages take a number or null; switches take true/false.
-  const SETTABLE = { swingMaxAvg: 'usd', sellSlipCents: 'usd', smartStop: 'bool', stopFrom: ['avg', 'bid'], trailPct: 'pct', trailMinPct: 'pct', stopGraceSec: 'usd', aiProvider: ['antigravity', 'claude', 'auto'], historyGate: 'bool', historyMinCents: 'usd', historyMinN: 'usd', swingRisk: 'usd', swingTradePct: 'pct', swing: 'bool', swingCheap: 'bool', swingCheapPct: 'pct', swingMaxAsk: 'usd', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', parlayMaxLegs: 'usd', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', stopHoldPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
+  const SETTABLE = { swingMaxAvg: 'usd', sellSlipCents: 'usd', smartStop: 'bool', allowWeather: 'bool', stopFrom: ['avg', 'bid'], trailPct: 'pct', trailMinPct: 'pct', stopGraceSec: 'usd', aiProvider: ['antigravity', 'claude', 'auto'], historyGate: 'bool', historyMinCents: 'usd', historyMinN: 'usd', swingRisk: 'usd', swingTradePct: 'pct', swing: 'bool', swingCheap: 'bool', swingCheapPct: 'pct', swingMaxAsk: 'usd', minPrice: 'usd', requireFacts: 'bool', maxPerSeries: 'usd', forceDeploy: 'bool', deployTargetPct: 'pct', maxParlayPct: 'pct', parlayMaxPremiumPct: 'pct', parlayMaxLegs: 'usd', preReview: 'list', stopReview: 'list', requireThesis: 'bool', minEdgePct: 'pct', categories: 'list', maxOpenMarkets: 'usd', maxTotalPct: 'pct', maxLongshotPct: 'pct', maxTossupPct: 'pct', maxFavoritePct: 'pct', maxLongshotUSD: 'usd', maxTossupUSD: 'usd', maxFavoriteUSD: 'usd', exitMode: ['risk', 'flat'], agentsAct: 'bool', wakeActs: 'bool', approved: 'bool', stopLossPct: 'pct', stopHoldPct: 'pct', takeProfitPct: 'pct', maxOrderUSD: 'usd', maxDayUSD: 'usd', maxWeekUSD: 'usd', maxContracts: 'usd' };
   function set({ key, value, owner = false, by = 'agent' }) {
     if (!owner) throw new Error('Changing rules is owner-only (--owner, and only with numbers the owner gave in chat).');
     const kind = SETTABLE[key]; if (!kind) throw new Error('Settable: ' + Object.keys(SETTABLE).join(', '));

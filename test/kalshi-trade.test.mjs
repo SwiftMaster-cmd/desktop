@@ -340,3 +340,12 @@ test('multi-leg parlays: allows up to 7 legs, blocks 8+, exposes parlayLegs in m
   s7.trader.set({ key: 'parlayMaxLegs', value: '5', owner: true });
   assert.equal(s7.trader.status().caps.parlayMaxLegs, 5);
 });
+
+test('weather markets are tagged WEATHER and blocked unless allowWeather', async () => {
+  assert.equal(sportOf('KXTEMPNYCHS-26DEC21-T45'), 'WEATHER'); assert.equal(sportOf('KXHIGHMIA-26DEC21-B70'), 'WEATHER'); assert.equal(sportOf('KXRAINNYC-26DEC'), 'WEATHER'); assert.equal(sportOf('KXNHLGAME-A'), 'NHL');
+  const rules = { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null };
+  const r = await setup({ rules }).trader.order({ action: 'buy', outcome: 'no', ticker: 'KXTEMPMIAH-26DEC21-T70', count: 1, price: 0.5 });
+  assert.match(r.blocked.join(), /weather market; weather betting is off/);
+  const ok = await setup({ rules: { ...rules, allowWeather: true } }).trader.order({ action: 'buy', outcome: 'no', ticker: 'KXTEMPMIAH-26DEC21-T70', count: 1, price: 0.5 });
+  assert.doesNotMatch((ok.blocked ?? []).join(), /weather/);
+});
