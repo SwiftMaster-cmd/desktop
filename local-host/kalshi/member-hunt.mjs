@@ -56,10 +56,12 @@ export function memberHuntPrompt({ name, list, caps, cashUSD, roomUSD, plan = {}
 /** Rule mode (no AI): buy the favored side priced minPrice..maxPrice. prob = the market price (the rule trusts the market). */
 // priceByMin: [{min, price}] steps, e.g. [{min:2,price:0.7},{min:5,price:0.8},{min:10,price:0.88}]: a market closing in N minutes
 // needs the favored side at the price of the first step with N <= min (more time left = surer bet needed). Past the last step: skipped.
-export function minPriceFor(steps, minsLeft, fallback) {
-  if (!Array.isArray(steps) || !steps.length || !Number.isFinite(minsLeft)) return fallback;
+export function minPriceFor(steps, minsLeft, fallback) { const s = stepFor(steps, minsLeft, fallback); return s === null ? null : s.price; }
+// A step may carry its own top price (max), e.g. {min:1,price:0.77,max:0.95}: 89–95¢ only in the last minute.
+export function stepFor(steps, minsLeft, fallback, maxFallback = 0.99) {
+  if (!Array.isArray(steps) || !steps.length || !Number.isFinite(minsLeft)) return { price: fallback, max: maxFallback };
   const s = [...steps].sort((a, b) => a.min - b.min).find((x) => minsLeft <= x.min);
-  return s ? s.price : null;
+  return s ? { price: s.price, max: Number(s.max) > 0 ? s.max : maxFallback } : null;
 }
 export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02, priceByMin = null }) {
   const picks = [];
@@ -67,11 +69,12 @@ export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPi
     const parts = String(l).split(" | "), ticker = (/^\[[^\]]+\] (\S+)/.exec(parts[0]) ?? [])[1], q = /YES (\d+)\/(\d+)¢/.exec(l);
     if (!ticker || !TICKER.test(ticker) || !q) continue;
     const bid = Number(q[1]) / 100, ask = Number(q[2]) / 100, noAsk = Math.round((1 - bid) * 100) / 100;
-    const mins = Number((/closes in (-?\d+) min$/.exec(String(l)) ?? [])[1]), need = minPriceFor(priceByMin, mins, minPrice);
-    if (need === null) continue;
-    const side = ask >= need && ask <= maxPrice ? "yes" : noAsk >= need && noAsk <= maxPrice ? "no" : null;
+    const mins = Number((/closes in (-?\d+) min$/.exec(String(l)) ?? [])[1]), st = stepFor(priceByMin, mins, minPrice, maxPrice);
+    if (st === null) continue;
+    const need = st.price, top = st.max;
+    const side = ask >= need && ask <= top ? "yes" : noAsk >= need && noAsk <= top ? "no" : null;
     if (!side) continue;
-    const price = Math.min(maxPrice, 0.99, Math.round(((side === "yes" ? ask : noAsk) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
+    const price = Math.min(top, 0.99, Math.round(((side === "yes" ? ask : noAsk) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
     if (count < 1) continue;
     picks.push({ ticker, side, price, count, prob: price, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
     if (picks.length >= maxPicks) break;

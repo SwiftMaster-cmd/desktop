@@ -152,3 +152,17 @@ test("activeHours: no new bets outside the Central-time window", async () => {
   await huntMember("ah", { kalshi, list, plan, now: Date.parse("2026-12-21T16:30:00Z"), run: async () => ({ text: "" }) });
   assert.equal(orders.length, 1);
 });
+
+test("priceByMin step max: 89–95¢ only in the last minute", async () => {
+  const { rulePicks } = await import("../local-host/kalshi/member-hunt.mjs");
+  const steps = [{ min: 1, price: 0.77, max: 0.95 }, { min: 5, price: 0.77 }, { min: 7, price: 0.8 }];
+  const L = (mins, a) => `[x] KXBTC15M-26DEC221000-00 | BTC | YES ${a - 1}/${a}¢ | closes in ${mins} min`;
+  const buy = (mins, a) => rulePicks([L(mins, a)], { perBet: 5, minPrice: 0.77, maxPrice: 0.88, priceByMin: steps, slip: 0 }).length > 0;
+  assert.equal(buy(1, 93), true);
+  assert.equal(buy(1, 96), false);
+  assert.equal(buy(2, 93), false);
+  assert.equal(buy(3, 85), true);
+  assert.equal(buy(6, 78), false);
+  assert.equal(buy(6, 82), true);
+  assert.equal(buy(8, 85), false);
+});
