@@ -204,6 +204,27 @@ export function reentryPicks(list, stops, { perBet, minPrice = 0.77, maxPrice = 
   return picks;
 }
 
+// Live quotes for just the markets left after the window filter (one call per 100), so a rule hunt buys at the price
+// that is on the book now, not the one from the shared whole-exchange scan (up to a few minutes old).
+export async function livePrices(list, { fetchImpl = fetch } = {}) {
+  const tk = (l) => (/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1], tickers = [...new Set(list.map(tk).filter(Boolean))];
+  if (!tickers.length) return list;
+  const live = new Map();
+  for (let i = 0; i < tickers.length; i += 100) {
+    try {
+      const r = await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?tickers=${tickers.slice(i, i + 100).join(",")}`, { signal: AbortSignal.timeout(8_000) });
+      for (const m of (await r.json())?.markets ?? []) live.set(m.ticker, m);
+    } catch { return list; } // can't read live quotes: keep the scan's prices
+  }
+  return list.flatMap((l) => {
+    const m = live.get(tk(l)); if (!m) return [l];
+    const bid = Number(m.yes_bid_dollars), ask = Number(m.yes_ask_dollars);
+    if (m.status && m.status !== "active" && m.status !== "open") return [];
+    if (!(ask > 0) || !(bid >= 0)) return [];
+    return [String(l).replace(/YES \d+\/\d+¢/, `YES ${Math.round(bid * 100)}/${Math.round(ask * 100)}¢`)];
+  });
+}
+
 async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null, tradesFile = null } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
@@ -217,6 +238,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   // Markets the member said never to trade (ticker prefixes, e.g. "KXDOGE"): enforced in code, not left to the playbook text.
   if (Array.isArray(plan.excludeTickers) && plan.excludeTickers.length) { const no = plan.excludeTickers.map((x) => String(x).toUpperCase()); list = list.filter((l) => { const t = String(l).replace(/^\[[^\]]+\]\s*/, "").split(/[\s|]/)[0].toUpperCase(); return !no.some((x) => t.startsWith(x)); }); }
   if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
+  if (plan.mode === "rule" && list.length && fetchImpl) list = await livePrices(list, { fetchImpl });
   if (!list.length) return { ok: true, quiet: true, line: "PASS: nothing in the plan's markets/window right now." };
   const { connection, trader } = kalshi(book);
   const rules = trader.status();
@@ -258,7 +280,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
       const res = out.join("\n"); let v = null; try { v = JSON.parse(res); } catch {}
       const blocked = v?.blocked?.length ? v.blocked.join("; ") : null;
       const filled = Number(v?.filled ?? v?.fillCount ?? 0); if (v?.sent === true && filled > 0) BOUGHT.add(`${book}:${p.ticker}`);
-      if (!blocked && v?.sent === true && !(filled > 0)) { placed.push(`unfilled ${p.ticker} @${Math.round(p.price * 100)}¢ (price moved; retries next minute)`); continue; }
+      if (!blocked && v?.sent === true && !(filled > 0)) { placed.push(`unfilled ${p.ticker} @${Math.round(p.price * 100)}¢ (price moved; retries next check)`); continue; }
       placed.push(blocked ? `skipped ${p.ticker} (${blocked.slice(0, 80)})` : `${p.side.toUpperCase()} ${p.ticker} ${p.count}@${Math.round(p.price * 100)}¢`);
     } catch (e) { placed.push(`skipped ${p.ticker} (${String(e.message).slice(0, 80)})`); }
   }
@@ -286,6 +308,6 @@ export function startMemberHunts({ dataDir, allowance, post = async () => {}, ev
       await mkdir(dirname(file), { recursive: true, mode: 0o700 }); await writeFile(file, JSON.stringify(cfg, null, 1), { mode: 0o600 });
     } finally { busy = false; }
   };
-  const iv = setInterval(tick, everyMin * 60_000); iv.unref?.(); setTimeout(tick, 90_000).unref?.();
+  const iv = setInterval(tick, Math.min(everyMin, 0.25) * 60_000); // 15 s ticks; each plan's everyMin decides iv.unref?.(); setTimeout(tick, 90_000).unref?.();
   return { tick, stop: () => clearInterval(iv) };
 }

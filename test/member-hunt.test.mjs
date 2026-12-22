@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parsePicks, huntMember, memberHuntPrompt, stampList } from "../local-host/kalshi/member-hunt.mjs";
+const noLive = async () => ({ json: async () => ({ markets: [] }) }); // rule hunts re-read live quotes; tests stay offline
 
 test("parsePicks applies the plan edge and pick limit (no built-in ones)", () => {
   const t = ['{"ticker":"KXNBA-26DEC19-A","side":"yes","price":0.40,"prob":0.60,"why":"x"}','{"ticker":"KXNBA-26DEC19-B","side":"no","price":0.50,"prob":0.52,"why":"thin"}','junk'].join("\n");
@@ -44,9 +45,9 @@ test("plan window prefilter skips the model when nothing closes in time, and a f
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25 }) } });
   const list = ["[CRYPTO] KXBTC15M-26DEC191700-00 | up | YES 67/68¢ | vol 9 | ends 12-19T22:05Z | trading closes 12-19T22:00Z", "[NBA] KXNBAGAME-X | y | YES 60/61¢ | vol 9 | ends 12-19T22:03Z"];
   const run = async () => { ran++; return { text: "PASS: x", costUSD: 0 }; };
-  const res = await huntMember("gabe", { kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 6, maxCloseMin: 7 } });
+  const res = await huntMember("gabe", { fetchImpl: noLive, kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 6, maxCloseMin: 7 } });
   assert.equal(ran, 0); assert.equal(res.quiet, true);
-  await huntMember("gabe", { kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 4, maxCloseMin: 7 } });
+  await huntMember("gabe", { fetchImpl: noLive, kalshi, run, list, now, plan: { onlySports: ["CRYPTO"], minCloseMin: 4, maxCloseMin: 7 } });
   assert.equal(ran, 1);
 });
 
@@ -57,7 +58,7 @@ test("rule mode buys the favored side in range without any AI call, once per mar
   assert.deepEqual(p.map((x) => [x.ticker, x.side, x.price]), [["KXBTC15M-26DEC191715-15", "no", 0.72], ["KXETH15M-26DEC191715-15", "yes", 0.68]]);
   let ran = 0, orders = [];
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 3 }; } } });
-  const opts = { kalshi, run: async () => { ran++; return { text: "" }; }, list: list.slice(1), plan: { mode: "rule", minPrice: 0.6, sleeve: "crypto" } };
+  const opts = { fetchImpl: noLive, kalshi, run: async () => { ran++; return { text: "" }; }, list: list.slice(1), plan: { mode: "rule", minPrice: 0.6, sleeve: "crypto" } };
   await huntMember("zz", opts); await huntMember("zz", opts);
   assert.equal(ran, 0); assert.equal(orders.length, 1); assert.equal(orders[0].sleeve, "crypto");
 });
@@ -66,7 +67,7 @@ test("lanes: crypto and sports each run the rule on their own split, sharing one
   const orders = [];
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 50 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25, splits: [{ name: "crypto", rules: { maxOrderUSD: 2.5 } }, { name: "sports", rules: { maxOrderUSD: 10 } }] }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[CRYPTO] KXDOGE15M-26DEC191745-45 | up | YES 70/71¢ | vol 9 | ends x", "[NHL] KXNHLGAME-26DEC19BOSNJ-BOS | Boston | YES 80/81¢ | vol 9 | ends x"];
-  const r = await huntMember("yy", { kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.6, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], sleeve: "crypto" }, { name: "sports", excludeSports: ["CRYPTO"], sleeve: "sports" }] } });
+  const r = await huntMember("yy", { fetchImpl: noLive, kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.6, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], sleeve: "crypto" }, { name: "sports", excludeSports: ["CRYPTO"], sleeve: "sports" }] } });
   assert.deepEqual(orders.map((o) => [o.ticker, o.sleeve, Number(o.count)]), [["KXDOGE15M-26DEC191745-45", "crypto", 3], ["KXNHLGAME-26DEC19BOSNJ-BOS", "sports", 11]]);
   assert.match(r.line, /crypto: BET.*sports: BET/);
 });
@@ -75,7 +76,7 @@ test("excludeTickers keeps a banned market (e.g. DOGE) out before any pick", asy
   const now = Date.parse("2026-12-19T21:55:00Z"); let ran = 0;
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5 }) } });
   const list = ["[CRYPTO] KXDOGE15M-26DEC191700-00 | up | YES 90/91¢ | vol 9 | ends 12-19T22:00Z"];
-  const res = await huntMember("gabe", { kalshi, run: async () => { ran++; return { text: "" }; }, list, now, plan: { mode: "rule", minPrice: 0.75, excludeTickers: ["KXDOGE"] } });
+  const res = await huntMember("gabe", { fetchImpl: noLive, kalshi, run: async () => { ran++; return { text: "" }; }, list, now, plan: { mode: "rule", minPrice: 0.75, excludeTickers: ["KXDOGE"] } });
   assert.equal(ran, 0); assert.equal(res.quiet, true);
 });
 
@@ -92,7 +93,7 @@ test("maxPerBetPct: a small-coin lane bets a smaller share of cash at a lower pr
   const orders = [];
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 100 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 100 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 62/63¢ | vol 9 | ends x", "[CRYPTO] KXBTC15M-26DEC191745-45 | up | YES 62/63¢ | vol 9 | ends x"];
-  await huntMember("ss", { kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.75, slipCents: 2, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], excludeTickers: ["KXSOL"] }, { name: "small", onlySports: ["CRYPTO"], excludeTickers: ["KXBTC"], minPrice: 0.6, maxPerBetPct: 25 }] } });
+  await huntMember("ss", { fetchImpl: noLive, kalshi, list, run: async () => ({ text: "" }), plan: { mode: "rule", minPrice: 0.75, slipCents: 2, lanes: [{ name: "crypto", onlySports: ["CRYPTO"], excludeTickers: ["KXSOL"] }, { name: "small", onlySports: ["CRYPTO"], excludeTickers: ["KXBTC"], minPrice: 0.6, maxPerBetPct: 25 }] } });
   assert.deepEqual(orders.map((o) => [o.ticker, Number(o.count)]), [["KXSOL15M-26DEC191745-45", 37]]); // $25 / (65¢ + 2¢)
 });
 
@@ -114,9 +115,9 @@ test("floorUSD: bets only use cash above the floor, and stop at it", async () =>
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: cash } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 100 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 40/41¢ | vol 9 | ends x"];
   const plan = { mode: "rule", minPrice: 0.3, maxPrice: 0.5, slipCents: 2, floorUSD: 50 };
-  await huntMember("fl", { kalshi, list, run: async () => ({ text: "" }), plan });
+  await huntMember("fl", { fetchImpl: noLive, kalshi, list, run: async () => ({ text: "" }), plan });
   assert.equal(orders.length, 1); assert.ok(Number(orders[0].count) * orders[0].price <= 20.01, "spends at most $20 (70 - 50)");
-  cash = 50.2; const r = await huntMember("fl2", { kalshi, list, run: async () => ({ text: "" }), plan });
+  cash = 50.2; const r = await huntMember("fl2", { fetchImpl: noLive, kalshi, list, run: async () => ({ text: "" }), plan });
   assert.equal(orders.length, 1); assert.match(r.line, /at the \$50 floor/);
 });
 
@@ -125,7 +126,7 @@ test("lane maxOpenPct: each style gets its own budget of the account", async () 
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 100 } }), snapshot: async () => ({ positions: { rows: [{ position_fp: "50", market_exposure_dollars: "45" }] } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 1000 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 40/41¢ | vol 9 | ends x", "[CRYPTO] KXBTC15M-26DEC191745-45 | up | YES 90/91¢ | vol 9 | ends x"];
   const plan = { mode: "rule", slipCents: 0, lanes: [{ name: "fav", minPrice: 0.8, maxPrice: 0.99, maxOpenPct: 60 }, { name: "swing", minPrice: 0.3, maxPrice: 0.5, maxOpenPct: 30 }] };
-  await huntMember("bb", { kalshi, list, run: async () => ({ text: "" }), plan, now: Date.now() });
+  await huntMember("bb", { fetchImpl: noLive, kalshi, list, run: async () => ({ text: "" }), plan, now: Date.now() });
   const cost = (t) => orders.filter((o) => o.ticker.startsWith(t)).reduce((a, o) => a + Number(o.count) * o.price, 0);
   assert.ok(cost("KXBTC") <= 87 - 45 + 0.01, "favorites: 60% of $145 minus $45 already open"); assert.ok(cost("KXBTC") > 30);
   assert.ok(cost("KXSOL") > 20 && cost("KXSOL") <= (100 + 45 + cost("KXBTC")) * 0.3 + 0.01, "swing: its own 30% budget, not blocked by favorites");
@@ -136,20 +137,20 @@ test("dayLossPct: no new bets once the account is down that much today", async (
   let cash = 100; const orders = [];
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: cash } }), snapshot: async () => ({ positions: { rows: [] } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 10 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[CRYPTO] KXSOL15M-26DEC191745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan = { mode: "rule", minPrice: 0.8, dayLossPct: 15 }, now = Date.parse("2026-12-21T15:00:00Z");
-  await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(orders.length, 1);
-  cash = 84; const r = await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) });
+  await huntMember("dl", { fetchImpl: noLive, kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(orders.length, 1);
+  cash = 84; const r = await huntMember("dl", { fetchImpl: noLive, kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) });
   assert.equal(orders.length, 1); assert.match(r.line, /daily loss limit/); assert.equal(r.quiet, false);
-  const r2 = await huntMember("dl", { kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(r2.quiet, true);
-  await huntMember("dl", { kalshi, list: ["[CRYPTO] KXETH15M-26DEC201745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan, stateDir, now: now + 86_400_000, run: async () => ({ text: "" }) }); assert.equal(orders.length, 2, "new day, new start");
+  const r2 = await huntMember("dl", { fetchImpl: noLive, kalshi, list, plan, stateDir, now, run: async () => ({ text: "" }) }); assert.equal(r2.quiet, true);
+  await huntMember("dl", { fetchImpl: noLive, kalshi, list: ["[CRYPTO] KXETH15M-26DEC201745-45 | up | YES 90/91¢ | vol 9 | ends x"], plan, stateDir, now: now + 86_400_000, run: async () => ({ text: "" }) }); assert.equal(orders.length, 2, "new day, new start");
 });
 
 test("activeHours: no new bets outside the Central-time window", async () => {
   const orders = [];
   const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 50 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 5 }), order: async (o) => { orders.push(o); return { ok: true, sent: true, filled: 1 }; } } });
   const list = ["[NHL] KXNHLGAME-26DEC21BOSNJ-BOS | Boston | YES 85/86¢ | vol 9 | ends x"], plan = { mode: "rule", minPrice: 0.8, activeHours: [8, 24] };
-  const night = await huntMember("ah", { kalshi, list, plan, now: Date.parse("2026-12-21T06:30:00Z"), run: async () => ({ text: "" }) });
+  const night = await huntMember("ah", { fetchImpl: noLive, kalshi, list, plan, now: Date.parse("2026-12-21T06:30:00Z"), run: async () => ({ text: "" }) });
   assert.equal(orders.length, 0); assert.match(night.line, /outside betting hours/);
-  await huntMember("ah", { kalshi, list, plan, now: Date.parse("2026-12-21T16:30:00Z"), run: async () => ({ text: "" }) });
+  await huntMember("ah", { fetchImpl: noLive, kalshi, list, plan, now: Date.parse("2026-12-21T16:30:00Z"), run: async () => ({ text: "" }) });
   assert.equal(orders.length, 1);
 });
 
@@ -196,4 +197,11 @@ test("after a stop-loss: buy the flip at flipPrice, or the same side back in ran
   assert.equal((await recentStops(f, t0 + 3 * 60e3)).get("KXBTC15M-26DEC221000-00")?.side, "yes");
   await writeFile(f, [row(0, { action: "buy", outcome: "yes", by: "member-hunt" }), row(2, { action: "sell", outcome: "yes", by: "auto-stop-loss" }), row(3, { action: "buy", outcome: "no", by: "member-hunt" })].join("\n") + "\n");
   assert.equal((await recentStops(f, t0 + 4 * 60e3)).size, 0); // re-bought and still held: no more
+});
+
+test("livePrices rewrites quotes from the live book and drops closed markets", async () => {
+  const { livePrices } = await import("../local-host/kalshi/member-hunt.mjs");
+  const list = ["[CRYPTO] KXA-1 | A | YES 82/83¢ | closes in 6 min", "[CRYPTO] KXB-1 | B | YES 50/51¢ | closes in 6 min", "[CRYPTO] KXC-1 | C | YES 10/11¢ | closes in 6 min"];
+  const fetchImpl = async (u) => ({ json: async () => ({ markets: [{ ticker: "KXA-1", status: "active", yes_bid_dollars: "0.70", yes_ask_dollars: "0.72" }, { ticker: "KXB-1", status: "closed", yes_bid_dollars: "0", yes_ask_dollars: "0" }] }) });
+  assert.deepEqual(await livePrices(list, { fetchImpl }), ["[CRYPTO] KXA-1 | A | YES 70/72¢ | closes in 6 min", "[CRYPTO] KXC-1 | C | YES 10/11¢ | closes in 6 min"]);
 });

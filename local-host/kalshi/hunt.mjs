@@ -59,6 +59,9 @@ const SCAN = { at: 0, list: null, busy: null };
 export async function openMarkets({ fetchImpl = fetch, maxPages = 80, ttlMs = 40_000 } = {}) {
   const shared = fetchImpl === fetch;
   if (shared && SCAN.list && Date.now() - SCAN.at < ttlMs) return SCAN.list;
+  // A full scan takes ~40 s. Fast (15 s) rule hunts keep using the last list (up to 5 min old) while it refreshes in the
+  // background; they re-read live prices for their own few markets right before buying (livePrices in member-hunt).
+  if (shared && SCAN.list && Date.now() - SCAN.at < 5 * 60_000) { if (!SCAN.busy) openMarkets({ fetchImpl, maxPages, ttlMs: 0 }).catch(() => {}); return SCAN.list; }
   if (shared && SCAN.busy) return SCAN.busy;
   const run = (async () => {
     const out = []; let cursor = '';
@@ -175,7 +178,7 @@ export function startHuntSchedule({ planFn = () => readPlan(), dataDir, post, ev
       fs.writeFileSync(file, JSON.stringify({ at: t, day: today, count: res?.ok ? count + 1 : count, board: [...key] }), { mode: 0o600 });
     } catch {} finally { busy = false; }
   };
-  const iv = setInterval(tick, Math.min(everyMin, tickMin) * 60_000); iv.unref?.(); setTimeout(tick, 60_000).unref?.();
+  const iv = setInterval(tick, Math.min(everyMin, tickMin, 0.25) * 60_000); // 15 s ticks; each plan's everyMin still decides when it runs iv.unref?.(); setTimeout(tick, 60_000).unref?.();
   return { tick, stop: () => clearInterval(iv) };
 }
 
