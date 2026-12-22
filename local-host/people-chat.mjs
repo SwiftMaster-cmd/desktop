@@ -32,7 +32,7 @@ export const approvalCode = (text) => { const m = String(text).match(/\bapprov\w
 
 // Refusal / dead-end wording in an agent reply to a non-owner; the owner gets a copy so nothing a member hits stays hidden.
 export const ISSUE = /\b(I (can(no|')t|am unable|'m unable|am not able|won't|will not|do not have|don't have)|not (allowed|permitted|able to)|no access|outside (my|what I|their)|couldn't|blocked|simulated)\b/i;
-export function createPeopleChat({ onIssue = null, dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now(), mail = null, mailParty = async (who) => (who === "owner" || who === "gabe" ? who : null) }) {
+export function createPeopleChat({ onIssue = null, dataDir, file: roomFile = null, names = { owner: "Owner", gabe: "Gabe" }, bookCommand, askAI = null, agents = null, askerFor = (who) => ({ role: who === "owner" ? "owner" : "member", book: who, name: names[who] ?? who }), maxAgentPerHour = 30, levelUp = null, approveLevel = null, vaultPrompt = null, onMessage = null, gifs = null, now = () => Date.now(), mail = null, mailParty = async (who) => (who === "owner" || who === "gabe" ? who : null), duesCommand = null }) {
   // levelUp(who) → system text: a guest asked for more access (typed "level up", or an agent heard it). approveLevel(code, who) → text.
   // agents: { ai, claude, codex } → async ({ question, transcript, asker, people }) => reply text. askAI = older single-AI form.
   agents ??= askAI ? { ai: (c) => askAI({ question: c.question, transcript: c.transcript, asker: c.asker.name }) } : {};
@@ -317,6 +317,10 @@ export function createPeopleChat({ onIssue = null, dataDir, file: roomFile = nul
   }
   async function afterMessage(who, msg, plan) {
     const privateExtra = plan.visibility === "owner" ? { visibility: "owner" } : {};
+    if (who === "owner" && duesCommand) {
+      const due = await duesCommand(msg.text).catch((e) => e.message);
+      if (due) { await post("system", due, { kind: "dues", visibility: "owner" }); return; }
+    }
     const permissionCommand = /^(approve(?:\s+session)?|deny|revoke)\s+([AS]-[0-9a-f]{6})\s*$/i.exec(msg.text);
     if (permissionCommand) {
       const action = /session/i.test(permissionCommand[1]) ? "session" : /approve/i.test(permissionCommand[1]) ? "once" : permissionCommand[1].toLowerCase();

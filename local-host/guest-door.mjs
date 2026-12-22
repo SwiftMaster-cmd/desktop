@@ -57,22 +57,31 @@ const VAULT_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name=
 <style>body{font:16px system-ui;background:#000;color:#eee;margin:0;padding:24px;max-width:560px}h1{font-size:20px;margin:0 0 4px}p{color:#aaa;margin:4px 0 16px}
 label{display:block;margin:14px 0 6px;color:#ccc}input,textarea{width:100%;box-sizing:border-box;background:#111;color:#eee;border:1px solid #333;border-radius:10px;padding:10px;font:14px ui-monospace,monospace}
 textarea{height:140px}button{margin-top:16px;background:#eee;color:#000;border:0;border-radius:10px;padding:12px 18px;font:600 15px system-ui}#st{margin:10px 0;padding:10px;border-radius:10px;background:#111}</style></head>
-<body><h1>My vault</h1><p>Only you can see this page. Keys saved here are used only for your own accounts.</p><div id="st">Checking…</div>
-<button id="rm" type="button" hidden style="background:#2c2c2e;color:#ff6961;margin:0 0 6px">Remove my key</button><form id="f"><label>Kalshi key ID</label><input id="k" autocomplete="off" spellcheck="false"><label>Kalshi private key</label><textarea id="pem" autocomplete="off" spellcheck="false" placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea><button>Save Kalshi key</button></form>
+<body><h1 id="ttl">My vault</h1><p id="intro">Only you can see this page. Your key and your card stay on your own accounts.</p>
+<h2 style="font-size:16px;margin:18px 0 8px">This week</h2><div id="pay">Checking…</div><button id="payBtn" type="button" hidden>Pay</button><a id="back" href="/" hidden style="display:inline-block;margin-top:12px;color:#8ab4ff">Back to chat</a>
+<div id="keySec"><h2 style="font-size:16px;margin:22px 0 8px">Kalshi key</h2><div id="st">Checking…</div>
+<button id="rm" type="button" hidden style="background:#2c2c2e;color:#ff6961;margin:0 0 6px">Remove my key</button><form id="f"><label>Kalshi key ID</label><input id="k" autocomplete="off" spellcheck="false"><label>Kalshi private key</label><textarea id="pem" autocomplete="off" spellcheck="false" placeholder="-----BEGIN RSA PRIVATE KEY-----"></textarea><button>Save Kalshi key</button></form></div>
 <script>
-const st=document.getElementById('st');
-const show=(j)=>{const k=j.kalshi||{};st.textContent=j.error?j.error:k.connected?('Kalshi connected · cash $'+(k.balanceUSD??0).toFixed(2)):k.configured?('Kalshi saved, not connected ('+(k.state||'?')+')'):'Kalshi not connected yet';};
-fetch('/door/api/vault').then(r=>r.json()).then(show).catch(()=>st.textContent='Sign in on the door first.');
+if(new URLSearchParams(location.search).get('pay')==='1'){document.title='Keep your automations running';document.getElementById('ttl').textContent='Keep your automations running';document.getElementById('intro').textContent='Here\\'s what\\'s due to keep your automations going this week. Your card stays safely with Stripe.';document.getElementById('keySec').hidden=true;}
+const st=document.getElementById('st'), pay=document.getElementById('pay'), payBtn=document.getElementById('payBtn');
+const money=(c)=>'$'+(Number(c)/100).toFixed(2);
+const show=(j)=>{const k=j.kalshi||{};st.textContent=j.error&&!j.pay?j.error:k.connected?('Kalshi connected · cash $'+(k.balanceUSD??0).toFixed(2)):k.configured?('Kalshi saved, not connected ('+(k.state||'?')+')'):'Kalshi not connected yet';};
+const paintPay=(j)=>{const p=j.pay;if(!p){pay.hidden=true;payBtn.hidden=true;return;}pay.hidden=false;if(!p.agreed){pay.textContent='Accept the agreement first, then you can pay here.';payBtn.hidden=true;return;}if(!(p.cents>0)){pay.textContent='You\\'re all set. Nothing\\'s due this week.';payBtn.hidden=true;return;}if(p.paid){pay.textContent='All set, thanks! Paid '+money(p.cents)+' for the week of '+p.week+'.';payBtn.hidden=true;if(parent!==window)setTimeout(()=>parent.postMessage('vault-paid',location.origin),600);return;}if(!j.stripe){pay.textContent=money(p.cents)+' is due for the week of '+p.week+'. Card payments aren\\'t ready yet, so check back soon.';payBtn.hidden=true;return;}pay.textContent=money(p.cents)+' keeps your automations going for the week of '+p.week+'.';payBtn.hidden=false;payBtn.textContent='Pay '+money(p.cents);payBtn.disabled=false;};
+if(parent===window)document.getElementById('back').hidden=false;
+const load=()=>fetch('/door/api/vault').then(r=>r.json()).then(j=>{show(j);paintPay(j);paintRm(j);}).catch(()=>{st.textContent='Sign in on the door first.';pay.textContent='';});
 const rm=document.getElementById('rm');
 const paintRm=(j)=>{rm.hidden=!(j&&j.kalshi&&j.kalshi.configured);};
-fetch('/door/api/vault').then(r=>r.json()).then(paintRm).catch(()=>{});
+load();
+const sid=new URLSearchParams(location.search).get('session_id');
+if(sid){pay.textContent='Checking the payment…';fetch('/door/api/vault/pay/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sessionId:sid})}).then(r=>r.json().then(j=>({ok:r.ok,j}))).then(({ok,j})=>{if(!ok){pay.textContent=j.error||'Payment was not confirmed.';return;}paintPay(j);}).catch(()=>{pay.textContent='Could not confirm the payment.';});}
+payBtn.onclick=async()=>{payBtn.disabled=true;pay.textContent='Opening the card page…';try{const r=await fetch('/door/api/vault/pay',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});const j=await r.json();if(!r.ok||!j.url){pay.textContent=j.error||'Could not start the payment.';payBtn.disabled=false;return;}(parent!==window?parent:window).location.href=j.url;}catch(e){pay.textContent='Could not reach the site.';payBtn.disabled=false;}};
 rm.onclick=async()=>{if(!confirm('Remove your Kalshi key from this laptop? Your bots stop trading until you add a key again.'))return;st.textContent='Removing…';const r=await fetch('/door/api/vault/kalshi',{method:'DELETE'});const j=await r.json();show(j);paintRm(j);};
 document.getElementById('f').onsubmit=async(e)=>{e.preventDefault();st.textContent='Checking with Kalshi…';
 const r=await fetch('/door/api/vault/kalshi',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyId:k.value,privateKeyPem:pem.value})});
 const j=await r.json();paintRm(j);if(r.ok){pem.value='';k.value='';if(parent!==window&&j.kalshi&&j.kalshi.connected)setTimeout(()=>parent.postMessage('vault-saved',location.origin),1200);}show(j);};
 </script></body></html>`;
 
-export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null, agreements = null }) {
+export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner", now = () => Date.now(), secure = true, app = null, verifyGoogle = verifyGoogleToken, bookCommand = null, pushImpl = sendPush, vapidFile = null, memberVault = null, agreements = null, dues = null, stripe = null }) {
   // memberVault: { status(book), saveKalshi(book, body) } — a member's own key vault, reachable only from their own door login.
   // bookCommand(text, book): typed "approve T-xxxxxx" for paper-book money moves. Identity comes from the door login:
   // the owner signs as "owner"; a guest only as the book of the member they verified as (members.json, by Google email).
@@ -162,6 +171,12 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
   const agreementNeeded = async (g) => !!agreements && !!g && g.role !== "owner" && (await agreements.ready, agreements.needs(await agreementKey(g)));
   const blockUnagreed = async (g, res) => (await agreementNeeded(g) ? (json(res, 428, { error: "Read and accept the agreement first.", agreement: true }), true) : false);
   const meOf = (g) => ({ in: true, name: g.name, code: g.code, owner: ownerName(), role: isOwnerGuest(g) ? "owner" : "guest", level: g.level ?? "guest", needsAccount: g.upgrade?.status === "approved" && !g.account, upgrade: g.upgrade?.status ?? null, vaultPrompt: g.vaultPrompt ?? null });
+  const siteOrigin = (req) => {
+    const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "").split(",")[0].trim();
+    const proto = String(req.headers["x-forwarded-proto"] ?? (/^(127\.|localhost\b)/.test(host) ? "http" : "https")).split(",")[0].trim();
+    if (!/^https?$/.test(proto) || !host || /[\s/]/.test(host)) return null;
+    return `${proto}://${host}`;
+  };
   // Rebuild headers for the main app: nothing identity-like from the internet survives; the owner's login is set by us.
   function ownerHeaders(req) {
     const h = {}, appHost = app.host?.() || `127.0.0.1:${app.port}`;
@@ -243,7 +258,34 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
       if (!memberVault.removeKalshi) return json(res, 404, { error: "Not found." });
       try { return json(res, 200, { kalshi: await memberVault.removeKalshi(book) }); } catch (e) { return json(res, 400, { error: String(e.message ?? "Couldn't remove.").slice(0, 200) }); }
     }
-    if (req.method === "GET" && p === "/door/api/vault") return json(res, 200, { name: g.name, kalshi: await memberVault.status(book).catch((e) => ({ configured: false, error: e.message })) });
+    if (req.method === "GET" && p === "/door/api/vault") {
+      const pay = dues ? await dues.bill(`book:${book}`).catch(() => null) : null;
+      return json(res, 200, { name: g.name, kalshi: await memberVault.status(book).catch((e) => ({ configured: false, error: e.message })), pay, stripe: !!stripe?.configured() });
+    }
+    if (req.method === "POST" && p === "/door/api/vault/pay") {
+      if (!dues || !stripe?.configured()) return json(res, 503, { error: "Card payments aren't set up yet." });
+      const bill = await dues.bill(`book:${book}`);
+      if (!bill.agreed) return json(res, 428, { error: "Accept the agreement first." });
+      if (!(bill.cents > 0)) return json(res, 400, { error: "Nothing is due this week." });
+      if (bill.paid) return json(res, 200, { already: true, pay: bill, stripe: true });
+      const origin = siteOrigin(req);
+      if (!origin) return json(res, 400, { error: "Couldn't tell which site to return to." });
+      try {
+        const session = await stripe.checkout({ cents: bill.cents, week: bill.week, key: `book:${book}`, name: g.name, successUrl: `${origin}/door/vault?session_id={CHECKOUT_SESSION_ID}`, cancelUrl: `${origin}/` });
+        return json(res, 200, { url: session.url });
+      } catch (e) { return json(res, e.status || 502, { error: String(e.message ?? "Couldn't start the payment.").slice(0, 200) }); }
+    }
+    if (req.method === "POST" && p === "/door/api/vault/pay/confirm") {
+      if (!dues || !stripe?.configured()) return json(res, 503, { error: "Card payments aren't set up yet." });
+      let b; try { b = await readBody(req); } catch (e) { return json(res, e.status || 400, { error: "Bad request." }); }
+      try {
+        const paid = await stripe.paidSession(String(b.sessionId ?? ""));
+        if (paid.key !== `book:${book}`) return json(res, 403, { error: "That payment belongs to someone else." });
+        const result = await dues.recordPayment({ key: paid.key, week: paid.week, cents: paid.cents, session: paid.id });
+        if (!result.ok) return json(res, 400, { error: result.error });
+        return json(res, 200, { pay: await dues.bill(`book:${book}`), stripe: true });
+      } catch (e) { return json(res, e.status || 400, { error: String(e.message ?? "Payment wasn't confirmed.").slice(0, 200) }); }
+    }
     if (req.method === "POST" && p === "/door/api/vault/kalshi") {
       let s = ""; for await (const c of req) { s += c; if (s.length > 16000) return json(res, 413, { error: "Too long." }); }
       let b; try { b = JSON.parse(s || "{}"); } catch { return json(res, 400, { error: "Bad request." }); }
@@ -280,7 +322,15 @@ export function createGuestDoor({ dataDir, createRoom, ownerName = () => "Owner"
         res.writeHead(200, { "content-type": "text/css", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         return res.end(await readFile(join(here, "../public/style.css"), "utf8"));
       }
-      if (req.method === "GET" && p === "/door/api/me") { const g = guestFor(req); return json(res, 200, g ? meOf(g) : { in: false }), true; }
+      if (req.method === "GET" && p === "/door/api/me") {
+        const g = guestFor(req); if (!g) return json(res, 200, { in: false });
+        const me = meOf(g);
+        if (dues && g.level === "member") {
+          const book = await bookOf(g);
+          if (book) { const bill = await dues.bill(`book:${book}`).catch(() => null); if (bill?.cents > 0 && !bill.paid) me.due = { cents: bill.cents, paid: false, week: bill.week, at: bill.at }; }
+        }
+        return json(res, 200, me);
+      }
       if (p === "/door/api/account" && req.method === "POST") {
         const g = guestFor(req); if (!g) return json(res, 401, { error: "Not signed in." });
         if (g.upgrade?.status !== "approved" || g.account) return json(res, 403, { error: "No approved upgrade waiting." });

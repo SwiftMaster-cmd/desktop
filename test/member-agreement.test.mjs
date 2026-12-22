@@ -59,6 +59,8 @@ test("agreement: the owner sees a member's Kalshi only after they accept the ver
     const a = createAgreements({ file: join(dir, "agreements.json") }); await a.ready;
     assert.equal(a.sharesWithOwner("gabe"), false);
     assert.match(agreementText("Boss").points.map((p) => p.join(" ")).join(" "), /Boss can see your Kalshi/);
+    assert.match(agreementText("Boss").points.map((p) => p.join(" ")).join(" "), /10%/);
+    assert.doesNotMatch(agreementText().confirms.join(" "), /nobody is paying/);
     await a.accept("book:gabe", { version: AGREEMENT_VERSION, confirms: all() });
     assert.equal(a.sharesWithOwner("gabe"), true);
     assert.equal(a.sharesWithOwner("dan"), false);

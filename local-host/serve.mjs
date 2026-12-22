@@ -233,15 +233,24 @@ const peoplePush = (roomId, roomName) => (msg) => {
 const { createPeopleMail } = await import("./people-mail.mjs");
 let deliverMailNote = () => {};
 let postMemberHunt = async () => {};
+let duesCommand = async () => null;
+let memberDues = { gate: async () => ({ ok: true }) };
 const peopleMail = createPeopleMail({ dir: join(dataDir, "people-mail"), names: peopleNames, onNote: (note) => deliverMailNote(note) });
 // Everything a member hits (refusals, errors) lands in the owner's feed and in members/issues.jsonl.
 const memberIssue = (i) => { const line = { at: new Date().toISOString(), ...i, asked: String(i.asked ?? "").slice(0, 600), got: String(i.got ?? "").slice(0, 1200) };
   appendFile(join(dataDir, "members", "issues.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 }).catch(() => {});
   peopleChat.post("system", `🚫 ${line.who} hit a wall (${line.agent})\n**Asked:** ${line.asked.replace(/\s+/g, " ").slice(0, 240)}\n**Got:** ${line.got.replace(/\s+/g, " ").slice(0, 400)}\nReply here to approve a fix.`, { kind: "member-issue", visibility: "owner" }).catch?.(() => {}); };
-const peopleChat = createPeopleChat({ onIssue: memberIssue, dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: peoplePush(null, () => "Members") });
+const peopleChat = createPeopleChat({ onIssue: memberIssue, dataDir, names: peopleNames, bookCommand, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: peoplePush(null, () => "Members"), duesCommand: (text) => duesCommand(text) });
 const refreshPeopleNames = async () => { const all = await memberSpace.load(); peopleNames.owner = all._owner?.name ?? "Owner"; for (const v of Object.values(all)) if (v?.book) peopleNames[v.book] = v.name ?? v.book; };
 const { createAgreements } = await import("./member-agreement.mjs");
 const agreements = createAgreements({ file: join(dataDir, "agreements.json") });   // everyone but the owner accepts this first
+const { createDues } = await import("./member-dues.mjs");
+memberDues = createDues({ file: join(dataDir, "dues.json"), agreements });
+const { createFees } = await import("./member-fees.mjs");
+// 10% of each member's weekly profit (deposits/withdrawals excluded), billed into dues every Saturday.
+const memberFees = createFees({ file: join(dataDir, "fees.json"), dues: memberDues, agreements, kalshiFor: (await import("./member-kalshi.mjs")).memberKalshi, log: (t) => console.log(t) });
+memberFees.start();
+duesCommand = async (text) => (await memberFees.command(text)) ?? memberDues.command(text);
 const memberSpace = createMemberSpace({ agreements, ownerName: () => peopleNames.owner ?? "the owner", memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 { // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; Antigravity manages stop-loss reviews, pre-bet reviews, swing oversight and hunts (with Claude fallback).
@@ -266,7 +275,7 @@ memberSpace.startTracking();
   } catch (e) { console.error("member live", e.message); } };
   startMemberWatches(); setInterval(startMemberWatches, 60_000).unref?.();
   // Hunt notes go to that member's shared chat (the Gabe room), not the unused Members room.
-  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, post: (book, t) => postMemberHunt(book, t) })).catch(e => console.error("member hunt", e.message));
+  import("./kalshi/member-hunt.mjs").then(m => m.startMemberHunts({ dataDir, allowance: memberAllowance, dues: memberDues, post: (book, t) => postMemberHunt(book, t) })).catch(e => console.error("member hunt", e.message));
   const liveTrader = createKalshiTrader({ connection: kc, reviewer: async (a) => reviewBetSmart(a, { prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
   createKalshiLive({ connection: kc, trader: liveTrader, dataDir, watcherName: 'Antigravity', push: postTrading, wake: (p) => memberSpace.ownerWake(p),
     watch: async (p) => antigravityWatch(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
@@ -294,10 +303,12 @@ memberSpace.startTracking();
 // tunnel points there and can never reach this app. Owner side: /local/door/* + guest threads in People.
 const { createGuestDoor } = await import("./guest-door.mjs");
 const memberKalshiMod = await import("./member-kalshi.mjs");
-const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand,
+const { createStripe } = await import("./stripe-pay.mjs");
+const stripePay = createStripe({ secret: env.STRIPE_SECRET_KEY ?? "" });
+const door = createGuestDoor({ dataDir, ownerName: () => peopleNames.owner ?? "Owner", bookCommand, dues: memberDues, stripe: stripePay,
   memberVault: { status: (book) => memberKalshiMod.memberKalshiStatus(book), saveKalshi: (book, b) => memberKalshiMod.saveMemberKalshiKey(book, b), removeKalshi: (book) => memberKalshiMod.removeMemberKalshiKey(book) }, agreements,
   app: { port, login: () => ownerLogin, host: () => ownerTsHost }, // owner-role door devices get the full Desktop as the owner
-  createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
+  createRoom: (g, hooks) => createPeopleChat({ onIssue: memberIssue, dataDir, file: join(dataDir, "guests", `${g.id}.jsonl`), names: { owner: peopleNames.owner ?? "Owner", guest: g.name }, agents: roomAgents, gifs: giphy, mail: peopleMail, duesCommand: (text) => duesCommand(text), onMessage: (m) => { peoplePush(g.id, () => g.name)(m); door.pushFor(g.id)(m); }, ...hooks }) });
 postMemberHunt = async (book, text) => door.postForBook(book, text, { markets: await (await import("./kalshi/market-names.mjs")).marketNames(text).catch(() => ({})) });
 deliverMailNote = (note) => {
   const body = `${note.subject ? note.subject + " — " : ""}${note.body}`.replace(/\s+/g, " ").trim().slice(0, 180);
@@ -340,6 +351,17 @@ const server = createServer(async (req, res) => {
     else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
     // Owner view of members' Kalshi: only for members who accepted the agreement version that says the owner can see it.
+    if(req.url.split('?')[0]==='/local/dues'&&(req.method==='GET'||req.method==='POST')){
+      const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');const send=(c,b)=>{res.writeHead(c,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(b));};
+      if(denied)return send(403,{error:denied});
+      try{
+        if(req.method==='GET')return send(200,{...(await memberDues.view()),fees:memberFees.view()});
+        let s='';for await(const c of req){s+=c;if(s.length>4000)break;}
+        const b=s?JSON.parse(s):{};
+        if(typeof b.paid!=='boolean'||!b.who)return send(400,{error:'Say who and paid true or false.'});
+        return send(200,{ok:true,text:await memberDues.set(b.who,b.paid),...(await memberDues.view())});
+      }catch(e){return send(400,{error:String(e.message).slice(0,160)});}
+    }
     if(req.url.split('?')[0]==='/local/kalshi/members'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');const send=(c,b)=>{res.writeHead(c,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(b));};
       if(denied)return send(403,{error:denied});

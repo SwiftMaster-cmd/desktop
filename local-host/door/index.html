@@ -87,12 +87,23 @@ async function enter(d) {
 }
 // The member's private key form, over the chat. Opens when their agent asks for it; the key goes straight to their own vault.
 let vaultSeen = Number(localStorage.getItem("door-vault-seen") || 0);
-function vaultCheck(m) { if (m.vaultPrompt && m.vaultPrompt > vaultSeen) { vaultSeen = m.vaultPrompt; localStorage.setItem("door-vault-seen", String(vaultSeen)); openVault(); } }
-function openVault() {
+let dueSeen = localStorage.getItem("door-due-seen") || "";
+function vaultCheck(m) {
+  if (m.vaultPrompt && m.vaultPrompt > vaultSeen) { vaultSeen = m.vaultPrompt; localStorage.setItem("door-vault-seen", String(vaultSeen)); openVault(); }
+  if (m.due && m.due.cents > 0 && !m.due.paid && m.due.at && m.due.at !== dueSeen) { dueSeen = m.due.at; localStorage.setItem("door-due-seen", dueSeen); openVault("pay"); }
+  const showPay = !!(m.due && m.due.cents > 0 && !m.due.paid);
+  let pay = document.getElementById("doorPay");
+  if (!showPay) { pay?.remove(); return; }
+  if (pay) return;
+  pay = document.createElement("button"); pay.id = "doorPay"; pay.type = "button"; pay.textContent = "Pay $" + (m.due.cents / 100).toFixed(2);
+  pay.style.cssText = "position:absolute;top:calc(10px + env(safe-area-inset-top));right:56px;z-index:5;height:36px;padding:0 12px;border-radius:18px;border:0;background:#f2f2f2;color:#000;font-weight:600";
+  pay.onclick = () => openVault("pay"); $("chat").append(pay);
+}
+function openVault(mode) {
   if (document.getElementById("vaultLay")) return;
   const lay = document.createElement("div"); lay.id = "vaultLay";
   lay.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:12px";
-  lay.innerHTML = '<div style="position:relative;width:min(560px,100%);height:min(640px,92vh);background:#000;border:1px solid #333;border-radius:16px;overflow:hidden"><button aria-label="Close" style="position:absolute;top:8px;right:8px;z-index:1;background:#222;color:#eee;border:0;border-radius:50%;width:34px;height:34px;font-size:18px">×</button><iframe src="/door/vault" style="width:100%;height:100%;border:0"></iframe></div>';
+  lay.innerHTML = '<div style="position:relative;width:min(560px,100%);height:min(640px,92vh);background:#000;border:1px solid #333;border-radius:16px;overflow:hidden"><button aria-label="Close" style="position:absolute;top:8px;right:8px;z-index:1;background:#222;color:#eee;border:0;border-radius:50%;width:34px;height:34px;font-size:18px">×</button><iframe src="/door/vault' + (mode === "pay" ? "?pay=1" : "") + '" style="width:100%;height:100%;border:0"></iframe></div>';
   const close = () => { lay.remove(); removeEventListener("message", onMsg); };
   const onMsg = (e) => { if (e.origin === location.origin && e.data === "vault-saved") close(); };
   lay.querySelector("button").onclick = close; lay.onclick = (e) => { if (e.target === lay) close(); };

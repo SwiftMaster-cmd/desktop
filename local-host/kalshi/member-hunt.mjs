@@ -133,6 +133,7 @@ async function dayLossStop(book, plan, opts) {
 
 /** A plan with lanes (e.g. crypto + sports, each on its own split) runs one hunt per lane. */
 export async function huntMember(book, opts = {}) {
+  if (opts.dues) { const gate = await opts.dues.gate(book); if (!gate.ok) return { ok: true, quiet: true, line: gate.line }; }
   let plan = opts.plan ?? (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   // activeHours [start, end] in Central time (24h): no new bets outside it (Dec 21: thin overnight markets did most of the damage).
   if (Array.isArray(plan.activeHours) && plan.activeHours.length === 2) {
@@ -219,7 +220,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
 }
 
 /** In-service: one hunt every `everyMin` for each member whose hunter is on (desktop-local/members/hunters.json). */
-export function startMemberHunts({ dataDir, allowance, post = async () => {}, everyMin = 1, now = () => Date.now() } = {}) {
+export function startMemberHunts({ dataDir, allowance, post = async () => {}, everyMin = 1, now = () => Date.now(), dues = null } = {}) {
   const file = join(dataDir, "members", "hunters.json"); let busy = false;
   const tick = async () => {
     if (busy) return; busy = true;
@@ -232,7 +233,7 @@ export function startMemberHunts({ dataDir, allowance, post = async () => {}, ev
         const override = cfg.override?.[book] === true;
         if (!override && (plan.on === false || now() - last < (Number(plan.everyMin) || 30) * 60_000)) continue;
         if (override) cfg.override = { ...(cfg.override ?? {}), [book]: false };
-        const res = await huntMember(book, { name: cfg.names?.[book] ?? book, allowance, now: now(), override }).catch((e) => ({ ok: false, line: `couldn't finish: ${String(e.message).slice(0, 120)}` }));
+        const res = await huntMember(book, { name: cfg.names?.[book] ?? book, allowance, now: now(), override, dues }).catch((e) => ({ ok: false, line: `couldn't finish: ${String(e.message).slice(0, 120)}` }));
         cfg.last = { ...(cfg.last ?? {}), [book]: { at: new Date(now()).toISOString(), line: res.line } };
         if (!res.quiet) await post(book, `🎯 Kalshi hunt — ${res.line}`);
       }
