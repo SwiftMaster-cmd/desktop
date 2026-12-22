@@ -56,3 +56,14 @@ test("closes the week on Saturday and bills the fee, carrying tiny fees", async 
   assert.deepEqual(billed, [["gabe", 90]]);
   assert.match(await fees.command("fees"), /gabe: .*last week \$5\.00 → billed \$0\.90/);
 });
+
+test("profit already billed is never charged again when it's withdrawn later", () => {
+  // week 1: 50 → 100 from bets → $5
+  assert.equal(weekFee({ start: s(50), end: s(100), pnl: 50 }).feeCents, 500);
+  // week 2: no bets, withdraws all 100 → $0 (that profit was billed in week 1)
+  assert.equal(weekFee({ start: s(100), end: s(0), pnl: 0 }).feeCents, 0);
+  // week 2 alt: withdraws 100 and the bets made 20 → only the new 20 counts → $2
+  assert.equal(weekFee({ start: s(100), end: s(20), pnl: 20 }).feeCents, 200);
+  // deposit 200 the same week the bets lost 10 → $0
+  assert.equal(weekFee({ start: s(100), end: s(290), pnl: -10 }).feeCents, 0);
+});
