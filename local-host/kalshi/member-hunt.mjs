@@ -61,9 +61,11 @@ export function minPriceFor(steps, minsLeft, fallback) { const s = stepFor(steps
 export function stepFor(steps, minsLeft, fallback, maxFallback = 0.99) {
   if (!Array.isArray(steps) || !steps.length || !Number.isFinite(minsLeft)) return { price: fallback, max: maxFallback };
   const s = [...steps].sort((a, b) => a.min - b.min).find((x) => minsLeft <= x.min);
-  return s ? { price: s.price, max: Number(s.max) > 0 ? s.max : maxFallback } : null;
+  return s ? { price: s.price, max: Number(s.max) > 0 ? s.max : maxFallback, allIn: s.allIn === true } : null;
 }
-export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02, priceByMin = null }) {
+// A step with allIn:true (e.g. the last minute) spends whatever cash is left after the other picks, split evenly over its picks;
+// a lone allIn pick gets at most half, so it never all rides on one market.
+export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02, priceByMin = null, freeUSD = null }) {
   const picks = [];
   for (const l of list) {
     const parts = String(l).split(" | "), ticker = (/^\[[^\]]+\] (\S+)/.exec(parts[0]) ?? [])[1], q = /YES (\d+)\/(\d+)¢/.exec(l);
@@ -75,11 +77,17 @@ export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPi
     const side = ask >= need && ask <= top ? "yes" : noAsk >= need && noAsk <= top ? "no" : null;
     if (!side) continue;
     const price = Math.min(top, 0.99, Math.round(((side === "yes" ? ask : noAsk) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
-    if (count < 1) continue;
-    picks.push({ ticker, side, price, count, prob: price, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
+    if (count < 1 && !st.allIn) continue;
+    picks.push({ ticker, side, price, count, prob: price, allIn: !!st.allIn || undefined, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
     if (picks.length >= maxPicks) break;
   }
-  return picks;
+  const all = picks.filter((p) => p.allIn);
+  if (all.length && Number(freeUSD) > 0) {
+    const rest = Math.max(0, Number(freeUSD) - picks.filter((p) => !p.allIn).reduce((a, p) => a + p.count * (p.price + 0.02), 0));
+    const each = all.length === 1 ? rest / 2 : rest / all.length;
+    for (const p of all) p.count = Math.floor(each / (p.price + 0.02));
+  } else for (const p of all) p.count = Math.max(p.count, 0);
+  return picks.filter((p) => p.count >= 1);
 }
 
 /** Lines → validated picks. */
@@ -198,7 +206,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
   if (plan.mode === "rule" && !picks.length) return { ok: true, quiet: true, line: "PASS: no side in the price range inside the window." };
   if (!picks) {
   const spots = await cryptoSpots(list, { fetchImpl });

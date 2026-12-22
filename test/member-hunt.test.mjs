@@ -166,3 +166,16 @@ test("priceByMin step max: 89–95¢ only in the last minute", async () => {
   assert.equal(buy(6, 82), true);
   assert.equal(buy(8, 85), false);
 });
+
+test("allIn step: last minute 88–95¢ takes the cash left, split over its picks; a lone pick gets half", async () => {
+  const { rulePicks } = await import("../local-host/kalshi/member-hunt.mjs");
+  const steps = [{ min: 1, price: 0.88, max: 0.95, allIn: true }, { min: 5, price: 0.77 }];
+  const L = (t, mins, a) => `[x] ${t} | X | YES ${a - 1}/${a}¢ | closes in ${mins} min`;
+  const o = { perBet: 5, minPrice: 0.77, maxPrice: 0.88, priceByMin: steps, slip: 0, freeUSD: 25 };
+  let p = rulePicks([L("KXBTC15M-26DEC221000-00", 3, 80), L("KXETH15M-26DEC221000-00", 1, 92), L("KXSOL15M-26DEC221000-00", 1, 90)], o);
+  assert.deepEqual(p.map((x) => [x.ticker.slice(0, 5), x.count]), [["KXBTC", 6], ["KXETH", 10], ["KXSOL", 10]]); // 25 − 4.92 = 20.08 → 10.04 each
+  p = rulePicks([L("KXETH15M-26DEC221000-00", 1, 92)], o);
+  assert.equal(p[0].count, 13); // half of 25
+  assert.equal(rulePicks([L("KXETH15M-26DEC221000-00", 1, 85)], o).length, 0); // under 88 in the last minute
+  assert.equal(rulePicks([L("KXETH15M-26DEC221000-00", 0, 93)], o).length, 1);
+});
