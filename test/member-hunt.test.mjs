@@ -205,3 +205,25 @@ test("livePrices rewrites quotes from the live book and drops closed markets", a
   const fetchImpl = async (u) => ({ json: async () => ({ markets: [{ ticker: "KXA-1", status: "active", yes_bid_dollars: "0.70", yes_ask_dollars: "0.72" }, { ticker: "KXB-1", status: "closed", yes_bid_dollars: "0", yes_ask_dollars: "0" }] }) });
   assert.deepEqual(await livePrices(list, { fetchImpl }), ["[CRYPTO] KXA-1 | A | YES 70/72¢ | closes in 6 min", "[CRYPTO] KXC-1 | C | YES 10/11¢ | closes in 6 min"]);
 });
+
+test("openMarkets: a stale shared list is returned at once and refreshed once in the background (no recursion)", async () => {
+  const { openMarkets } = await import("../local-host/kalshi/hunt.mjs");
+  let calls = 0; const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { calls++; return { status: 200, json: async () => ({ markets: [{ ticker: "KXA-" + calls }], cursor: "" }) }; };
+  try {
+    const first = await openMarkets({ ttlMs: 0 });
+    assert.ok(first.length >= 1);
+    const again = await openMarkets({ ttlMs: 0 });   // stale → returns old list, refreshes in background
+    assert.ok(Array.isArray(again));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(calls <= 3, `fetched ${calls} times`);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("splitFree: free cash is split over this check's picks; a lone pick gets half", async () => {
+  const { rulePicks } = await import("../local-host/kalshi/member-hunt.mjs");
+  const L = (t, a) => `[CRYPTO] ${t} | X | YES ${a - 1}/${a}¢ | closes in 4 min`;
+  const o = { perBet: 1.4, minPrice: 0.77, maxPrice: 0.88, slip: 0, freeUSD: 7, splitFree: true };
+  assert.deepEqual(rulePicks([L("KXA-1", 86)], o).map((p) => p.count), [3]);            // $3.50 / 0.88
+  assert.deepEqual(rulePicks([L("KXA-1", 86), L("KXB-1", 80)], o).map((p) => p.count), [3, 4]); // $3.50 each
+});

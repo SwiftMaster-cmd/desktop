@@ -65,7 +65,8 @@ export function stepFor(steps, minsLeft, fallback, maxFallback = 0.99) {
 }
 // A step with allIn:true (e.g. the last minute) spends whatever cash is left after the other picks, split evenly over its picks;
 // a lone allIn pick gets at most half, so it never all rides on one market.
-export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02, priceByMin = null, freeUSD = null }) {
+// splitFree: every pick works like allIn — this check's free cash is split over the picks found (a lone pick at most half).
+export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPicks = Infinity, slip = 0.02, priceByMin = null, freeUSD = null, splitFree = false }) {
   const picks = [];
   for (const l of list) {
     const parts = String(l).split(" | "), ticker = (/^\[[^\]]+\] (\S+)/.exec(parts[0]) ?? [])[1], q = /YES (\d+)\/(\d+)¢/.exec(l);
@@ -77,8 +78,9 @@ export function rulePicks(list, { perBet, minPrice = 0.6, maxPrice = 0.99, maxPi
     const side = ask >= need && ask <= top ? "yes" : noAsk >= need && noAsk <= top ? "no" : null;
     if (!side) continue;
     const price = Math.min(top, 0.99, Math.round(((side === "yes" ? ask : noAsk) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
-    if (count < 1 && !st.allIn) continue;
-    picks.push({ ticker, side, price, count, prob: price, allIn: !!st.allIn || undefined, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
+    const allIn = !!st.allIn || splitFree;
+    if (count < 1 && !allIn) continue;
+    picks.push({ ticker, side, price, count, prob: price, allIn: allIn || undefined, why: `rule: market has ${side.toUpperCase()} at ${Math.round(price * 100)} pct with minutes left` });
     if (picks.length >= maxPicks) break;
   }
   const all = picks.filter((p) => p.allIn);
@@ -259,7 +261,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), splitFree: plan.splitFree === true, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
   if (plan.mode === "rule" && Number(plan.flipPrice) > 0) {
     const stops = await recentStops(tradesFile ?? join(book === "owner" ? homedir() : memberHome(book), ".local/state/kalshi-bot/trades.jsonl"), now);
     if (stops.size) { const have = new Set(picks.map((p) => p.ticker)); picks.push(...reentryPicks(list.filter((l) => !have.has((/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1])), stops, { perBet, minPrice: plan.minPrice ?? 0.77, maxPrice: plan.maxPrice ?? 0.88, flipPrice: Number(plan.flipPrice), maxReentries: Number(plan.maxReentries ?? 2), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 })); }

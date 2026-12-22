@@ -56,12 +56,12 @@ export async function parlayCandidates({ fetchImpl = fetch, now = Date.now(), mi
 // One shared scan of every open market: all hunters (owner + members) reuse it for 40 s, so four hunters cost one scan,
 // and a 429 waits and retries instead of silently cutting the list short (that made hunters miss markets on Dec 20).
 const SCAN = { at: 0, list: null, busy: null };
-export async function openMarkets({ fetchImpl = fetch, maxPages = 80, ttlMs = 40_000 } = {}) {
+export async function openMarkets({ fetchImpl = fetch, maxPages = 80, ttlMs = 40_000, refresh = false } = {}) {
   const shared = fetchImpl === fetch;
   if (shared && SCAN.list && Date.now() - SCAN.at < ttlMs) return SCAN.list;
   // A full scan takes ~40 s. Fast (15 s) rule hunts keep using the last list (up to 5 min old) while it refreshes in the
   // background; they re-read live prices for their own few markets right before buying (livePrices in member-hunt).
-  if (shared && SCAN.list && Date.now() - SCAN.at < 5 * 60_000) { if (!SCAN.busy) openMarkets({ fetchImpl, maxPages, ttlMs: 0 }).catch(() => {}); return SCAN.list; }
+  if (shared && !refresh && SCAN.list && Date.now() - SCAN.at < 5 * 60_000) { if (!SCAN.busy) openMarkets({ fetchImpl, maxPages, refresh: true }).catch(() => {}); return SCAN.list; }
   if (shared && SCAN.busy) return SCAN.busy;
   const run = (async () => {
     const out = []; let cursor = '';
