@@ -173,7 +173,38 @@ export async function huntMember(book, opts = {}) {
   return { ok: out.every((r) => r.ok !== false), quiet: !loud.length, line: (loud.length ? loud : out).map((r) => `${r.name}: ${r.line}`).join(" · ").slice(0, 500), picks: out.flatMap((r) => r.picks ?? []) };
 }
 
-async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null } = {}) {
+// Re-entry after a stop-loss (plan.flipPrice, e.g. 0.65): markets flip-flop, so once a bet is stopped out the same market
+// may be bought again inside the window — the other side once it reaches flipPrice (up to maxPrice), or the original
+// side again once it is back in minPrice..maxPrice. At most plan.maxReentries (default 2) extra buys per market.
+export async function recentStops(file, now = Date.now(), withinMs = 30 * 60_000) {
+  let text = ""; try { text = await readFile(file, "utf8"); } catch { return new Map(); }
+  const lines = text.slice(-400_000).split("\n"), stops = new Map(), buys = new Map();
+  for (const l of lines) {
+    if (!l.includes('"order"')) continue; let t; try { t = JSON.parse(l); } catch { continue; }
+    if (!t.ticker || now - Date.parse(t.at) > withinMs) continue;
+    if (t.action === "buy") { const b = buys.get(t.ticker) ?? { n: 0, last: 0 }; buys.set(t.ticker, { n: b.n + 1, last: Math.max(b.last, Date.parse(t.at)) }); }
+    if (t.action === "sell" && /stop-loss/.test(String(t.by))) stops.set(t.ticker, { side: t.outcome, at: t.at });
+  }
+  // Only markets whose latest buy was stopped out (not ones re-bought and still held).
+  for (const [tk, v] of stops) { const b = buys.get(tk) ?? { n: 0, last: 0 }; v.buys = b.n; if (b.last > Date.parse(v.at)) stops.delete(tk); }
+  return stops;
+}
+export function reentryPicks(list, stops, { perBet, minPrice = 0.77, maxPrice = 0.88, flipPrice = 0.65, maxReentries = 2, slip = 0.02 }) {
+  const picks = [];
+  for (const l of list) {
+    const ticker = (/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1], st = ticker && stops.get(ticker), q = /YES (\d+)\/(\d+)¢/.exec(String(l));
+    if (!st || !q || (st.buys ?? 1) > maxReentries) continue;
+    const yesAsk = Number(q[2]) / 100, noAsk = Math.round((1 - Number(q[1]) / 100) * 100) / 100, ask = (s) => (s === "yes" ? yesAsk : noAsk);
+    const other = st.side === "yes" ? "no" : "yes";
+    const side = ask(other) >= flipPrice && ask(other) <= maxPrice ? other : ask(st.side) >= minPrice && ask(st.side) <= maxPrice ? st.side : null;
+    if (!side) continue;
+    const price = Math.min(maxPrice, 0.99, Math.round((ask(side) + slip) * 100) / 100), count = Math.floor(perBet / (price + 0.02));
+    if (count >= 1) picks.push({ ticker, side, price, count, prob: price, why: side === st.side ? `re-entry: ${side.toUpperCase()} back to ${Math.round(price * 100)} pct after the stop` : `flip: ${side.toUpperCase()} reached ${Math.round(price * 100)} pct after the stop on ${st.side.toUpperCase()}` });
+  }
+  return picks;
+}
+
+async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null, tradesFile = null } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
   if (allowance && plan.mode !== "rule") { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
@@ -207,6 +238,10 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
   if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
+  if (plan.mode === "rule" && Number(plan.flipPrice) > 0) {
+    const stops = await recentStops(tradesFile ?? join(book === "owner" ? homedir() : memberHome(book), ".local/state/kalshi-bot/trades.jsonl"), now);
+    if (stops.size) { const have = new Set(picks.map((p) => p.ticker)); picks.push(...reentryPicks(list.filter((l) => !have.has((/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1])), stops, { perBet, minPrice: plan.minPrice ?? 0.77, maxPrice: plan.maxPrice ?? 0.88, flipPrice: Number(plan.flipPrice), maxReentries: Number(plan.maxReentries ?? 2), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 })); }
+  }
   if (plan.mode === "rule" && !picks.length) return { ok: true, quiet: true, line: "PASS: no side in the price range inside the window." };
   if (!picks) {
   const spots = await cryptoSpots(list, { fetchImpl });

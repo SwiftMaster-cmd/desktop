@@ -179,3 +179,21 @@ test("allIn step: last minute 88–95¢ takes the cash left, split over its pick
   assert.equal(rulePicks([L("KXETH15M-26DEC221000-00", 1, 85)], o).length, 0); // under 88 in the last minute
   assert.equal(rulePicks([L("KXETH15M-26DEC221000-00", 0, 93)], o).length, 1);
 });
+
+test("after a stop-loss: buy the flip at flipPrice, or the same side back in range; capped", async () => {
+  const { reentryPicks, recentStops } = await import("../local-host/kalshi/member-hunt.mjs");
+  const { mkdtemp, writeFile } = await import("node:fs/promises"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const L = (a, b = a - 1) => `[CRYPTO] KXBTC15M-26DEC221000-00 | BTC | YES ${b}/${a}¢ | closes in 6 min`;
+  const stops = new Map([["KXBTC15M-26DEC221000-00", { side: "yes", buys: 1 }]]);
+  const o = { perBet: 5, minPrice: 0.77, maxPrice: 0.88, flipPrice: 0.65, slip: 0 };
+  assert.equal(reentryPicks([L(36, 34)], stops, o)[0]?.side, "no");   // NO ask 66¢ → flip
+  assert.equal(reentryPicks([L(45, 44)], stops, o).length, 0);        // NO 56¢: not yet
+  assert.equal(reentryPicks([L(78)], stops, o)[0]?.side, "yes");      // YES back to 78¢ → buy again
+  assert.equal(reentryPicks([L(36, 34)], new Map([["KXBTC15M-26DEC221000-00", { side: "yes", buys: 3 }]]), o).length, 0); // cap
+  const dir = await mkdtemp(join(tmpdir(), "stops-")), f = join(dir, "t.jsonl"), t0 = Date.parse("2026-12-22T16:00:00Z");
+  const row = (m, x) => JSON.stringify({ at: new Date(t0 + m * 60e3).toISOString(), type: "order", ticker: "KXBTC15M-26DEC221000-00", ...x });
+  await writeFile(f, [row(0, { action: "buy", outcome: "yes", by: "member-hunt" }), row(2, { action: "sell", outcome: "yes", by: "auto-stop-loss" })].join("\n") + "\n");
+  assert.equal((await recentStops(f, t0 + 3 * 60e3)).get("KXBTC15M-26DEC221000-00")?.side, "yes");
+  await writeFile(f, [row(0, { action: "buy", outcome: "yes", by: "member-hunt" }), row(2, { action: "sell", outcome: "yes", by: "auto-stop-loss" }), row(3, { action: "buy", outcome: "no", by: "member-hunt" })].join("\n") + "\n");
+  assert.equal((await recentStops(f, t0 + 4 * 60e3)).size, 0); // re-bought and still held: no more
+});
