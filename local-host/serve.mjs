@@ -271,6 +271,11 @@ memberSpace.startTracking();
       const { home, connection, trader } = memberKalshi(book);
       createKalshiLive({ connection, trader, dataDir: join(home, ".local/state/kalshi-live"), home, watcherName: "Watch",
         push: (t) => postMemberHunt(book, t).catch?.(() => {}), limits: { activeMs: 10_000, balanceMs: 60_000, idleMs: 120_000 } }).start();
+      // Fair-swing trader on the member's own account; idle unless their rules.swing is on (owner sets it). AI check-in every 15 min.
+      const { createSwing } = await import("./kalshi/swing.mjs");
+      const postM = (t) => postMemberHunt(book, t).catch?.(() => {});
+      createSwing({ trader, dataDir: join(home, ".local/state/kalshi-swing"), home, post: postM,
+        supervisor: async (p) => reviewSwing(p, { post: postM, prefer: trader.rules().aiProvider ?? "antigravity" }) }).start();
     }
   } catch (e) { console.error("member live", e.message); } };
   startMemberWatches(); setInterval(startMemberWatches, 60_000).unref?.();
