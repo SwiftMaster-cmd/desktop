@@ -103,7 +103,8 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
 
   // action buy|sell, outcome yes|no, price = price of the chosen outcome in dollars (0-1).
   async function order({ action, outcome, ticker, count, price, mode, confirm = false, owner = false, rest = false, by = 'agent', prob = null, why: thesis = null, legs: legProbs = null, sleeve = null }) {
-    const R = effectiveRules(rules(), sleeve); mode ??= R.mode; const why = [], warn = [];
+    // Swing orders size against the whole account (owner, Dec 23: 20% per bet), not a split's share; splits budget the hunters.
+    const R = by === 'swing' && !sleeve ? rules() : effectiveRules(rules(), sleeve); mode ??= R.mode; const why = [], warn = [];
     if (!['buy', 'sell'].includes(action) || !['yes', 'no'].includes(outcome)) throw new Error('Use buy|sell yes|no.');
     count = Number(count); price = Number(price);
     if (!/^[A-Z0-9][A-Z0-9._-]{0,99}$/i.test(ticker ?? '')) throw new Error('Invalid market ticker.');

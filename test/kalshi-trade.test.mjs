@@ -349,3 +349,11 @@ test('weather markets are tagged WEATHER and blocked unless allowWeather', async
   const ok = await setup({ rules: { ...rules, allowWeather: true } }).trader.order({ action: 'buy', outcome: 'no', ticker: 'KXTEMPMIAH-26DEC21-T70', count: 1, price: 0.5 });
   assert.doesNotMatch((ok.blocked ?? []).join(), /weather/);
 });
+
+test('swing bets size against the whole account even when the account is split (Dan: 10% crypto share made 20% → 2%)', async () => {
+  const split = { rules: { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, maxTossupPct: 2 } };
+  const rules = { maxOrderUSD: null, maxDayUSD: null, maxWeekUSD: null, swingTradePct: 20, splits: [{ name: 'crypto', pct: 10, ...split }, { name: 'sports', pct: 90, ...split }] };
+  const { trader } = setup({ rules, balance: 100, portfolio: 0 });
+  assert.equal((await buy(trader, { price: 0.6, count: 30, by: 'swing' })).ok, true, '$18 + fee is under 20% of $100');
+  assert.match((await buy(trader, { price: 0.6, count: 30 })).blocked.join(), /cap/, 'a hunter order still uses the crypto share');
+});

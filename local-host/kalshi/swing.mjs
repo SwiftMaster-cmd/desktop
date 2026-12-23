@@ -382,6 +382,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
           bought++; st.entered[k.m.ticker] = t2; st.open[k.m.ticker] = { mode: k.mode, minute: k.minute ?? Math.ceil(k.left / 60_000), side: k.side, count: Number(r.filled), entry: actualEntry, peakBid: actualEntry, fairAtEntry: k.fair, at: t2 }; save(st);
           if (k.mode === 'cheap') await post(`🎯 Cheap-side buy: ${r.filled} ${k.side.toUpperCase()} ${coin} @ ${c(actualEntry)}¢ ($${(Number(r.filled) * actualEntry).toFixed(2)}), ${k.minute} min left, slot worth ${k.sc.score}¢`);
           else await post(`🎢 Fair-value buy: ${r.filled} ${k.side.toUpperCase()} ${coin} @ ${c(actualEntry)}¢ ($${(Number(r.filled) * actualEntry).toFixed(2)}) — fair ${c(k.fair)}¢, ${Math.round(liveEdge * 100)}¢ edge`); }
+        else if (r?.blocked?.length) { st.entered[k.m.ticker] = t2; st.lastBlocked = { at: new Date(t2).toISOString(), ticker: k.m.ticker, why: String(r.blocked[0]).slice(0, 200) }; } // a rule said no: skip this market, don't retry every 20s
         else st.cooldown[k.m.ticker] = t2;
       } catch (e) { st.lastError = { at: new Date(t2).toISOString(), ticker: k.m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[k.m.ticker] = t2; }
     }
