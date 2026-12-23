@@ -12,6 +12,10 @@ import {createDevelopmentFeedback} from './development-loop.mjs';
 const ID = /^[0-9a-f-]{36}$/i;
 const NAMES = { codex: "Codex", claude: "Claude", grok: "Grok", antigravity: "Antigravity", development: "Development" };
 const CHOICES = "\n\n```choices\n- Another round\n- Send to Development\n- Send, integrate and push\n```";
+// Owner's roles (2026-12-22): Grok talks it through and challenges; the owner decides; Claude builds.
+// When the owner has decided, Grok ends its reply with [[build]] and the plan goes to Claude silently.
+export const BUILD_MARK = /\n?[ \t]*\[\[build\]\][ \t]*$/i;
+export const clean = (t) => String(t ?? "").replace(BUILD_MARK, "").trimEnd();
 const live = (round) => round && ["queued", "running"].includes(round.status);
 
 // A normal message runs the flow. "@name …" asks just that voice. "Another round" runs the flow again without a new message.
@@ -39,7 +43,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     let block = null;
     for (const m of r.messages) {
       if (m.author === "you") { if (block) out.push(block); block = null; out.push({ role: "user", text: m.text }); continue; }
-      const piece = header(m.author, !block) + m.text;
+      const piece = header(m.author, !block) + (m.author === "grok" ? clean(m.text) : m.text);
       block = block ? { ...block, text: block.text + piece } : { role: "assistant", text: piece };
     }
     if (block) out.push(block);
@@ -75,7 +79,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
       if (!order.includes(speaker)) order.push(speaker);
       if (sent[speaker] === full) return;
       sent[speaker] = full; any = true;
-      send({ type: "together_voices", text: order.map((s, i) => header(s, i === 0) + (sent[s] ?? "")).join("") });
+      send({ type: "together_voices", text: order.map((s, i) => header(s, i === 0) + clean(sent[s] ?? "")).join("") });
     };
     let finish;
     const ended = new Promise((resolve) => { finish = () => { if (done) return; done = true; resolve(); }; });
@@ -97,7 +101,7 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     send({ type: "local_run", runId: requestId, provider: "together" });
     send({ type: "system", subtype: "init", session_id: r.id });
     try {
-      r = await room.submit({ roomId: r.id, requestId, expectedVersion: r.version, prompt, target });
+      r = await room.submit({ roomId: r.id, requestId, expectedVersion: r.version, prompt, target: target === "flow" ? "grok" : target });
       const first = r.rounds.find((x) => x.id === requestId);
       if (first && !done) send({ type: "together_steps", steps: first.steps.map(({ speaker, status }) => ({ speaker, status })) });
       await ended;
@@ -109,9 +113,22 @@ export function createTogetherBridge(env, { room = new PlanningRoom(env), repoPa
     const round = finalRoom?.rounds.find((x) => x.id === requestId);
     const failed = round ? round.steps.filter((s) => s.status === "failed").map((s) => `${NAMES[s.speaker]}: ${s.error}`) : [];
     if (failed.length) text(`${any ? "\n\n" : ""}> **Note:** ${failed.join(" ")}`);
-    if (round) text(CHOICES);
+    const ready = finalRoom?.messages.find((m) => m.roundId === requestId && m.author === "grok" && BUILD_MARK.test(m.text));
+    if (ready) { const note = await buildSilently(finalRoom, requestId); if (note) text(`\n\n> ${note}`); }
+    else if (round) text(CHOICES);
     send({ type: "result", result: "", duration_ms: Date.now() - started, is_error: !round || round.status === "failed" });
     res.end();
+  }
+
+  // Grok marked the plan ready: queue it for Claude without a fake owner message. The owner said this is how the room works.
+  async function buildSilently(r, roundId) {
+    if (!handoffs) return "Grok marked it ready, but the development queue isn't available on this laptop.";
+    try {
+      const result = await handoffs.enqueue({ room: r, requestId: randomUUID(), requestedAgent: "claude" });
+      const ok = (result.objectiveIds ?? []).length > 0, reply = ok ? "Sent to Claude to build." : "Grok marked it ready, but the plan has no open tasks yet.";
+      await room.transaction((data) => { const x = room.find(data, r.id); x.messages.push({ id: randomUUID(), roundId, author: "development", text: reply, createdAt: new Date().toISOString(), auto: true }); x.version++; x.updatedAt = new Date().toISOString(); }).catch(() => {});
+      return reply;
+    } catch (e) { return "Grok marked it ready, but sending failed: " + e.message; }
   }
 
   async function handoffCommand(input, intent, res) {

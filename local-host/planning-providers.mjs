@@ -24,7 +24,7 @@ const ROOM_FORMAT = `${REPLY_FORMAT}
 Together uses the same chat screen as the other assistants. Use that shape: one short opening sentence, then exactly one view block ending in kit.know. Do not add a choices block. The room adds its own.`;
 export const PLANNING_RULES = ROOM_RULES + "\n\n" + ROOM_FORMAT;
 
-const PLAN_TEMPLATE = (title) => `# ${title}\n\n_Shared plan for a Together room. Claude talks it through, Grok challenges it, Antigravity brings findings, Codex says what the build would take. Keep this current._\n\n## Goal\n\n## Context found\n\n## Options\n\n## Challenges\n\n## Decisions\n\n## Tasks\n`;
+const PLAN_TEMPLATE = (title) => `# ${title}\n\n_Shared plan for a Together room. Grok talks it through and challenges it, the owner decides, Claude builds it. Keep this current._\n\n## Goal\n\n## Context found\n\n## Options\n\n## Challenges\n\n## Decisions\n\n## Tasks\n`;
 export function planDirFor(roomId, title = "plan") {
   const slug = String(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "plan";
   return join(homedir(), "Planning", `${slug}-${String(roomId).slice(0, 8)}`);
@@ -37,7 +37,7 @@ export async function ensurePlan(dir, title) {
 }
 const ROLE = {
   claude: "Your role is the conversation. Talk with the owner: answer, clarify, and keep the thread moving. Leave the challenge, the outside research, and the build to the others.",
-  grok: "Your role is the watch. You stand guard over this conversation and only speak when something needs challenging: missing information, an assumption treated as fact, a risk or a perspective nobody raised. When you speak, fill the gap directly and briefly. If nothing needs challenging, reply with exactly PASS and nothing else.",
+  grok: "You are the Challenger and the owner's only voice in this room. Talk it through with the owner, and push back: question assumptions, point out contradictions and weaknesses, and challenge decisions. The owner sets direction and decides; Claude is the Builder and is not in this conversation. Keep the plan file's Tasks section current as \"- [ ] task\" lines. Only when the owner has clearly decided to build it and the Tasks are written, put [[build]] alone on the last line of your reply: that silently sends the plan to Claude to build. Never add [[build]] on your own judgment, for a question, or while anything is still undecided.",
   antigravity: "Your role is research. Step out of the chat with this transcript as your context. Read code, notes, connectors and the web, then come back with findings the room did not already have. Cite the file, record or link for each one.",
   codex: "Your role is development. Say what is buildable, what the tasks should be, and what should wait. You do not start the build. Implementation waits for the owner's Send to Development.",
 };

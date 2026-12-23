@@ -215,3 +215,20 @@ test('Check now works through a live HTTP listener and confirms blocked work has
  assert.match(checked.json.handoffs[0].blockers.map(b=>b.detail).join(' '),/safe checkout/);
  assert.equal(f.engine.read().runs.length,0);
 });
+
+test('Grok alone runs the flow; [[build]] silently sends the plan to Claude and is hidden from the chat', async t => {
+  const f = await bridgeFixture(t);
+  const calls = [];
+  f.room.providers = { run: async ({ speaker }) => { calls.push(speaker); return { text: calls.length === 1 ? 'Weak spot: no rollback. Still fine?' : 'Decided. Tasks are in the plan.\n[[build]]', method: 'synthetic' }; } };
+  const first = await f.request('/local/together', { method: 'POST', body: { sessionId: ROOM_ONE, prompt: 'Add a dark mode toggle' } });
+  assert.deepEqual(calls, ['grok']);
+  assert.ok(!first.events.some(e => e.type === 'stream_event' && /Sent to Claude/.test(e.event.delta.text)));
+  const second = await f.request('/local/together', { method: 'POST', body: { sessionId: ROOM_ONE, prompt: 'Yes, build it' } });
+  const shown = second.events.filter(e => e.type === 'together_voices').map(e => e.text).join('');
+  assert.doesNotMatch(shown, /\[\[build\]\]/);
+  assert.match(second.events.filter(e => e.type === 'stream_event').map(e => e.event.delta.text).join(''), /Sent to Claude to build/);
+  const jobs = (await f.request(`/local/together/handoffs?id=${ROOM_ONE}`)).json.handoffs;
+  assert.equal(jobs.length, 1); assert.equal(jobs[0].requestedAgent, 'claude');
+  const hist = (await f.request(`/local/together/history?id=${ROOM_ONE}`)).json.messages.map(m => m.text).join('\n');
+  assert.doesNotMatch(hist, /\[\[build\]\]/); assert.match(hist, /Sent to Claude to build/);
+});
