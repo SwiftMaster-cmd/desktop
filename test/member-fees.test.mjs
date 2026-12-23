@@ -67,3 +67,38 @@ test("profit already billed is never charged again when it's withdrawn later", (
   // deposit 200 the same week the bets lost 10 → $0
   assert.equal(weekFee({ start: s(100), end: s(290), pnl: -10 }).feeCents, 0);
 });
+
+test("owner rule: what they put in is theirs; old unbilled profit taken out is billed; billed profit never twice", async () => {
+  const { hwmFee } = await import("../local-host/member-fees.mjs");
+  // Gabe: put in 50, grew to 110.77 before tracking, took out 75.50, now 53.90 → profit above 50 = 79.40 → $7.94
+  assert.equal(hwmFee({ value: 53.9, contrib: 50 - 75.5, hwm: 0 }).feeCents, 794);
+  // next week nothing new: still 79.40 total, already billed → $0
+  assert.equal(hwmFee({ value: 53.9, contrib: -25.5, hwm: 79.4 }).feeCents, 0);
+  // win, lose, win back: only new highs pay
+  assert.equal(hwmFee({ value: 150, contrib: 50, hwm: 100 }).feeCents, 0);
+  assert.equal(hwmFee({ value: 170, contrib: 50, hwm: 100 }).feeCents, 200);
+  // deposits are never profit
+  assert.equal(hwmFee({ value: 300, contrib: 250, hwm: 50 }).feeCents, 0);
+});
+
+test("owner can set what someone put in; the fee view uses it", async () => {
+  const { createFees } = await import("../local-host/member-fees.mjs");
+  const { mkdtemp } = await import("node:fs/promises"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "fees2-")); let acct = { cash: 110.77, pv: 0 };
+  const fees = createFees({ file: join(dir, "f.json"), now: () => Date.parse("2026-12-22T07:00:00Z"),
+    agreements: { ready: Promise.resolve(), list: () => ({ "book:gabe": {} }), exempt: () => false }, dues: { owe: async () => "" },
+    kalshiFor: () => ({ connection: { snapshot: async () => ({ connected: true, account: { balanceUSD: acct.cash, portfolioValueUSD: acct.pv }, positions: { rows: [] }, settlements: { rows: [], complete: true } }) } }) });
+  await fees.tick(); acct = { cash: 35.27, pv: 0 }; await fees.tick(); // took out 75.50, no bets
+  assert.match(await fees.command("gabe put in 50"), /put in \$50\.00\. Profit above that is \$60\.77; fee owed so far \$6\.08/);
+});
+
+test("a contrib file left for the next start is applied once", async () => {
+  const { createFees } = await import("../local-host/member-fees.mjs");
+  const { mkdtemp, writeFile, access } = await import("node:fs/promises"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "fees3-")); const file = join(dir, "f.json");
+  await writeFile(file, JSON.stringify({ books: { gabe: { week: "x", contrib: 110.77 } } }));
+  await writeFile(file + ".contrib", JSON.stringify({ gabe: 50 }));
+  const fees = createFees({ file, agreements: { list: () => ({}) }, dues: {}, kalshiFor: () => null });
+  await fees.ready;
+  await assert.rejects(access(file + ".contrib"));
+});
