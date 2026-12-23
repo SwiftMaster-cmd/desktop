@@ -152,3 +152,31 @@ test('no 2-second penny flips and max 1 entry per 15-minute market (no rapid reb
   r.st.yes = 0.30; await r.tick(1000);
   assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'never re-enters the same 15m ticker');
 });
+
+const FAIR_SWING = { swingExit: 'fair', swingMinAsk: 0.5, swingMaxAsk: 0.85, swingEnterMin: 5, swingEnterMax: 14, swingCheap: false };
+
+test('fair swing: buys a 50–85¢ side under fair, sells the moment Kalshi catches up; holds through a dip (no stop)', async () => {
+  const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; // fair ≈ 73%, ask 55.5¢
+  await r.tick(); assert.equal(r.orders.filter(o => o.action === 'buy').length, 1);
+  r.st.spot = 99950; r.st.yes = 0.42; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'no stop on a dip');
+  r.st.spot = 100200; r.st.yes = 0.74; await r.tick();
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /swing: .* caught up to fair/);
+});
+
+test('fair swing: never buys under the 50¢ floor or outside the 5–14 min window', async () => {
+  const cheap = rig({ rules: FAIR_SWING }); cheap.st.spot = 100050; cheap.st.yes = 0.45; await cheap.tick();
+  assert.equal(cheap.orders.length, 0, '45¢ is under the floor');
+  const late = rig({ rules: FAIR_SWING, minsIn: 11 }); late.st.spot = 100200; late.st.yes = 0.6; await late.tick();
+  assert.equal(late.orders.length, 0, '4 min left is outside the window');
+});
+
+test('fair swing: sells with a minute left instead of riding to the result', async () => {
+  const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100030; r.st.yes = 0.52; await r.tick(10.3 * 60_000); await r.tick();
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /closing in a minute/);
+});
+
+test('fair swing: only the coins listed', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  assert.equal(r.orders.length, 0);
+});
