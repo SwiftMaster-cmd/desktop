@@ -42,7 +42,7 @@ export function createFees({ file, dues, agreements, kalshiFor, pct = 10, minCen
     // One-off owner entries left while the server was down: {"gabe": 50} = what each person put in.
     .then(() => readFile(file + ".contrib", "utf8")).then(async (t) => {
       for (const [b, v] of Object.entries(JSON.parse(t))) if (db.books[b] && Number.isFinite(v)) db.books[b].contrib = v;
-      await unlink(file + ".contrib");
+      await save(); await unlink(file + ".contrib");
     }).catch(() => {});
   let saving = Promise.resolve();
   const save = () => (saving = saving.then(async () => {
