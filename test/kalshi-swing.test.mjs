@@ -7,7 +7,7 @@ import { createSwing, swingOwned, fairUp, cheapScore } from '../local-host/kalsh
 
 const T0 = Date.parse('2026-12-14T05:00:00Z'); // window opened at T0, closes T0+15m
 // Fake Kalshi + Coinbase: yes = Kalshi YES mid (1¢ spread); spot = live BTC; BTC opened the window at 100000; σ ≈ 0.1%/min.
-function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBTC15M-X-00', minsIn = 4, result, fillOnSell = true } = {}) {
+function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBTC15M-X-00', minsIn = 4, result, fillOnSell = true, supervisor = null } = {}) {
   let t = T0 + minsIn * 60_000; const st = { yes: 0.5, freshYes: null, spot: 100000, status: 'active', result, fillOnSell }, orders = [], posts = [], held = { inPlay };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-'));
   const close = new Date(T0 + 15 * 60_000).toISOString(), series = tk.split('-')[0];
@@ -24,7 +24,7 @@ function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBT
   const trader = { rules: () => ({ swing: true, maxTotalPct: 40, swingTradePct: 20, ...rules }), deployed: async () => ({ valueUSD: value, inPlayUSD: held.inPlay }),
     market: async () => mkMkt(st.freshYes ?? st.yes),
     order: async o => { orders.push(o); if (o.action === 'buy') { held.inPlay += o.count * o.price; return { sent: true, filled: o.count }; } return { sent: true, filled: st.fillOnSell ? o.count : 0 }; } };
-  const sw = createSwing({ trader, dataDir, home, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {} });
+  const sw = createSwing({ trader, dataDir, home, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {}, supervisor });
   return { sw, st, orders, posts, home, state: () => sw.state(), tick: async (ms = 1000) => { await sw.step(); t += ms; } };
 }
 
@@ -179,4 +179,22 @@ test('fair swing: sells with a minute left instead of riding to the result', asy
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);
+});
+
+test('fair swing: AI pause lasts 15 min with pretend trades, then the AI checks again and turns it back on', async () => {
+  const calls = []; let verdict = 'pause';
+  const r = rig({ rules: FAIR_SWING, supervisor: async (p) => { calls.push(p); return { action: verdict }; } });
+  r.st.spot = 100200; r.st.yes = 0.55; await r.tick();             // real buy
+  r.st.yes = 0.74; await r.tick(15 * 60_000);                       // real sell; clock starts
+  await r.tick();                                                     // 15 min later → first check-in → pause
+  assert.equal(calls.length, 1); assert.ok(r.state().supervisor.pauseUntil > 0);
+  const st = r.state(); assert.ok(st.supervisor.pauseUntil - Date.parse(st.supervisor.lastVerdict.at) <= 15 * 60_000);
+  const { judgeSwing, swingJudgePrompt } = await import('../local-host/kalshi/antigravity-watch.mjs');
+  assert.match(swingJudgePrompt({ paper: [{ cents: 5, entry: 0.6 }], paused: true }), /Pretend trades while paused: 1 trades, 1 green/);
+  assert.doesNotMatch(swingJudgePrompt({}), /--confirm|sell TICKER/);
+  const j = await judgeSwing({ paused: true }, { run: async () => ({ text: 'ok\nVERDICT: CONTINUE — pretend trades recovered' }) });
+  assert.equal(j.action, 'continue');
+  verdict = 'continue'; await r.tick(15 * 60_000 + 1000); await r.tick();
+  assert.equal(calls.length, 2, 'checked again after 15 min with no new real trades'); assert.equal(calls[1].paused, true);
+  assert.equal(r.state().supervisor.pauseUntil, 0, 'back on');
 });

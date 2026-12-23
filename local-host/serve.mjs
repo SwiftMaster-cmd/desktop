@@ -275,7 +275,7 @@ memberSpace.startTracking();
       const { createSwing } = await import("./kalshi/swing.mjs");
       const postM = (t) => postMemberHunt(book, t).catch?.(() => {});
       createSwing({ trader, dataDir: join(home, ".local/state/kalshi-swing"), home, post: postM,
-        supervisor: async (p) => reviewSwing(p, { post: postM, prefer: trader.rules().aiProvider ?? "antigravity" }) }).start();
+        supervisor: async (p) => (await import("./kalshi/antigravity-watch.mjs")).judgeSwing(p, { post: postM, run: (await import("./kalshi/member-hunt.mjs")).haikuRun }) }).start(); // judge only: no account tools
     }
   } catch (e) { console.error("member live", e.message); } };
   startMemberWatches(); setInterval(startMemberWatches, 60_000).unref?.();
@@ -287,7 +287,7 @@ memberSpace.startTracking();
   { // Kalshi crypto swing trader: code-timed buy-low / sell-into-the-rise on 15-minute crypto markets (rules.swing), supervised by Antigravity.
     const { createSwing } = await import('./kalshi/swing.mjs');
     createSwing({ trader: createKalshiTrader({ connection: kc }), dataDir, post: postTrading,
-      supervisor: async (p) => reviewSwing(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
+      supervisor: async (p) => liveTrader.rules().swingExit === 'fair' ? (await import('./kalshi/antigravity-watch.mjs')).judgeSwing(p, { post: postTrading, run: (await import('./kalshi/member-hunt.mjs')).haikuRun }) : reviewSwing(p, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) }).start();
   }
   { // Kalshi 15-minute auto log auditor: inspects trades.jsonl + kalshi-swing.json after each 15m window (:01/:16/:31/:46) and auto-tunes swing for the next 15m.
     const { startKalshiAudit } = await import('./kalshi/audit.mjs');
