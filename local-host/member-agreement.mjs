@@ -62,6 +62,6 @@ export function createAgreements({ file, now = () => Date.now() } = {}) {
     },
     list: () => ({ ...db.people }),
     /** the member accepted a version that includes owner visibility */
-    sharesWithOwner: (book) => String(db.people[`book:${book}`]?.version ?? "") >= SHARE_SINCE,
+    sharesWithOwner: (book) => (db.exempt ?? []).includes(`book:${book}`) || String(db.people[`book:${book}`]?.version ?? "") >= SHARE_SINCE, // family (exempt) books: the owner runs them
   };
 }
