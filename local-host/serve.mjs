@@ -3,6 +3,7 @@
 // Usage: node serve.mjs   (PORT, HOST, LOCAL_USER, BUCKET_DIR optional)
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile, rm, readdir, appendFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -224,8 +225,20 @@ const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberA
   claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN, grokBin: env.GROK_BIN,
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
+// Trading posts (owner Dec 24): no push for buys, fills or checks — only a finished bet's profit or loss, and only for the
+// rooms listed in notify/trade-alerts.json ({"rooms": {"<guest id>": "Dan"}}). Green/red title so wins and losses read apart.
+const tradeAlertRooms = () => { try { return JSON.parse(readFileSync(join(dataDir, "notify", "trade-alerts.json"), "utf8")).rooms ?? {}; } catch { return {}; } };
+const tradeResult = (text) => { const m = /\(in (\d+)¢[^)]*?([+-])?\$(-?)(\d+\.\d+) after fees\)/.exec(text); if (!m || /paper|pretend/i.test(text)) return null;
+  const usd = (m[2] === "-" || m[3] === "-" ? -1 : 1) * Number(m[4]), what = /(?:sell|settled)\s*\(.*?\):\s*[\d.]+ (YES|NO) (\w+) @ (\d+)¢/.exec(text);
+  return { usd, line: what ? `${what[2]} ${what[1]} ${m[1]}¢ → ${what[3]}¢` : "" }; };
 const peoplePush = (roomId, roomName) => (msg) => {
   if (msg.from === "owner" || msg.kind === "agent-progress") return;
+  if (msg.from === "system" && msg.kind === "trading") {
+    const who = tradeAlertRooms()[roomId ?? "owner"], r = who ? tradeResult(String(msg.text ?? "")) : null; if (!r) return;
+    const title = `${r.usd >= 0 ? "🟢" : "🔴"} ${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
+    notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title, body: r.line || "Bet finished", tag: `trade-${roomId ?? "main"}-${msg.id}`, url: `/?view=claude&chat=people` }).catch(() => {});
+    return;
+  }
   const who = msg.from === "system" ? (msg.kind === "trading" ? "Paper trading" : roomName()) : `${msg.name ?? msg.from}${roomId ? ` · ${roomName()}` : ""}`;
   const body = String(msg.text ?? "").replace(/```[\s\S]*?```/g, "[view]").replace(/\s+/g, " ").trim().slice(0, 180) || "New message";
   notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title: who, body, tag: `people-${roomId ?? "main"}`, url: `/?view=claude&chat=people` }).catch(() => {});

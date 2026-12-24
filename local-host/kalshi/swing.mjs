@@ -211,7 +211,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         { const pp = st.paper?.[m.ticker]; if (pp && (m.result === 'yes' || m.result === 'no')) { paperClose(st, m.ticker, pp, m.result === pp.side ? 1 : 0, t, 'paper-settled'); } }
         if (pos && m.status && m.status !== 'active') {
           if (m.result === 'yes' || m.result === 'no') { const v = m.result === pos.side ? 1 : 0, cents = (v - pos.entry - fee(pos.entry)) * 100;
-            record(st, pos, m.ticker, cents, 'settled'); st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pos.count * cents / 100) * 100) / 100; delete st.open[m.ticker]; }
+            record(st, pos, m.ticker, cents, 'settled'); st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pos.count * cents / 100) * 100) / 100; delete st.open[m.ticker]; 
+            await post(`🎢 Fair-value settled (${v ? 'won' : 'lost'}): ${pos.count} ${pos.side.toUpperCase()} ${coinOf(m.ticker)} @ ${v * 100}¢ (in ${c(pos.entry)}¢, ${cents >= 0 ? '+' : '-'}$${Math.abs(pos.count * cents / 100).toFixed(2)} after fees)`).catch?.(() => {}); }
           else if (t - pos.at > 3 * 3600_000) delete st.open[m.ticker]; // result never arrived; stop tracking
         }
         continue;
