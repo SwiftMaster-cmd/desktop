@@ -397,7 +397,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         st.paper[k.m.ticker] = { side: k.side, entry: k.ask, fairAtEntry: k.fair, at: t, minute: Math.ceil(k.left / 60_000) }; st.paperIn[k.m.ticker] = t;
         st.calib.push({ v: 2, tk: k.m.ticker, side: k.side, prob: k.fair, price: k.ask, close: Date.parse(k.m.close_time), paper: true }); } }
     for (const k of Object.keys(st.paperIn ?? {})) if (t - st.paperIn[k] > 3600_000) delete st.paperIn[k];
-    cands.sort((a, b) => b.edge - a.edge);
+    // BTC/ETH first (owner Dec 24: the big coins are steadier and should get the money first), then the biggest edge.
+    cands.sort((a, b) => (MAJOR_SERIES.has(b.series) - MAJOR_SERIES.has(a.series)) || b.edge - a.edge);
     let bought = 0;
     for (const k of paused ? [] : cands) {
       if (bought >= O.buysPerStep || Object.keys(st.open).length >= O.maxOpen || st.open[k.m.ticker] || st.entered[k.m.ticker]) continue;
