@@ -384,7 +384,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       // swingCheapPct (4%) until our own bets give a reliable win rate.
       const capPct = MAJOR_SERIES.has(k.series) ? (Number(R2.swingTradePct) || O.perTradePct) : Math.min(Number(R2.swingTradePct) || O.perTradePct, O.smallFairPct);
       const pct = k.mode === 'cheap' ? (num(R2.swingCheapPct) ?? O.cheapPct) : Math.min(capPct, 100 * liveEdge / (1 - liveAsk) / 2);
-      const per = dep.valueUSD * pct / 100, room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
+      const per = dep.valueUSD * pct / 100 * 0.95, /* 5% under the cap: the account guard values the account a bit lower and counts the limit price (Gabriel, Dec 24: $4.83 vs a $4.76 cap) */ room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break;
       const count = Math.floor(budget / (liveAsk + fee(liveAsk) + 0.005) * 100) / 100; if (count < 1) break;
       const coin = k.series.replace(/^KX|15M$/g, ''), t2 = now();
