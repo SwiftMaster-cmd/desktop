@@ -274,7 +274,11 @@ memberSpace.startTracking();
       // Fair-swing trader on the member's own account; idle unless their rules.swing is on (owner sets it). AI check-in every 15 min.
       const { createSwing } = await import("./kalshi/swing.mjs");
       const postM = (t) => postMemberHunt(book, t).catch?.(() => {});
-      createSwing({ trader, dataDir: join(home, ".local/state/kalshi-swing"), home, post: postM,
+      // Same dues gate as the member's hunter: unpaid weekly fee → no new swing buys (open swings still sell). Checked each minute.
+      let duesOk = true; const checkDues = async () => { try { duesOk = (await memberDues.gate(book)).ok !== false; } catch {} };
+      checkDues(); setInterval(checkDues, 60_000).unref?.();
+      const swingTrader = Object.assign(Object.create(trader), { rules: () => { const r = trader.rules(); return duesOk ? r : { ...r, swingPaper: true }; } });
+      createSwing({ trader: swingTrader, dataDir: join(home, ".local/state/kalshi-swing"), home, post: postM,
         supervisor: async (p) => (await import("./kalshi/antigravity-watch.mjs")).judgeSwing(p, { post: postM, run: (await import("./kalshi/member-hunt.mjs")).haikuRun }) }).start(); // judge only: no account tools
     }
   } catch (e) { console.error("member live", e.message); } };
