@@ -226,7 +226,7 @@ const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberA
   sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
 // Trading posts (owner Dec 24): no push for buys, fills or checks — only a finished bet's profit or loss, and only for the
-// rooms listed in notify/trade-alerts.json ({"rooms": {"<guest id>": "Dan"}}). Green/red title so wins and losses read apart.
+// rooms listed in notify/trade-alerts.json ({"rooms": {"<guest id>": "Dan"}}). Title is PROFIT or LOSS; body names the account and amount.
 const tradeAlertRooms = () => { try { return JSON.parse(readFileSync(join(dataDir, "notify", "trade-alerts.json"), "utf8")).rooms ?? {}; } catch { return {}; } };
 const tradeResult = (text) => { const m = /\(in (\d+)¢[^)]*?([+-])?\$(-?)(\d+\.\d+) after fees\)/.exec(text); if (!m || /paper|pretend/i.test(text)) return null;
   const usd = (m[2] === "-" || m[3] === "-" ? -1 : 1) * Number(m[4]), what = /(?:sell|settled)\s*\(.*?\):\s*[\d.]+ (YES|NO) (\w+) @ (\d+)¢/.exec(text);
@@ -235,8 +235,8 @@ const peoplePush = (roomId, roomName) => (msg) => {
   if (msg.from === "owner" || msg.kind === "agent-progress") return;
   if (msg.from === "system" && msg.kind === "trading") {
     const who = tradeAlertRooms()[roomId ?? "owner"], r = who ? tradeResult(String(msg.text ?? "")) : null; if (!r) return;
-    const title = `${r.usd >= 0 ? "🟢" : "🔴"} ${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
-    notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title, body: r.line || "Bet finished", tag: `trade-${roomId ?? "main"}-${msg.id}`, url: `/?view=claude&chat=people` }).catch(() => {});
+    const title = r.usd >= 0 ? "PROFIT" : "LOSS", amount = `${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
+    notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title, body: r.line ? `${amount} · ${r.line}` : amount, tag: `trade-${roomId ?? "main"}-${msg.id}`, url: `/?view=claude&chat=people` }).catch(() => {});
     return;
   }
   const who = msg.from === "system" ? (msg.kind === "trading" ? "Paper trading" : roomName()) : `${msg.name ?? msg.from}${roomId ? ` · ${roomName()}` : ""}`;
