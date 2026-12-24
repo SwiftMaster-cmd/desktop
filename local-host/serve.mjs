@@ -228,14 +228,28 @@ const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberA
 // Trading posts (owner Dec 24): no push for buys, fills or checks — only a finished bet's profit or loss, and only for the
 // rooms listed in notify/trade-alerts.json ({"rooms": {"<guest id>": "Dan"}}). Title is PROFIT or LOSS; body names the account and amount.
 const tradeAlertRooms = () => { try { return JSON.parse(readFileSync(join(dataDir, "notify", "trade-alerts.json"), "utf8")).rooms ?? {}; } catch { return {}; } };
-const tradeResult = (text) => { const m = /\(in (\d+)¢[^)]*?([+-])?\$(-?)(\d+\.\d+) after fees\)/.exec(text); if (!m || /paper|pretend/i.test(text)) return null;
-  const usd = (m[2] === "-" || m[3] === "-" ? -1 : 1) * Number(m[4]), what = /(?:sell|settled)\s*\(.*?\):\s*[\d.]+ (YES|NO) (\w+) @ (\d+)¢/.exec(text);
+const tradeResult = (text) => {
+  if (/paper|pretend/i.test(text)) return null;
+  // Favorites (hunt) results come from the live watcher: "Won: KXBTC15M-… YES 7 · cost $5.88 → $7.00 (+$1.12)".
+  const w = /\b(Won|Lost): (\S+) (YES|NO) ([\d.]+) · cost \$([\d.]+) → \$([\d.]+) \(([+-])\$([\d.]+)\)/.exec(text);
+  if (w) { const coin = /^KX([A-Z]+)15M/.exec(w[2])?.[1] ?? null;
+    return { usd: (w[7] === "-" ? -1 : 1) * Number(w[8]), kind: "settle", coin, line: `${coin ?? w[2].replace(/^KX/, "").slice(0, 28)} ${w[3]} · $${w[5]} → $${w[6]}` }; }
+  // Favorites stop/take-profit sales: "Auto stop-loss: sold 7/7 YES KXBTC15M-… @ 40¢ (floor 41¢, avg 85¢)" (before fees).
+  const a = /\bAuto ([\w -]+): sold ([\d.]+)\/[\d.]+ (YES|NO) (\S+) @ (\d+)¢ \(floor \d+¢, avg (\d+)¢\)/.exec(text);
+  if (a) { if (!(Number(a[2]) > 0)) return null; const coin = /^KX([A-Z]+)15M/.exec(a[4])?.[1] ?? null;
+    return { usd: Math.round(Number(a[2]) * (Number(a[5]) - Number(a[6]))) / 100, kind: "sell", coin, line: `${coin ?? a[4].replace(/^KX/, "").slice(0, 28)} ${a[3]} ${a[6]}¢ → ${a[5]}¢ · ${a[1]}` }; }
+  const m = /\(in (\d+)¢[^)]*?([+-])?\$(-?)(\d+\.\d+) after fees\)/.exec(text); if (!m) return null;
+  const usd = (m[2] === "-" || m[3] === "-" ? -1 : 1) * Number(m[4]), what = /(sell|settled)\s*\(.*?\):\s*[\d.]+ (YES|NO) (\w+) @ (\d+)¢/.exec(text);
   const total = /account \$(\d+\.\d+)/.exec(text)?.[1];
-  return { usd, line: (what ? `${what[2]} ${what[1]} ${m[1]}¢ → ${what[3]}¢` : "") + (total ? `${what ? " · " : ""}total $${total}` : "") }; };
+  return { usd, kind: what?.[1] === "settled" ? "settle" : "sell", coin: what?.[3] ?? null,
+    line: (what ? `${what[3]} ${what[2]} ${m[1]}¢ → ${what[4]}¢` : "") + (total ? `${what ? " · " : ""}total $${total}` : "") }; };
+// A swing bet held to the close gets both the swing's "settled" post and the watcher's "Won/Lost": alert once per coin per 3 min.
+const settleSeen = new Map();
 const peoplePush = (roomId, roomName) => (msg) => {
   if (msg.from === "owner" || msg.kind === "agent-progress") return;
   if (msg.from === "system" && msg.kind === "trading") {
     const who = tradeAlertRooms()[roomId ?? "owner"], r = who ? tradeResult(String(msg.text ?? "")) : null; if (!r) return;
+    if (r.kind === "settle" && r.coin) { const k = `${roomId}:${r.coin}`, t = Date.now(); if (t - (settleSeen.get(k) ?? 0) < 180_000) return; settleSeen.set(k, t); }
     const title = r.usd >= 0 ? "🟢 PROFIT" : "🔴 LOSS", amount = `${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
     notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title, body: r.line ? `${amount} · ${r.line}` : amount, loud: r.usd >= 0, keep: true, tag: `trade-${roomId ?? "main"}-${msg.id}`, url: `/?view=claude&chat=people` }).catch(() => {});
     return;
