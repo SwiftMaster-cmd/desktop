@@ -153,7 +153,7 @@ test('no 2-second penny flips and max 1 entry per 15-minute market (no rapid reb
   assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'never re-enters the same 15m ticker');
 });
 
-const FAIR_SWING = { swingExit: 'fair', swingMinAsk: 0.5, swingMaxAsk: 0.85, swingEnterMin: 5, swingEnterMax: 14, swingCheap: false };
+const FAIR_SWING = { swingHoldSec: 0, swingExit: 'fair', swingMinAsk: 0.5, swingMaxAsk: 0.85, swingEnterMin: 5, swingEnterMax: 14, swingCheap: false };
 
 test('fair swing: buys a 50–85¢ side under fair, sells the moment Kalshi catches up; holds through a dip (no stop)', async () => {
   const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; // fair ≈ 73%, ask 55.5¢
@@ -172,8 +172,8 @@ test('fair swing: never buys under the 50¢ floor or outside the 5–14 min wind
 
 test('fair swing: sells with a minute left instead of riding to the result', async () => {
   const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
-  r.st.spot = 100030; r.st.yes = 0.52; await r.tick(10.3 * 60_000); await r.tick();
-  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /closing in a minute/);
+  r.st.spot = 100030; r.st.yes = 0.52; await r.tick(9.3 * 60_000); await r.tick();
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /closing soon/);
 });
 
 test('fair swing: only the coins listed', async () => {
@@ -197,4 +197,22 @@ test('fair swing: AI pause lasts 15 min with pretend trades, then the AI checks 
   verdict = 'continue'; await r.tick(15 * 60_000 + 1000); await r.tick();
   assert.equal(calls.length, 2, 'checked again after 15 min with no new real trades'); assert.equal(calls[1].paused, true);
   assert.equal(r.state().supervisor.pauseUntil, 0, 'back on');
+});
+
+test('fair swing: the edge must hold for 60 s before buying (no buying 1-second blips)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingHoldSec: 60 } }); r.st.spot = 100200; r.st.yes = 0.55;
+  await r.tick(30_000); assert.equal(r.orders.length, 0, 'first sight');
+  await r.tick(31_000); assert.equal(r.orders.length, 0, '30 s in');
+  await r.tick(); assert.equal(r.orders.filter(o => o.action === 'buy').length, 1, 'held 61 s → buys');
+  const b = rig({ rules: { ...FAIR_SWING, swingHoldSec: 60 } }); b.st.spot = 100200; b.st.yes = 0.55;
+  await b.tick(30_000); b.st.yes = 0.75; await b.tick(31_000); b.st.yes = 0.55; await b.tick();
+  assert.equal(b.orders.length, 0, 'edge vanished in between → clock restarts');
+});
+
+test('fair swing paper mode: live prices, pretend trades only, never an order', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingPaper: true } }); r.st.spot = 100200; r.st.yes = 0.55;
+  await r.tick(); assert.equal(r.orders.length, 0);
+  assert.ok(r.state().paper['KXBTC15M-X-00'], 'pretend buy recorded');
+  r.st.yes = 0.74; await r.tick();
+  const h = r.state().paperHist; assert.equal(h.length, 1); assert.ok(h[0].cents > 10, String(h[0].cents)); assert.equal(r.orders.length, 0);
 });

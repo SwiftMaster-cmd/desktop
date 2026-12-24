@@ -126,6 +126,13 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
   const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   async function spotNow(prod) { const d = await coinbase(`/products/${prod}/ticker`); return num(d.price); }
+  // Fair swing (Dec 23 live: 5 of 7 red buying 1-second blips): price from the coin's last-60s average, like the 1-minute test data.
+  const spotSeen = new Map();
+  async function spotSmooth(prod) {
+    const v = await spotNow(prod), t = now(), a = (spotSeen.get(prod) ?? []).filter(([at]) => t - at <= 60_000);
+    if (v > 0) a.push([t, v]); spotSeen.set(prod, a);
+    return a.length ? a.reduce((x, [, p]) => x + p, 0) / a.length : v;
+  }
   async function openPrice(prod, openMs) { // close of the minute that ends at the window open (≈ the 60-second average Kalshi settles against)
     const key = prod + ':' + openMs; if (opens.has(key)) return opens.get(key);
     const rows = await coinbase(`/products/${prod}/candles?granularity=60&start=${iso(openMs - 120_000)}&end=${iso(openMs)}`);
@@ -253,10 +260,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const enterMinLeft = num(R1.swingEnterMin) ?? (isMajor ? O.enterMinLeft : O.smallEnterMinLeft);
       const enterMaxLeft = num(R1.swingEnterMax) ?? (isMajor ? O.enterMaxLeft : T.smallEnterMaxLeft);
       let pUp = null;
-      if (prod && (pos || st.paper?.[m.ticker] || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([spotNow(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
+      if (prod && (pos || st.paper?.[m.ticker] || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([(R1.swingExit === 'fair' ? spotSmooth : spotNow)(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
       { const pp = st.paper?.[m.ticker]; // pretend trade while paused: same exit as the real fair swing
         if (pp && pUp !== null) { const b = pp.side === 'yes' ? yb : nb, fair = pp.side === 'yes' ? pUp : 1 - pUp;
-          if (b > 0 && (b >= fair - 0.01 || left <= 60_000)) paperClose(st, m.ticker, pp, b, t, 'paper'); } }
+          if (b > 0 && (b >= fair - 0.01 || left <= (num(trader.rules().swingExitLeftSec) ?? 120) * 1000)) paperClose(st, m.ticker, pp, b, t, 'paper'); } }
       if (pos) { // manage
         const bid0 = pos.side === 'yes' ? yb : nb, fair = pUp === null ? null : pos.side === 'yes' ? pUp : 1 - pUp;
         if (bid0 > 0 && bid0 > (pos.peakBid ?? pos.entry)) pos.peakBid = bid0;
@@ -272,7 +279,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
           const tr = Math.max(pos.entry + rf + 0.02, pk - Math.max(O.trailDrop, pg * O.trailFrac));
           if (R0.swingExit === 'fair') { // owner's swing: take it when Kalshi catches up to fair; out with a minute left; no stop
             if (fair !== null && b >= fair - 0.01) return { why: `swing: ${c(b)}¢ caught up to fair ~${c(fair)}¢`, urgent: false };
-            if (left <= 60_000 && b >= 0.01) return { why: 'closing in a minute', urgent: true };
+            if (left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01) return { why: 'closing soon', urgent: true }; // 2 min: buyers leave in the last minute
             return null;
           }
           if (fair !== null) {
@@ -319,13 +326,16 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       if (coinSkipped || (!isMajor && T.smallFairDisabled) || st.entered[m.ticker] || pUp === null || left < enterMinLeft * 60_000 || left > enterMaxLeft * 60_000 || t - (st.cooldown[m.ticker] ?? 0) < O.cooldownMs) continue;
       for (const [side, ask, fair] of [['yes', ya, pUp], ['no', na, 1 - pUp]]) {
         const edge = fair - ask - fee(ask);
-        if (ask >= (num(R1.swingMinAsk) ?? O.minAsk) && ask <= maxAsk && edge >= T.minEdge) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
+        const hk = m.ticker + ':' + side, held = (st.edgeSince ??= {})[hk];
+        if (R1.swingExit === 'fair') { if (edge >= T.minEdge) st.edgeSince[hk] = held ?? t; else delete st.edgeSince[hk]; }
+        const steady = R1.swingExit !== 'fair' || (st.edgeSince[hk] != null && t - st.edgeSince[hk] >= (num(R1.swingHoldSec) ?? 60) * 1000);
+        if (steady && ask >= (num(R1.swingMinAsk) ?? O.minAsk) && ask <= maxAsk && edge >= T.minEdge) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
       }
     }
     // Intelligent supervisor check-off: after a loss streak (or periodic check while active), ask Antigravity before opening new swings.
     const sup = (st.supervisor ??= { pauseUntil: 0, checkedLen: 0, checkedAt: 0 });
     const hist = st.history ?? [];
-    if (supervisor && !supBusy && (hist.length > sup.checkedLen || (sup.pauseUntil ?? 0) > 0)) {
+    if (supervisor && !supBusy && R.swingPaper !== true && (hist.length > sup.checkedLen || (sup.pauseUntil ?? 0) > 0)) {
       let streak = 0;
       for (let i = hist.length - 1; i >= sup.checkedLen; i--) { if (hist[i].cents < 0) streak++; else break; }
       const streakHit = streak >= O.supervisorLossStreak;
@@ -344,7 +354,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         } catch {} finally { supBusy = false; }
       }
     }
-    const paused = (sup.pauseUntil ?? 0) > now();
+    const paperMode = R.swingPaper === true, paused = paperMode || (sup.pauseUntil ?? 0) > now(); // swingPaper: live prices, pretend orders only
     if (paused && R.swingExit === 'fair') { st.paper ??= {};
       for (const k of cands) if (k.mode === 'fair' && !st.paper[k.m.ticker] && !st.open[k.m.ticker] && !(st.paperIn ??= {})[k.m.ticker]) {
         st.paper[k.m.ticker] = { side: k.side, entry: k.ask, fairAtEntry: k.fair, at: t, minute: Math.ceil(k.left / 60_000) }; st.paperIn[k.m.ticker] = t; } }
@@ -387,6 +397,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       } catch (e) { st.lastError = { at: new Date(t2).toISOString(), ticker: k.m.ticker, msg: String(e?.message ?? e).slice(0, 200) }; st.cooldown[k.m.ticker] = t2; }
     }
     for (const k of Object.keys(st.cooldown)) if (t - st.cooldown[k] > 3600_000) delete st.cooldown[k];
+    for (const k of Object.keys(st.edgeSince ?? {})) if (t - st.edgeSince[k] > 1800_000) delete st.edgeSince[k];
     for (const k of Object.keys(st.entered)) if (t - st.entered[k] > 3600_000) delete st.entered[k];
     for (const k of paths.keys()) if (!tickers.includes(k)) paths.delete(k);
     save(st); return 'ok';
