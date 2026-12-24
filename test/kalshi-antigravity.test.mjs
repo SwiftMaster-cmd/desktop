@@ -132,8 +132,8 @@ test('swing fixes: no instant 2-sec self-dump on entry fair value, records actua
   const saved = sw.state();
   saved.open = {};
   saved.history = [
-    { at: new Date(t - 60_000).toISOString(), ticker: 'A', coin: 'BTC', mode: 'cheap', entry: 0.3, cents: -10, how: 'stop' },
-    { at: new Date(t - 30_000).toISOString(), ticker: 'B', coin: 'ETH', mode: 'cheap', entry: 0.3, cents: -12, how: 'stop' },
+    { at: new Date(t - 800).toISOString(), ticker: 'A', coin: 'BTC', mode: 'cheap', entry: 0.3, cents: -10, how: 'stop' },
+    { at: new Date(t - 400).toISOString(), ticker: 'B', coin: 'ETH', mode: 'cheap', entry: 0.3, cents: -12, how: 'stop' },
   ];
   fs.writeFileSync(path.join(dataDir, 'kalshi-swing.json'), JSON.stringify(saved));
   t += 30_000;
