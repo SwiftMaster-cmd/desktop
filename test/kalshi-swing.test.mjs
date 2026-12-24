@@ -8,7 +8,7 @@ import { createSwing, swingOwned, fairUp, cheapScore } from '../local-host/kalsh
 const T0 = Date.parse('2026-12-14T05:00:00Z'); // window opened at T0, closes T0+15m
 // Fake Kalshi + Coinbase: yes = Kalshi YES mid (1¢ spread); spot = live BTC; BTC opened the window at 100000; σ ≈ 0.1%/min.
 function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBTC15M-X-00', minsIn = 4, result, fillOnSell = true, supervisor = null } = {}) {
-  let t = T0 + minsIn * 60_000; const st = { yes: 0.5, freshYes: null, spot: 100000, status: 'active', result, fillOnSell }, orders = [], posts = [], held = { inPlay };
+  let t = T0 + minsIn * 60_000; const st = { yes: 0.5, freshYes: null, spot: 100000, strike: 100000, status: 'active', result, fillOnSell }, orders = [], posts = [], held = { inPlay };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-'));
   const close = new Date(T0 + 15 * 60_000).toISOString(), series = tk.split('-')[0];
   const candles = n => Array.from({ length: n }, (_, i) => [Math.floor((t - (n - i) * 60_000) / 1000), 0, 0, 0, 100000 * Math.exp((i % 2 ? 1 : -1) * 0.0005), 0]);
@@ -25,7 +25,7 @@ function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBT
     market: async () => mkMkt(st.freshYes ?? st.yes),
     order: async o => { orders.push(o); if (o.action === 'buy') { held.inPlay += o.count * o.price; return { sent: true, filled: o.count }; } return { sent: true, filled: st.fillOnSell ? o.count : 0 }; } };
   const sw = createSwing({ trader, dataDir, home, fetchImpl, now: () => t, post: async x => posts.push(x), sleep: async () => {}, supervisor });
-  return { sw, st, orders, posts, home, state: () => sw.state(), tick: async (ms = 1000) => { await sw.step(); t += ms; } };
+  return { sw, st, orders, posts, home, dataDir, state: () => sw.state(), tick: async (ms = 1000) => { await sw.step(); t += ms; } };
 }
 
 test('fair value model: flat coin ≈ 50%, up move → above 50%, more so with less time left', () => {
@@ -221,6 +221,22 @@ test('fair swing 3-stage hold: dips under, recovers to the hold price → cashes
 test('fair value uses Kalshi\'s own line (floor_strike) over the Coinbase minute close', async () => {
   const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; r.st.strike = 100400; await r.tick();
   assert.equal(r.orders.filter(o => o.action === 'buy' && o.outcome === 'yes').length, 0, 'BTC is under Kalshi\'s line: YES is not cheap');
+});
+
+test('prediction check: picks coming true far less than priced → real buys stop, pretend trades go on', async () => {
+  const r = rig({ rules: FAIR_SWING });
+  const calib = Array.from({ length: 14 }, (_, i) => ({ v: 2, tk: 'KXBTC15M-OLD-' + i, side: 'yes', prob: 0.67, price: 0.55, close: 0, won: i < 4 }));
+  fs.mkdirSync(r.dataDir, { recursive: true }); fs.writeFileSync(path.join(r.dataDir, 'kalshi-swing.json'), JSON.stringify({ open: {}, cooldown: {}, stats: { trades: 0, pnl: 0 }, calib }));
+  r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  assert.equal(r.orders.filter(o => o.action === 'buy').length, 0, 'no real buy');
+  assert.match(r.posts.join(' '), /Prediction check: .* won 29%/);
+  assert.ok(Object.keys(r.state().paper ?? {}).length === 1, 'pretend trade instead');
+});
+
+test('fair swing backstop: bid 40¢ under the buy sells (swingStopCents)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingStopCents: 0.4 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100300; r.st.yes = 0.14; await r.tick();
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /stop-loss: .* under the 56¢ buy/);
 });
 
 test('fair swing: only the coins listed', async () => {

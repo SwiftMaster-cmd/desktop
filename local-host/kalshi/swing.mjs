@@ -87,6 +87,7 @@ export function cheapScore(coin, minute, history = [], { prior = PRIOR, shrink =
 
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 const c = x => Math.round(x * 100);
+const CAL_N = 20, CAL_MIN = 12; // prediction check: last 20 settled picks, needs 12+
 
 export function createSwing({ trader, dataDir, home = homedir(), post = async () => {}, supervisor = null, fetchImpl = fetch, now = () => Date.now(), opts = {}, sleep = ms => new Promise(r => setTimeout(r, ms)),
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } } = {}) {
@@ -187,6 +188,16 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     const st = load(), t = now(), T = loadTuning(t);
     st.entered ??= {};
     let markets = []; try { markets = (await kalshi(`/markets?tickers=${tickers.join(',')}`)).markets ?? []; } catch { return 'read-failed'; }
+    // Prediction check (owner Dec 24: "how do we know it's not hallucinating now"): every buy, real or pretend, records what the bot
+    // said its side's chance was; after the close we read Kalshi's result. If its picks come true well less often than Kalshi's own
+    // price implied, the model is wrong (like the Dec 23 line bug), so real buys stop and only pretend trades run until it recovers.
+    st.calib ??= []; { let n = 0; for (const e of st.calib) if (e.won == null && t > e.close + 90_000 && n++ < 3) try { const mk = (await kalshi('/markets/' + e.tk)).market; if (mk?.result === 'yes' || mk?.result === 'no') e.won = mk.result === e.side; } catch {} }
+    st.calib = st.calib.slice(-300);
+    { const done = st.calib.filter(e => e.v === 2 && e.won != null).slice(-CAL_N), n = done.length;
+      const hit = n ? done.filter(e => e.won).length / n : null, said = n ? done.reduce((a, e) => a + e.prob, 0) / n : null, price = n ? done.reduce((a, e) => a + e.price, 0) / n : null;
+      const bad = n >= CAL_MIN && hit < price - 0.05;
+      if (bad !== !!st.calibBad) { st.calibBad = bad; await post(bad ? `🧭 Prediction check: the last ${n} picks were said to win ${Math.round(said * 100)}% but won ${Math.round(hit * 100)}% (Kalshi priced them ${Math.round(price * 100)}¢). Real buys stop; pretend trades keep checking.` : `🧭 Prediction check: picks are coming true again (${Math.round(hit * 100)}% vs ${Math.round(price * 100)}¢). Real buys back on.`).catch?.(() => {}); }
+      st.calibStats = { n, said, hit, price }; }
     const cands = [];
     for (const m of markets) {
       const series = m.ticker.split('-')[0], prod = SPOT[series]; if (!CHEAP_SERIES.includes(series)) continue;
@@ -282,6 +293,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
           const tr = Math.max(pos.entry + rf + 0.02, pk - Math.max(O.trailDrop, pg * O.trailFrac));
           if (R0.swingExit === 'fair') { // owner's swing: take it when Kalshi catches up to fair; out with a minute left; no stop
             if (fair !== null && b >= fair - 0.01) return { why: `swing: ${c(b)}¢ caught up to fair ~${c(fair)}¢`, urgent: false };
+            // Backstop (owner Dec 24: "I need a stop loss no matter what"): bid swingStopCents under the buy → sell (backtest 40¢: +10.6 vs +10.3¢).
+            { const sc = num(R0.swingStopCents); if (sc && b <= pos.entry - sc) return { why: `stop-loss: ${c(b)}¢ is ${c(pos.entry - b)}¢ under the ${c(pos.entry)}¢ buy`, urgent: true }; }
             const holdWin = num(R0.swingHoldWin); // owner Dec 23: hold winners to the close (backtest: 70%+ fair beats the 2-min sale)
             const inClose = left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01, holding = holdWin && fair !== null && fair >= holdWin;
             // Hold stop (owner Dec 24: "since we hold till close, I need stop loss"): a held bet whose bid falls under swingHoldStop sells now (backtest 60¢: +9.8 vs +8.8¢).
@@ -373,15 +386,17 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         } catch {} finally { supBusy = false; }
       }
     }
-    const paperMode = R.swingPaper === true, paused = paperMode || (sup.pauseUntil ?? 0) > now(); // swingPaper: live prices, pretend orders only
+    const paperMode = R.swingPaper === true, paused = paperMode || !!st.calibBad || (sup.pauseUntil ?? 0) > now(); // swingPaper: live prices, pretend orders only
     if (paused && R.swingExit === 'fair') { st.paper ??= {};
       for (const k of cands) if (k.mode === 'fair' && !st.paper[k.m.ticker] && !st.open[k.m.ticker] && !(st.paperIn ??= {})[k.m.ticker]) {
-        st.paper[k.m.ticker] = { side: k.side, entry: k.ask, fairAtEntry: k.fair, at: t, minute: Math.ceil(k.left / 60_000) }; st.paperIn[k.m.ticker] = t; } }
+        st.paper[k.m.ticker] = { side: k.side, entry: k.ask, fairAtEntry: k.fair, at: t, minute: Math.ceil(k.left / 60_000) }; st.paperIn[k.m.ticker] = t;
+        st.calib.push({ v: 2, tk: k.m.ticker, side: k.side, prob: k.fair, price: k.ask, close: Date.parse(k.m.close_time), paper: true }); } }
     for (const k of Object.keys(st.paperIn ?? {})) if (t - st.paperIn[k] > 3600_000) delete st.paperIn[k];
     cands.sort((a, b) => b.edge - a.edge);
     let bought = 0;
     for (const k of paused ? [] : cands) {
       if (bought >= O.buysPerStep || Object.keys(st.open).length >= O.maxOpen || st.open[k.m.ticker] || st.entered[k.m.ticker]) continue;
+      if (k.mode === 'fair' && !(Number(k.m.floor_strike) > 0)) continue; // real money only against Kalshi's own line
       const way = k.side === 'yes' ? 'up' : 'down';
       if (Object.values(st.open).filter(p => (p.side === 'yes' ? 'up' : 'down') === way).length >= O.sameWayMax) continue; // coins move together
       // Re-verify fresh single-market ask right before ordering: kills crashing-knife fills (1.5¢/8¢/15¢) from stale batch quotes.
@@ -408,7 +423,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         const r = await order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: liveAsk, confirm: true, owner: true, by: 'swing', prob: k.mode === 'cheap' ? Math.min(0.99, liveAsk + fee(liveAsk) + liveEdge) : Math.min(0.99, k.fair), why });
         if (r?.sent && Number(r.filled) > 0) {
           const actualEntry = fillSidePrice(r, k.side, liveAsk);
-          bought++; st.entered[k.m.ticker] = t2; st.open[k.m.ticker] = { mode: k.mode, minute: k.minute ?? Math.ceil(k.left / 60_000), side: k.side, count: Number(r.filled), entry: actualEntry, peakBid: actualEntry, fairAtEntry: k.fair, at: t2 }; save(st);
+          bought++; st.calib.push({ v: 2, tk: k.m.ticker, side: k.side, prob: k.fair, price: actualEntry, close: Date.parse(k.m.close_time) }); st.entered[k.m.ticker] = t2; st.open[k.m.ticker] = { mode: k.mode, minute: k.minute ?? Math.ceil(k.left / 60_000), side: k.side, count: Number(r.filled), entry: actualEntry, peakBid: actualEntry, fairAtEntry: k.fair, at: t2 }; save(st);
           if (k.mode === 'cheap') await post(`🎯 Cheap-side buy: ${r.filled} ${k.side.toUpperCase()} ${coin} @ ${c(actualEntry)}¢ ($${(Number(r.filled) * actualEntry).toFixed(2)}), ${k.minute} min left, slot worth ${k.sc.score}¢`);
           else await post(`🎢 Fair-value buy: ${r.filled} ${k.side.toUpperCase()} ${coin} @ ${c(actualEntry)}¢ ($${(Number(r.filled) * actualEntry).toFixed(2)}) — fair ${c(k.fair)}¢, ${Math.round(liveEdge * 100)}¢ edge`); }
         else if (r?.blocked?.length) { st.entered[k.m.ticker] = t2; st.lastBlocked = { at: new Date(t2).toISOString(), ticker: k.m.ticker, why: String(r.blocked[0]).slice(0, 200) }; } // a rule said no: skip this market, don't retry every 20s

@@ -106,7 +106,7 @@ test('swing fixes: no instant 2-sec self-dump on entry fair value, records actua
     if (url.includes('/candles')) return url.includes(new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) && url.includes('end=' + new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) ? [[Math.floor((T0 - 60_000) / 1000), 0, 0, 0, 100000, 0]] : candles(62);
     if (url.includes('series_ticker=KXBTC15M')) return { markets: [{ ticker: 'KXBTC15M-TEST-00' }] };
     if (url.includes('series_ticker')) return { markets: [] };
-    return { markets: [{ ticker: 'KXBTC15M-TEST-00', status: st.status, result: st.result, close_time: close, yes_bid_dollars: st.yesBid.toFixed(4), yes_ask_dollars: st.yesAsk.toFixed(4), no_bid_dollars: (1 - st.yesAsk).toFixed(4), no_ask_dollars: (1 - st.yesBid).toFixed(4) }] };
+    return { markets: [{ ticker: 'KXBTC15M-TEST-00', floor_strike: 100000, status: st.status, result: st.result, close_time: close, yes_bid_dollars: st.yesBid.toFixed(4), yes_ask_dollars: st.yesAsk.toFixed(4), no_bid_dollars: (1 - st.yesAsk).toFixed(4), no_ask_dollars: (1 - st.yesBid).toFixed(4) }] };
   } });
   const orders = [], supCalls = [];
   const trader = {
