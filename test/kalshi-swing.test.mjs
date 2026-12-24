@@ -233,6 +233,20 @@ test('prediction check: picks coming true far less than priced → real buys sto
   assert.ok(Object.keys(r.state().paper ?? {}).length === 1, 'pretend trade instead');
 });
 
+test('fair swing percent stop: bid 40% under the buy sells even when the cents stop is far away (swingStopPct)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingStopCents: 0.4, swingStopPct: 0.4 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100300; r.st.yes = 0.32; await r.tick();             // 56¢ buy, bid ~31¢: 45% under, only 25¢ under
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /stop-loss: .*% under the 56¢ buy/);
+});
+
+test('fair swing loss cool-off: after a real loss, no real buys for swingLossPauseMin (pretend only)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingStopPct: 0.4, swingLossPauseMin: 15 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100300; r.st.yes = 0.32; await r.tick();             // stopped out at a loss
+  assert.ok(r.state().lossPauseUntil > 0);
+  const n = r.orders.length; r.st.spot = 100200; r.st.yes = 0.55; await r.tick(60_000);
+  assert.equal(r.orders.length, n, 'no real buy during the cool-off');
+});
+
 test('fair swing backstop: bid 40¢ under the buy sells (swingStopCents)', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingStopCents: 0.4 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   r.st.spot = 100300; r.st.yes = 0.14; await r.tick();

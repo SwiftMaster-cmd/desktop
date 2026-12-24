@@ -120,6 +120,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
   const record = (st, pos, ticker, cents, how) => { // one finished bet → history (feeds cheapScore); capped at 2000
     (st.history ??= []).push({ at: new Date(now()).toISOString(), ticker, coin: coinOf(ticker), mode: pos.mode ?? 'fair', minute: pos.minute ?? null, entry: pos.entry, cents: Math.round(cents * 10) / 10, how });
     if (st.history.length > 2000) st.history.splice(0, st.history.length - 2000);
+    // Cool-off after a real loss (owner Dec 24: no losses in a row): pretend trades only for swingLossPauseMin, doubled after 2 in a row.
+    if (cents < 0) { const m = num(trader.rules().swingLossPauseMin), h = st.history, two = h.length >= 2 && h[h.length - 2].cents < 0;
+      if (m) st.lossPauseUntil = now() + m * (two ? 2 : 1) * 60_000; }
   };
   const save = st => {
     fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(st), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE);
@@ -300,6 +303,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
             if (fair !== null && b >= fair - 0.01) return { why: `swing: ${c(b)}¢ caught up to fair ~${c(fair)}¢`, urgent: false };
             // Backstop (owner Dec 24: "I need a stop loss no matter what"): bid swingStopCents under the buy → sell (backtest 40¢: +10.6 vs +10.3¢).
             { const sc = num(R0.swingStopCents); if (sc && b <= pos.entry - sc) return { why: `stop-loss: ${c(b)}¢ is ${c(pos.entry - b)}¢ under the ${c(pos.entry)}¢ buy`, urgent: true }; }
+            // Percent stop (owner Dec 24: "a buy losing 100% should never happen"): out once the bid is swingStopPct under the buy,
+            // so a 45¢ buy stops near 27¢, not 5¢ (backtest without BNB: +13.0¢ vs +12.5¢ with the cents stop alone).
+            { const sp = num(R0.swingStopPct); if (sp && b <= pos.entry * (1 - sp)) return { why: `stop-loss: ${c(b)}¢ is ${Math.round(100 * (1 - b / pos.entry))}% under the ${c(pos.entry)}¢ buy`, urgent: true }; }
             const holdWin = num(R0.swingHoldWin); // owner Dec 23: hold winners to the close (backtest: 70%+ fair beats the 2-min sale)
             const inClose = left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01, holding = holdWin && fair !== null && fair >= holdWin;
             // Hold stop (owner Dec 24: "since we hold till close, I need stop loss"): a held bet whose bid falls under swingHoldStop sells now (backtest 60¢: +9.8 vs +8.8¢).
@@ -391,7 +397,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         } catch {} finally { supBusy = false; }
       }
     }
-    const paperMode = R.swingPaper === true, paused = paperMode || !!st.calibBad || (sup.pauseUntil ?? 0) > now(); // swingPaper: live prices, pretend orders only
+    const paperMode = R.swingPaper === true, paused = paperMode || !!st.calibBad || (sup.pauseUntil ?? 0) > now() || (st.lossPauseUntil ?? 0) > now(); // swingPaper: live prices, pretend orders only
     if (paused && R.swingExit === 'fair') { st.paper ??= {};
       for (const k of cands) if (k.mode === 'fair' && !st.paper[k.m.ticker] && !st.open[k.m.ticker] && !(st.paperIn ??= {})[k.m.ticker]) {
         st.paper[k.m.ticker] = { side: k.side, entry: k.ask, fairAtEntry: k.fair, at: t, minute: Math.ceil(k.left / 60_000) }; st.paperIn[k.m.ticker] = t;
