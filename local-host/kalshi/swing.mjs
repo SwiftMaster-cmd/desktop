@@ -417,7 +417,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       // Size by risk: fair-value buys bet half-Kelly ((fair − ask − fee) ÷ (1 − ask) ÷ 2), capped at swingTradePct; cheap-side buys a flat
       // swingCheapPct (4%) until our own bets give a reliable win rate.
       const capPct = MAJOR_SERIES.has(k.series) ? (Number(R2.swingTradePct) || O.perTradePct) : Math.min(Number(R2.swingTradePct) || O.perTradePct, O.smallFairPct);
-      const pct = k.mode === 'cheap' ? (num(R2.swingCheapPct) ?? O.cheapPct) : Math.min(capPct, 100 * liveEdge / (1 - liveAsk) / 2);
+      // swingFlat (owner Dec 24): every fair buy stakes the same amount (the swingTradePct cap) instead of scaling with the edge.
+      const pct = k.mode === 'cheap' ? (num(R2.swingCheapPct) ?? O.cheapPct) : R2.swingFlat === true ? capPct : Math.min(capPct, 100 * liveEdge / (1 - liveAsk) / 2);
       const per = dep.valueUSD * pct / 100 * 0.95, /* 5% under the cap: the account guard values the account a bit lower and counts the limit price (Gabriel, Dec 24: $4.83 vs a $4.76 cap) */ room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break;
       // Buy leniency (owner Dec 24, +1¢): fair buys may fill up to swingBuySlip over the ask when the ask seller vanishes; still fills at the ask when it's there.

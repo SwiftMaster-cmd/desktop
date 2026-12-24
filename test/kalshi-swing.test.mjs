@@ -246,6 +246,14 @@ test('fair swing buy leniency: offers the ask + swingBuySlip (capped at 3¢)', a
   assert.equal(z.orders.find(o => o.action === 'buy').price, 0.56, 'no leniency by default');
 });
 
+test('fair swing swingFlat: same stake every buy (the swingTradePct cap), not scaled by the edge', async () => {
+  const stake = async (rules) => { const r = rig({ rules: { ...FAIR_SWING, ...rules } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+    const b = r.orders.find(o => o.action === 'buy'); return b ? b.count * b.price : 0; };
+  const kelly = await stake({ swingTradePct: 20 }), flat = await stake({ swingTradePct: 20, swingFlat: true });
+  assert.ok(flat > 0 && flat >= kelly, `flat ${flat} vs edge-sized ${kelly}`);
+  const flat10 = await stake({ swingTradePct: 10, swingFlat: true }); assert.ok(Math.abs(flat10 * 2 - flat) < 0.1 * flat, 'flat follows the % setting');
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);
