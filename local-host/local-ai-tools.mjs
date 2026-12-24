@@ -224,7 +224,8 @@ export function bookTools(book, { runImpl = run, kalshi = true, kalshiOpts = {} 
   // Every tool the member's AI uses is logged in their own folder, so the owner's member review can see how they manage (and what failed).
   const call = async (name, args) => {
     let out; try { out = await (k.names.includes(name) ? k.call(name, args) : base.call(name, args)); } catch (e) { out = "Tool error: " + String(e?.message ?? e); }
-    try { logAgentAction(book, { tool: name, args, out }, kalshiOpts); } catch {}
+    // Real member sessions only: a stubbed runImpl or a test process must never write into a real member's log (Dec 24 fix).
+    if (kalshiOpts.root || (runImpl === run && !process.env.NODE_TEST_CONTEXT)) try { logAgentAction(book, { tool: name, args, out }, kalshiOpts); } catch {}
     return out;
   };
   return { defs: [...base.defs, ...k.defs], names: [...base.names, ...k.names], call };
