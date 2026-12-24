@@ -12,7 +12,7 @@ function rig({ value = 50, inPlay = 0, rules = { swingMaxAsk: 0.85 }, tk = 'KXBT
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-')), home = fs.mkdtempSync(path.join(os.tmpdir(), 'swh-'));
   const close = new Date(T0 + 15 * 60_000).toISOString(), series = tk.split('-')[0];
   const candles = n => Array.from({ length: n }, (_, i) => [Math.floor((t - (n - i) * 60_000) / 1000), 0, 0, 0, 100000 * Math.exp((i % 2 ? 1 : -1) * 0.0005), 0]);
-  const mkMkt = y => ({ ticker: tk, status: st.status, result: st.result, close_time: close, yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) });
+  const mkMkt = y => ({ floor_strike: st.strike, ticker: tk, status: st.status, result: st.result, close_time: close, yes_bid_dollars: (y - 0.005).toFixed(4), yes_ask_dollars: (y + 0.005).toFixed(4), no_bid_dollars: (1 - y - 0.005).toFixed(4), no_ask_dollars: (1 - y + 0.005).toFixed(4) });
   const fetchImpl = async url => ({ json: async () => {
     if (url.includes('/ticker')) return { price: String(st.spot) };
     if (url.includes('/candles')) return url.includes(new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) && url.includes('end=' + new Date(T0).toISOString().replace(/\.\d{3}Z$/, 'Z')) ? [[Math.floor((T0 - 60_000) / 1000), 0, 0, 0, 100000, 0]] : candles(62);
@@ -216,6 +216,11 @@ test('fair swing 3-stage hold: dips under, recovers to the hold price → cashes
   r.st.spot = 100400; r.st.yes = 0.74; await r.tick(9.3 * 60_000); await r.tick();
   r.st.yes = 0.68; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'dip: wait');
   r.st.yes = 0.74; await r.tick(); assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /back to the 74¢/);
+});
+
+test('fair value uses Kalshi\'s own line (floor_strike) over the Coinbase minute close', async () => {
+  const r = rig({ rules: FAIR_SWING }); r.st.spot = 100200; r.st.yes = 0.55; r.st.strike = 100400; await r.tick();
+  assert.equal(r.orders.filter(o => o.action === 'buy' && o.outcome === 'yes').length, 0, 'BTC is under Kalshi\'s line: YES is not cheap');
 });
 
 test('fair swing: only the coins listed', async () => {

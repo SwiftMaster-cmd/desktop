@@ -134,6 +134,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     if (v > 0) a.push([t, v]); spotSeen.set(prod, a);
     return a.length ? a.reduce((x, [, p]) => x + p, 0) / a.length : v;
   }
+  // Kalshi's own line (floor_strike, its 60-second average) is used when the market gives it: the Coinbase minute close was $22–39 off
+  // on BTC (Dec 23), flipping which side looked cheap. openPrice is only the fallback.
   async function openPrice(prod, openMs) { // close of the minute that ends at the window open (≈ the 60-second average Kalshi settles against)
     const key = prod + ':' + openMs; if (opens.has(key)) return opens.get(key);
     const rows = await coinbase(`/products/${prod}/candles?granularity=60&start=${iso(openMs - 120_000)}&end=${iso(openMs)}`);
@@ -261,7 +263,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const enterMinLeft = num(R1.swingEnterMin) ?? (isMajor ? O.enterMinLeft : O.smallEnterMinLeft);
       const enterMaxLeft = num(R1.swingEnterMax) ?? (isMajor ? O.enterMaxLeft : T.smallEnterMaxLeft);
       let pUp = null;
-      if (prod && (pos || st.paper?.[m.ticker] || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([(R1.swingExit === 'fair' ? spotSmooth : spotNow)(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
+      if (prod && (pos || st.paper?.[m.ticker] || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([(R1.swingExit === 'fair' ? spotSmooth : spotNow)(prod), (Number(m.floor_strike) > 0 ? Number(m.floor_strike) : openPrice(prod, closeMs - 15 * 60_000)), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
       { const pp = st.paper?.[m.ticker]; // pretend trade while paused: same exit as the real fair swing
         if (pp && pUp !== null) { const b = pp.side === 'yes' ? yb : nb, fair = pp.side === 'yes' ? pUp : 1 - pUp;
           if (b > 0 && (b >= fair - 0.01 || (left <= (num(trader.rules().swingExitLeftSec) ?? 120) * 1000 && !(num(trader.rules().swingHoldWin) && fair >= num(trader.rules().swingHoldWin) && b >= (num(trader.rules().swingHoldStop) ?? 0))))) paperClose(st, m.ticker, pp, b, t, 'paper'); } }
