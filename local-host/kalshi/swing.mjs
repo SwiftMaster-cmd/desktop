@@ -87,7 +87,9 @@ export function cheapScore(coin, minute, history = [], { prior = PRIOR, shrink =
 
 const num = v => v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 const c = x => Math.round(x * 100);
-const CAL_N = 20, CAL_MIN = 12; // prediction check: last 20 settled picks, needs 12+
+const CAL_N = 20, CAL_MIN = 12;
+// swingMinEdge (owner's wide swing, Dec 24): rule overrides the tuned minimum edge; 2–15¢.
+const edgeMin = (R, T) => { const e = num(R?.swingMinEdge); return e !== null ? Math.min(0.15, Math.max(0.02, e)) : T.minEdge; }; // prediction check: last 20 settled picks, needs 12+
 
 export function createSwing({ trader, dataDir, home = homedir(), post = async () => {}, supervisor = null, fetchImpl = fetch, now = () => Date.now(), opts = {}, sleep = ms => new Promise(r => setTimeout(r, ms)),
   setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } } = {}) {
@@ -356,9 +358,9 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       for (const [side, ask, fair] of [['yes', ya, pUp], ['no', na, 1 - pUp]]) {
         const edge = fair - ask - fee(ask);
         const hk = m.ticker + ':' + side, held = (st.edgeSince ??= {})[hk];
-        if (R1.swingExit === 'fair') { if (edge >= T.minEdge) st.edgeSince[hk] = held ?? t; else delete st.edgeSince[hk]; }
+        if (R1.swingExit === 'fair') { if (edge >= edgeMin(R1, T)) st.edgeSince[hk] = held ?? t; else delete st.edgeSince[hk]; }
         const steady = R1.swingExit !== 'fair' || (st.edgeSince[hk] != null && t - st.edgeSince[hk] >= (num(R1.swingHoldSec) ?? 60) * 1000);
-        if (steady && ask >= (num(R1.swingMinAsk) ?? O.minAsk) && ask <= maxAsk && edge >= T.minEdge) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
+        if (steady && ask >= (num(R1.swingMinAsk) ?? O.minAsk) && ask <= maxAsk && edge >= edgeMin(R1, T)) cands.push({ mode: 'fair', m, series, side, ask, fair, edge, left });
       }
     }
     // Intelligent supervisor check-off: after a loss streak (or periodic check while active), ask Antigravity before opening new swings.
@@ -407,7 +409,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       if (liveAsk === null || liveAsk < (k.mode === 'fair' ? (num(R2.swingMinAsk) ?? O.minAsk) : O.minAsk) || liveAsk > maxAsk2 || Math.abs(liveAsk - k.ask) > T.maxBuyDrift) { st.cooldown[k.m.ticker] = now(); continue; }
       if (k.mode === 'cheap' && (liveAsk < O.cheapMin || liveAsk > Math.min(O.cheapMax, maxAsk2))) { st.cooldown[k.m.ticker] = now(); continue; }
       const liveEdge = k.mode === 'fair' ? (k.fair - liveAsk - fee(liveAsk)) : k.edge;
-      if (k.mode === 'fair' && liveEdge < T.minEdge) { st.cooldown[k.m.ticker] = now(); continue; }
+      if (k.mode === 'fair' && liveEdge < edgeMin(R2, T)) { st.cooldown[k.m.ticker] = now(); continue; }
       let dep; try { dep = await trader.deployed(); } catch { break; }
       // Size by risk: fair-value buys bet half-Kelly ((fair − ask − fee) ÷ (1 − ask) ÷ 2), capped at swingTradePct; cheap-side buys a flat
       // swingCheapPct (4%) until our own bets give a reliable win rate.

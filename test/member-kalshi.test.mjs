@@ -75,8 +75,12 @@ test("member strategy switch: favorites, swing, both or off — the member's AI 
     assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "favorites" })).running, "favorites");
     assert.equal(memberKalshi("gabe", { root }).trader.rules().swing, false);
     assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "both" })).running, "both");
+    const wd = JSON.parse(await t.call("my_strategy_set", { strategy: "wide" }));
+    assert.equal(wd.running, "wide"); assert.deepEqual(wd.setup, { prices: [0.4, 0.85], minEdge: 0.03, buyLeniency: 0.02 });
+    const back = JSON.parse(await t.call("my_strategy_set", { strategy: "swing" }));
+    assert.equal(back.running, "swing"); assert.deepEqual(back.setup.prices, [0.5, 0.59]);
     assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "off" })).running, "off");
-    assert.match(await t.call("my_strategy_set", { strategy: "yolo" }), /Pick favorites, swing, both or off/);
+    assert.match(await t.call("my_strategy_set", { strategy: "yolo" }), /Pick favorites, swing, wide, both or off/);
     assert.match(JSON.parse(await t.call("my_strategy", {})).help, /SWING/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
