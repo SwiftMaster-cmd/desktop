@@ -216,3 +216,13 @@ test('fair swing paper mode: live prices, pretend trades only, never an order', 
   r.st.yes = 0.74; await r.tick();
   const h = r.state().paperHist; assert.equal(h.length, 1); assert.ok(h[0].cents > 10, String(h[0].cents)); assert.equal(r.orders.length, 0);
 });
+
+test('fair swing: changing the swing settings starts a fresh trial — pause lifted, old trades no longer judged', async () => {
+  const calls = []; const rules = { ...FAIR_SWING };
+  const r = rig({ rules, supervisor: async (p) => { calls.push(p); return { action: 'pause' }; } });
+  r.st.spot = 100200; r.st.yes = 0.55; await r.tick(); r.st.yes = 0.74; await r.tick(15 * 60_000); await r.tick();
+  assert.ok(r.state().supervisor.pauseUntil > 0, 'paused'); assert.equal(calls[0].recent.length, 1);
+  rules.swingMaxAsk = 0.59; await r.tick();
+  const st = r.state(); assert.equal(st.supervisor.pauseUntil, 0, 'new settings lift the pause'); assert.ok(st.epochAt);
+  assert.equal(st.history.length, 1, 'old trades are kept, just not judged');
+});

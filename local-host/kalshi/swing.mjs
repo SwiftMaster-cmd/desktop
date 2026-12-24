@@ -334,7 +334,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     }
     // Intelligent supervisor check-off: after a loss streak (or periodic check while active), ask Antigravity before opening new swings.
     const sup = (st.supervisor ??= { pauseUntil: 0, checkedLen: 0, checkedAt: 0 });
-    const hist = st.history ?? [];
+    // New swing settings = a new trial (owner, Dec 23): the AI check judges only trades made under them, and any pause is lifted.
+    { const fp = JSON.stringify(Object.keys(R).filter(k => /^swing/.test(k) && !['swing', 'swingPaper'].includes(k)).sort().map(k => [k, R[k]]));
+      if (st.settingsFp !== fp) { st.epochAt = new Date(t).toISOString(); st.settingsFp = fp; Object.assign(sup, { pauseUntil: 0, checkedAt: 0, firstAt: 0, checkedLen: 0 }); } }
+    const hist = (st.history ?? []).filter(h => !st.epochAt || String(h.at) >= st.epochAt);
     if (supervisor && !supBusy && R.swingPaper !== true && (hist.length > sup.checkedLen || (sup.pauseUntil ?? 0) > 0)) {
       let streak = 0;
       for (let i = hist.length - 1; i >= sup.checkedLen; i--) { if (hist[i].cents < 0) streak++; else break; }
@@ -344,7 +347,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         supBusy = true;
         const reason = streakHit ? `${streak} consecutive losing swing exits` : '15-minute check-in: is the swing working for the next 15?';
         try {
-          const res = await supervisor({ open: st.open, recent: hist.slice(-10), paper: (st.paperHist ?? []).slice(-10), paused: (sup.pauseUntil ?? 0) > 0, stats: st.stats, reason });
+          const res = await supervisor({ open: st.open, recent: hist.slice(-10), paper: (st.paperHist ?? []).filter(h => !st.epochAt || String(h.at) >= st.epochAt).slice(-10), paused: (sup.pauseUntil ?? 0) > 0, stats: { trades: hist.length, pnl: st.stats.pnl, since: st.epochAt }, reason });
           sup.checkedLen = hist.length;
           sup.checkedAt = now();
           sup.lastVerdict = { at: new Date(sup.checkedAt).toISOString(), action: res?.action ?? 'continue', mins: res?.mins ?? 0, note: res?.note ?? '' };
