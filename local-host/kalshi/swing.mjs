@@ -169,7 +169,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
   const paperClose = (st, tk, pp, exitPx, t, how) => {
     const cents = Math.round((exitPx - pp.entry - fee(pp.entry) - (how === 'paper' ? fee(exitPx) : 0)) * 1000) / 10;
     (st.paperHist ??= []).push({ at: new Date(t).toISOString(), coin: coinOf(tk), ticker: tk, mode: 'paper', minute: pp.minute, entry: pp.entry, cents, how });
-    st.paperHist = st.paperHist.slice(-30); delete st.paper[tk];
+    st.paperHist = st.paperHist.slice(-300); delete st.paper[tk];
   };
   const sellBackoffActive = (pos, t, retryMs = O.sellRetryMs) => {
     if (!pos?.lastSellFailAt) return false;
