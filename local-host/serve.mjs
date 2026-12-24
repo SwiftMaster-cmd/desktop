@@ -236,7 +236,7 @@ const peoplePush = (roomId, roomName) => (msg) => {
   if (msg.from === "owner" || msg.kind === "agent-progress") return;
   if (msg.from === "system" && msg.kind === "trading") {
     const who = tradeAlertRooms()[roomId ?? "owner"], r = who ? tradeResult(String(msg.text ?? "")) : null; if (!r) return;
-    const title = r.usd >= 0 ? "PROFIT" : "LOSS", amount = `${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
+    const title = r.usd >= 0 ? "🟢 PROFIT" : "🔴 LOSS", amount = `${who} ${r.usd >= 0 ? "+" : "−"}$${Math.abs(r.usd).toFixed(2)}`;
     notifier.notifyEvent(`people:${roomId ?? "main"}:${msg.id}`, "people", { title, body: r.line ? `${amount} · ${r.line}` : amount, tag: `trade-${roomId ?? "main"}-${msg.id}`, url: `/?view=claude&chat=people` }).catch(() => {});
     return;
   }
