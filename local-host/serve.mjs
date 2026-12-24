@@ -298,6 +298,9 @@ memberSpace.startTracking();
     startKalshiAudit({ dataDir, post: postTrading,
       onAnomaly: async (rep) => reviewSwing({ open: {}, recent: rep.recent, stats: rep.stats, reason: rep.anomalyReason }, { post: postTrading, prefer: liveTrader.rules().aiProvider ?? 'antigravity' }) });
   }
+  { // Owner's all-account blocks (DOGE): paper watch says when a blocked coin pays again.
+    const { startPaperWatch } = await import('./kalshi/blocked.mjs'); startPaperWatch({ post: postTrading });
+  }
   { // Kalshi history recorder: follows every live market minute by minute and stores it once settled; every buy is checked against it.
     const { startRecorder } = await import('./kalshi/history.mjs'); startRecorder({});
   }

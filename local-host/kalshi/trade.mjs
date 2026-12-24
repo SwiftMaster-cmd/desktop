@@ -3,6 +3,7 @@
 // Stop:   ~/.local/state/kalshi-bot/STOP        (present = no new orders; cancels still work)
 // Log:    ~/.local/state/kalshi-bot/trades.jsonl
 // Buys preview by default; --confirm sends. Sells (reduce-only) and resting orders are owner-only unless rules.agentsAct=true. No funding, withdrawals or key changes exist.
+import { blockedPrefix } from './blocked.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -150,6 +151,7 @@ export function createKalshiTrader({ connection, home = homedir(), now = () => D
         }
       } catch { why.push('parlay legs unreadable; cannot value it'); }
     }
+    if (action === 'buy') { const bp = blockedPrefix(ticker); if (bp) why.push(`${bp.replace(/^KX/, '')} markets are blocked on every account by the owner (paper watch only)`); }
     if (action === 'buy') {
       const pr = prob === null || prob === undefined || prob === '' ? null : Number(prob), allIn = price + fee / count;
       if (!parlay && R.minPrice != null && price < R.minPrice) why.push(`${Math.round(price * 100)}¢ is under the ${Math.round(R.minPrice * 100)}¢ floor — no lottery tickets`);

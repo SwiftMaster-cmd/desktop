@@ -14,6 +14,7 @@
 // sells as soon as the bid catches up to the live-coin fair value (or with 1 min left), no stop; rules.swingMinAsk/swingMaxAsk set the
 // band (0.50–0.85), rules.swingEnterMin/Max the window for every coin (5–14 min left), rules.swingCoins the coins. Backtest on 1,445
 // markets Dec 21–23 (1-min fill delay, split halves): +7.8¢/+7.9¢ per contract, 59%/58% of trades green. Price-only swings lost.
+import { blockedPrefix } from './blocked.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -244,7 +245,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         continue;
       }
       const R1 = trader.rules(), maxAsk = num(R1.swingMaxAsk) ?? O.maxAsk, isMajor = MAJOR_SERIES.has(series);
-      const coin = coinOf(m.ticker), coinSkipped = (num(T.skipCoins[coin]) ?? 0) > t;
+      const coin = coinOf(m.ticker), coinSkipped = (num(T.skipCoins[coin]) ?? 0) > t || !!blockedPrefix(m.ticker);
       const cheapMaxLeft = isMajor ? O.cheapMaxLeft : T.smallCheapMaxLeft;
       if (!pos && !coinSkipped && !st.entered[m.ticker] && R1.swingCheap !== false && left > 30_000 && left <= cheapMaxLeft * 60_000 && t - (st.cooldown[m.ticker] ?? 0) >= O.cooldownMs && !(st.lost ?? {})[m.ticker]) {
         const minute = Math.ceil(left / 60_000);

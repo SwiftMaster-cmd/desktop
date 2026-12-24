@@ -102,11 +102,11 @@ test('small coins never buy early (>6m left), and trade late (<=6m left) in both
   // Late cheap-side at 3m left (minsIn: 12.2): previously hard-blocked by N<20, now opens
   assert.ok(cheapScore('SOL', 3).score >= 1, 'SOL 3m open');
   assert.ok(cheapScore('XRP', 4).score >= 1, 'XRP 4m open');
-  assert.ok(cheapScore('DOGE', 3).score >= 1, 'DOGE 3m open');
-  const lateCheap = rig({ tk: 'KXDOGE15M-X-00', minsIn: 12.2, rules: {} }); lateCheap.st.spot = 99910; lateCheap.st.yes = 0.3; await lateCheap.tick();
+  assert.ok(cheapScore('XRP', 3).score >= 1, 'XRP 3m open');
+  const lateCheap = rig({ tk: 'KXXRP15M-X-00', minsIn: 12.2, rules: {} }); lateCheap.st.spot = 99910; lateCheap.st.yes = 0.3; await lateCheap.tick();
   const cBuy = lateCheap.orders.find(o => o.action === 'buy');
-  assert.ok(cBuy, 'DOGE bought late at 3m left');
-  assert.match(cBuy.why, /Cheap-side DOGE: YES at 31c with 3 min left/);
+  assert.ok(cBuy, 'XRP bought late at 3m left');
+  assert.match(cBuy.why, /Cheap-side XRP: YES at 31c with 3 min left/);
 
   // Late fair-value at 2.5m left (minsIn: 12.5): Coinbase spot confirms edge, capped at smallFairPct (8%)
   const lateFair = rig({ tk: 'KXXRP15M-X-00', minsIn: 12.5, rules: {} }); lateFair.st.spot = 100120; lateFair.st.yes = 0.35; await lateFair.tick();

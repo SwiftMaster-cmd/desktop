@@ -1,6 +1,7 @@
 // A member's Kalshi hunter (e.g. Gabe). Runs on the owner's plan, so it uses the lightest model and counts against the
 // member's weekly allowance. The model gets web search only (no shell, no account access): it returns picks as JSON lines,
 // and code places each one through the member's OWN guarded trader, so the member's rules and caps decide every order.
+import { blockedPrefix } from "./blocked.mjs";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
@@ -238,6 +239,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (!(plan.onlySports ?? []).map((x) => String(x).toUpperCase()).includes("WEATHER")) list = list.filter((l) => (/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase() !== "WEATHER"); // owner: no weather for anyone
   if (Array.isArray(plan.excludeSports) && plan.excludeSports.length) { const no = new Set(plan.excludeSports.map((x) => String(x).toUpperCase())); list = list.filter((l) => !no.has((/^\[([^\]]+)\]/.exec(String(l)) ?? [])[1]?.toUpperCase())); }
   // Markets the member said never to trade (ticker prefixes, e.g. "KXDOGE"): enforced in code, not left to the playbook text.
+  list = list.filter((l) => !blockedPrefix(String(l).replace(/^\[[^\]]+\]\s*/, "").split(/[\s|]/)[0])); // owner's all-account blocks
   if (Array.isArray(plan.excludeTickers) && plan.excludeTickers.length) { const no = plan.excludeTickers.map((x) => String(x).toUpperCase()); list = list.filter((l) => { const t = String(l).replace(/^\[[^\]]+\]\s*/, "").split(/[\s|]/)[0].toUpperCase(); return !no.some((x) => t.startsWith(x)); }); }
   if (plan.minCloseMin != null || plan.maxCloseMin != null) list = stampList(list, now).filter((l) => { const m = /closes in (-?\d+) min$/.exec(String(l)); if (!m) return false; const n = Number(m[1]); return n >= (Number(plan.minCloseMin) || 0) && n <= (plan.maxCloseMin != null ? Number(plan.maxCloseMin) : Infinity); }).map((l) => String(l).replace(/ \| closes in -?\d+ min$/, ""));
   if (plan.mode === "rule" && list.length && fetchImpl) list = await livePrices(list, { fetchImpl });
