@@ -239,6 +239,13 @@ test('fair swing backstop: bid 40¢ under the buy sells (swingStopCents)', async
   assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /stop-loss: .* under the 56¢ buy/);
 });
 
+test('fair swing buy leniency: offers the ask + swingBuySlip (capped at 3¢)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingBuySlip: 0.01 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  const b = r.orders.find(o => o.action === 'buy'); assert.ok(b); assert.equal(b.price, 0.57, 'ask 56¢ + 1¢');
+  const z = rig({ rules: FAIR_SWING }); z.st.spot = 100200; z.st.yes = 0.55; await z.tick();
+  assert.equal(z.orders.find(o => o.action === 'buy').price, 0.56, 'no leniency by default');
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);

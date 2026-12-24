@@ -415,12 +415,14 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       const pct = k.mode === 'cheap' ? (num(R2.swingCheapPct) ?? O.cheapPct) : Math.min(capPct, 100 * liveEdge / (1 - liveAsk) / 2);
       const per = dep.valueUSD * pct / 100 * 0.95, /* 5% under the cap: the account guard values the account a bit lower and counts the limit price (Gabriel, Dec 24: $4.83 vs a $4.76 cap) */ room = dep.valueUSD * (Number(R2.maxTotalPct) || 40) / 100 - dep.inPlayUSD;
       const budget = Math.min(per, room); if (budget < per * O.minTradeFrac) break;
-      const count = Math.floor(budget / (liveAsk + fee(liveAsk) + 0.005) * 100) / 100; if (count < 1) break;
+      // Buy leniency (owner Dec 24, +1¢): fair buys may fill up to swingBuySlip over the ask when the ask seller vanishes; still fills at the ask when it's there.
+      const slip = k.mode === 'fair' ? Math.max(0, Math.min(0.03, num(R2.swingBuySlip) ?? 0)) : 0, limit = Math.round((liveAsk + slip) * 100) / 100;
+      const count = Math.floor(budget / (limit + fee(limit) + 0.005) * 100) / 100; if (count < 1) break;
       const coin = k.series.replace(/^KX|15M$/g, ''), t2 = now();
       const why = k.mode === 'cheap' ? `Cheap-side ${coin}: ${k.side.toUpperCase()} at ${c(liveAsk)}c with ${k.minute} min left; this coin/minute slot is worth ${k.sc.score}c per contract in history (${k.sc.own} similar)` : `Fair-value ${coin}: ${k.side.toUpperCase()} asks ${c(liveAsk)}c but the live ${coin} price puts it at ${c(k.fair)}c (${Math.round(liveEdge * 100)}c edge after fee); ${Math.round(k.left / 60000)} min left`;
       try {
         await sleep(1200); // Kalshi allows ~1 balance read per second and deployed() just used it
-        const r = await order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: liveAsk, confirm: true, owner: true, by: 'swing', prob: k.mode === 'cheap' ? Math.min(0.99, liveAsk + fee(liveAsk) + liveEdge) : Math.min(0.99, k.fair), why });
+        const r = await order({ action: 'buy', outcome: k.side, ticker: k.m.ticker, count, price: limit, confirm: true, owner: true, by: 'swing', prob: k.mode === 'cheap' ? Math.min(0.99, liveAsk + fee(liveAsk) + liveEdge) : Math.min(0.99, k.fair), why });
         if (r?.sent && Number(r.filled) > 0) {
           const actualEntry = fillSidePrice(r, k.side, liveAsk);
           bought++; st.calib.push({ v: 2, tk: k.m.ticker, side: k.side, prob: k.fair, price: actualEntry, close: Date.parse(k.m.close_time) }); st.entered[k.m.ticker] = t2; st.open[k.m.ticker] = { mode: k.mode, minute: k.minute ?? Math.ceil(k.left / 60_000), side: k.side, count: Number(r.filled), entry: actualEntry, peakBid: actualEntry, fairAtEntry: k.fair, at: t2 }; save(st);
