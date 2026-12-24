@@ -264,7 +264,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
       if (prod && (pos || st.paper?.[m.ticker] || (!coinSkipped && (isMajor || !T.smallFairDisabled) && left <= enterMaxLeft * 60_000))) try { const [spot, open, sig] = await Promise.all([(R1.swingExit === 'fair' ? spotSmooth : spotNow)(prod), openPrice(prod, closeMs - 15 * 60_000), sigma(prod)]); pUp = fairUp({ spot, open, sigmaPerMin: sig, minutesLeft: left / 60_000 }); } catch {}
       { const pp = st.paper?.[m.ticker]; // pretend trade while paused: same exit as the real fair swing
         if (pp && pUp !== null) { const b = pp.side === 'yes' ? yb : nb, fair = pp.side === 'yes' ? pUp : 1 - pUp;
-          if (b > 0 && (b >= fair - 0.01 || (left <= (num(trader.rules().swingExitLeftSec) ?? 120) * 1000 && !(num(trader.rules().swingHoldWin) && fair >= num(trader.rules().swingHoldWin))))) paperClose(st, m.ticker, pp, b, t, 'paper'); } }
+          if (b > 0 && (b >= fair - 0.01 || (left <= (num(trader.rules().swingExitLeftSec) ?? 120) * 1000 && !(num(trader.rules().swingHoldWin) && fair >= num(trader.rules().swingHoldWin) && b >= (num(trader.rules().swingHoldStop) ?? 0))))) paperClose(st, m.ticker, pp, b, t, 'paper'); } }
       if (pos) { // manage
         const bid0 = pos.side === 'yes' ? yb : nb, fair = pUp === null ? null : pos.side === 'yes' ? pUp : 1 - pUp;
         if (bid0 > 0 && bid0 > (pos.peakBid ?? pos.entry)) pos.peakBid = bid0;
@@ -281,7 +281,10 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
           if (R0.swingExit === 'fair') { // owner's swing: take it when Kalshi catches up to fair; out with a minute left; no stop
             if (fair !== null && b >= fair - 0.01) return { why: `swing: ${c(b)}¢ caught up to fair ~${c(fair)}¢`, urgent: false };
             const holdWin = num(R0.swingHoldWin); // owner Dec 23: hold winners to the close (backtest: 70%+ fair beats the 2-min sale)
-            if (left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01 && !(holdWin && fair !== null && fair >= holdWin)) return { why: 'closing soon', urgent: true }; // 2 min: buyers leave in the last minute
+            const inClose = left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01, holding = holdWin && fair !== null && fair >= holdWin;
+            // Hold stop (owner Dec 24: "since we hold till close, I need stop loss"): a held bet whose bid falls under swingHoldStop sells now (backtest 60¢: +9.8 vs +8.8¢).
+            if (inClose && holding && b < (num(R0.swingHoldStop) ?? 0)) return { why: `hold stop: bid ${c(b)}¢ under ${c(num(R0.swingHoldStop))}¢`, urgent: true };
+            if (inClose && !holding) return { why: 'closing soon', urgent: true }; // 2 min: buyers leave in the last minute
             return null;
           }
           if (fair !== null) {

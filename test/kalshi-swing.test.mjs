@@ -186,6 +186,12 @@ test('fair swing: holds a likely winner through the close exit (swingHoldWin)', 
   assert.equal(lose.orders.at(-1).action, 'sell'); assert.match(lose.posts.at(-1), /closing soon/);
 });
 
+test('fair swing: a held winner still sells if its bid drops under the hold stop', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingHoldWin: 0.5, swingHoldStop: 0.95 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100150; r.st.yes = 0.60; await r.tick(9.3 * 60_000); await r.tick();
+  assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /hold stop|caught up/);
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);
