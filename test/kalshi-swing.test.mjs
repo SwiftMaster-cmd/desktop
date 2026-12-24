@@ -192,6 +192,32 @@ test('fair swing: a held winner still sells if its bid drops under the hold stop
   assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /hold stop|caught up/);
 });
 
+test('fair swing 3-stage hold: falls under the hold price by swingHoldDrop → sells', async () => {
+  const R = { ...FAIR_SWING, swingHoldWin: 0.5, swingHoldDrop: 0.09, swingHoldBack: true };
+  const r = rig({ rules: R }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100400; r.st.yes = 0.74; await r.tick(9.3 * 60_000); await r.tick();
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'held at the 2-min mark: ' + r.posts.join(' | '));
+  r.st.yes = 0.69; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, '5¢ dip: wait');
+  r.st.yes = 0.64; await r.tick(); assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /fell .* under the 74¢ hold price/);
+});
+
+test('fair swing 3-stage hold: rises past the hold price and comes back → cashes out', async () => {
+  const R = { ...FAIR_SWING, swingHoldWin: 0.5, swingHoldDrop: 0.09, swingHoldBack: true };
+  const r = rig({ rules: R }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100400; r.st.yes = 0.74; await r.tick(9.3 * 60_000); await r.tick();
+  assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'held');
+  r.st.yes = 0.83; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'still rising: hold');
+  r.st.yes = 0.74; await r.tick(); assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /came back/);
+});
+
+test('fair swing 3-stage hold: dips under, recovers to the hold price → cashes out', async () => {
+  const R = { ...FAIR_SWING, swingHoldWin: 0.5, swingHoldDrop: 0.09, swingHoldBack: true };
+  const r = rig({ rules: R }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100400; r.st.yes = 0.74; await r.tick(9.3 * 60_000); await r.tick();
+  r.st.yes = 0.68; await r.tick(); assert.equal(r.orders.filter(o => o.action === 'sell').length, 0, 'dip: wait');
+  r.st.yes = 0.74; await r.tick(); assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /back to the 74¢/);
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);

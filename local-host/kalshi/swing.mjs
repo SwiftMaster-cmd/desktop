@@ -284,7 +284,16 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
             const inClose = left <= (num(R0.swingExitLeftSec) ?? 120) * 1000 && b >= 0.01, holding = holdWin && fair !== null && fair >= holdWin;
             // Hold stop (owner Dec 24: "since we hold till close, I need stop loss"): a held bet whose bid falls under swingHoldStop sells now (backtest 60¢: +9.8 vs +8.8¢).
             if (inClose && holding && b < (num(R0.swingHoldStop) ?? 0)) return { why: `hold stop: bid ${c(b)}¢ under ${c(num(R0.swingHoldStop))}¢`, urgent: true };
-            if (inClose && !holding) return { why: 'closing soon', urgent: true }; // 2 min: buyers leave in the last minute
+            // Owner's 3-stage hold (Dec 24): the bid when it chose to hold is the anchor. (1) went above it and came back → sell at the
+            // anchor; (2) dipped under it and came back → sell at the anchor; (3) fell swingHoldDrop under it → sell now.
+            if (pos.anchor != null && b >= 0.01) {
+              const a = pos.anchor, drop = num(R0.swingHoldDrop);
+              if (drop && b <= a - drop) return { why: `hold stop: ${c(b)}¢ fell ${c(a - b)}¢ under the ${c(a)}¢ hold price`, urgent: true };
+              if (R0.swingHoldBack === true && pos.wentAbove && b <= a + 0.01) return { why: `hold: rose past ${c(a)}¢ and came back, cash out`, urgent: true };
+              if (R0.swingHoldBack === true && pos.wentBelow && b >= a - 0.01) return { why: `hold: back to the ${c(a)}¢ hold price after a dip, cash out`, urgent: true };
+              if (b > a + 0.01) pos.wentAbove = true; if (b < a - 0.01) pos.wentBelow = true;
+            } else if (inClose && holding && (num(R0.swingHoldDrop) || R0.swingHoldBack === true)) pos.anchor = b;
+            if (inClose && !holding && pos.anchor == null) return { why: 'closing soon', urgent: true }; // 2 min: buyers leave in the last minute
             return null;
           }
           if (fair !== null) {
