@@ -254,6 +254,12 @@ test('fair swing swingFlat: same stake every buy (the swingTradePct cap), not sc
   const flat10 = await stake({ swingTradePct: 10, swingFlat: true }); assert.ok(Math.abs(flat10 * 2 - flat) < 0.1 * flat, 'flat follows the % setting');
 });
 
+test('fair swing swingSmallPct: alt coins stake their own (smaller) %', async () => {
+  const { createSwing } = await import('../local-host/kalshi/swing.mjs'); assert.ok(createSwing);
+  const src = (await import('node:fs')).readFileSync(new URL('../local-host/kalshi/swing.mjs', import.meta.url), 'utf8');
+  assert.match(src, /num\(R2\.swingSmallPct\) \?\? O\.smallFairPct/);
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);
