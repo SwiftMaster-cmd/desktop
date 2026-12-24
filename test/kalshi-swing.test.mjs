@@ -176,6 +176,16 @@ test('fair swing: sells with a minute left instead of riding to the result', asy
   assert.equal(r.orders.at(-1).action, 'sell'); assert.match(r.posts.at(-1), /closing soon/);
 });
 
+test('fair swing: holds a likely winner through the close exit (swingHoldWin)', async () => {
+  const r = rig({ rules: { ...FAIR_SWING, swingHoldWin: 0.7 } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
+  r.st.spot = 100400; r.st.yes = 0.80; await r.tick(9.3 * 60_000); await r.tick();
+  const sells = r.orders.filter(o => o.action === 'sell');
+  assert.ok(!sells.length || !/closing soon/.test(r.posts.at(-1) ?? ''), 'a 70%+ winner is not sold at the 2-min exit');
+  const lose = rig({ rules: { ...FAIR_SWING, swingHoldWin: 0.7 } }); lose.st.spot = 100200; lose.st.yes = 0.55; await lose.tick();
+  lose.st.spot = 100030; lose.st.yes = 0.52; await lose.tick(9.3 * 60_000); await lose.tick();
+  assert.equal(lose.orders.at(-1).action, 'sell'); assert.match(lose.posts.at(-1), /closing soon/);
+});
+
 test('fair swing: only the coins listed', async () => {
   const r = rig({ rules: { ...FAIR_SWING, swingCoins: ['ETH'] } }); r.st.spot = 100200; r.st.yes = 0.55; await r.tick();
   assert.equal(r.orders.length, 0);
