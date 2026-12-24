@@ -43,12 +43,19 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const tx = (fn) => { const work = chain.then(async () => { const s = await load(); s.deliveries ??= {}; s.events ??= {}; const out = await fn(s); await save(s); return out; }); chain = work.catch(() => {}); return work; };
   const log = (s, entry) => { s.attempts.push({ at: new Date(now()).toISOString(), ...entry }); s.attempts = s.attempts.slice(-200); };
 
-  async function subscribe({ subscription, label, kind }) {
+  // iOS quietly swaps a Home Screen app's push subscription: Apple keeps accepting the old endpoint (201) but nothing
+  // shows (Dec 24: 198 accepted, 0 shown). The app re-registers itself and names the endpoint it replaces; and when a
+  // same-name device joins, an old one with 20+ deliveries and none shown in that run is retired.
+  const silentRun = (s, id) => { let n = 0; for (const d of Object.values(s.deliveries ?? {})) if (d.deviceId === id) { if (d.shownAt || d.openedAt) n = 0; else n++; } return n; };
+  async function subscribe({ subscription, label, kind, replaces }) {
     if (!validSubscription(subscription)) throw Object.assign(new Error("That push subscription isn't from a supported browser push service."), { status: 400 });
     return tx((s) => {
+      const old = typeof replaces === "string" && replaces !== subscription.endpoint ? s.devices.find((x) => x.endpoint === replaces) : null;
       let d = s.devices.find((x) => x.endpoint === subscription.endpoint);
       if (!d) { d = { id: randomUUID(), createdAt: new Date(now()).toISOString(), failures: 0 }; s.devices.push(d); }
-      Object.assign(d, { endpoint: subscription.endpoint, keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth }, label: clip(label, 60) || "Device", kind: clip(kind, 20) || "device", disabled: false, failures: 0 });
+      Object.assign(d, { endpoint: subscription.endpoint, keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth }, label: clip(label, 60) || old?.label || "Device", kind: clip(kind, 20) || old?.kind || "device", disabled: false, failures: 0 });
+      if (old) s.devices = s.devices.filter((x) => x !== old);
+      s.devices = s.devices.filter((x) => x === d || !(x.label === d.label && x.kind === d.kind && silentRun(s, x.id) >= 20));
       if (s.devices.length > 20) s.devices = s.devices.slice(-20);
       return { id: d.id };
     });

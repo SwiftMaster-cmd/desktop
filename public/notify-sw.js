@@ -117,3 +117,13 @@ self.addEventListener("notificationclose", (event) => {
   const n = meta(event.notification), now = Date.now();
   event.waitUntil(inFront().then((f) => record([now, n.k, "x", Math.max(0, now - (n.sent ?? now)), n.sub ?? "", f])).catch(() => {}));
 });
+
+// The browser rotated this device's push subscription: subscribe again with the same key and tell the laptop which one it replaces.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    const old = event.oldSubscription, key = old?.options?.applicationServerKey;
+    const sub = event.newSubscription ?? (key ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch(() => null) : null);
+    if (!sub) return;
+    await fetch("/local/notify/subscribe", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON(), replaces: old?.endpoint }) }).catch(() => {});
+  })());
+});

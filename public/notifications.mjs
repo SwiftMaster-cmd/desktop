@@ -22,7 +22,10 @@ export async function notificationState() {
   if (!sub) return { state: "off", text: "Get an alert on this device when a reminder is due, even with the site closed." };
   const status = await fetch("/local/notify/status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!status) return { state: "unreachable", text: "Notifications are on here, but the laptop can't be reached right now." };
-  if (!status.devices.some((d) => d.endpoint === sub.endpoint)) return { state: "off", text: "This device isn't registered with the laptop yet." };
+  if (!status.devices.some((d) => d.endpoint === sub.endpoint)) {
+    // Allowed here but the laptop doesn't know this subscription (iOS swapped it): re-register it, no tap needed.
+    if (Notification.permission !== "granted" || !(await register(sub))) return { state: "off", text: "This device isn't registered with the laptop yet." };
+  }
   return { state: "on", text: status.next ? `On. Next: “${status.next.title}” at ${new Date(status.next.dueAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.` : "On. No upcoming reminders with a due time.", status };
 }
 
@@ -39,13 +42,37 @@ export async function enableNotifications() {
   // A subscription made with another key (e.g. an old one) must be replaced.
   if (sub && sub.options?.applicationServerKey && new Uint8Array(sub.options.applicationServerKey).join() !== key.join()) { await sub.unsubscribe(); sub = null; }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  const r = await post("/local/notify/subscribe", { subscription: sub.toJSON(), label: deviceLabel(), kind: /iPhone|Android/.test(navigator.userAgent) ? "phone" : "computer" });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "The laptop didn't accept this device.");
+  const r = await register(sub);
+  if (!r) throw new Error(lastRegisterError || "The laptop didn't accept this device.");
+}
+// Tells the laptop about this device's subscription; names the one it replaces so the dead one stops getting pushes.
+const SUB_KEY = "notify-endpoint";
+let lastRegisterError = "";
+async function register(sub) {
+  let prev = null; try { prev = localStorage.getItem(SUB_KEY); } catch {}
+  const r = await post("/local/notify/subscribe", { subscription: sub.toJSON(), label: deviceLabel(), kind: /iPhone|Android/.test(navigator.userAgent) ? "phone" : "computer", replaces: prev && prev !== sub.endpoint ? prev : undefined }).catch(() => null);
+  if (!r?.ok) { lastRegisterError = (await r?.json().catch(() => ({})))?.error ?? ""; return false; }
+  try { localStorage.setItem(SUB_KEY, sub.endpoint); } catch {}
+  return true;
+}
+// On every app open: if notifications are allowed, make sure this device's current subscription is the one the laptop uses.
+export async function healNotifications() {
+  try {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || Notification.permission !== "granted") return;
+    const reg = await registration(), status = await fetch("/local/notify/status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null));
+    if (!reg || !status?.publicKey) return;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) { let prev = null; try { prev = localStorage.getItem(SUB_KEY); } catch {} if (!prev) return; // only re-create one that was on before
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(status.publicKey) }).catch(() => null); if (!sub) return; }
+    if (!status.devices.some((d) => d.endpoint === sub.endpoint)) await register(sub);
+    else try { localStorage.setItem(SUB_KEY, sub.endpoint); } catch {}
+  } catch {}
 }
 
 export async function disableNotifications() {
   const reg = await registration(), sub = await reg?.pushManager.getSubscription();
   if (sub) { await post("/local/notify/unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+  try { localStorage.removeItem(SUB_KEY); } catch {} // turned off on purpose: don't re-create it on the next open
 }
 export const sendTestNotification = async () => {
   const sub = await (await registration())?.pushManager.getSubscription();
@@ -132,6 +159,7 @@ export function startPresence() {
   navigator.serviceWorker.addEventListener("controllerchange", flushReceipts);
   addEventListener("pagehide", () => beat(false));
   registration().then((reg) => { reg?.update?.().catch(() => {}); flushReceipts(); }).catch(() => {});
+  healNotifications(); document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") healNotifications(); });
   beat();
 }
 startPresence();

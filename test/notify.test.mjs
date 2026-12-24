@@ -124,3 +124,16 @@ test('shift alerts: calendar shifts push once in their window, OT end goes to th
   const n2 = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, fetchEvents: async () => [tue] });
   await n2.runShifts(); assert.equal(sent.length, before, 'shift alerts off');
 });
+
+test('a swapped subscription replaces the old one; a same-name device that never shows its pushes is retired', async (t) => {
+  const f = await fixture(t); const a = sub(1), b = sub(2), c = sub(3);
+  await f.n.subscribe({ subscription: a, label: 'iPhone · Safari', kind: 'phone' });
+  await f.n.subscribe({ subscription: b, replaces: a.endpoint });
+  let devs = (await f.n.status()).devices; assert.equal(devs.length, 1); assert.equal(devs[0].endpoint, b.endpoint); assert.equal(devs[0].label, 'iPhone · Safari', 'label carried over');
+  // b gets 20 pushes Apple accepts but the phone never shows; a new subscription with the same name retires it.
+  const st = JSON.parse(await readFile(join(f.dir, 'notify', 'state.json'), 'utf8')), id = st.devices[0].id;
+  for (let i = 0; i < 20; i++) st.deliveries['x' + i] = { id: 'x' + i, deviceId: id, stage: 'accepted', createdAt: '2026-12-02T11:00:00Z' };
+  await writeFile(join(f.dir, 'notify', 'state.json'), JSON.stringify(st));
+  const n2 = f.make(); await n2.subscribe({ subscription: c, label: 'iPhone · Safari', kind: 'phone' });
+  devs = (await n2.status()).devices; assert.deepEqual(devs.map((d) => d.endpoint), [c.endpoint]);
+});
