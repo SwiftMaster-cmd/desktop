@@ -10,7 +10,8 @@ import { join, resolve, relative, isAbsolute, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { readLive, watchTicker } from "./kalshi/live.mjs";
-import { memberKalshiTools, runMemberKalshiCommand } from "./member-kalshi.mjs";
+import { memberKalshiTools, runMemberKalshiCommand, memberHome } from "./member-kalshi.mjs";
+import { mkdirSync, appendFileSync } from "node:fs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = homedir();
@@ -208,12 +209,25 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
 
 /** A member's tools: only their verified own books in shared PAPER accounts. Money moves can be requested here but
  *  only approved by each person typing the provider's exact approval code themselves (never by an AI). */
+export function logAgentAction(book, { tool, args, out }, opts = {}) {
+  const file = join(memberHome(book, opts.root ? { root: opts.root } : {}), ".local/state/agent-actions.jsonl");
+  const text = String(out ?? ""), ok = !/^(Tool error|Kalshi:|Unknown tool)/.test(text) && !/"blocked":\s*\[\s*"/.test(text);
+  const a = JSON.stringify(args ?? {}).replace(/-----BEGIN[\s\S]*?-----END[^"]*/g, "[redacted]").slice(0, 300);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), tool, args: a, ok, out: text.replace(/\s+/g, " ").slice(0, 240) }) + "\n", { mode: 0o600 });
+}
 export function bookTools(book, { runImpl = run, kalshi = true, kalshiOpts = {} } = {}) {
   const base = paperBookTools(book, { runImpl });
   if (!kalshi) return base;
   // The member's own Kalshi (their key, rules and log in their own folder) rides along with their books.
   const k = memberKalshiTools(book, kalshiOpts);
-  return { defs: [...base.defs, ...k.defs], names: [...base.names, ...k.names], call: (name, args) => (k.names.includes(name) ? k.call(name, args) : base.call(name, args)) };
+  // Every tool the member's AI uses is logged in their own folder, so the owner's member review can see how they manage (and what failed).
+  const call = async (name, args) => {
+    let out; try { out = await (k.names.includes(name) ? k.call(name, args) : base.call(name, args)); } catch (e) { out = "Tool error: " + String(e?.message ?? e); }
+    try { logAgentAction(book, { tool: name, args, out }, kalshiOpts); } catch {}
+    return out;
+  };
+  return { defs: [...base.defs, ...k.defs], names: [...base.names, ...k.names], call };
 }
 function paperBookTools(book, { runImpl = run } = {}) {
   if (!/^[a-z]{2,20}$/.test(book) || book === "owner") throw new Error("bad book");

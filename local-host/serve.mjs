@@ -371,6 +371,12 @@ const server = createServer(async (req, res) => {
         return send(200,{ok:true,text:await memberDues.set(b.who,b.paid),...(await memberDues.view())});
       }catch(e){return send(400,{error:String(e.message).slice(0,160)});}
     }
+    if(req.url.split('?')[0]==='/local/members/review'&&req.method==='GET'){ // owner's member manager: asks, AI actions, misses, blocks, strategy
+      const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');res.writeHead(denied?403:200,{'content-type':'application/json','cache-control':'private, no-store'});
+      if(denied)return res.end(JSON.stringify({error:denied}));
+      await agreements.ready;const hours=Math.min(168,Math.max(1,Number(new URL(req.url,'http://x').searchParams.get('hours'))||24));
+      const { memberReview }=await import('./member-review.mjs');return res.end(JSON.stringify({hours,members:memberReview({dataDir,agreements,hours})}));
+    }
     if(req.url.split('?')[0]==='/local/kalshi/members'&&req.method==='GET'){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');const send=(c,b)=>{res.writeHead(c,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(b));};
       if(denied)return send(403,{error:denied});
