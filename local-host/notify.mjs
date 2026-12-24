@@ -46,19 +46,29 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   // iOS quietly swaps a Home Screen app's push subscription: Apple keeps accepting the old endpoint (201) but nothing
   // shows (Dec 24: 198 accepted, 0 shown). The app re-registers itself and names the endpoint it replaces; and when a
   // same-name device joins, an old one with 20+ deliveries and none shown in that run is retired.
+  const KEEP_MS = 2 * 3600_000; // how long a kept alert can be re-sent to a re-registered phone
   const silentRun = (s, id) => { let n = 0; for (const d of Object.values(s.deliveries ?? {})) if (d.deviceId === id) { if (d.shownAt || d.openedAt) n = 0; else n++; } return n; };
   async function subscribe({ subscription, label, kind, replaces }) {
     if (!validSubscription(subscription)) throw Object.assign(new Error("That push subscription isn't from a supported browser push service."), { status: 400 });
     return tx((s) => {
       const old = typeof replaces === "string" && replaces !== subscription.endpoint ? s.devices.find((x) => x.endpoint === replaces) : null;
       let d = s.devices.find((x) => x.endpoint === subscription.endpoint);
+      const isNew = !d;
       if (!d) { d = { id: randomUUID(), createdAt: new Date(now()).toISOString(), failures: 0 }; s.devices.push(d); }
       Object.assign(d, { endpoint: subscription.endpoint, keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth }, label: clip(label, 60) || old?.label || "Device", kind: clip(kind, 20) || old?.kind || "device", disabled: false, failures: 0 });
       if (old) s.devices = s.devices.filter((x) => x !== old);
       s.devices = s.devices.filter((x) => x === d || !(x.label === d.label && x.kind === d.kind && silentRun(s, x.id) >= 20));
       if (s.devices.length > 20) s.devices = s.devices.slice(-20);
-      return { id: d.id };
-    });
+      // Alerts marked keep (trade results) that went to a swapped-out subscription and never showed anywhere are sent
+      // again to the phone's new subscription (owner Dec 24: 2:08 PM results lost between the iOS swap and the re-register).
+      let again = 0;
+      if (isNew || old) for (const k of (s.keep ?? []).filter((k) => now() - k.at < KEEP_MS)) {
+        const shown = Object.values(s.deliveries).some((r) => r.key === k.key && (r.shownAt || r.openedAt)), key = `${k.key}:again`;
+        if (shown || s.events[key] || s.sent?.[key]) continue;
+        s.events[key] = { key, pref: k.pref, payload: k.payload, createdAt: stamp(), expiresAt: now() + EVENT_TTL_MS, devices: { [d.id]: newDelivery(s, d, key) } }; again++;
+      }
+      return { id: d.id, again };
+    }).then(async (r) => { if (r.again) await processEvents().catch(() => {}); return { id: r.id }; });
   }
   // Only a fresh heartbeat for this exact conversation proves the reply is in front of its recipient.
   const seen = new Map(), ACTIVE_MS = 30000;
@@ -243,6 +253,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
         }
         const devices = Object.fromEntries(s.devices.filter((d) => !d.disabled).map((d) => [d.id, newDelivery(s, d, key)]));
         s.events[key] = { key, pref, payload, createdAt: stamp(), expiresAt: now() + EVENT_TTL_MS, devices };
+        if (payload?.keep) { s.keep = [...(s.keep ?? []).filter((k) => now() - k.at < KEEP_MS), { key, pref, payload, at: now() }].slice(-50); }
       }
       return true;
     });

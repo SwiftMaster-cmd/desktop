@@ -137,3 +137,16 @@ test('a swapped subscription replaces the old one; a same-name device that never
   const n2 = f.make(); await n2.subscribe({ subscription: c, label: 'iPhone · Safari', kind: 'phone' });
   devs = (await n2.status()).devices; assert.deepEqual(devs.map((d) => d.endpoint), [c.endpoint]);
 });
+
+test('a kept alert that never showed is sent again once to the re-registered phone; shown or plain alerts are not', async (t) => {
+  const f = await fixture(t); const a = sub(1), b = sub(2);
+  await f.n.subscribe({ subscription: a, label: 'iPhone · Safari', kind: 'phone' });
+  await f.n.notifyEvent('trade-1', 'people', { title: '🟢 PROFIT', body: 'Dan +$1.27', keep: true });
+  await f.n.notifyEvent('chat-1', 'people', { title: 'Gabe', body: 'hi' });
+  assert.equal(f.sent.length, 2, 'both went to the old (swapped) subscription');
+  f.advance(60e3); await f.n.subscribe({ subscription: b, replaces: a.endpoint });
+  assert.equal(f.sent.length, 3, 'only the kept trade alert is re-sent');
+  assert.equal(f.sent[2].url, b.endpoint);
+  await f.n.subscribe({ subscription: b, replaces: a.endpoint }); assert.equal(f.sent.length, 3, 'not twice');
+  f.advance(3 * 3600_000); const c = sub(3); await f.n.subscribe({ subscription: c, replaces: b.endpoint }); assert.equal(f.sent.length, 3, 'older than 2 hours: dropped');
+});
