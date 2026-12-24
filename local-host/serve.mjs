@@ -230,7 +230,8 @@ const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberA
 const tradeAlertRooms = () => { try { return JSON.parse(readFileSync(join(dataDir, "notify", "trade-alerts.json"), "utf8")).rooms ?? {}; } catch { return {}; } };
 const tradeResult = (text) => { const m = /\(in (\d+)¢[^)]*?([+-])?\$(-?)(\d+\.\d+) after fees\)/.exec(text); if (!m || /paper|pretend/i.test(text)) return null;
   const usd = (m[2] === "-" || m[3] === "-" ? -1 : 1) * Number(m[4]), what = /(?:sell|settled)\s*\(.*?\):\s*[\d.]+ (YES|NO) (\w+) @ (\d+)¢/.exec(text);
-  return { usd, line: what ? `${what[2]} ${what[1]} ${m[1]}¢ → ${what[3]}¢` : "" }; };
+  const total = /account \$(\d+\.\d+)/.exec(text)?.[1];
+  return { usd, line: (what ? `${what[2]} ${what[1]} ${m[1]}¢ → ${what[3]}¢` : "") + (total ? `${what ? " · " : ""}now $${total}` : "") }; };
 const peoplePush = (roomId, roomName) => (msg) => {
   if (msg.from === "owner" || msg.kind === "agent-progress") return;
   if (msg.from === "system" && msg.kind === "trading") {

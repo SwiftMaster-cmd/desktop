@@ -159,6 +159,8 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
     for (const s of CHEAP_SERIES) { try { for (const m of (await kalshi(`/markets?status=open&series_ticker=${s}`)).markets ?? []) found.push(m.ticker); } catch {} }
     const st = load(); tickers = [...new Set([...Object.keys(st.open), ...found])]; discoveredAt = now();
   }
+  // Account total after a finished bet (owner Dec 24): cash + positions, so result alerts show where the account stands.
+  const acctNote = async () => { try { await sleep(1200); const d = await trader.deployed?.(); return Number.isFinite(d?.valueUSD) ? ` · account $${d.valueUSD.toFixed(2)}` : ''; } catch { return ''; } };
   const order = async o => { let r; for (let i = 0; i < 3; i++) { try { r = await trader.order(o); break; } catch (e) { if (e.status !== 429 && !/rate limit/i.test(e.message) || i === 2) throw e; await sleep(1200); } } return r; };
   // Single-market live quote: batch /markets?tickers=... lags ~10-15s on Kalshi and caused crashing-knife buys & runaway sell loops.
   async function freshQuote(ticker, fallback) {
@@ -212,7 +214,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
         if (pos && m.status && m.status !== 'active') {
           if (m.result === 'yes' || m.result === 'no') { const v = m.result === pos.side ? 1 : 0, cents = (v - pos.entry - fee(pos.entry)) * 100;
             record(st, pos, m.ticker, cents, 'settled'); st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pos.count * cents / 100) * 100) / 100; delete st.open[m.ticker]; 
-            await post(`🎢 Fair-value settled (${v ? 'won' : 'lost'}): ${pos.count} ${pos.side.toUpperCase()} ${coinOf(m.ticker)} @ ${v * 100}¢ (in ${c(pos.entry)}¢, ${cents >= 0 ? '+' : '-'}$${Math.abs(pos.count * cents / 100).toFixed(2)} after fees)`).catch?.(() => {}); }
+            await post(`🎢 Fair-value settled (${v ? 'won' : 'lost'}): ${pos.count} ${pos.side.toUpperCase()} ${coinOf(m.ticker)} @ ${v * 100}¢ (in ${c(pos.entry)}¢, ${cents >= 0 ? '+' : '-'}$${Math.abs(pos.count * cents / 100).toFixed(2)} after fees)${await acctNote()}`).catch?.(() => {}); }
           else if (t - pos.at > 3 * 3600_000) delete st.open[m.ticker]; // result never arrived; stop tracking
         }
         continue;
@@ -346,7 +348,7 @@ export function createSwing({ trader, dataDir, home = homedir(), post = async ()
               const cents = (execBid - pos.entry - fee(pos.entry) - fee(execBid)) * 100;
               const pnl = Math.round(sold * cents) / 100;
               record(st, pos, m.ticker, cents, 'sell'); st.stats.trades++; st.stats.pnl = Math.round((st.stats.pnl + pnl) * 100) / 100;
-              await post(`🎢 Fair-value sell (${ev.why}): ${sold} ${pos.side.toUpperCase()} ${series.replace(/^KX|15M$/g, '')} @ ${c(execBid)}¢ (in ${c(pos.entry)}¢, fair ${fair === null ? '?' : c(fair) + '¢'}, ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} after fees)`);
+              await post(`🎢 Fair-value sell (${ev.why}): ${sold} ${pos.side.toUpperCase()} ${series.replace(/^KX|15M$/g, '')} @ ${c(execBid)}¢ (in ${c(pos.entry)}¢, fair ${fair === null ? '?' : c(fair) + '¢'}, ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} after fees)${await acctNote()}`);
               if (sold >= pos.count - 0.005) { delete st.open[m.ticker]; st.cooldown[m.ticker] = t; st.entered[m.ticker] = t; } else pos.count = Math.round((pos.count - sold) * 100) / 100;
             } else {
               pos.sellFails = (pos.sellFails ?? 0) + 1; pos.lastSellFailAt = t;
