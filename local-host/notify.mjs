@@ -138,7 +138,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     const go = await tx((s) => { const r = s.deliveries[id]; if (!r || settled(r)) return false; r.stage = "sending"; r.claimedAt = now(); r.attempts++; r.tokenHashes = [...(r.tokenHashes ?? []), hash].slice(-(MAX_ATTEMPTS + 1)); return true; });
     if (!go) { const old = (await load()).deliveries?.[id]; return { ok: !!old?.acceptedAt, status: old?.status ?? 0, gone: old?.reason === "subscription expired" }; }
     let result;
-    try { result = await sendPush(d, { ...payload, receipt: { id, token } }, { vapid: await vapid(), subject: subject ?? env.PUSH_SUBJECT ?? "https://example.com", fetchImpl: boundedFetch }); }
+    try { result = await sendPush(d, { ...payload, silent: !payload.loud, receipt: { id, token } } /* owner Dec 24: only alerts marked loud (a trade PROFIT) play a sound */, { vapid: await vapid(), subject: subject ?? env.PUSH_SUBJECT ?? "https://example.com", fetchImpl: boundedFetch }); }
     catch (e) { result = { ok: false, status: 0, error: clip(e.message, 120) }; }
     return tx((s) => {
       const r = s.deliveries[id], device = s.devices.find((x) => x.id === d.id);

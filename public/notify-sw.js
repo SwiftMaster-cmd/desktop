@@ -87,7 +87,7 @@ self.addEventListener("push", (event) => {
   const [k, sub] = kindOf(data);
   event.waitUntil((async () => {
     await self.registration.showNotification(data.title || "Desktop", {
-      body: data.body || "", tag: data.tag || undefined, renotify: !!data.tag && !data.quiet, silent: !!data.quiet, icon: "/app-icon-192.png", badge: "/app-icon-192.png",
+      body: data.body || "", tag: data.tag || undefined, renotify: !!data.tag && !data.quiet, silent: !!(data.quiet || data.silent), icon: "/app-icon-192.png", badge: "/app-icon-192.png",
       data: { url, nfy: { k, sub, sent }, receipt: data.receipt }, timestamp: sent,
     });
     const front = await inFront();
