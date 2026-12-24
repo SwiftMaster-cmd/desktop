@@ -6,7 +6,7 @@
 //     .local/state/kalshi-bot/trades.jsonl           the member's own trade log
 // The member is the "owner" of this Kalshi: rule changes and sells pass owner=true because the person asking is them.
 import { readPlan, writePlan, PLAN_HELP } from "./kalshi/hunt-plan.mjs";
-import { mkdirSync, lstatSync, chmodSync } from "node:fs";
+import { mkdirSync, lstatSync, chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createKalshiConnection } from "./kalshi/connection.mjs";
@@ -154,6 +154,34 @@ async function cli(book, argv, opts) {
 }
 
 /** Chat tools for the member's own Kalshi (merged into their book tools). They act only in this member's home. */
+// Two auto approaches a member can run (owner, Dec 23): "favorites" = the hunt plan (buys likely winners near close),
+// "swing" = the fair-value swing (buys a 50–59¢ side the live coin price says is underpriced, sells when Kalshi catches up).
+export const STRATEGY_HELP = 'Your auto trading has two approaches. FAVORITES (your hunt plan): buys likely winners (e.g. 80–90¢) a few minutes before close and holds or stops out on your rules. SWING: on BTC/ETH/SOL/XRP/DOGE/BNB 15-minute markets, buys a 50–59¢ side when the live coin price says it is worth 5¢+ more (the edge must hold 60 s), sells when Kalshi catches up or 2 min before close; no stop-loss, 10% of the account per bet, 40% max in play, an AI check every 15 min can pause it for 15 min (pretend trades meanwhile). Pick favorites, swing, both, or off. Turning the hunt plan on/off only controls FAVORITES.';
+export function strategyState(book, opts = {}) {
+  const home = memberHome(book, opts.root ? { root: opts.root } : {}), { trader } = memberKalshi(book, opts);
+  let plan = {}; try { plan = readPlan(home); } catch {}
+  let R = {}; try { R = trader.rules(); } catch {}
+  let sw = {}; try { sw = JSON.parse(readFileSync(join(home, ".local/state/kalshi-swing/kalshi-swing.json"), "utf8")); } catch {}
+  const favorites = plan.on !== false && Object.keys(plan).length > 0, swing = R.swing === true;
+  const hist = (sw.history ?? []).slice(-20), green = hist.filter((h) => h.cents > 0).length, paused = (sw.supervisor?.pauseUntil ?? 0) > Date.now();
+  return { running: favorites && swing ? "both" : favorites ? "favorites" : swing ? "swing" : "off", favorites: { on: favorites },
+    swing: { on: swing, paperOnly: R.swingPaper === true, paused, perBetPct: R.swingTradePct ?? null, prices: [R.swingMinAsk ?? null, R.swingMaxAsk ?? null],
+      trades: sw.stats?.trades ?? 0, pnlUSD: sw.stats?.pnl ?? 0, last20: hist.length ? `${green} of ${hist.length} green` : "none yet", lastCheck: sw.supervisor?.lastVerdict ?? null, open: Object.keys(sw.open ?? {}) },
+    help: STRATEGY_HELP };
+}
+export async function setStrategy(book, strategy, opts = {}) {
+  const want = String(strategy ?? "").toLowerCase().trim();
+  if (!["favorites", "swing", "both", "off"].includes(want)) return "Pick favorites, swing, both or off.";
+  const home = memberHome(book, opts.root ? { root: opts.root } : {});
+  writePlan(home, { on: want === "favorites" || want === "both" });
+  const sw = want === "swing" || want === "both";
+  if (sw) { const { trader } = memberKalshi(book, opts), R = trader.rules(); // first-time swing gets the owner's tested settings
+    const base = { swingExit: "fair", swingMinAsk: "0.5", swingMaxAsk: "0.59", swingEnterMin: "5", swingEnterMax: "14", swingCheap: "false", swingCoins: "BTC,ETH,SOL,XRP,DOGE,BNB", swingTradePct: "10" };
+    for (const [k, v] of Object.entries(base)) if (R[k] == null) await cli(book, ["set", k, v, "--owner", "--by=" + book], opts); }
+  await cli(book, ["set", "swing", String(sw), "--owner", "--by=" + book], opts);
+  return JSON.stringify(strategyState(book, opts), null, 1);
+}
+
 export function memberKalshiTools(book, opts = {}) {
   memberHome(book, opts.root ? { root: opts.root } : {});
   const s = (props = {}, req = []) => ({ type: "object", properties: props, required: req });
@@ -169,8 +197,10 @@ export function memberKalshiTools(book, opts = {}) {
     { name: "my_kalshi_presets", description: "Shared Kalshi rule presets anyone here published (name, who, rules).", parameters: s() },
     { name: "my_kalshi_preset", description: "action save = publish YOUR current rules as preset NAME; apply = copy preset NAME into YOUR rules (never approves trading); delete = remove your own preset.", parameters: s({ action: { type: "string", enum: ["save", "apply", "delete"] }, name: { type: "string" } }, ["action", "name"]) },
     { name: "my_kalshi_splits", description: "Run 2-6 rule sets side by side on YOUR Kalshi, each on a % share, e.g. 'safe:60:Safe,wild:40:Wild' (name:pct:preset). 'off' removes splits. Orders then take sleeve=NAME (default first split).", parameters: s({ splits: { type: "string" } }, ["splits"]) },
-    { name: "my_hunt_plan", description: "YOUR Kalshi auto hunter's plan (the hunter follows it every run; you and your Claude manage it). " + PLAN_HELP, parameters: s() },
-    { name: "my_hunt_plan_set", description: "Change YOUR hunt plan: pass only the keys to change (null clears one = no hunter limit). playbook = the strategy in your words. Model is always the lightest one for members.", parameters: s({ on: { type: "boolean" }, everyMin: { type: "number" }, maxRunsPerDay: { type: "number" }, maxPicks: { type: "number" }, minEdge: { type: "number" }, maxPerBetUSD: { type: "number" }, maxPerRunUSD: { type: "number" }, hours: { type: "number" }, minVolume: { type: "number" }, minPrice: { type: "number" }, maxPrice: { type: "number" }, parlays: { type: "boolean" }, minCloseMin: { type: "number" }, maxCloseMin: { type: "number" }, onlySports: { type: "array", items: { type: "string" } }, mode: { type: "string", enum: ["rule", "ai"] }, sleeve: { type: "string" }, excludeSports: { type: "array", items: { type: "string" } }, lanes: { type: "array", items: { type: "object" } }, slipCents: { type: "number" }, playbook: { type: "string" } }) },
+    { name: "my_strategy", description: "Which auto approach is running on YOUR Kalshi (favorites, swing, both or off), how the swing is doing, and how both work. Check this before changing anything. " + STRATEGY_HELP, parameters: s() },
+    { name: "my_strategy_set", description: "Switch YOUR auto approach: favorites | swing | both | off. Use this (not my_hunt_plan_set on) when the member asks to start, stop or switch approaches.", parameters: s({ strategy: { type: "string", enum: ["favorites", "swing", "both", "off"] } }, ["strategy"]) },
+    { name: "my_hunt_plan", description: "YOUR FAVORITES approach's plan (the hunt plan; the separate SWING approach is in my_strategy) (the hunter follows it every run; you and your Claude manage it). " + PLAN_HELP, parameters: s() },
+    { name: "my_hunt_plan_set", description: "Change YOUR FAVORITES hunt plan (to start, stop or switch approaches use my_strategy_set instead): pass only the keys to change (null clears one = no hunter limit). playbook = the strategy in your words. Model is always the lightest one for members.", parameters: s({ on: { type: "boolean" }, everyMin: { type: "number" }, maxRunsPerDay: { type: "number" }, maxPicks: { type: "number" }, minEdge: { type: "number" }, maxPerBetUSD: { type: "number" }, maxPerRunUSD: { type: "number" }, hours: { type: "number" }, minVolume: { type: "number" }, minPrice: { type: "number" }, maxPrice: { type: "number" }, parlays: { type: "boolean" }, minCloseMin: { type: "number" }, maxCloseMin: { type: "number" }, onlySports: { type: "array", items: { type: "string" } }, mode: { type: "string", enum: ["rule", "ai"] }, sleeve: { type: "string" }, excludeSports: { type: "array", items: { type: "string" } }, lanes: { type: "array", items: { type: "object" } }, slipCents: { type: "number" }, playbook: { type: "string" } }) },
     { name: "my_kalshi_stop", description: "Stop new orders in YOUR Kalshi (stop=true) or resume them (stop=false).", parameters: s({ stop: { type: "boolean" } }, ["stop"]) },
   ];
   const fns = {
@@ -186,6 +216,8 @@ export function memberKalshiTools(book, opts = {}) {
     my_kalshi_presets: () => cli(book, ["presets"], opts),
     my_kalshi_preset: ({ action, name }) => cli(book, ["preset", String(action), String(name), "--owner", "--by=" + book], opts),
     my_kalshi_splits: ({ splits }) => cli(book, ["splits", String(splits).replace(/\s+/g, ""), "--owner", "--by=" + book], opts),
+    my_strategy: () => JSON.stringify(strategyState(book, opts), null, 1),
+    my_strategy_set: ({ strategy }) => setStrategy(book, strategy, opts),
     my_hunt_plan: () => JSON.stringify(readPlan(memberHome(book, opts.root ? { root: opts.root } : {})), null, 1),
     my_hunt_plan_set: (patch = {}) => { const { model, ...rest } = patch ?? {}; void model; return JSON.stringify(writePlan(memberHome(book, opts.root ? { root: opts.root } : {}), rest), null, 1); },
     my_kalshi_stop: ({ stop }) => cli(book, [stop === false ? "resume" : "stop"], opts),

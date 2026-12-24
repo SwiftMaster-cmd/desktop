@@ -62,3 +62,21 @@ test("member Kalshi games: real start times, live score, finished games dropped,
   assert.equal(out[0].score, "away 54 - home 50, Q3 5:12");
   assert.deepEqual(JSON.parse(await listGames("nba", { fetchImpl: fake, now, live: true })).map((g) => g.event), ["L1"]);
 });
+
+test("member strategy switch: favorites, swing, both or off — the member's AI sees and switches both approaches", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mks-"));
+  try {
+    const t = memberKalshiTools("gabe", { root });
+    assert.ok(t.names.includes("my_strategy") && t.names.includes("my_strategy_set"));
+    assert.equal(JSON.parse(await t.call("my_strategy", {})).running, "off");
+    const sw = JSON.parse(await t.call("my_strategy_set", { strategy: "swing" }));
+    assert.equal(sw.running, "swing"); assert.equal(sw.swing.perBetPct, 10); assert.deepEqual(sw.swing.prices, [0.5, 0.59]);
+    const R = memberKalshi("gabe", { root }).trader.rules(); assert.equal(R.swingExit, "fair"); assert.equal(R.swing, true);
+    assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "favorites" })).running, "favorites");
+    assert.equal(memberKalshi("gabe", { root }).trader.rules().swing, false);
+    assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "both" })).running, "both");
+    assert.equal(JSON.parse(await t.call("my_strategy_set", { strategy: "off" })).running, "off");
+    assert.match(await t.call("my_strategy_set", { strategy: "yolo" }), /Pick favorites, swing, both or off/);
+    assert.match(JSON.parse(await t.call("my_strategy", {})).help, /SWING/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
