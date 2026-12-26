@@ -50,7 +50,9 @@ const SCEN = {
   "pair-long": user("A long message from the user that has to wrap over several lines inside the blue bubble. ".repeat(3)) + bub("<p>" + "And a long reply that also wraps. ".repeat(8) + "</p>"),
   "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
-  "launcher-icon": `<nav class="mobile-nav" style="position:static;display:flex;justify-content:center;padding:14px"><button class="nav-item" style="color:#e8e8ee;background:#1a1a1a;border-radius:18px;padding:12px"><svg class="icon" viewBox="0 0 24 24" style="width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round" data-orb="1"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg></button></nav>`,
+  // Real-DOM scenarios: the app's own markup and modules, never a copy (copies passed on Dec 6 while the app was still broken).
+  "launcher-real": `<style>#launcher-fixture .sidebar{position:static!important;display:block!important;height:auto!important}#launcher-fixture .mobile-nav{position:static!important}</style><div id="launcher-fixture"></div><script type="module" src="/qa/launcher-fixture.mjs">${CL}`,
+  "chat-view-real": `<style>#chat-fixture{height:680px;max-height:92vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/qa/chat-view-fixture.mjs">${CL}`,
   "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),300);`)) + `<p class="after">Text after the view</p>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
   // ux tracker in a real page: taps on real markup, a private chat bubble, rage + dead taps, a screen change and an error.
@@ -124,6 +126,31 @@ const probe = `(${function () {
         if (r.afterId !== 'people') bad.push('switcher did not show the picked assistant');
         if (!r.peopleSeat) bad.push('switcher did not move into the People message box');
       }
+    }
+  }
+  if (document.body.dataset.scenario === "launcher-real") { // every Tools launcher in the real markup draws the orb, never the four squares
+    const r = window.__launcher;
+    if (!r?.done) bad.push("launcher fixture did not finish"); else {
+      bad.push(...r.errors.map((e) => "error: " + e));
+      const where = new Set(r.launchers.map((l) => l.where));
+      if (!where.has("sidebar") || !where.has("bottom bar")) bad.push("launchers missing: " + JSON.stringify(r.launchers));
+      for (const l of r.launchers) { if (l.rects) bad.push(l.where + " launcher still draws " + l.rects + " squares"); if (l.circles < 2) bad.push(l.where + " launcher is not the orb"); }
+      if (!r.launchers.some((l) => l.h >= 16)) bad.push("no launcher icon is visible");
+      if (r.squareGlyph) bad.push("the squares glyph is still in index.html or app.mjs");
+      if (r.marks.length < 4) bad.push("app marks missing: " + r.marks.length);
+      for (const m of r.marks) if (!m.orb || m.text) bad.push(m.q + " is not the orb (" + m.text + ")");
+    }
+  }
+  if (document.body.dataset.scenario === "chat-view-real") { // real chat surface: a tapped tile and the (i) must show content, not a black or hidden frame
+    const r = window.__chatView;
+    if (!r?.done) bad.push("chat view fixture did not finish"); else {
+      bad.push(...r.errors.map((e) => "error: " + e));
+      if (!r.mounted) bad.push("the real chat did not mount the reply's view");
+      if (!r.inText) bad.push("view is not inside .ct-assistant .ct-text (DOM changed: update the copied scenarios too)");
+      if (!r.closedShown) bad.push("view frame not visible before tapping");
+      if (!r.tileOpen) bad.push("tapping a tile did not open it");
+      if (!r.tileShown || !r.tileText) bad.push("opened tile is hidden or empty (opens black)");
+      if (r.infoShown === false || r.infoText === false) bad.push("(i) detail is hidden or empty");
     }
   }
   if (document.body.dataset.scenario === "kit-error-render") {
@@ -256,12 +283,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") ? "?ms=5200" : ""}" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();
@@ -270,6 +297,9 @@ const server = http.createServer((req, res) => {
   if (u.pathname === "/hold") return void setTimeout(() => { res.writeHead(200, { "content-type": "image/gif" }); res.end(Buffer.from("R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==", "base64")); }, Number(u.searchParams.get("ms")) || 1800);
   if (u.pathname === "/report") { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => { reports.set(new URLSearchParams(u.searchParams.get("n")).get("k"), JSON.parse(b)); res.end("ok"); }); return; }
   if (u.pathname === "/page") { const n = u.searchParams.get("s"); res.writeHead(200, { "content-type": "text/html" }); return void res.end(page(n, SCEN[n])); }
+  for (const [pre, dir] of [["/qa/", "scripts/qa"], ["/fixtures/", "test/fixtures"], ["/src/", "src"]]) if (u.pathname.startsWith(pre)) { // real modules the fixtures import
+    const f = path.join(root, dir, path.basename(u.pathname)); if (!fs.existsSync(f)) { res.writeHead(404); return void res.end(); }
+    res.writeHead(200, { "content-type": "text/javascript" }); return void res.end(fs.readFileSync(f)); }
   if (u.pathname === '/chat-switcher-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-switcher-fixture.mjs'))); }
   if (u.pathname === '/chat-recovery-fixture.mjs') { res.writeHead(200, { 'content-type': 'text/javascript' }); return void res.end(fs.readFileSync(path.join(root, 'scripts/qa/chat-recovery-fixture.mjs'))); }
   const f = path.join(pub, path.normalize(u.pathname).replace(/^(\.\.[/\\])+/, ""));
