@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { codexAccessError } from "./codex-tools.mjs";
+import { createWatchStore, watchAccessError, readJsonBody } from "./health-watch.mjs";
 
 const UH = "https://partner.ultrahuman.com/api/v1/partner/daily_metrics";
 const USDA = "https://api.nal.usda.gov/fdc/v1/foods/search";
@@ -58,6 +59,7 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
   tokenFile ??= env.ULTRAHUMAN_TOKEN_FILE || join(homedir(), "Vault", "ultrahuman-token.txt");
   usdaFile ??= env.USDA_KEY_FILE || join(homedir(), "Vault", "usda-key.txt");
   let chain = Promise.resolve(); const ringCache = new Map();
+  const watch = createWatchStore(env.DATA_DIR, { now });
   const loadFood = async () => { try { const v = JSON.parse(await readFile(file, "utf8")); return Array.isArray(v.entries) ? v : { entries: [] }; } catch { return { entries: [] }; } };
   const tx = (fn) => { const w = chain.then(async () => { const s = await loadFood(); const out = await fn(s); await mkdir(dir, { recursive: true, mode: 0o700 }); const tmp = `${file}.${randomUUID().slice(0, 6)}.tmp`; await writeFile(tmp, JSON.stringify(s), { mode: 0o600 }); await rename(tmp, file); return out; }); chain = w.catch(() => {}); return w; };
   const totals = (es) => es.reduce((t, e) => { const o = { protein: t.protein + e.protein, kcal: t.kcal + e.kcal, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }; for (const k of EXTRA) o[k] = t[k] + (e[k] ?? 0); return o; }, { protein: 0, kcal: 0, carbs: 0, fat: 0, ...Object.fromEntries(EXTRA.map((k) => [k, 0])) });
@@ -152,6 +154,11 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
   async function handle(req, res) {
     const u = new URL(req.url, "http://x"), p = u.pathname;
     if (p !== "/local/health" && !p.startsWith("/local/health/")) return false;
+    if (p === "/local/health/api/watch/sync" && req.method === "POST") { // the phone's HC Webhook app posts here on its own schedule
+      const no = watchAccessError(req, env.TAILSCALE_OWNER ?? ""); if (no) return json(res, 403, { error: no });
+      try { const added = await watch.add(await readJsonBody(req)); return json(res, 200, { ok: true, added }); }
+      catch (e) { return json(res, e.status ?? 500, { error: e.status ? e.message : "Could not save the watch data." }); }
+    }
     const denied = codexAccessError(req, env.TAILSCALE_OWNER ?? ""); if (denied) return json(res, 403, { error: denied });
     if (p === "/local/health" && req.method === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(PAGE); return true; }
     try {
@@ -160,12 +167,13 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const food = await loadFood(), mine = food.entries.filter((e) => e.date === date);
         const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
         const t = totals(mine);
-        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
+        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), watch: await watch.day(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
       }
       if (p === "/local/health/api/viz" && req.method === "GET") { // the same data as a structured viz spec for the chat renderer
         const date = DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today();
         return json(res, 200, healthViz(await weekReview(date), { ring: await ring(date), sleep: await sleepFor(date) }));
       }
+      if (p === "/local/health/api/watch" && req.method === "GET") return json(res, 200, await watch.day(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));
       if (p === "/local/health/api/week" && req.method === "GET") return json(res, 200, await weekReview(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));
       if (p === "/local/health/api/day" && req.method === "POST") { // mood/stress 1-5, spend and bet in dollars, short note
         const b = await readBody(req), date = DAY.test(b.date ?? "") ? b.date : today(), r = {};
