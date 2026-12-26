@@ -240,6 +240,8 @@ const probe = `(${function () {
     if (at("closed-window-resize").open) bad.push("keyboard: stuck squeezed after closing (window resize only)");
     if (at("closed-no-event").open) bad.push("keyboard: stuck squeezed after closing (no event)");
     if (at("closed-no-event").vh || at("closed-window-resize").vh) bad.push("keyboard: visible-height left behind after closing");
+    if (at("android-typing").open || at("android-typing").vh) bad.push("keyboard: Android/kiosk (page resizes itself) got squeezed again");
+    if (k.androidWrites) bad.push(`keyboard: typing on Android rewrote the layout ${k.androidWrites}x (screen flashes)`);
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];

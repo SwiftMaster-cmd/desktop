@@ -22,5 +22,12 @@ try {
   // 3) open again, then the keyboard closes with no event at all (some kiosk web views)
   vv.height = full - 320; vv.dispatchEvent(new Event('resize')); await wait(30); state('reopen');
   vv.height = full; await wait(600); state('closed-no-event');
+  // 4) Android / kiosk web view: the page itself shrinks with the keyboard, and typing fires visual-viewport scrolls.
+  //    The app must leave the layout alone (squeezing again pushed the box to the top and flashed on every key).
+  box.focus(); Object.defineProperty(window, 'innerHeight', { value: full - 320, configurable: true }); vv.height = full - 320;
+  dispatchEvent(new Event('resize')); vv.dispatchEvent(new Event('resize'));
+  let writes = 0; new MutationObserver((l) => { writes += l.length; }).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] }); new MutationObserver((l) => { writes += l.length; }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  for (let i = 0; i < 8; i++) { vv.offsetTop = i * 3; vv.dispatchEvent(new Event('scroll')); await wait(5); }
+  await wait(30); state('android-typing'); r.androidWrites = writes;
 } catch (e) { r.errors.push(String(e)); }
 r.done = true;

@@ -45,38 +45,35 @@ export function mountMobileShell({ getTools, icon, toast }) {
     },
     { passive: false },
   );
-  // Keyboard: the app shrinks to the visible area only while the keyboard is really open. The full height is the tallest
-  // visible area seen (reset on rotation), so it also works where the page itself resizes (Android, kiosk web views).
-  // Closing always clears the shrink, and a late re-check catches browsers that report the keyboard closing late or never.
-  let fullHeight = 0, recheck = 0;
+  // Keyboard: only browsers whose keyboard covers the page (iOS: the visual viewport shrinks, the window doesn't) get the app
+  // squeezed into the visible area. Where the page itself resizes (Android Chrome, kiosk web views) nothing is done here:
+  // squeezing again there pushed the box to the top and flashed on every keystroke (Dec 26). Closing always releases it,
+  // and one late re-check catches a close the browser reports late or never.
+  let recheck = 0;
   const root = document.documentElement;
-  function keyboard() {
+  const keyboardUp = () => {
     const viewport = window.visualViewport;
     const typing = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
-    const h = viewport?.height ?? window.innerHeight;
-    fullHeight = Math.max(fullHeight, h, window.innerHeight);
-    const opened = Boolean(viewport && typing && fullHeight - h > 120), was = document.body.classList.contains("keyboard-open");
-    document.body.classList.toggle("keyboard-open", opened);
+    return Boolean(viewport && typing && window.innerHeight - viewport.height > 120);
+  };
+  function keyboard() {
+    const viewport = window.visualViewport, opened = keyboardUp(), was = document.body.classList.contains("keyboard-open");
+    if (opened !== was) document.body.classList.toggle("keyboard-open", opened);
     if (opened) {
-      root.style.setProperty("--visible-height", `${h}px`);
+      root.style.setProperty("--visible-height", `${viewport.height}px`);
       // iOS slides the visible area down when the keyboard opens; follow it so the app (messages + box) stays in view.
       if (window.scrollY) window.scrollTo(0, 0);
       root.style.setProperty("--vv-top", `${Math.max(0, viewport.offsetTop)}px`);
-    } else {
+      clearTimeout(recheck); recheck = setTimeout(() => { if (!keyboardUp() && document.body.classList.contains("keyboard-open")) keyboard(); }, 400);
+    } else if (was) {
       root.style.removeProperty("--visible-height"); root.style.removeProperty("--vv-top");
-      if (was && window.scrollY && !root.classList.contains("allow-zoom")) window.scrollTo(0, 0); // don't leave the page slid up
+      if (window.scrollY && !root.classList.contains("allow-zoom")) window.scrollTo(0, 0); // don't leave the page slid up
     }
-    clearTimeout(recheck); recheck = setTimeout(keyboardLate, 400);
-  }
-  function keyboardLate() { // one late look; no loop
-    const viewport = window.visualViewport, h = viewport?.height ?? window.innerHeight;
-    const typing = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
-    if (document.body.classList.contains("keyboard-open") !== Boolean(viewport && typing && fullHeight - h > 120)) keyboard();
   }
   window.visualViewport?.addEventListener("resize", keyboard);
   window.visualViewport?.addEventListener("scroll", keyboard);
   window.addEventListener("resize", keyboard);
-  window.addEventListener("orientationchange", () => { fullHeight = 0; setTimeout(keyboard, 300); });
+  window.addEventListener("orientationchange", () => setTimeout(keyboard, 300));
   document.addEventListener("focusin", keyboard);
   document.addEventListener("focusout", () => requestAnimationFrame(keyboard));
   window.addEventListener("beforeinstallprompt", (event) => {
