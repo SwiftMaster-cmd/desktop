@@ -16,6 +16,7 @@ const MODES = [
   ["auto", "Auto", "Claude decides, with safety checks, what it can run without asking."],
   ["bypassPermissions", "Full access", "Claude can run anything on the laptop without asking."],
 ];
+const MIC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
 // Show/hide with a short exit animation (.ct-leaving), honoring reduced motion.
@@ -977,7 +978,35 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Placeholder overlay: rotates example prompts with a gentle slide.
   const field = el("div", "ct-field-wrap"), ph = el("span", "ct-ph"); ph.setAttribute("aria-hidden", "true");
   input.placeholder = ""; field.append(input, ph);
-  const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, send);
+  // Voice conversation: tap the mic, talk, it sends; the reply's opening line is read aloud, then the mic listens again. Tap again to stop.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = iconBtn("ct-mic", "Talk to " + who(), ""); mic.innerHTML = MIC_ICON; mic.hidden = !SR || !window.speechSynthesis;
+  let voiceOn = false, rec = null, silent = 0;
+  const voiceStop = () => { voiceOn = false; mic.classList.remove("ct-on", "ct-listening"); try { rec?.abort(); } catch {} rec = null; speechSynthesis?.cancel(); };
+  function listen() {
+    if (!voiceOn || !SR || rec) return;
+    rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = false; rec.maxAlternatives = 1;
+    mic.classList.add("ct-listening");
+    rec.onresult = (e) => {
+      const said = [...e.results].map((r) => r[0].transcript).join(" ").trim(); if (!said) return;
+      silent = 0; input.value = said; input.dispatchEvent(new Event("input", { bubbles: true })); form.requestSubmit();
+    };
+    rec.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { toast?.("Allow the microphone to talk."); voiceStop(); } else if (e.error === "no-speech") silent++; };
+    rec.onend = () => { rec = null; mic.classList.remove("ct-listening"); if (voiceOn && !running && silent < 3) setTimeout(listen, 300); else if (silent >= 3) voiceStop(); };
+    try { rec.start(); } catch { rec = null; }
+  }
+  mic.onclick = (e) => { e.stopPropagation(); if (voiceOn) { voiceStop(); return; } voiceOn = true; silent = 0; mic.classList.add("ct-on"); listen(); };
+  // After a reply: say its opening sentence (kit views and choices stay on screen), then listen again.
+  function voiceAfterTurn(t) {
+    if (!voiceOn) return;
+    const first = t.answerText.querySelector("p, .ct-p")?.textContent ?? t.answerText.textContent;
+    const text = String(first).replace(/\s+/g, " ").trim().slice(0, 400);
+    if (!text) { listen(); return; }
+    const u = new SpeechSynthesisUtterance(text); u.lang = navigator.language || "en-US";
+    u.onend = u.onerror = () => { if (voiceOn) setTimeout(listen, 250); };
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+  const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, mic, send);
   // Quick replies: Claude's suggested next messages, in a strip above the box while you're about to type.
   const quick = el("div", "ct-quick"); quick.hidden = true; quick.setAttribute("aria-label", "Quick replies");
   form.append(addMenu, gifPanel, tray, row);
@@ -2716,6 +2745,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       requestAnimationFrame(() => { fitTurn(t); if (!THREAD) log.scrollTop = 0; }); setTimeout(() => { fitTurn(t); if (!THREAD) log.scrollTop = 0; jump.hidden = nearBottom(); }, 2400);
       running = null; controller = null; lastSig = ""; setBusy(false);
       loadSessions();
+      voiceAfterTurn(t);
     }
   };
 
