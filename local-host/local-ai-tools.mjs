@@ -42,6 +42,10 @@ export const TOOL_DEFS = [
   { name: "kalshi_rules", description: "Kalshi trading guard status: approved, stopped, caps (null = none), today's and this week's spend, recent orders.", parameters: { type: "object", properties: {} } },
   { name: "kalshi_stop", description: "Stop all new Kalshi orders immediately (stop=true) or resume (stop=false). Cancels still work while stopped.", parameters: { type: "object", properties: { stop: { type: "boolean" } }, required: ["stop"] } },
   { name: "health_today", description: "Last night's sleep (score, hours, stages, HRV) and today's ring data for the owner.", parameters: { type: "object", properties: {} } },
+  { name: "email_triage", description: "Scan the owner's personal Gmail inbox for recent bills, bank/investing alerts, receipts, orders, and security alerts (read-only).", parameters: { type: "object", properties: { days: { type: "integer", description: "Lookback days, 1-60 (default 14)" }, limit: { type: "integer", description: "Max emails to scan, 1-50 (default 40)" } } } },
+  { name: "email_inbox", description: "List the owner's newest Gmail inbox messages (date, from, subject, category; read-only).", parameters: { type: "object", properties: { limit: { type: "integer", description: "How many, 1-50 (default 15)" }, unread: { type: "boolean" } } } },
+  { name: "email_search", description: "Search the owner's personal Gmail inbox by sender, subject, or keyword (read-only).", parameters: { type: "object", properties: { query: { type: "string" }, days: { type: "integer" }, limit: { type: "integer" } }, required: ["query"] } },
+  { name: "email_read", description: "Read one email's full plain-text body and attachment names by its numeric uid (from email_inbox/email_search/email_triage).", parameters: { type: "object", properties: { uid: { type: "string" } }, required: ["uid"] } },
   { name: "week_overview", description: "The owner's last 7 days: sleep minutes and score, steps, resting heart rate, calories, recovery, plus logged spending totals.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_status", description: "The owner's Alpaca stock account: cash, value, positions, rules and this week's spending caps. Read-only.", parameters: { type: "object", properties: {} } },
   { name: "alpaca_paper_status", description: "The owner's own book in the shared Alpaca PAPER account (fake money), limits, holdings and pending money moves. Never uses live credentials.", parameters: { type: "object", properties: {} } },
@@ -126,6 +130,23 @@ export function createLocalAiTools({ dataDir, base = "http://127.0.0.1:3000", fe
     async health_today() {
       const d = await get("/local/health/api/summary"), s = d.sleep ?? {};
       return { date: d.date, sleep: { score: s.score, asleepMin: s.asleepMin, inBedMin: s.inBedMin, stages: s.stages, hrv: s.hrv, tosses: s.toss, start: s.start && new Date(s.start * 1000).toISOString(), end: s.end && new Date(s.end * 1000).toISOString() }, ring: d.ring };
+    },
+    async email_triage({ days = 14, limit = 40 } = {}) {
+      const d = Math.max(1, Math.min(60, Number(days) || 14)), l = Math.max(1, Math.min(50, Number(limit) || 40));
+      return get(`/local/email/triage?days=${d}&limit=${l}`, 25_000);
+    },
+    async email_inbox({ limit = 15, unread = false } = {}) {
+      const l = Math.max(1, Math.min(50, Number(limit) || 15));
+      return get(`/local/email/inbox?limit=${l}${unread ? "&unread=1" : ""}`, 25_000);
+    },
+    async email_search({ query, days = 90, limit = 15 } = {}) {
+      const q = String(query ?? "").trim(); if (!q) throw new Error("Provide a search query.");
+      const d = Math.max(1, Math.min(365, Number(days) || 90)), l = Math.max(1, Math.min(40, Number(limit) || 15));
+      return get(`/local/email/search?q=${encodeURIComponent(q)}&days=${d}&limit=${l}`, 25_000);
+    },
+    async email_read({ uid } = {}) {
+      const id = String(uid ?? "").trim(); if (!/^\d+$/.test(id)) throw new Error("Provide a numeric email uid.");
+      return get(`/local/email/message?uid=${id}`, 25_000);
     },
     async week_overview() {
       const d = await get("/local/health/api/week");

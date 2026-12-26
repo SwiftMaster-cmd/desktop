@@ -186,6 +186,8 @@ const { createKalshiTools } = await import('./kalshi-tools.mjs');
 const kalshiTools = createKalshiTools(env);
 const { createPhotos } = await import("./photos.mjs");
 const photos = createPhotos({ ...env, DATA_DIR: dataDir });
+const { createEmailTools } = await import("./email-tools.mjs");
+const emailTools = createEmailTools(env);
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
 together.room.on("event", (ev) => {
@@ -446,6 +448,7 @@ const server = createServer(async (req, res) => {
     if (await alpacaTools(req, res)) return;
     if (await webullTools(req, res)) return;
     if (await kalshiTools(req, res)) return;
+    if (await emailTools(req, res)) return;
     if (await photos(req, res)) return;
     if (await together(req, res)) return;
     if (await antigravityChat(req, res)) return;
