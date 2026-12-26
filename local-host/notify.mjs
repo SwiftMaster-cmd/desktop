@@ -411,13 +411,13 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       if (!ok) await notifyEvent(`${c.key}:fallback`, pref, { ...c.payload, url: chatUrl("claude", session) });
     }
   }
-  // Email watch (owner, Dec 26): every 2 hours between 8am and 10pm, scan Gmail for NEW bill / bank / security mail and post it into the
+  // Email watch (owner, Dec 26): every 15 minutes between 8am and 10pm, scan Gmail for NEW bill / bank / security mail and post it into the
   // coach chat once. The push itself carries counts only. The first scan just records what is already in the inbox.
   async function runEmailWatch() {
     if (!emailWatch) return;
     const hour = new Date(now()).getHours(); if (hour < 8 || hour >= 22) return;
     const stateFile = join(dir, "email-watch.json"); let st = {}; try { st = JSON.parse(await readFile(stateFile, "utf8")) ?? {}; } catch {}
-    if (now() - (st.lastRunAt ?? 0) < 2 * 3600e3 || now() - (st.lastTryAt ?? 0) < 10 * 60e3) return;
+    if (now() - (st.lastRunAt ?? 0) < 15 * 60e3 || now() - (st.lastTryAt ?? 0) < 5 * 60e3) return;
     const save = async (next) => { await mkdir(dir, { recursive: true }); await writeFile(stateFile + ".new", JSON.stringify(next)); await rename(stateFile + ".new", stateFile); };
     await save({ ...st, lastTryAt: now() });                      // a failed scan retries in about 8 minutes, not every tick
     let triage; try {

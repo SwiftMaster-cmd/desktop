@@ -35,9 +35,9 @@ test('notifier: scans only in daytime, baselines, then posts new mail into the c
   };
   const n = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, emailWatch: true });
   await n.runEmailWatch(); assert.equal(triageCalls, 1); assert.equal(posts.length, 0, 'baseline');
-  clock += 3600e3; items = [m(1, 'bank'), m(2, 'bill')]; await n.runEmailWatch(); assert.equal(triageCalls, 1, 'not before 2 hours');
-  clock += 3600e3; await n.runEmailWatch(); assert.equal(posts.length, 1); assert.match(posts[0].prompt, /Automatic email scan/);
-  clock += 2 * 3600e3 + 1; await n.runEmailWatch(); assert.equal(posts.length, 1, 'same mail not repeated');
+  clock += 6 * 60e3; items = [m(1, 'bank'), m(2, 'bill')]; await n.runEmailWatch(); assert.equal(triageCalls, 1, 'not before 15 minutes');
+  clock += 10 * 60e3; await n.runEmailWatch(); assert.equal(posts.length, 1); assert.match(posts[0].prompt, /Automatic email scan/);
+  clock += 15 * 60e3 + 1; await n.runEmailWatch(); assert.equal(posts.length, 1, 'same mail not repeated');
   clock = new Date(2026, 11, 26, 23, 30).getTime(); items.push(m(3, 'security')); const c = triageCalls; await n.runEmailWatch(); assert.equal(triageCalls, c, 'quiet at night');
   const off = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock }); clock = new Date(2026, 11, 27, 10).getTime(); await off.runEmailWatch(); assert.equal(triageCalls, c, 'off by default');
 });
