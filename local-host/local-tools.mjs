@@ -5,7 +5,7 @@ import { request as httpRequest } from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { readFile, writeFile, rename, stat, readdir, mkdir } from "node:fs/promises";
+import { readFile, writeFile, rename, stat, readdir, mkdir, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -438,11 +438,11 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     proc.stdin.end(`Question: ${question}\n\n${context}`);
   });
   resources()?.setAsker(askSmall);
-  async function history(id) {
-    const f = await transcriptPath(id);
-    if (!f) return [];
-    const out = [];
-    for (const line of (await readFile(f, "utf8")).split("\n")) {
+  // The transcript only ever grows, so parse it once and then only the new bytes. (Re-reading a 100 MB file on every open
+  // blocked the whole server for about a second each time.)
+  const historyCache = new Map(); // id -> { file, offset, size, mtimeMs, out }
+  function consumeHistory(out, text) {
+    for (const line of text.split("\n")) {
       if (!line) continue;
       let ev; try { ev = JSON.parse(line); } catch { continue; }
       if (ev.isSidechain || ev.isMeta || ev.isCompactSummary || !ev.message || (ev.type !== "user" && ev.type !== "assistant")) continue;
@@ -456,8 +456,26 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         } else if (b.type === "tool_use" && ev.type === "assistant") out.push({ role: "tool", name: b.name, input: b.input });
       }
     }
-    for (const m of out) delete m.uuid;
-    return out.slice(-400);
+    if (out.length > 1200) out.splice(0, out.length - 800); // only the last 400 are ever shown
+  }
+  async function history(id) {
+    const f = await transcriptPath(id);
+    if (!f) return [];
+    const st = await stat(f);
+    let c = historyCache.get(id);
+    if (!c || c.file !== f || st.size < c.offset) { c = { file: f, offset: 0, size: -1, mtimeMs: 0, out: [] }; }
+    if (st.size !== c.size || st.mtimeMs !== c.mtimeMs) {
+      const fh = await open(f, "r");
+      try {
+        const buf = Buffer.allocUnsafe(st.size - c.offset); const { bytesRead } = await fh.read(buf, 0, buf.length, c.offset);
+        const upto = buf.subarray(0, bytesRead).lastIndexOf(10) + 1; // only whole lines; a half-written one waits for the next read
+        if (upto > 0) { consumeHistory(c.out, buf.subarray(0, upto).toString("utf8")); c.offset += upto; }
+      } finally { await fh.close(); }
+      c.size = st.size; c.mtimeMs = st.mtimeMs;
+    }
+    historyCache.delete(id); historyCache.set(id, c); // most recent last
+    while (historyCache.size > 8) historyCache.delete(historyCache.keys().next().value);
+    return c.out.slice(-400).map(({ uuid, ...m }) => m);
   }
 
   // Saved data for chat views and games: one small JSON file per namespace in DATA_DIR/view-store.
