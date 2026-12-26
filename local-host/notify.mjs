@@ -8,6 +8,7 @@ import { randomUUID, randomBytes, createHash, timingSafeEqual } from "node:crypt
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
+import { newAlerts, pushBody, emailPrompt } from "./email-watch.mjs";
 import { dueShiftAlerts, missingFacts, nextWake, shiftSoon, planAll, isShift, isOt } from "./shift-alerts.mjs";
 import { spendNudges, sleepNudge, sleepPlan, mergeSwipeLog, spentSince, isSpend, whenOf, FRESH_MS } from "./nudges.mjs";
 
@@ -28,7 +29,7 @@ export function validSubscription(sub) {
   } catch { return false; }
 }
 
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, pushTimeoutMs = 10000 } = {}) {
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, pushTimeoutMs = 10000, emailWatch = false } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
@@ -403,12 +404,32 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       if (!claimed) return;
       const ok = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/claude`, {
         method: "POST", headers: { "content-type": "application/json", origin: `http://127.0.0.1:${env.PORT ?? 3000}`, "sec-fetch-site": "same-origin" },
-        body: JSON.stringify({ sessionId: session, mode: "auto", prompt: `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.title}. ${c.payload.body}` }),
+        body: JSON.stringify({ sessionId: session, mode: "auto", prompt: c.prompt ?? `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.title}. ${c.payload.body}` }),
         signal: AbortSignal.timeout(20e3),
       }).then(async (r) => { if (r.ok) r.body?.cancel?.().catch(() => {}); return r.ok; }).catch(() => false);
       // Chat busy or down: fall back to a plain alert that opens the same thread.
       if (!ok) await notifyEvent(`${c.key}:fallback`, pref, { ...c.payload, url: chatUrl("claude", session) });
     }
+  }
+  // Email watch (owner, Dec 26): every 2 hours between 8am and 10pm, scan Gmail for NEW bill / bank / security mail and post it into the
+  // coach chat once. The push itself carries counts only. The first scan just records what is already in the inbox.
+  async function runEmailWatch() {
+    if (!emailWatch) return;
+    const hour = new Date(now()).getHours(); if (hour < 8 || hour >= 22) return;
+    const stateFile = join(dir, "email-watch.json"); let st = {}; try { st = JSON.parse(await readFile(stateFile, "utf8")) ?? {}; } catch {}
+    if (now() - (st.lastRunAt ?? 0) < 2 * 3600e3 || now() - (st.lastTryAt ?? 0) < 10 * 60e3) return;
+    const save = async (next) => { await mkdir(dir, { recursive: true }); await writeFile(stateFile + ".new", JSON.stringify(next)); await rename(stateFile + ".new", stateFile); };
+    await save({ ...st, lastTryAt: now() });                      // a failed scan retries in about 8 minutes, not every tick
+    let triage; try {
+      const r = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/email/triage?days=2`, { signal: AbortSignal.timeout(60e3) });
+      if (!r.ok) return; triage = await r.json();
+    } catch { return; }
+    if (!triage?.ok || !Array.isArray(triage.items)) return;
+    const { alerts, state } = newAlerts(triage.items, st, { nowMs: now() });
+    await save({ ...state, lastRunAt: now(), lastTryAt: now() });
+    if (!alerts.length) return;
+    const d = new Date(now()), slot = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    await coachTurn({ key: `email:${now()}`, slot, prompt: emailPrompt(alerts, slot), payload: { title: "Email", body: pushBody(alerts), tag: "email-watch" } }, "reminders");
   }
   // Shift alerts: timed from calendar work shifts + owner-confirmed facts only (see shift-alerts.mjs).
   let calCache = { at: 0, events: null };
@@ -506,13 +527,13 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     if (passing) return;
     passing = true;
     try {
-      await tick(); await withLock(watchTasks); await runCheckins(); await runShifts(); await runNudges(); await processEvents();
+      await tick(); await withLock(watchTasks); await runCheckins(); await runEmailWatch(); await runShifts(); await runNudges(); await processEvents();
       await tx((s) => { s.scheduler = { lastPassAt: stamp(), ok: true, error: null }; });
     } catch (e) { await tx((s) => { s.scheduler = { lastPassAt: stamp(), ok: false, error: clip(e?.name || "Error", 64) }; }).catch(() => {}); }
     finally { passing = false; }
   };
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { wall, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent, processEvents, receipt });
+  Object.assign(handler, { wall, runEmailWatch, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent, processEvents, receipt });
   return handler;
 }

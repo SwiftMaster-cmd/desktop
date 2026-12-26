@@ -190,7 +190,7 @@ const { createMusic } = await import("./music.mjs");
 const music = createMusic({ ...env, DATA_DIR: dataDir });
 const { createEmailTools } = await import("./email-tools.mjs");
 const emailTools = createEmailTools(env);
-const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
+const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }), emailWatch: true });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
 together.room.on("event", (ev) => {
   if (ev.type !== "snapshot" || !ev.room) return;
