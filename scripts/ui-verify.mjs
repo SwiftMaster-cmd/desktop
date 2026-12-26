@@ -80,6 +80,8 @@ await a.refresh(); await b.refresh();${CL}`,
   // Lite mode with the real module + real CSS: motion off everywhere, the working orbit light kept (owner likes it).
   "lite-real": `<div class="ct-compose ct-working" id="lite-compose" style="height:60px;position:relative"></div><div id="lite-spin" style="animation:ct-orbit 1s linear infinite;width:20px;height:20px;background:#555"></div>
 <script type="module">import { startLiteMode } from "/lite-mode.mjs"; localStorage.setItem("lite-mode", JSON.stringify({ on: true, forced: true })); startLiteMode();${CL}`,
+  // Real mobile shell + simulated keyboard: closing it (any way a phone or kiosk reports it) must release the squeezed layout.
+  "keyboard-real": `<div id="kb-fixture"></div><textarea id="kb-box" style="width:200px;height:40px"></textarea><script type="module" src="/qa/keyboard-fixture.mjs">${CL}`,
   "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
 <script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
 const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance", "pixel-10", "phone", "webview"];
@@ -228,6 +230,16 @@ const probe = `(${function () {
     if (!on) bad.push("lite class not applied by the real module");
     if (getComputedStyle(document.getElementById("lite-spin")).animationName !== "none") bad.push("lite: animations still run");
     if (getComputedStyle(document.getElementById("lite-compose"), "::before").animationName !== "ct-orbit") bad.push("lite: working orbit light was turned off");
+  }
+  if (document.body.dataset.scenario === "keyboard-real") {
+    const k = window.__kb ?? {};
+    if (!k.done) bad.push("keyboard fixture did not finish");
+    for (const e of k.errors ?? []) bad.push("keyboard fixture error: " + e);
+    const at = (n) => (k.steps ?? []).find((x) => x.step === n) ?? {};
+    if (!at("open").open) bad.push("keyboard: opening the keyboard did not fit the app to the visible area");
+    if (at("closed-window-resize").open) bad.push("keyboard: stuck squeezed after closing (window resize only)");
+    if (at("closed-no-event").open) bad.push("keyboard: stuck squeezed after closing (no event)");
+    if (at("closed-no-event").vh || at("closed-window-resize").vh) bad.push("keyboard: visible-height left behind after closing");
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];

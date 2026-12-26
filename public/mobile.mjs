@@ -45,25 +45,38 @@ export function mountMobileShell({ getTools, icon, toast }) {
     },
     { passive: false },
   );
+  // Keyboard: the app shrinks to the visible area only while the keyboard is really open. The full height is the tallest
+  // visible area seen (reset on rotation), so it also works where the page itself resizes (Android, kiosk web views).
+  // Closing always clears the shrink, and a late re-check catches browsers that report the keyboard closing late or never.
+  let fullHeight = 0, recheck = 0;
+  const root = document.documentElement;
   function keyboard() {
     const viewport = window.visualViewport;
-    const typing = document.activeElement?.matches(
-      'input,textarea,select,[contenteditable="true"]',
-    );
-    const opened = Boolean(
-      viewport && typing && window.innerHeight - viewport.height > 120,
-    );
+    const typing = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
+    const h = viewport?.height ?? window.innerHeight;
+    fullHeight = Math.max(fullHeight, h, window.innerHeight);
+    const opened = Boolean(viewport && typing && fullHeight - h > 120), was = document.body.classList.contains("keyboard-open");
     document.body.classList.toggle("keyboard-open", opened);
-    if (viewport) {
-      document.documentElement.style.setProperty("--visible-height", `${viewport.height}px`);
-      // iOS slides the visible area down when the keyboard opens; follow it so the app (messages + box) stays in view
-      // instead of showing the bottom of the app at the top with blank space below.
-      if (opened && window.scrollY) window.scrollTo(0, 0);
-      document.documentElement.style.setProperty("--vv-top", `${opened ? Math.max(0, viewport.offsetTop) : 0}px`);
+    if (opened) {
+      root.style.setProperty("--visible-height", `${h}px`);
+      // iOS slides the visible area down when the keyboard opens; follow it so the app (messages + box) stays in view.
+      if (window.scrollY) window.scrollTo(0, 0);
+      root.style.setProperty("--vv-top", `${Math.max(0, viewport.offsetTop)}px`);
+    } else {
+      root.style.removeProperty("--visible-height"); root.style.removeProperty("--vv-top");
+      if (was && window.scrollY && !root.classList.contains("allow-zoom")) window.scrollTo(0, 0); // don't leave the page slid up
     }
+    clearTimeout(recheck); recheck = setTimeout(keyboardLate, 400);
+  }
+  function keyboardLate() { // one late look; no loop
+    const viewport = window.visualViewport, h = viewport?.height ?? window.innerHeight;
+    const typing = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
+    if (document.body.classList.contains("keyboard-open") !== Boolean(viewport && typing && fullHeight - h > 120)) keyboard();
   }
   window.visualViewport?.addEventListener("resize", keyboard);
   window.visualViewport?.addEventListener("scroll", keyboard);
+  window.addEventListener("resize", keyboard);
+  window.addEventListener("orientationchange", () => { fullHeight = 0; setTimeout(keyboard, 300); });
   document.addEventListener("focusin", keyboard);
   document.addEventListener("focusout", () => requestAnimationFrame(keyboard));
   window.addEventListener("beforeinstallprompt", (event) => {

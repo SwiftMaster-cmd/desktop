@@ -2584,7 +2584,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const t = makeTurn(prompt);
     showTurn(turns.length - 1, turns.length > 1 ? 1 : 0);
     input.value = ""; input.oninput(); openPanel(false); form.classList.remove("ct-tools-open");
-    if (keepKeyboard) input.focus({ preventScroll: true });   // sending keeps the keyboard up
+    // Phones: sending drops the keyboard so the reply has the screen (owner, Dec 26). Keyboards/laptops keep typing.
+    if (matchMedia("(pointer:coarse)").matches) input.blur();
+    else if (keepKeyboard) input.focus({ preventScroll: true });
     attachPond(t, 0); paintWork(t, true);
     const buzz = (p) => { try { navigator.vibrate?.(p); } catch {} };
     const receipt = (txt, cls) => { if (!t.receipt) return; t.receipt.hidden = false; t.receipt.textContent = txt; t.receipt.className = "ct-receipt " + (cls || ""); };
