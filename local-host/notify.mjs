@@ -9,6 +9,7 @@ import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
 import { newAlerts, pushBody, emailPrompt } from "./email-watch.mjs";
+import { briefText, briefPrompt } from "./checkin-brief.mjs";
 import { dueShiftAlerts, missingFacts, nextWake, shiftSoon, planAll, isShift, isOt } from "./shift-alerts.mjs";
 import { spendNudges, sleepNudge, sleepPlan, mergeSwipeLog, spentSince, isSpend, whenOf, FRESH_MS } from "./nudges.mjs";
 
@@ -29,7 +30,7 @@ export function validSubscription(sub) {
   } catch { return false; }
 }
 
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, pushTimeoutMs = 10000, emailWatch = false } = {}) {
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
@@ -412,6 +413,8 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       // Post the check-in into the coach chat as a real turn; the normal "Claude replied" alert then opens that thread.
       const claimed = await tx((st) => { st.sent ??= {}; if (st.sent[c.key]) return false; st.sent[c.key] = new Date(now()).toISOString(); return true; });
       if (!claimed) return;
+      // Every check-in carries fresh health, money and email (owner, Dec 26). A source that fails just says so.
+      if (!c.prompt) c = { ...c, prompt: briefPrompt(c.slot, c.payload.title, c.payload.body, await gatherBrief().catch(() => "Data unavailable right now.")) };
       const ok = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/claude`, {
         method: "POST", headers: { "content-type": "application/json", origin: `http://127.0.0.1:${env.PORT ?? 3000}`, "sec-fetch-site": "same-origin" },
         body: JSON.stringify({ sessionId: session, mode: "auto", prompt: c.prompt ?? `Automatic coach check-in (${c.slot}). Reply to the user now with this check-in in your usual short kit format, warm and brief, no tool calls: ${c.payload.title}. ${c.payload.body}` }),
@@ -420,6 +423,15 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       // Chat busy or down: fall back to a plain alert that opens the same thread.
       if (!ok) await notifyEvent(`${c.key}:fallback`, pref, { ...c.payload, url: chatUrl("claude", session) });
     }
+  }
+  async function gatherBrief() {
+    const d = new Date(now()), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const [health, money, email] = await Promise.all([
+      (fetchBriefHealth ?? (() => local(`/local/health/api/summary?date=${date}`)))().catch(() => null),
+      getMoney().catch(() => null),
+      (fetchBriefEmail ?? (() => local("/local/email/triage?days=1")))().catch(() => null),
+    ]);
+    return briefText({ health, money, email, at: now() });
   }
   // Email watch (owner, Dec 26): every 15 minutes between 8am and 10pm, scan Gmail for NEW bill / bank / security mail and post it into the
   // coach chat once. The push itself carries counts only. The first scan just records what is already in the inbox.
@@ -544,6 +556,6 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   };
   handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
   handler.close = () => { clearInterval(timer); timer = null; };
-  Object.assign(handler, { wall, runEmailWatch, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent, processEvents, receipt });
+  Object.assign(handler, { wall, runEmailWatch, runCheckins, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent, processEvents, receipt });
   return handler;
 }

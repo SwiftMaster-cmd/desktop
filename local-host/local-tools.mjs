@@ -179,6 +179,21 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
   setInterval(() => { for (const t of terms.values()) if (t.alive && !t.clients.size && Date.now() - t.lastActive > 12 * 3600_000) t.proc.kill(); }, 600_000).unref();
 
   // ---- claude ----
+  // Rolled-over chats: old id → the fresh chat that continues it. Anything still holding the old id (check-ins, an open page,
+  // the morning report) lands in the newest chat instead of rolling over again from the big one.
+  const rolloversFile = join(env.DATA_DIR ?? here, "claude-rollovers.json");
+  const readRollovers = async () => { try { return JSON.parse(await readFile(rolloversFile, "utf8")) ?? {}; } catch { return {}; } };
+  async function successor(id) {
+    if (!id) return id;
+    const map = await readRollovers(); let cur = id;
+    for (let i = 0; i < 20 && map[cur]; i++) { if (!(await transcriptPath(map[cur]))) break; cur = map[cur]; }
+    return cur;
+  }
+  let rolloverWrites = Promise.resolve();
+  function noteRollover(from, to) {
+    rolloverWrites = rolloverWrites.then(async () => { const map = await readRollovers(); map[from] = to; await writeFile(rolloversFile + ".tmp", JSON.stringify(map), { mode: 0o600 }); await rename(rolloversFile + ".tmp", rolloversFile); }).catch(() => {});
+    return rolloverWrites;
+  }
   async function runClaude(req, res) {
     const input = await body(req);
     const prompt = String(input.prompt ?? "").trim();
@@ -188,9 +203,9 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     if (input.sessionId && startingSessions.has(input.sessionId)) return json(res, 409, { error: 'Claude is still starting this conversation.', running: true });
     if (input.sessionId) startingSessions.add(input.sessionId);
     const runId = randomUUID();
-    let launch, proc, saver = null, resumeId = input.sessionId ?? null, rolled = null;
+    let launch, proc, saver = null, resumeId = await successor(input.sessionId ?? null), rolled = null;
     try {
-      if (input.sessionId && await isRunning(input.sessionId)) return json(res, 409, { error: 'Claude is still working on this conversation.', running: true });
+      if (resumeId && await isRunning(resumeId)) return json(res, 409, { error: 'Claude is still working on this conversation.', running: true });
       const known = input.sessionId ? (await loadSessions()).find(s => s.id === input.sessionId) : null;
       const requestedCwd = await dirOrHome(known?.cwd ?? input.cwd);
       // A conversation past the size limit continues in a fresh one with a short handoff (big transcripts make the chat slow).
@@ -238,7 +253,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         if (!line) continue;
         try {
           const ev = JSON.parse(line);
-          if (ev.session_id && !runBySession.has(ev.session_id)) { sessionId = ev.session_id; runBySession.set(sessionId, runId); launches.coordination.update(launch.task.id, { sessionId }); remember(); resources()?.rememberSession(sessionId, saver?.model); }
+          if (ev.session_id && !runBySession.has(ev.session_id)) { if (rolled) noteRollover(rolled.fromId, ev.session_id); sessionId = ev.session_id; runBySession.set(sessionId, runId); launches.coordination.update(launch.task.id, { sessionId }); remember(); resources()?.rememberSession(sessionId, saver?.model); }
           if (ev.type === 'result' && ev.is_error) resultError = true; if (ev.type === 'result' && typeof ev.result === 'string') replyText = ev.result;
           // Resource ledger: live allowance windows + this run's measured usage.
           if (ev.type === 'rate_limit_event') resources()?.claudeRateLimit(ev);
