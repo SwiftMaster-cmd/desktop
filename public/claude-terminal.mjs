@@ -594,7 +594,7 @@ function stepDetail(name, i) {
 
 // A conversation owns its controller for its whole lifetime. Navigating changes which
 // controller is visible; it never changes a running controller's provider or session.
-export function createParallelChatRouter({ mount, initialSession = () => null, remember = () => {}, onVisible = () => {} }) {
+export function createParallelChatRouter({ mount, initialSession = () => null, remember = () => {}, onVisible = () => {}, onSelect = () => {} }) {
   const surfaces = new Map(), latest = new Map();
   let current = null, visible = false, sequence = 0;
   const publishPresence = () => onVisible(visible && current && current.tab !== 'terminal' ? { chat: current.provider, sessionId: current.sessionId } : null);
@@ -627,6 +627,8 @@ export function createParallelChatRouter({ mount, initialSession = () => null, r
     }
     if (current && current !== surface) current.ui.hide();
     current = surface; surface.tab = tab; latest.set(provider, surface);
+    if (surface.sessionId) remember(provider, surface.sessionId); // whichever chat you open is the one a refresh or a later switch returns to
+    onSelect(provider);
     if (visible) surface.ui.show(tab);
     publishPresence();
     return surface.ui;
@@ -772,6 +774,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     initialSession: (provider) => pref(provider === 'claude' ? 'session' : 'session.' + provider) || null,
     remember: (provider, id) => pref(provider === 'claude' ? 'session' : 'session.' + provider, id),
     onVisible: publishNotificationContext,
+    onSelect: (provider) => dispatchEvent(new CustomEvent('desktop:chat-provider', { detail: { provider } })),
     mount(options) {
       const surface = el('section', 'ct-chat-surface'); surface.hidden = true;
       surfaces.append(surface);

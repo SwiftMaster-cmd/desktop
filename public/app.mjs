@@ -300,6 +300,14 @@ async function reload() {
 let uxTracker = null;
 const knownViews = new Set([...registeredViews,...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
+// Switching assistants inside the chat keeps the page's own view in step, so a refresh reopens the assistant you were on (it used to snap back to the last Codex/Antigravity page).
+addEventListener("desktop:chat-provider",(e)=>{
+  const provider=e.detail?.provider,v=provider==="codex"||provider==="antigravity"?provider:"claude";
+  if(!["claude","antigravity","codex"].includes(state.view)||state.view===v)return;
+  state.view=v;
+  try{localStorage.setItem("desktop.lastView",v);}catch{}
+  try{const url=new URL(location.href);url.searchParams.set("view",v);history.replaceState(history.state,"",url);}catch{}
+});
 function changeView(view, {fromHistory=false} = {}) {
   readerUI?.close();
   if(!knownViews.has(view))view="home";
