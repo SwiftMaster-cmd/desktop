@@ -186,6 +186,8 @@ const { createKalshiTools } = await import('./kalshi-tools.mjs');
 const kalshiTools = createKalshiTools(env);
 const { createPhotos } = await import("./photos.mjs");
 const photos = createPhotos({ ...env, DATA_DIR: dataDir });
+const { createMusic } = await import("./music.mjs");
+const music = createMusic({ ...env, DATA_DIR: dataDir });
 const { createEmailTools } = await import("./email-tools.mjs");
 const emailTools = createEmailTools(env);
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }) });
@@ -450,6 +452,7 @@ const server = createServer(async (req, res) => {
     if (await kalshiTools(req, res)) return;
     if (await emailTools(req, res)) return;
     if (await photos(req, res)) return;
+    if (await music(req, res)) return;
     if (await together(req, res)) return;
     if (await antigravityChat(req, res)) return;
     if (await grokChat(req, res)) return;

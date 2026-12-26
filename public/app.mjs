@@ -2,7 +2,8 @@ import './light.mjs';
 import { startTvMode } from './tv-mode.mjs';
 startTvMode();
 import {mountPhotos} from './photos.mjs';
-let photosUI;
+import {mountMusic} from './music.mjs';
+let photosUI,musicUI;
 import {mountCognitiveOperations} from './cognitive-operations.mjs';
 let cognitiveUI;
 import {mountOnePay} from './onepay.mjs';
@@ -67,6 +68,7 @@ const paths = {
   home: '<path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z"/>',
   // One distinct icon per tool.
   terminal: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m5 0h5"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
   chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4m4-4v4m-4 10v4m4-4v4M3 10h4m-4 4h4m10-4h4m-4 4h4"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
@@ -593,6 +595,7 @@ function render() {
   const radarView = state.view === "radar";
   $("#radar-screen").hidden=!radarView;radarUI?.setActive(radarView);
   const photosView=state.view==="photos";photosUI?.setView(state.view);
+  const musicView=state.view==="music";musicUI?.setView(state.view);
   const cognitiveView=state.view==="cognitive";cognitiveUI?.setView(state.view);
   const financeView=state.view==="finance";onepayUI?.setView(state.view);
   const heartbeatView=state.view==="heartbeat";heartbeatUI?.setView(state.view);
@@ -616,13 +619,13 @@ function render() {
   $("#claude-screen").hidden = !claudeView; $("#codex-screen").hidden = true; // Codex lives in the shared chat screen
   claudeUI?.setView(state.view);
   $("#settings-screen").hidden = !settingsView;
-  $(".page-heading").hidden = homeView || searchView || claudeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView;
+  $(".page-heading").hidden = homeView || searchView || claudeView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || musicView;
   $("#desktop").classList.toggle("on-home", homeView);
   if (homeView) homeUI?.render();
   if (searchView) renderSearch();
   const peopleView = ["contacts", "harvest"].includes(state.view);
   peopleUI?.setView(state.view);
-  $(".library").hidden = peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
+  $(".library").hidden = peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || musicView || organizerView || toolsView;
   renderNav();
   renderWorkspaces();
   mobileShell?.render(state.view,["all","pinned","trash",...workspaces.map(space=>space.name)]);
@@ -656,7 +659,7 @@ function render() {
     pinned: "Your pinned notes and shortcuts, all within reach.",
     trash: "Your items are kept here until you restore them.",
   };
-  const labels = {antigravity:"Antigravity",codex:"Codex",claude:"Claude & Terminal", search:"Search", photos:"Photos", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
+  const labels = {antigravity:"Antigravity",codex:"Codex",claude:"Claude & Terminal", search:"Search", photos:"Photos", music:"Music", cognitive:"Cognitive Operations", finance:"Finances", heartbeat:"Intelligence Heartbeat", compositions:"Compositions", development:"Development", environments:"Environments", timeline:"Life Timeline", radar:"Discovery Radar", context:"Living Context", integration:"Integration", foundations:"Foundations", connections:"Connections", analytics:"Analytics", home: "Home", settings: "Settings", tools:"Tools", contacts:"Contacts", harvest:"Harvest", notes:"Notes",shortcuts:"Shortcuts",reminders:"Reminders",calendar:"Calendar", all: "Notes & shortcuts", pinned: "Pinned", trash: "Trash" };
   $("#page-title").textContent = titles[state.view] || `${state.view}.`;
   $("#page-description").textContent =
     descriptions[state.view] ||
@@ -669,7 +672,7 @@ function render() {
       : state.view === "trash"
         ? "NOT GONE. JUST SET ASIDE."
         : "YOUR SPACE, YOUR WAY";
-  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || organizerView || toolsView;
+  $("#new-item").hidden = state.view === "trash" || peopleView || homeView || searchView || claudeView || settingsView || analyticsView || connectionsView || foundationsView || integrationView || contextView || timelineView || developmentView || environmentsView || radarView || compositionView || heartbeatView || financeView || cognitiveView || photosView || musicView || organizerView || toolsView;
   $(".tabs").hidden = ["notes","shortcuts"].includes(state.view);
   $("#new-item").textContent = state.view === "shortcuts" ? "New shortcut" : "New note";
   $$("[data-kind]").forEach((button) => {
@@ -1281,7 +1284,7 @@ aiSettingsUI = mountAISettings({api,toast});
 sidebarTools = mountSidebarTools({getTools:()=>desktopTools().filter(tool=>tool.view!=="settings"),navigate:changeView,icon,toast,onChange:()=>renderNav()});
 const radarRecords=document.createElement("section");$("#radar-screen").append(radarRecords);
 radarUI=mountIntelligence({root:$("#radar-screen"),recordsPanel:radarRecords,api,toast,onRecords:()=>{},radar:true});
-photosUI=mountPhotos({api,toast});
+photosUI=mountPhotos({api,toast});musicUI=mountMusic({api,toast});
 cognitiveUI=mountCognitiveOperations({api,toast,navigate:changeView});
 onepayUI=mountOnePay({api,toast});
 heartbeatUI=mountHeartbeat({api,toast,navigate:changeView,getView:()=>state.view,canTrack:()=>!$("#desktop").hidden});
