@@ -2723,6 +2723,7 @@ body:has(#claude-screen:not([hidden])) #main-content {flex:1;min-height:0;width:
 .ct-input:focus {outline:none;}
 .ct-icon {flex:none;width:40px;height:40px;min-height:40px;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--muted);font:400 1.5rem/1 system-ui,sans-serif;cursor:pointer;}
 .ct-icon:hover {background:var(--tint);color:var(--text);}
+.ct-voice-tag {position:absolute;right:8px;top:-18px;font-size:.72rem;color:var(--muted);background:var(--surface);padding:1px 8px;border-radius:9px;pointer-events:none;}
 .ct-mic svg {width:20px;height:20px;}
 .ct-mic.ct-on {color:var(--text);background:var(--surface-2,#ffffff14);}
 .ct-mic.ct-listening {color:#ff5d6c;animation:ct-mic-pulse 1.2s ease-in-out infinite;}

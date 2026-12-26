@@ -981,29 +981,42 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Voice conversation: tap the mic, talk, it sends; the reply's opening line is read aloud, then the mic listens again. Tap again to stop.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = iconBtn("ct-mic", "Talk to " + who(), ""); mic.innerHTML = MIC_ICON; mic.hidden = !SR || !window.speechSynthesis;
-  let voiceOn = false, rec = null, silent = 0;
-  const voiceStop = () => { voiceOn = false; mic.classList.remove("ct-on", "ct-listening"); try { rec?.abort(); } catch {} rec = null; speechSynthesis?.cancel(); };
+  let voiceOn = false, rec = null, silent = 0, waiting = false;
+  const voiceTag = el("span", "ct-voice-tag"); voiceTag.hidden = true; voiceTag.setAttribute("aria-live", "polite"); field.append(voiceTag);
+  const sayStatus = (t) => { voiceTag.textContent = t; voiceTag.hidden = !t; };
+  const voiceStop = () => { voiceOn = false; waiting = false; mic.classList.remove("ct-on", "ct-listening"); try { rec?.abort(); } catch {} rec = null; speechSynthesis?.cancel(); sayStatus(""); };
   function listen() {
-    if (!voiceOn || !SR || rec) return;
-    rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = false; rec.maxAlternatives = 1;
-    mic.classList.add("ct-listening");
+    if (!voiceOn || !SR || rec || waiting) return;
+    rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.maxAlternatives = 1;
+    let heard = false;
+    mic.classList.add("ct-listening"); sayStatus("Listening…");
     rec.onresult = (e) => {
       const said = [...e.results].map((r) => r[0].transcript).join(" ").trim(); if (!said) return;
-      silent = 0; input.value = said; input.dispatchEvent(new Event("input", { bubbles: true })); form.requestSubmit();
+      heard = true; silent = 0; input.value = said; input.dispatchEvent(new Event("input", { bubbles: true })); // live words so you see it hear you
+      if ([...e.results].every((r) => r.isFinal)) { waiting = true; try { rec.stop(); } catch {} sayStatus("Thinking…"); form.requestSubmit(); }
     };
-    rec.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { toast?.("Allow the microphone to talk."); voiceStop(); } else if (e.error === "no-speech") silent++; };
-    rec.onend = () => { rec = null; mic.classList.remove("ct-listening"); if (voiceOn && !running && silent < 3) setTimeout(listen, 300); else if (silent >= 3) voiceStop(); };
+    rec.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { toast?.("Allow the microphone to talk."); voiceStop(); } else if (e.error === "no-speech") silent++; else if (e.error !== "aborted") toast?.("Mic: " + e.error); };
+    rec.onend = () => { rec = null; mic.classList.remove("ct-listening"); if (!voiceOn || waiting) return; if (!heard && silent >= 3) { toast?.("Didn't hear anything. Voice off."); voiceStop(); return; } setTimeout(listen, 300); };
     try { rec.start(); } catch { rec = null; }
   }
-  mic.onclick = (e) => { e.stopPropagation(); if (voiceOn) { voiceStop(); return; } voiceOn = true; silent = 0; mic.classList.add("ct-on"); listen(); };
+  mic.onclick = (e) => {
+    e.stopPropagation(); if (voiceOn) { voiceStop(); return; }
+    voiceOn = true; silent = 0; waiting = false; mic.classList.add("ct-on");
+    // Phones only allow speech that starts from a tap: say a silent word now so later replies are allowed to talk.
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch {}
+    listen();
+  };
   // After a reply: say its opening sentence (kit views and choices stay on screen), then listen again.
   function voiceAfterTurn(t) {
     if (!voiceOn) return;
-    const first = t.answerText.querySelector("p, .ct-p")?.textContent ?? t.answerText.textContent;
-    const text = String(first).replace(/\s+/g, " ").trim().slice(0, 400);
-    if (!text) { listen(); return; }
+    waiting = false; try { rec?.abort(); } catch {} rec = null;
+    const clone = t.answerText.cloneNode(true); clone.querySelectorAll(".ct-view, .ct-choice, .ct-quick, pre, table, iframe, script, style").forEach((n) => n.remove());
+    const text = (clone.querySelector("p")?.textContent || clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 400);
+    if (!text) { sayStatus(""); listen(); return; }
+    sayStatus("Speaking…");
     const u = new SpeechSynthesisUtterance(text); u.lang = navigator.language || "en-US";
-    u.onend = u.onerror = () => { if (voiceOn) setTimeout(listen, 250); };
+    const next = () => { if (voiceOn) setTimeout(listen, 250); };
+    u.onend = next; u.onerror = (e) => { toast?.("Couldn't speak the reply."); next(); };
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   }
   const row = el("div", "ct-compose-row"); row.append(tools, moreBtn, field, mic, send);
