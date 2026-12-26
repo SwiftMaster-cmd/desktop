@@ -988,7 +988,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (chat === "local") { toast?.("Local AI supports text messages. Paste the text you want to discuss."); return; }
     let added = 0;
     for (const file of files) {
-      if (file.size > 25 * 1024 * 1024) { toast?.(`${file.name} is over 25 MB.`); continue; }
+      const cap = /\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(file.name) ? 100 : 25; if (file.size > cap * 1024 * 1024) { toast?.(`${file.name} is over ${cap} MB.`); continue; }
       attachments.push({ file, url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null }); added++;
     }
     if (added) uxEvent("a", "attach", added);

@@ -32,7 +32,7 @@ try {
     const out = [];
     for (const f of rest) {
       try {
-        const size = (await stat(f)).size, r = await fetch(base + "/local/music/api/upload?name=" + encodeURIComponent(basename(f)), { method: "POST", headers: { ...H, "content-type": "application/octet-stream", "content-length": String(size) }, body: await readFile(f) });
+        const size = (await stat(f)).size, r = await fetch(base + "/local/music/api/upload?name=" + encodeURIComponent(basename(f).replace(/^[0-9a-f]{8}-/, "")), { method: "POST", headers: { ...H, "content-type": "application/octet-stream", "content-length": String(size) }, body: await readFile(f) });
         out.push({ file: f, ...(await r.json()) });
       } catch (e) { out.push({ file: f, error: e.message }); }
     }

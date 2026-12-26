@@ -530,7 +530,8 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         // Photos/files attached in the chat are saved on the laptop; their path goes into the message.
         const name = String(url.searchParams.get("name") ?? "file").replace(/[^\w.\-]+/g, "_").replace(/^\.+/, "").slice(-80) || "file";
         const chunks = []; let size = 0;
-        for await (const c of req) { size += c.length; if (size > 25 * 1024 * 1024) return json(res, 413, { error: "Files must be under 25 MB." }), true; chunks.push(c); }
+        const cap = /\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(name) ? 100 : 25; // songs can be bigger than photos
+        for await (const c of req) { size += c.length; if (size > cap * 1024 * 1024) return json(res, 413, { error: `Files must be under ${cap} MB.` }), true; chunks.push(c); }
         if (!size) return json(res, 400, { error: "Empty file." }), true;
         const dir = join(HOME, "claude-uploads", new Date().toISOString().slice(0, 10));
         await mkdir(dir, { recursive: true });
