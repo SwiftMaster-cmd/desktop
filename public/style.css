@@ -2724,6 +2724,21 @@ body:has(#claude-screen:not([hidden])) #main-content {flex:1;min-height:0;width:
 .ct-icon {flex:none;width:40px;height:40px;min-height:40px;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--muted);font:400 1.5rem/1 system-ui,sans-serif;cursor:pointer;}
 .ct-icon:hover {background:var(--tint);color:var(--text);}
 .ct-voice-tag {position:absolute;right:8px;top:-18px;font-size:.72rem;color:var(--muted);background:var(--surface);padding:1px 8px;border-radius:9px;pointer-events:none;}
+/* Voice mode: the box becomes a bubble. Typing parts fold away; the orb breathes with the state, and one caption shows what's heard or said. */
+.ct-compose.ct-voice {align-items:center;gap:.5rem;padding:.9rem .8rem 1rem;border-radius:32px;}
+.ct-compose.ct-voice .ct-tools-btns,.ct-compose.ct-voice .ct-more,.ct-compose.ct-voice .ct-send,.ct-compose.ct-voice .ct-input,.ct-compose.ct-voice .ct-ph,.ct-compose.ct-voice .ct-quick,.ct-compose.ct-voice .ct-tray {display:none!important;}
+.ct-compose.ct-voice .ct-compose-row {flex-direction:column;align-items:center;gap:.6rem;width:100%;}
+.ct-compose.ct-voice .ct-field-wrap {order:-1;flex:none;width:100%;justify-content:center;}
+.ct-compose.ct-voice .ct-voice-tag {position:static;max-width:100%;max-height:5.4em;overflow:hidden;font-size:.95rem;line-height:1.35;text-align:center;color:var(--text);background:none;padding:0 .5rem;}
+.ct-compose.ct-voice .ct-mic {width:72px;height:72px;min-height:72px;border-radius:50%;background:var(--action);color:var(--on-action);transition:transform .35s var(--ct-spring,ease),box-shadow .35s;}
+.ct-compose.ct-voice .ct-mic svg {width:30px;height:30px;}
+.ct-compose.ct-voice[data-voice="listening"] .ct-mic {animation:ct-orb-listen 1.4s ease-in-out infinite;}
+.ct-compose.ct-voice[data-voice="thinking"] .ct-mic {animation:ct-orb-think 1s linear infinite;opacity:.7;}
+.ct-compose.ct-voice[data-voice="speaking"] .ct-mic {animation:ct-orb-speak .9s ease-in-out infinite;}
+@keyframes ct-orb-listen {0%,100% {transform:scale(1);box-shadow:0 0 0 0 #ff5d6c55;} 50% {transform:scale(1.1);box-shadow:0 0 0 14px #ff5d6c00;}}
+@keyframes ct-orb-think {50% {transform:scale(.92);}}
+@keyframes ct-orb-speak {0%,100% {transform:scale(1);} 35% {transform:scale(1.14);} 70% {transform:scale(.96);}}
+@media (prefers-reduced-motion:reduce) {.ct-compose.ct-voice .ct-mic {animation:none!important;}}
 .ct-mic svg {width:20px;height:20px;}
 .ct-mic.ct-on {color:var(--text);background:var(--surface-2,#ffffff14);}
 .ct-mic.ct-listening {color:#ff5d6c;animation:ct-mic-pulse 1.2s ease-in-out infinite;}

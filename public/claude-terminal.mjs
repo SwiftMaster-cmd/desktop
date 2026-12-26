@@ -983,17 +983,17 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const mic = iconBtn("ct-mic", "Talk to " + who(), ""); mic.innerHTML = MIC_ICON; mic.hidden = !SR || !window.speechSynthesis;
   let voiceOn = false, rec = null, silent = 0, waiting = false;
   const voiceTag = el("span", "ct-voice-tag"); voiceTag.hidden = true; voiceTag.setAttribute("aria-live", "polite"); field.append(voiceTag);
-  const sayStatus = (t) => { voiceTag.textContent = t; voiceTag.hidden = !t; };
-  const voiceStop = () => { voiceOn = false; waiting = false; mic.classList.remove("ct-on", "ct-listening"); try { rec?.abort(); } catch {} rec = null; speechSynthesis?.cancel(); sayStatus(""); };
+  const sayStatus = (t, state = "") => { voiceTag.textContent = t; voiceTag.hidden = !t; if (state) form.dataset.voice = state; else delete form.dataset.voice; };
+  const voiceStop = () => { form.classList.remove("ct-voice"); voiceOn = false; waiting = false; mic.classList.remove("ct-on", "ct-listening"); try { rec?.abort(); } catch {} rec = null; speechSynthesis?.cancel(); sayStatus(""); };
   function listen() {
     if (!voiceOn || !SR || rec || waiting) return;
     rec = new SR(); rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.maxAlternatives = 1;
     let heard = false;
-    mic.classList.add("ct-listening"); sayStatus("Listening…");
+    mic.classList.add("ct-listening"); sayStatus("Listening…", "listening");
     rec.onresult = (e) => {
       const said = [...e.results].map((r) => r[0].transcript).join(" ").trim(); if (!said) return;
-      heard = true; silent = 0; input.value = said; input.dispatchEvent(new Event("input", { bubbles: true })); // live words so you see it hear you
-      if ([...e.results].every((r) => r.isFinal)) { waiting = true; try { rec.stop(); } catch {} sayStatus("Thinking…"); form.requestSubmit(); }
+      heard = true; silent = 0; sayStatus(said, "listening"); input.value = said; input.dispatchEvent(new Event("input", { bubbles: true })); // live words so you see it hear you
+      if ([...e.results].every((r) => r.isFinal)) { waiting = true; try { rec.stop(); } catch {} sayStatus("Thinking…", "thinking"); form.requestSubmit(); }
     };
     rec.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { toast?.("Allow the microphone to talk."); voiceStop(); } else if (e.error === "no-speech") silent++; else if (e.error !== "aborted") toast?.("Mic: " + e.error); };
     rec.onend = () => { rec = null; mic.classList.remove("ct-listening"); if (!voiceOn || waiting) return; if (!heard && silent >= 3) { toast?.("Didn't hear anything. Voice off."); voiceStop(); return; } setTimeout(listen, 300); };
@@ -1001,7 +1001,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
   mic.onclick = (e) => {
     e.stopPropagation(); if (voiceOn) { voiceStop(); return; }
-    voiceOn = true; silent = 0; waiting = false; mic.classList.add("ct-on");
+    voiceOn = true; silent = 0; waiting = false; mic.classList.add("ct-on"); form.classList.add("ct-voice");
     // Phones only allow speech that starts from a tap: say a silent word now so later replies are allowed to talk.
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch {}
     listen();
@@ -1013,7 +1013,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const clone = t.answerText.cloneNode(true); clone.querySelectorAll(".ct-view, .ct-choice, .ct-quick, pre, table, iframe, script, style").forEach((n) => n.remove());
     const text = (clone.querySelector("p")?.textContent || clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 400);
     if (!text) { sayStatus(""); listen(); return; }
-    sayStatus("Speaking…");
+    sayStatus(text, "speaking");
     const u = new SpeechSynthesisUtterance(text); u.lang = navigator.language || "en-US";
     const next = () => { if (voiceOn) setTimeout(listen, 250); };
     u.onend = next; u.onerror = (e) => { toast?.("Couldn't speak the reply."); next(); };
