@@ -34,6 +34,9 @@ test("watch payloads fold into days: one step source (no double count), re-sends
   assert.equal(summarizeWatch(s, "2026-12-25", now + 4 * 3600e3).stale, true);
   assert.equal(summarizeWatch({}, "2026-12-25").connected, false);
   assert.throws(() => ingest(s, []), /JSON object/);
+  const t = {}; assert.equal(ingest(t, { ...payload, test: true }, now), 0);
+  assert.equal(summarizeWatch(t, "2026-12-25", now).connected, false, "the Test button proves the link but stores no data");
+  assert.ok(t.lastTestAt);
 });
 
 test("only the owner's Tailscale login (or the laptop) with the source header can post", () => {

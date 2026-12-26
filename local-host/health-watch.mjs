@@ -28,6 +28,8 @@ export function watchAccessError(req, owner) {
 export function ingest(store, payload, now = Date.now()) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw Object.assign(new Error("Expected a JSON object."), { status: 400 });
   store.days ??= {};
+  // The app's Test button sends made-up numbers flagged "test": true. Note that the link works; keep none of it.
+  if (payload.test === true) { store.lastTestAt = new Date(now).toISOString(); return 0; }
   let added = 0;
   const day = (t) => (store.days[localDay(t)] ??= {});
   const put = (t, bucket, key, value) => { const d = day(t); (d[bucket] ??= {})[key] = value; added++; };
@@ -73,7 +75,7 @@ export function summarizeWatch(store, date, now = Date.now()) {
   const d = store?.days?.[date];
   const lastSyncAt = store?.lastSyncAt ?? null;
   const stale = !lastSyncAt || now - Date.parse(lastSyncAt) > 3 * 3600e3;
-  if (!d) return { date, connected: Boolean(lastSyncAt), lastSyncAt, stale, empty: true };
+  if (!d) return { date, connected: Boolean(lastSyncAt), lastSyncAt, lastTestAt: store?.lastTestAt ?? null, stale, empty: true };
   const steps = bestOrigin(d.steps), kcal = bestOrigin(d.kcal), dist = bestOrigin(d.dist);
   const hr = Object.entries(d.hr ?? {}).map(([t, v]) => [Number(t), ...v]).sort((a, b) => a[0] - b[0]);
   const vals = (b) => Object.values(d[b] ?? {}).filter((x) => typeof x === "number");
