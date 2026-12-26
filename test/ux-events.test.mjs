@@ -18,7 +18,7 @@ test("structured events: id-like strings are indexed, numbers rounded, text and 
   tr.event("x", "nope");
   tr.event("v", "ab12cd", "render", 1, 240, 0, "board", "know");
   await tr.flush();
-  const b = sent[0].value, name = (x) => b.i[x];
+  const raw = sent[0].value, b = { ...raw, e: raw.e.filter((e) => !["h", "p", "l"].includes(e[1])) }, name = (x) => b.i[x]; // device/speed rows: ux-tracker.test
   assert.equal(sent[0].op, "append");
   assert.equal(b.e.length, 4); // the unknown "x" code was dropped
   assert.deepEqual(b.e[0].slice(1), ["t", 812, 5301, b.i.indexOf("done"), 2, 0]);
