@@ -44,7 +44,7 @@ let mobileShell;
 import { mountOrganizer } from "./organizer.mjs";
 let organizerUI;
 import { mountPeople } from "./people.mjs";
-import { startUxTracker, uxEvent } from "./ux-tracker.mjs";
+import { startUxTracker, uxEvent, reloadFor } from "./ux-tracker.mjs";
 import { startLiteMode } from "./lite-mode.mjs";
 import { digest as uxDigest, renderBoard as renderUxBoard, dayList as uxDays } from "./ux-digest.mjs";
 import { NS as OPS_NS, collectLocal as opsLocal, collectApi as opsApi, writePart as opsWrite } from "./health-ops.mjs";
@@ -1278,7 +1278,7 @@ netStatus = mountNetStatus({ onRetry: async () => { await reload(); changeView(s
 // Opened from a notification (the service worker adds ?nfy=<type>): drop it from the address and record whether you act.
 {const n=takeNotifyParam(location.href);if(n.type){history.replaceState(history.state,"",n.href);armAct(n.type);}}
 // Notification tapped while the app is already open: go where it points (chat links are handled by the chat dock).
-navigator.serviceWorker?.addEventListener("message",e=>{if(e.data?.type!=="open-url")return;try{const u=new URL(e.data.url);if(u.origin===location.origin&&!u.searchParams.has("chat"))location.href=u.href;}catch{}});
+navigator.serviceWorker?.addEventListener("message",e=>{if(e.data?.type!=="open-url")return;try{const u=new URL(e.data.url);if(u.origin===location.origin&&!u.searchParams.has("chat"))reloadFor("notify-tap",()=>{location.href=u.href;});}catch{}});
 const requestedView = new URL(location.href).searchParams.get("view");
 let rememberedView=null;try{rememberedView=localStorage.getItem("desktop.lastView");}catch{}
 // The installed app launches at "?view=home"; that's just the default, so it shouldn't override where you were.

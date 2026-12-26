@@ -26,6 +26,9 @@
 //   p [dt,"p",freezes,freezeMs,worstFreeze,slowTaps,worstTap,visibleMs]  since the previous p: main-thread freezes
 //                                           (long animation frames / long tasks ≥50ms), taps whose next paint took ≥200ms
 //   l [dt,"l",ttfb,domReady,load]           page load timings in ms (navigation timing)
+//   o [dt,"o",how,why]                      how this page load happened: navigate|reload|back_forward|discarded
+//                                           (index; discarded = the browser threw the page out for memory), why = which app code
+//                                           asked for the reload (index, see reloadFor) or "outside" when nothing in the app did
 
 export const RAGE_TAPS = 3, RAGE_MS = 1000, DEAD_MS = 600;
 export const INTERACTIVE = "button,a[href],summary,label,select,input,textarea,[role=button],[role=tab],[role=link],[role=menuitem],[role=option],[role=switch],[role=checkbox],[data-view],[data-ux],[tabindex]:not([tabindex='-1'])";
@@ -35,6 +38,12 @@ export const NO_DEAD = "input,textarea,select,[contenteditable],a[target],label,
 
 export const EVENT_CODES = new Set(["t", "a", "v"]);
 export const SLOW_TAP_MS = 200;
+// Every reload the app itself asks for goes through here, so the next page load can say why it happened.
+export function reloadFor(why, go = () => globalThis.location.reload()) {
+  try { globalThis.sessionStorage?.setItem("ux-reload", String(why).replace(/[^\w:-]/g, "").slice(0, 24)); } catch {}
+  go();
+}
+function takeReloadWhy(win) { try { const s = win?.sessionStorage, v = s?.getItem("ux-reload"); s?.removeItem("ux-reload"); return v || null; } catch { return null; } }
 const word = (x) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
 // Which device this is, from what the browser tells about itself. model: Android's model name via client hints (Chrome only).
 export function deviceInfo(nav = globalThis.navigator, win = globalThis.window, model = "") {
@@ -213,7 +222,8 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
   if (!watch("long-animation-frame", freeze)) watch("longtask", freeze);
   watch("event", (e) => { if (!/^(pointerup|click|keydown)$/.test(e.name) || e.duration < SLOW_TAP_MS) return; perf.slow++; perf.worst = Math.max(perf.worst, e.duration); }, { durationThreshold: 104 });
   let loaded = false;
-  const loadRow = (e) => { if (loaded || !(e.loadEventEnd > 0)) return; loaded = true; push("l", Math.round(e.responseStart), Math.round(e.domContentLoadedEventEnd), Math.round(e.loadEventEnd)); };
+  const why = takeReloadWhy(win);
+  const loadRow = (e) => { if (loaded || !(e.loadEventEnd > 0)) return; loaded = true; const how = doc?.wasDiscarded ? "discarded" : String(e.type || "navigate"); push("l", Math.round(e.responseStart), Math.round(e.domContentLoadedEventEnd), Math.round(e.loadEventEnd)); push("o", ix(how), ix(how === "reload" || how === "discarded" ? why || "outside" : why || "-")); };
   if (!watch("navigation", loadRow)) on(win, "load", () => setTimer(() => { const n = win?.performance?.getEntriesByType?.("navigation")?.[0]; if (n) loadRow(n); }, 0));
   // Which device: once per page load (Chrome on Android adds the exact model, e.g. Pixel 10, a moment later).
   const deviceRow = (model) => { if (stopped) return; const d = deviceInfo(win?.navigator, win, model); push("h", ix(d.dev), ix(d.kind), ix(d.shell), d.cores, d.mem10, d.w, d.h, d.dpr10); };

@@ -1,4 +1,5 @@
 import { mountWall } from "./tv-wall.mjs";
+import { reloadFor } from "./ux-tracker.mjs";
 // TV mode: the laptop driving a big monitor (a window wider than 1080p). No sidebar, no message box,
 // no panels: the newest Claude chat fills the screen and updates live, and the page reloads itself
 // when the server restarts or a new build lands, so the TV never needs a tap.
@@ -32,7 +33,7 @@ export function isIdle(sessions, now = Date.now(), quietMs = 3 * 60e3) {
   const last = Math.max(0, ...own.map((s) => Date.parse(s.updatedAt ?? 0) || 0));
   return now - last > quietMs;
 }
-export async function startTvMode({ fetchImpl = (...a) => fetch(...a), reload = () => location.reload(), go = (u) => location.replace(u) } = {}) {
+export async function startTvMode({ fetchImpl = (...a) => fetch(...a), reload = () => reloadFor("tv-role"), go = (u) => reloadFor("tv-follow", () => location.replace(u)) } = {}) {
   const url = new URL(location.href), pref = tvPreference(url), id = deviceId();
   const get = (p) => fetchImpl(p, { cache: "no-store", headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   const readRole = () => get("/local/store?ns=device-roles").then((j) => roleOf(j.data, id), () => undefined);

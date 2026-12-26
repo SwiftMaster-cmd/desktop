@@ -5,7 +5,7 @@ import { agreementGate } from "./agreement-gate.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
-import { uxEvent, viewEvent } from "./ux-tracker.mjs";
+import { uxEvent, viewEvent, reloadFor } from "./ux-tracker.mjs";
 import { publishNotificationContext } from "./notification-context.mjs";
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
@@ -853,7 +853,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     const u = new URL(e.data.url), chat = u.searchParams.get('chat'), session = u.searchParams.get('session');
     if (!['claude', 'antigravity', 'grok', 'codex', 'together', 'local'].includes(chat)) return;
     if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
-    location.href = u.href;
+    reloadFor("notify-tap", () => { location.href = u.href; });
   });
   const initialProvider = ['antigravity', 'grok', 'codex', 'together', 'local', 'people'].includes(dockTab) ? dockTab : 'claude';
   router.select(initialProvider, { tab: dockTab });
@@ -1357,7 +1357,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   async function paintUpdate() {
     let s; try { const r = await fetch("/local/update-status", { cache: "no-store" }); if (!r.ok) throw 0; s = await r.json(); } catch { if (!upBusy) upBox.hidden = true; return; }
     if (bootSeen == null) bootSeen = s.bootBuildId;
-    else if (s.bootBuildId && s.bootBuildId !== bootSeen && !upBusy && !attachments.length && !form.classList.contains("ct-working")) { location.reload(); return; } // the server restarted onto a newer build: pick it up without a tap (drafts are saved and restored; only a streaming reply or attached files hold it)
+    else if (s.bootBuildId && s.bootBuildId !== bootSeen && !upBusy && !attachments.length && !form.classList.contains("ct-working")) { reloadFor("server-restart"); return; } // the server restarted onto a newer build: pick it up without a tap (drafts are saved and restored; only a streaming reply or attached files hold it)
     if (!s.pendingBuildId) { upBox.hidden = true; return; }
     if (s.automaticRefresh && !upBusy && !upErr && !s.error && Date.now() - Date.parse(s.pendingSince) < 10 * 60e3) { upBox.hidden = true; return; } // applies itself once idle; show the card only if it is stuck
     upBox.hidden = false; upBox.replaceChildren();
@@ -1380,7 +1380,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
         const was = s.bootBuildId;
         for (let i = 0; i < 40; i++) {
           await new Promise((res) => setTimeout(res, 1500));
-          try { const r2 = await fetch("/local/update-status", { cache: "no-store" }); if (r2.ok) { const n = await r2.json(); if (n.bootBuildId !== was) { location.reload(); return; } } } catch {}
+          try { const r2 = await fetch("/local/update-status", { cache: "no-store" }); if (r2.ok) { const n = await r2.json(); if (n.bootBuildId !== was) { reloadFor("update-tap"); return; } } } catch {}
         }
         upBusy = false; upErr = "The server did not come back within a minute. Check the service."; paintUpdate();
       } catch (e) { upBusy = false; upErr = "Could not reach the server: " + e.message; paintUpdate(); }
@@ -2945,7 +2945,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   updatePill.onclick = () => {
     if (isAnyWorking() || running) return toast?.('Update is ready. It will apply as soon as the reply finishes.');
     if (hasAnyPendingInput() || attachments.length) return toast?.('Update is ready. Send or remove the attached file first; files can’t be kept across a reload.');
-    location.reload();
+    reloadFor("update-pill");
   };
   root.append(updatePill);
   // Only real interaction counts (the screen's own scroll adjustments don't).
@@ -2954,7 +2954,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const quiet = () => !running && !attachments.length && !isOpen(panel) && document.activeElement !== cmd && document.activeElement !== input && !String(getSelection?.() ?? "").trim();
   function maybeReload(force) {
     if (!active || !updateReady || isAnyWorking() || hasAnyPendingInput() || !quiet()) return;
-    if (document.hidden || force || Date.now() - lastTouch > 20000) location.reload();
+    if (document.hidden || force || Date.now() - lastTouch > 20000) reloadFor(force ? "update-visible" : document.hidden ? "update-hidden" : "update-idle");
   }
   async function checkVersion() {
     if (!active || !bootVersion) return;
