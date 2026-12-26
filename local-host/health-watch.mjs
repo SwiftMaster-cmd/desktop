@@ -128,3 +128,21 @@ export async function readJsonBody(req, max = MAX_BODY) {
   for await (const x of req) { n += x.length; if (n > max) throw Object.assign(new Error("Payload too large."), { status: 413 }); c.push(x); }
   try { return JSON.parse(Buffer.concat(c).toString("utf8") || "{}"); } catch { throw Object.assign(new Error("Invalid JSON."), { status: 400 }); }
 }
+
+// The watch is the main source (owner's choice, 2026-12-26). These reshape its day into the same fields the
+// Ultrahuman adapter returns (unix seconds, Ultrahuman stage names), so every existing reader keeps working.
+const sec = (iso) => (iso ? Math.round(Date.parse(iso) / 1000) : null);
+const UH_STAGE = { deep: "deep_sleep", light: "light_sleep", rem: "rem_sleep", awake: "awake" };
+export function watchAsRing(w) {
+  if (!w || w.empty) return null;
+  return { source: "watch", steps: w.steps, hrLast: w.hrLast, hrAvg: w.hrAvg, hrMin: w.hrMin, hrMax: w.hrMax, hrv: w.hrv, tempC: null, restingHr: w.restingHr,
+    recovery: null, movement: null, activeMinutes: null, vo2: null, spo2: w.spo2, activeKcal: w.activeKcal, sleepScored: false, syncedAt: sec(w.lastSyncAt), stale: w.stale };
+}
+export function watchAsSleep(w, hrSeries = []) {
+  const s = w?.sleep; if (!s?.end) return null;
+  const a = sec(s.start), b = sec(s.end);
+  const hr = hrSeries.map(([t, v]) => [sec(t), v]).filter(([t]) => a != null && t >= a && t <= b);
+  return { source: "watch", start: a, end: b, score: null, asleepMin: s.asleepMin, inBedMin: s.inBedMin,
+    efficiency: s.inBedMin ? Math.round((s.asleepMin / s.inBedMin) * 100) : null, hr: hr.length ? Math.round(hr.reduce((x, p) => x + p[1], 0) / hr.length) : null, hrv: null, toss: null,
+    stages: s.stages, segments: (s.segments ?? []).map(([x, y, k]) => [sec(x), sec(y), UH_STAGE[k] ?? "light_sleep"]), hrSeries: hr, hrvSeries: [] };
+}

@@ -8,7 +8,7 @@ The local Desktop runs at `http://127.0.0.1:3000`. Its owner-only routes accept 
 
 | Need | Existing source | Read interface and evidence |
 | --- | --- | --- |
-| Ring and sleep | Ultrahuman personal API through the Desktop adapter | `GET /local/health/api/summary?date=YYYY-MM-DD`; `GET /local/health/api/week?date=YYYY-MM-DD`. Implementation: `local-host/health.mjs`. |
+| Health and sleep | Galaxy Watch first (see next row); Ultrahuman ring fills days with no watch data. `ring.source` / `sleep.source` = `watch` or `ring` | `GET /local/health/api/summary?date=YYYY-MM-DD`; `GET /local/health/api/week?date=YYYY-MM-DD`. Implementation: `local-host/health.mjs`. |
 | Galaxy Watch (Samsung Health) | Phone pushes via Health Connect + HC Webhook app (no laptop pull) | Receiver: `POST /local/health/api/watch/sync` (owner Tailscale login + header `X-Desktop-Source: samsung-health`). Read: `GET /local/health/api/watch?date=YYYY-MM-DD`; also `watch` in the health summary. Check `connected`, `lastSyncAt`, `stale` (>3h) before calling it current. Implementation: `local-host/health-watch.mjs`. |
 | Food and nutrition | Desktop food log and USDA search | Food entries/totals are in the health summary. Search: `GET /local/health/api/foods?q=...`. Implementation: `local-host/health.mjs`. |
 | Daily verse | The owner's ESV API and local reading plan | Widget implementation: `~/.local/bin/daily-verse-widget`; plan: `~/.local/share/daily-verse/plan.txt`; recent passage cache: `~/.cache/daily-verse/esv.json`. Details below. |

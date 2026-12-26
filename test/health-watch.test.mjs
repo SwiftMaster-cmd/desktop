@@ -4,7 +4,7 @@ import http from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ingest, summarizeWatch, watchAccessError } from "../local-host/health-watch.mjs";
+import { ingest, summarizeWatch, watchAccessError, watchAsRing, watchAsSleep } from "../local-host/health-watch.mjs";
 import { createHealth } from "../local-host/health.mjs";
 
 const SH = { data_origin: "com.sec.android.app.shealth" }, PHONE = { data_origin: "com.google.android.apps.fitness" };
@@ -76,3 +76,23 @@ test("daily-total mode: each sync's growing total replaces the last instead of a
   assert.equal(summarizeWatch(old, "2026-12-25", now).steps, 400, "older stored keys collapse to the latest");
 });
 
+
+test("the watch is the main source: summary ring/sleep come from it in the Ultrahuman shape", async () => {
+  const w = summarizeWatch((() => { const s = {}; ingest(s, payload, Date.parse(at(10))); return s; })(), "2026-12-25", Date.parse(at(10)));
+  const r = watchAsRing(w), sl = watchAsSleep(w, w.hrSeries);
+  assert.equal(r.source, "watch"); assert.equal(r.steps, 5000); assert.equal(typeof r.syncedAt, "number");
+  assert.equal(sl.source, "watch"); assert.equal(sl.end, Math.round(Date.parse(at(7)) / 1000)); assert.equal(sl.segments[1][2], "deep_sleep");
+  assert.equal(watchAsRing({ empty: true }), null);
+  const dir = mkdtempSync(join(tmpdir(), "hw2-"));
+  const health = createHealth({ DATA_DIR: dir }, { tokenFile: join(dir, "none"), usdaFile: join(dir, "none"), now: () => Date.parse(at(10)) });
+  const srv = http.createServer(async (req, res) => { if (!(await health(req, res))) { res.writeHead(404); res.end(); } });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await fetch(base + "/local/health/api/watch/sync", { method: "POST", headers: { "x-desktop-source": "samsung-health" }, body: JSON.stringify(payload) });
+    const s = await (await fetch(base + "/local/health/api/summary?date=2026-12-25")).json();
+    assert.equal(s.ring.source, "watch"); assert.equal(s.sleep.source, "watch"); assert.equal(s.sleep.asleepMin, 360);
+    const none = await (await fetch(base + "/local/health/api/summary?date=2026-12-20")).json();
+    assert.equal(none.ring.source, "ring", "no watch data that day → ring fallback");
+  } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});

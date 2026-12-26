@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { codexAccessError } from "./codex-tools.mjs";
-import { createWatchStore, watchAccessError, readJsonBody } from "./health-watch.mjs";
+import { createWatchStore, watchAccessError, readJsonBody, watchAsRing, watchAsSleep } from "./health-watch.mjs";
 
 const UH = "https://partner.ultrahuman.com/api/v1/partner/daily_metrics";
 const USDA = "https://api.nal.usda.gov/fdc/v1/foods/search";
@@ -78,7 +78,7 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
     const food = await loadFood(), notes = (await loadDays()).days, days = [];
     for (let i = 6; i >= 0; i--) {
       const date = shift(end, -i), t = totals(food.entries.filter((e) => e.date === date)), n = notes[date] ?? {};
-      const [rg, sl] = await Promise.all([ring(date), sleepFor(date)]);
+      const [rg, sl] = await Promise.all([bestRing(date), bestSleep(date)]);
       days.push({ date, logged: food.entries.some((e) => e.date === date), kcal: Math.round(t.kcal), protein: r1(t.protein), carbs: r1(t.carbs), fat: r1(t.fat), sodium: Math.round(t.sodium), fiber: r1(t.fiber), sugar: r1(t.sugar), satfat: r1(t.satfat), potassium: Math.round(t.potassium),
         steps: rg.error ? null : rg.steps, restingHr: rg.error ? null : rg.restingHr, hrv: rg.error ? null : rg.hrv, recovery: rg.error ? null : rg.recovery, sleepMin: sl?.asleepMin ?? null, sleepScore: sl?.score ?? null,
         mood: n.mood ?? null, stress: n.stress ?? null, spend: n.spend ?? null, bet: n.bet ?? null, note: n.note ?? "" });
@@ -139,6 +139,16 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
     } catch (e) { return { error: "Couldn't reach Ultrahuman." }; }
   }
 
+  // Galaxy Watch first (owner's main source); Ultrahuman only fills days the watch has nothing for.
+  async function bestRing(date) { return watchAsRing(await watch.day(date)) ?? { ...(await ring(date)), source: "ring" }; }
+  async function bestSleep(date) {
+    for (let i = 0; i < 2; i++) {
+      const k = shift(date, -i), w = await watch.day(k);
+      const sl = watchAsSleep(w, [...((await watch.day(shift(k, -1))).hrSeries ?? []), ...(w.hrSeries ?? [])]);
+      if (sl) return { ...sl, day: k, stale: k !== date };
+    }
+    const uh = await sleepFor(date); return uh ? { ...uh, source: "ring" } : null;
+  }
   async function lookup(q) {
     const key = (await readSecret(usdaFile)) || "DEMO_KEY";
     const u = new URL(USDA); u.searchParams.set("query", q); u.searchParams.set("pageSize", "8"); u.searchParams.set("api_key", key);
@@ -167,11 +177,11 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
         const food = await loadFood(), mine = food.entries.filter((e) => e.date === date);
         const week = []; for (let i = 6; i >= 0; i--) { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; week.push({ date: k, protein: r1(totals(food.entries.filter((e) => e.date === k)).protein) }); }
         const t = totals(mine);
-        return json(res, 200, { date, ring: await ring(date), sleep: await sleepFor(date), watch: await watch.day(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
+        return json(res, 200, { date, ring: await bestRing(date), sleep: await bestSleep(date), watch: await watch.day(date), food: { entries: mine, totals: { protein: r1(t.protein), kcal: Math.round(t.kcal), carbs: r1(t.carbs), fat: r1(t.fat), ...Object.fromEntries(EXTRA.map((k) => [k, r1(t[k])])) }, week } });
       }
       if (p === "/local/health/api/viz" && req.method === "GET") { // the same data as a structured viz spec for the chat renderer
         const date = DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today();
-        return json(res, 200, healthViz(await weekReview(date), { ring: await ring(date), sleep: await sleepFor(date) }));
+        return json(res, 200, healthViz(await weekReview(date), { ring: await bestRing(date), sleep: await bestSleep(date) }));
       }
       if (p === "/local/health/api/watch" && req.method === "GET") return json(res, 200, await watch.day(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));
       if (p === "/local/health/api/week" && req.method === "GET") return json(res, 200, await weekReview(DAY.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : today()));

@@ -33,7 +33,9 @@ export function healthViz(week, summary = {}) {
   }
   return {
     title: "Heart & recovery", subtitle: `${shortDay(days[0]?.date)} – ${shortDay(days.at(-1)?.date)}`,
-    source: { name: "Ultrahuman ring", syncedAt: num(ring.syncedAt), period: `${days.length} days`, staleAfterH: 24, note: "Peaks read lower than Apple Health; the ring reports one smoothed value per ~6 minutes." },
+    source: ring.source === "watch"
+      ? { name: "Galaxy Watch", syncedAt: num(ring.syncedAt), period: `${days.length} days`, staleAfterH: 3, note: "Samsung Health via Health Connect, pushed from the phone every 15 minutes. Days without watch data fall back to the Ultrahuman ring." }
+      : { name: "Ultrahuman ring", syncedAt: num(ring.syncedAt), period: `${days.length} days`, staleAfterH: 24, note: "Peaks read lower than Apple Health; the ring reports one smoothed value per ~6 minutes." },
     insight, metrics,
     relations: [{ from: "rhr", to: "sleep", text: "Resting HR vs sleep" }, { from: "hrv", to: "recovery", text: "HRV drives recovery" }],
     sections,
