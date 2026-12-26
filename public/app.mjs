@@ -20,6 +20,8 @@ import {mountEnvironments} from './environments.mjs';
 let environmentsUI;
 import {mountAISettings} from './ai-settings.mjs';
 let aiSettingsUI;
+import {mountAccountLinking} from './account-linking.mjs';
+let accountLinkingUI;
 import {mountIntelligence} from './intelligence.mjs';
 let radarUI;
 import {mountSidebarTools} from './sidebar-tools.mjs';
@@ -284,6 +286,7 @@ async function openDesktop() {
   endSplash();
   mobileShell?.setAuthenticated(true);
   heartbeatUI?.start();
+  accountLinkingUI?.refresh();
   uxTracker ??= startUxTracker(() => state.view); // taps, screen time, errors, rage/dead taps → /local/store ux-*
   $("#password").value = "";
   $("#confirm-password").value = "";
@@ -1291,6 +1294,17 @@ async function checkChatGPTConnection() {
 $("#settings-local-message").hidden = firebaseMode;
 $("#settings-contacts").hidden = !firebaseMode;
 if (firebaseMode) {
+  accountLinkingUI = mountAccountLinking({
+    root: $("#account-linking"),
+    previewEl: $("#settings-account-preview"),
+    getState: () => firebaseClient.getAuthAccount(),
+    linkGoogle: () => firebaseClient.linkGoogleAccount(),
+    linkPassword: (creds) => firebaseClient.linkPasswordAccount(creds),
+    updatePassword: (creds) => firebaseClient.updatePasswordAccount(creds),
+    busy,
+  });
+  accountLinkingUI.refresh();
+  firebaseClient.subscribeToIdentity?.(() => { accountLinkingUI?.refresh(); });
   $("#chatgpt-connection").hidden = false;
   $("#chatgpt-check").addEventListener("click", async () => {
     try { await busy($("#chatgpt-check"), checkChatGPTConnection); }

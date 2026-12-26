@@ -70,6 +70,13 @@ setTimeout(async () => { await tr.flush(); window.__ux = sent; const ev = sent.m
   // kit view usage: a real view posts render + pieces, tile open/peek, tab, row, (i) and its layer, ask, and errors — ids and counts only.
   "kit-usage": `<script>addEventListener("message",(e)=>{if(e.data&&e.data.ux)(window.__kux||=[]).push(e.data.ux)});setTimeout(()=>{document.getElementById("kux").textContent=(window.__kux||[]).map((m)=>m.join("  ")).join("\\n")},950)${CL}` + bubV("Opening sentence.", view(`kit.title("Usage","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",peek:()=>kit.note("Cap 555")},{title:"Gas",value:"$119"},{title:"Food",value:"$74"}]);kit.tabs({"One":()=>kit.note("first"),"Two":()=>kit.note("second")});kit.rows([{title:"Row",meta:"m",detail:"secret detail 555"}]);kit.ask(["Fix it $40","Later"]);` + KNOW + `setTimeout(()=>{const q=(s)=>document.querySelector(s),all=(s)=>[...document.querySelectorAll(s)];q(".k-board > .k-tile").click();q(".k-board > .k-tile").click();const g=all(".k-board > .k-tile")[1];g.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));setTimeout(()=>{dispatchEvent(new PointerEvent("pointerup"));all(".k-tabs button")[1].click();all(".k-row").at(-1).click();q(".k-info").click();all(".k-depth button")[1].click();all(".k-ask button")[1].click();setTimeout(()=>{throw new TypeError("boom 42.50")})},380)},250);`)) + `<pre id="kux" style="color:#ccc;font-size:12px;white-space:pre-wrap"></pre>`,
   // Status & Analytics → Usage: the digest board from tracker batches; one tile (Errors) unfolded in place, plus Kit opened.
+  "account-linking": `<section class="settings-screen"><details id="account-settings-a" class="settings-card settings-disclosure" open><summary><strong>Account (Google)</strong><span id="prev-a"></span></summary><div class="settings-detail"><div id="al-a" class="account-linking"></div></div></details><details id="account-settings-b" class="settings-card settings-disclosure" open><summary><strong>Account (Manual)</strong><span id="prev-b"></span></summary><div class="settings-detail"><div id="al-b" class="account-linking"></div></div></details></section>
+<script type="module">import { mountAccountLinking, summarizeAuthProviders } from "/account-linking.mjs";
+const gState = summarizeAuthProviders({ uid: "u1", email: "owner@gmail.com", providerData: [{ providerId: "google.com", email: "owner@gmail.com" }] });
+const pState = summarizeAuthProviders({ uid: "u2", email: "kiosk@example.com", providerData: [{ providerId: "password", email: "kiosk@example.com" }] });
+const a = mountAccountLinking({ root: document.getElementById("al-a"), previewEl: document.getElementById("prev-a"), getState: async () => gState, linkGoogle: async () => gState, linkPassword: async () => gState, updatePassword: async () => gState });
+const b = mountAccountLinking({ root: document.getElementById("al-b"), previewEl: document.getElementById("prev-b"), getState: async () => pState, linkGoogle: async () => pState, linkPassword: async () => pState, updatePassword: async () => pState });
+await a.refresh(); await b.refresh();${CL}`,
   "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
 <script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
 const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance"];
@@ -201,6 +208,17 @@ const probe = `(${function () {
       for (const [c, what] of [["c", "taps"], ["r", "rage tap"], ["d", "dead tap"], ["n", "screen change"], ["e", "error"]]) if (!codes.includes(c)) bad.push("no " + what + " event");
       if (codes.filter((c) => c === "d").length !== 1) bad.push("dead taps: " + codes.filter((c) => c === "d").length + " (want only the Nothing button)");
       for (const leak of ["typed", "secret", "private", "555", "120", "42.5"]) if (strings.includes(leak)) bad.push("tracker leaked '" + leak + "'"); }
+  }
+  if (document.body.dataset.scenario === "account-linking") {
+    const a = document.getElementById("al-a"), b = document.getElementById("al-b");
+    if (!a?.querySelector("#account-link-password-form")) bad.push("Google account card missing Add manual password form");
+    if (!b?.querySelector("#account-link-google")) bad.push("Manual account card missing Link with Google button");
+    if (document.getElementById("prev-a")?.textContent !== "Google only · add password") bad.push("unexpected Google preview: " + document.getElementById("prev-a")?.textContent);
+    if (document.getElementById("prev-b")?.textContent !== "Password only · link Google") bad.push("unexpected Manual preview: " + document.getElementById("prev-b")?.textContent);
+    for (const card of document.querySelectorAll(".settings-card")) {
+      const r = card.getBoundingClientRect();
+      if (r.right > vw + 1 || card.scrollWidth > card.clientWidth + 1) bad.push("account-linking card overflows sideways at " + vw + "px");
+    }
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];

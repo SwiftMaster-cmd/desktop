@@ -3,13 +3,19 @@ import { initializeApp } from "firebase/app";
 import {
   getAuth,
   GoogleAuthProvider,
+  EmailAuthProvider,
   signInWithPopup,
+  linkWithPopup,
+  linkWithCredential,
+  updatePassword,
+  reauthenticateWithPopup,
   onAuthStateChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail,
 } from "firebase/auth";
+import { summarizeAuthProviders } from "../public/account-linking.mjs";
 import {
   getDatabase,
   ref,
@@ -319,6 +325,15 @@ function friendlyError(error) {
     "popup-closed-by-user": [400, "Google sign-in was cancelled. Try again when ready."],
     "cancelled-popup-request": [400, "A sign-in window is already open. Finish signing in there."],
     "account-exists-with-different-credential": [409, "Sign in using your existing account’s sign-in method for this email."],
+    "provider-already-linked": [409, "That sign-in method is already linked to this account."],
+    "credential-already-in-use": [
+      409,
+      "That Google account already has its own Desktop data. To sync both logins to your Google data, sign in with Google once (in Chrome or on your laptop) and use Add manual password login in Settings → Account.",
+    ],
+    "requires-recent-login": [
+      401,
+      "For security, sign in again before changing linked login methods.",
+    ],
     "invalid-email": [400, "Enter a valid email address."],
     "email-already-in-use": [
       409,
@@ -381,6 +396,76 @@ export async function signInWithGoogle() {
     await signInWithPopup(auth, provider);
     privacyCheck = undefined;
   } catch (error) {
+    throw friendlyError(error);
+  }
+}
+
+export async function getAuthAccount() {
+  await authReady;
+  return summarizeAuthProviders(auth.currentUser);
+}
+
+export async function linkGoogleAccount() {
+  await authReady;
+  if (!auth.currentUser) throw new AppError(401, "Sign in to link Google.");
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    const result = await linkWithPopup(auth.currentUser, provider);
+    return summarizeAuthProviders(result.user ?? auth.currentUser);
+  } catch (error) {
+    throw friendlyError(error);
+  }
+}
+
+async function reauthWithGooglePopup(user) {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  await reauthenticateWithPopup(user, provider);
+}
+
+export async function linkPasswordAccount({ email, password }) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) throw new AppError(401, "Sign in to add password login.");
+  const { email: cleanEmail, password: cleanPassword } = credentials({ email, password }, true);
+  const cred = EmailAuthProvider.credential(cleanEmail, cleanPassword);
+  try {
+    const result = await linkWithCredential(user, cred);
+    return summarizeAuthProviders(result.user ?? auth.currentUser);
+  } catch (error) {
+    if (error?.code === "auth/requires-recent-login" && summarizeAuthProviders(user).hasGoogle) {
+      try {
+        await reauthWithGooglePopup(user);
+        const retry = await linkWithCredential(user, cred);
+        return summarizeAuthProviders(retry.user ?? auth.currentUser);
+      } catch (retryError) {
+        throw friendlyError(retryError);
+      }
+    }
+    throw friendlyError(error);
+  }
+}
+
+export async function updatePasswordAccount({ password }) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) throw new AppError(401, "Sign in to update your password.");
+  if (typeof password !== "string" || password.length < 10 || password.length > 256)
+    throw new AppError(400, "Use a password with 10–256 characters.");
+  try {
+    await updatePassword(user, password);
+    return summarizeAuthProviders(auth.currentUser);
+  } catch (error) {
+    if (error?.code === "auth/requires-recent-login" && summarizeAuthProviders(user).hasGoogle) {
+      try {
+        await reauthWithGooglePopup(user);
+        await updatePassword(user, password);
+        return summarizeAuthProviders(auth.currentUser);
+      } catch (retryError) {
+        throw friendlyError(retryError);
+      }
+    }
     throw friendlyError(error);
   }
 }

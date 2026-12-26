@@ -5726,3 +5726,24 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .pc-trade .pc-bubble{flex-basis:100%}
 .pc-trade .pc-trade-count{margin:0 0 6px 72px;padding:3px 10px;font-size:12px}
 @media (max-width:600px){.pc-tk-more{margin-left:0}}
+
+/* Settings → Account: Google ↔ manual password sign-in linking */
+.account-linking { display: grid; gap: .85rem; margin: .85rem 0 1.15rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.account-link-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
+.account-link-who { display: grid; gap: .15rem; min-width: 0; }
+.account-link-label { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.account-link-email { font-size: .96rem; color: var(--text); word-break: break-word; }
+.account-link-pills { display: flex; flex-wrap: wrap; gap: .4rem; }
+.account-link-pill { font-size: .78rem; font-weight: 600; padding: .28rem .65rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); }
+.account-link-pill[data-linked="true"] { background: var(--tint); color: var(--action); border-color: color-mix(in srgb, var(--action) 35%, var(--border)); }
+.account-link-synced { margin: 0 !important; padding: .75rem .9rem; border-radius: .75rem; background: var(--tint); color: var(--text) !important; font-size: .9rem; line-height: 1.45; }
+.account-link-box { display: grid; gap: .55rem; padding: .9rem; border-radius: .85rem; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 88%, var(--bg, transparent)); }
+.account-link-title { font-size: .96rem; color: var(--text); }
+.account-link-box p { margin: 0; font-size: .88rem; }
+.account-link-form { display: grid; gap: .65rem; }
+.account-link-update { border: 1px solid var(--border); border-radius: .85rem; padding: .65rem .9rem; }
+.account-link-update > summary { cursor: pointer; font-weight: 600; font-size: .92rem; color: var(--text); }
+.account-link-update[open] > summary { margin-bottom: .7rem; }
+.account-link-status { margin: 0 !important; font-size: .88rem; font-weight: 500; color: var(--text) !important; }
+.account-link-status[data-tone="ok"] { color: var(--action) !important; }
+.account-link-status[data-tone="error"] { color: var(--danger, #e5604d) !important; }
