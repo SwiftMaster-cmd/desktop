@@ -66,3 +66,13 @@ test("the sync endpoint stores data and the summary shows it", async () => {
     assert.equal(w.steps, 5000); assert.equal(w.connected, true);
   } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("daily-total mode: each sync's growing total replaces the last instead of adding up", () => {
+  const s = {}, now = Date.parse(at(12));
+  for (const [end, c] of [[at(10), 90], [at(11), 400], [at(12), 1200]]) ingest(s, { steps: [{ count: c, start_time: at(0), end_time: end }] }, now);
+  assert.equal(summarizeWatch(s, "2026-12-25", now).steps, 1200);
+  const old = { days: { "2026-12-25": { steps: { [`${at(0)}|${at(10)}`]: ["unknown", 90], [`${at(0)}|${at(11)}`]: ["unknown", 400] } } } };
+  ingest(old, {}, now);
+  assert.equal(summarizeWatch(old, "2026-12-25", now).steps, 400, "older stored keys collapse to the latest");
+});
+

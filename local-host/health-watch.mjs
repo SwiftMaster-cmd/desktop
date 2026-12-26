@@ -34,9 +34,10 @@ export function ingest(store, payload, now = Date.now()) {
   const day = (t) => (store.days[localDay(t)] ??= {});
   const put = (t, bucket, key, value) => { const d = day(t); (d[bucket] ??= {})[key] = value; added++; };
   const list = (k) => (Array.isArray(payload[k]) ? payload[k].slice(0, 50_000) : []);
-  for (const r of list("steps")) { const t = ms(r.start_time), c = num(r.count); if (t != null && c != null && c >= 0) put(t, "steps", keyOf(r, `${r.start_time}|${r.end_time}`), [origin(r), c]); }
+  // Totals without a record id (daily-total / bucket mode) are keyed by start: each sync's growing total replaces the last.
+  for (const r of list("steps")) { const t = ms(r.start_time), c = num(r.count); if (t != null && c != null && c >= 0) put(t, "steps", keyOf(r, `${origin(r)}|${t}`), [origin(r), c]); }
   for (const [k, b, f] of [["active_calories", "kcal", "calories"], ["distance", "dist", "meters"]])
-    for (const r of list(k)) { const t = ms(r.start_time ?? r.time), v = num(r[f]); if (t != null && v != null && v >= 0) put(t, b, keyOf(r, `${r.start_time ?? r.time}|${r.end_time ?? ""}`), [origin(r), v]); }
+    for (const r of list(k)) { const t = ms(r.start_time ?? r.time), v = num(r[f]); if (t != null && v != null && v >= 0) put(t, b, keyOf(r, `${origin(r)}|${t}`), [origin(r), v]); }
   for (const r of list("heart_rate")) {
     const t = ms(r.time), avg = num(r.avg ?? r.bpm);
     if (t == null || avg == null || avg < 20 || avg > 250) continue;
@@ -54,6 +55,12 @@ export function ingest(store, payload, now = Date.now()) {
   for (const d of Array.isArray(payload.deleted) ? payload.deleted.slice(0, 5000) : []) {
     const id = String(d?.id ?? ""); if (!id) continue;
     for (const v of Object.values(store.days)) for (const b of Object.values(v)) if (b && typeof b === "object" && Object.hasOwn(b, id)) delete b[id];
+  }
+  for (const v of Object.values(store.days)) for (const b of ["steps", "kcal", "dist"]) { // older start|end keys → latest end per start
+    const bucket = v[b]; if (!bucket) continue; const keep = {};
+    for (const [k, val] of Object.entries(bucket)) { const m = /^(.+?)\|(.+)$/.exec(k); if (!m || !ms(m[1])) continue; const nk = `${val[0]}|${ms(m[1])}`, end = ms(m[2]) ?? 0; if (!keep[nk] || end > keep[nk][0]) keep[nk] = [end, k]; }
+    for (const [nk, [, k]] of Object.entries(keep)) { if (!(nk in bucket)) bucket[nk] = bucket[k]; }
+    for (const k of Object.keys(bucket)) { const m = /^(.+?)\|(.+)$/.exec(k); if (m && ms(m[1]) && !/^\d+$/.test(m[2])) delete bucket[k]; }
   }
   const cutoff = localDay(now - KEEP_DAYS * 864e5);
   for (const k of Object.keys(store.days)) if (k < cutoff) delete store.days[k];
