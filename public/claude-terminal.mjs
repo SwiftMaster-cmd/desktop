@@ -2650,6 +2650,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
             if (ev.cwd) { cwdInput.value = ev.cwd; chatPref('cwd', ev.cwd); paintSettings(); }
             if (ev.taskId) root.dataset.taskId = ev.taskId;
           }
+          else if (ev.type === "local_rollover") t.el.append(el("p", "ct-meta ct-rollover", "Continued in a fresh chat to stay fast."));
           else if (ev.type === "system" && ev.session_id) { if (sessionId !== ev.session_id) { sessionId = ev.session_id; handoffUI?.setRoom(sessionId); onIdentity(sessionId); loadSessions(); } }
           else if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta") {
             markSeen(); closeStep(t); current += ev.event.delta.text; t.answer.classList.add("ct-streaming");

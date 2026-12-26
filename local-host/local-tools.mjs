@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgentLaunches } from "./agent-launch.mjs";
 import { resources } from "./resources.mjs";
+import { rollLimit, shouldRoll, recentTurns, handoffPrompt, stripHandoff } from "./chat-rollover.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOME = homedir();
@@ -187,24 +188,26 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     if (input.sessionId && startingSessions.has(input.sessionId)) return json(res, 409, { error: 'Claude is still starting this conversation.', running: true });
     if (input.sessionId) startingSessions.add(input.sessionId);
     const runId = randomUUID();
-    let launch, proc, saver = null;
+    let launch, proc, saver = null, resumeId = input.sessionId ?? null, rolled = null;
     try {
       if (input.sessionId && await isRunning(input.sessionId)) return json(res, 409, { error: 'Claude is still working on this conversation.', running: true });
       const known = input.sessionId ? (await loadSessions()).find(s => s.id === input.sessionId) : null;
       const requestedCwd = await dirOrHome(known?.cwd ?? input.cwd);
-      launch = await launches.prepare({ provider: 'claude', sessionId: input.sessionId, known, prompt, cwd: requestedCwd, mode, runId, isolate: input.isolate === true });
+      // A conversation past the size limit continues in a fresh one with a short handoff (big transcripts make the chat slow).
+      if (resumeId) { const f = await transcriptPath(resumeId); if (await shouldRoll(f, rollLimit(env))) { rolled = { fromId: resumeId, title: known?.title, file: f, turns: await recentTurns(f).catch(() => []) }; resumeId = null; } }
+      launch = await launches.prepare({ provider: 'claude', sessionId: resumeId, known, prompt, cwd: requestedCwd, mode, runId, isolate: input.isolate === true });
       const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--append-system-prompt", REPLY_FORMAT + '\n\n' + launch.instructions];
-      if (input.sessionId) args.push('--resume', input.sessionId);
+      if (resumeId) args.push('--resume', resumeId);
       // Automatic saver: lighter model/effort for light turns and a context cap so long chats don't re-read everything.
       if (input.model && /^[\w.\-\[\]]{1,80}$/.test(input.model)) args.push('--model', input.model);
-      else { saver = await resources()?.costPlan({ surface: 'claude-chat', prompt, sessionId: input.sessionId }).catch(() => null); if (saver?.model) args.push('--model', saver.model); }
+      else { saver = await resources()?.costPlan({ surface: 'claude-chat', prompt, sessionId: resumeId }).catch(() => null); if (saver?.model) args.push('--model', saver.model); }
       if (saver?.effort) args.push('--effort', saver.effort);
       if (saver?.autocompact) args.push('--autocompact', String(saver.autocompact));
       proc = spawnProcess(claudeBin, args, { cwd: launch.workspace.cwd, env: launch.processEnv, stdio: ['pipe', 'pipe', 'pipe'] });
       if (proc.pid) launches.coordination.attachProcess(launch.task.id, proc.pid);
       runs.set(runId, proc);
-      if (input.sessionId) runBySession.set(input.sessionId, runId);
-      resources()?.liveStart(runId, { surface: 'claude-chat', provider: 'claude', label: prompt, model: saver?.model ?? input.model ?? null, sessionId: input.sessionId ?? null });
+      if (resumeId) runBySession.set(resumeId, runId);
+      resources()?.liveStart(runId, { surface: 'claude-chat', provider: 'claude', label: prompt, model: saver?.model ?? input.model ?? null, sessionId: resumeId });
     } catch (e) {
       if (launch) launches.coordination.finish(launch.task.id, 'failed', 'Could not start the assistant process.');
       proc?.kill('SIGINT');
@@ -212,14 +215,15 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     } finally { if (input.sessionId) startingSessions.delete(input.sessionId); }
     const cwd = launch.workspace.cwd;
     runs.set(runId, proc);
-    proc.stdin.end(prompt);
+    proc.stdin.end(rolled ? handoffPrompt(rolled, prompt) : prompt);
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" });
     res.write(JSON.stringify({ type: "local_run", runId, taskId: launch.task.id, cwd, sourceCwd: launch.workspace.sourceCwd, isolated: launch.workspace.isolated, mode, provider: 'claude' }) + "\n");
-    let buf = "", sessionId = input.sessionId ?? null, stderr = "", resultError = false, replyText = "";
+    if (rolled) res.write(JSON.stringify({ type: "local_rollover", from: rolled.fromId }) + "\n");
+    let buf = "", sessionId = resumeId, stderr = "", resultError = false, replyText = "";
     // The run keeps going if the page is closed or refreshed; the reloaded page picks it
     // back up from the transcript. Only the Stop button ends it early.
     const out = (s) => { if (!res.destroyed && !res.writableEnded) res.write(s); };
-    let title = input.title || prompt.slice(0, 80);
+    let title = rolled?.title || input.title || prompt.slice(0, 80);
     if (sessionId) { const prev = (await loadSessions()).find((s) => s.id === sessionId); if (prev?.title) title = prev.title; }
     const remember = async () => {
       const prev = (await loadSessions()).find((s) => s.id === sessionId);
@@ -312,7 +316,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
           let ev; try { ev = JSON.parse(line); } catch { continue; }
           if (ev.isMeta || ev.isSidechain || ev.isCompactSummary) continue;
           const c = ev.message?.content;
-          const text = typeof c === "string" ? c : Array.isArray(c) ? c.find((b) => b.type === "text")?.text ?? "" : "";
+          const text = stripHandoff(typeof c === "string" ? c : Array.isArray(c) ? c.find((b) => b.type === "text")?.text ?? "" : "");
           if (!text.trim() || hidden(text)) continue;
           const clean = text.trim().replace(/\s+/g, " ").slice(0, 80);
           if (!title) { title = clean; cwd = ev.cwd ?? cwd; }
@@ -449,6 +453,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
       const c = ev.message.content;
       const blocks = typeof c === "string" ? [{ type: "text", text: c }] : Array.isArray(c) ? c : [];
       for (const b of blocks) {
+        if (b.type === "text" && ev.type === "user" && b.text) b.text = stripHandoff(b.text);
         if (b.type === "text" && b.text?.trim() && !hidden(b.text)) {
           const last = out.at(-1);
           if (ev.type === "assistant" && last?.role === "assistant" && last.uuid === ev.message.id) last.text += b.text;
