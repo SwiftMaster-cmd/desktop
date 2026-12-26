@@ -7,6 +7,30 @@ import { opsDigest, opsText } from "./health-ops.mjs";
 import { notifyDigest, notifyText, rowText as notifyRow, waitText } from "./ux-notify.mjs";
 
 export const SLOW_FIRST_MS = 8000, SLOW_TOTAL_MS = 90000;
+// Share of visible time the page was frozen (main thread busy ≥50ms at a time): warn / bad.
+export const FROZEN_WARN = 0.05, FROZEN_BAD = 0.15;
+const DEV_NAMES = { iphone: "iPhone", ipad: "iPad", mac: "Mac", linux: "Laptop", windows: "Windows PC", android: "Android", chromebook: "Chromebook" };
+export const deviceName = (dev, kind, shell) => {
+  const base = DEV_NAMES[dev] ?? String(dev).split("-").map((w) => /^\d/.test(w) ? w : w[0]?.toUpperCase() + w.slice(1)).join(" ");
+  return base + (kind === "tv" ? " · TV" : "") + (shell === "webview" ? " · kiosk" : shell === "pwa" ? " · app" : "");
+};
+// Per device: how smooth the page ran. sessions maps a page load to its device row.
+function deviceDigest(rows) {
+  const dev = new Map(), by = new Map();
+  for (const ev of rows) if (ev.code === "h") dev.set(ev.s, ev.v);
+  for (const ev of rows) {
+    if (ev.code !== "p" && ev.code !== "l") continue;
+    const h = dev.get(ev.s), key = h ? deviceName(h[0], h[1], h[2]) : "Unknown device";
+    let x = by.get(key); if (!x) by.set(key, (x = { name: key, kind: h?.[1] ?? "?", cores: h?.[3] ?? -1, mem10: h?.[4] ?? -1, sessions: new Set(), freezes: 0, frozenMs: 0, worstFreeze: 0, slowTaps: 0, worstTap: 0, visibleMs: 0, loads: [] }));
+    x.sessions.add(ev.s);
+    if (ev.code === "p") { const [n, ms, max, slow, worst, vis] = ev.v; x.freezes += n || 0; x.frozenMs += ms || 0; x.worstFreeze = Math.max(x.worstFreeze, max || 0); x.slowTaps += slow || 0; x.worstTap = Math.max(x.worstTap, worst || 0); x.visibleMs += vis || 0; }
+    else if (ev.v[2] > 0) x.loads.push(ev.v[2]);
+  }
+  return [...by.values()].map(({ sessions, loads, ...x }) => {
+    const frozen = x.visibleMs ? Math.min(1, x.frozenMs / x.visibleMs) : null;
+    return { ...x, sessions: sessions.size, frozen, loadP50: pct(loads.sort((p, q) => p - q), 0.5), tone: frozen == null ? "" : frozen >= FROZEN_BAD ? "bad" : frozen >= FROZEN_WARN || x.worstTap >= 500 ? "warn" : "" };
+  }).sort((p, q) => (q.frozen ?? -1) - (p.frozen ?? -1) || q.visibleMs - p.visibleMs);
+}
 // Kit view events → the kit piece the person opened.
 const OPENS = { tile: "board", peek: "board", know: "know", layer: "know", tab: "tabs", row: "rows", ask: "ask", copy: "code" };
 const EXPANDS = { checks: "checks", more: "fold" };
@@ -55,6 +79,9 @@ export function* events(days) {
         else if (code === "e") v = [r[0], r[1], r[2], S(r[3]), r[4] ?? 1];
         else if (code === "t") v = [r[0], r[1], S(r[2]), r[3], r[4]];
         else if (code === "a") v = [S(r[0]), r[1], r[2]];
+        else if (code === "h") v = [S(r[0]), S(r[1]), S(r[2]), ...r.slice(3, 8)];
+        else if (code === "p") v = r.slice(0, 6);
+        else if (code === "l") v = r.slice(0, 3);
         else if (code === "v") { // which values were strings depends on the kind (see VIEW_WORDS in ux-tracker.mjs)
           const what = S(r[1]), rest = r.slice(2);
           v = [S(r[0]), what, ...(what === "render" ? [...rest.slice(0, 3), ...rest.slice(3).map(S)] : ["use", "err", "expand"].includes(what) ? rest.map(S) : rest)];
@@ -74,7 +101,8 @@ export function digest(days, { before = [], screens = [], ops = null, notify = n
   let renders = 0, renderFails = 0, kitErrors = 0, tapCount = 0;
   const firstScreen = (s, name) => { if (!started.has(s)) { started.add(s); bump(visits, name); } };
   const view = (id) => { let x = views.get(id); if (!x) views.set(id, (x = { pieces: new Set(), opened: new Set() })); return x; };
-  for (const ev of events(days)) {
+  const all = [...events(days)];
+  for (const ev of all) {
     const [a, b, c, d, e] = ev.v; sessions.add(ev.s);
     if (ev.code === "c") { tapCount++; bump(taps, a); }
     else if (ev.code === "r") bump(rage, a);
@@ -117,6 +145,7 @@ export function digest(days, { before = [], screens = [], ops = null, notify = n
     ops: ops ? opsDigest(ops, now) : null,
     notify: notify ? notifyDigest(notify, now) : null,
     local: local && local.series ? local : null,
+    devices: deviceDigest(all),
   };
 }
 
@@ -140,6 +169,7 @@ export function digestText(d, title) {
   const t = d.turns;
   list(`Chat turns (${t.count}; first output p50 ${sec(t.p50)}, p90 ${sec(t.p90)}; ${t.slowCount} slow)`, t.slow.map((x) => `${new Date(x.at).toLocaleString()}  first ${x.first < 0 ? "none" : sec(x.first)}  total ${sec(x.total)}  ${x.end}`));
   list(`Kit pieces opened / shown (${d.kit.renders} views, ${d.kit.renderFails} failed, ${d.kit.errors} errors)`, d.kit.pieces.map((x) => `${String(x.opened).padStart(5)} / ${String(x.shown).padEnd(5)} ${x.piece}`));
+  list(`Devices (frozen share of visible time · worst tap · load)`, (d.devices ?? []).map((x) => `${x.frozen == null ? "  –" : String(Math.round(100 * x.frozen)).padStart(3) + "%"}  ${sec(x.worstTap).padStart(6)}  ${sec(x.loadP50).padStart(6)}  ${x.name} (${x.sessions} visits, ${x.freezes} freezes, ${x.slowTaps} slow taps)`));
   list(`Not tracked yet (${d.gaps.length})`, d.gaps.map((x) => `${x.area}: ${x.what}`));
   return L.join("\n");
 }
@@ -201,7 +231,16 @@ export function renderBoard(host, d, doc = host.ownerDocument) {
       head(b, "Replies"); b.append(bars(Object.entries(L.replies.byWho).map(([w, n]) => [w === "owner-local" || w === "_owner-local" ? "You" : w.split("-")[0], String(n), n]), Math.max(1, ...Object.values(L.replies.byWho))));
       b.append(el("p", "muted uxd-note", [L.model, L.firstTokenMs?.p50 != null ? `first words in ~${Math.round(L.firstTokenMs.p50 / 100) / 10}s (p50), ${Math.round((L.firstTokenMs.p90 ?? 0) / 100) / 10}s (p90)` : null, `${L.errors.week} errors this week`, `${L.uptime.checks} health checks`].filter(Boolean).join(" · ")));
     });
-  grid.append(ops, local, notify,
+  const D = d.devices ?? [], worst = D[0];
+  const devices = tile("devices", "Devices", worst?.frozen != null ? `${Math.round(100 * worst.frozen)}%` : D.length ? String(D.length) : "–",
+    !D.length ? "not recorded yet" : worst?.frozen != null ? `frozen · ${worst.name}` : `${D.length} device${D.length === 1 ? "" : "s"}`,
+    D.some((x) => x.tone === "bad") ? "bad" : D.some((x) => x.tone === "warn") ? "warn" : "", (b) => {
+      if (!D.length) { b.append(el("p", "muted", "Nothing recorded yet. Each device records how smooth the page runs while it's open.")); return; }
+      head(b, "Frozen share of screen time"); b.append(bars(D.map((x) => [x.name, x.frozen == null ? "–" : `${Math.round(100 * x.frozen)}%`, x.frozen ?? 0, x.tone === "bad"]), Math.max(0.2, ...D.map((x) => x.frozen ?? 0))));
+      head(b, "Slowest tap"); b.append(bars(D.map((x) => [x.name, x.worstTap ? `${fmtMs(x.worstTap)} · ${x.slowTaps} slow` : "–", x.worstTap, x.worstTap >= 500]), Math.max(500, ...D.map((x) => x.worstTap))));
+      b.append(el("p", "muted uxd-note", D.map((x) => `${x.name}: ${x.sessions} visit${x.sessions === 1 ? "" : "s"}, ${fmtMs(x.visibleMs)} on screen${x.loadP50 != null ? `, loads in ${fmtMs(x.loadP50)}` : ""}${x.cores > 0 ? `, ${x.cores} cores` : ""}${x.mem10 > 0 ? `, ${x.mem10 / 10} GB` : ""}`).join(" · ")));
+    });
+  grid.append(ops, devices, local, notify,
     tile("taps", "Taps", String(d.taps), `${d.sessions} session${d.sessions === 1 ? "" : "s"}`, "", (b) => {
       head(b, "Most used"); b.append(bars(e.most.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most)));
       if (e.least.length) { head(b, "Least used"); b.append(bars(e.least.map((x) => [elName(x.id), String(x.n), x.n]), max(e.most))); } }),

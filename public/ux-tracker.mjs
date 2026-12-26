@@ -19,6 +19,13 @@
 //   v [dt,"v",view,what,...]                kit view (view = random id per view):
 //      render ok(1/0) ms errors ...pieces · use piece (first used after render) · err name hash · tile i / peek i (-1 = "+N more")
 //      know layer · layer i · tab i · row i · expand checks|more · ask i of · copy
+// Device and speed (no per-element wiring; only model/kind words and timings):
+//   h [dt,"h",dev,kind,shell,cores,mem10,w,h,dpr10]  once per page load: dev e.g. pixel-10 | iphone | linux | mac (index),
+//                                           kind phone|tablet|laptop|tv, shell chrome|webview|pwa|safari|firefox|edge (index),
+//                                           CPU cores, device memory GB ×10 (-1 unknown), screen CSS px, devicePixelRatio ×10
+//   p [dt,"p",freezes,freezeMs,worstFreeze,slowTaps,worstTap,visibleMs]  since the previous p: main-thread freezes
+//                                           (long animation frames / long tasks ≥50ms), taps whose next paint took ≥200ms
+//   l [dt,"l",ttfb,domReady,load]           page load timings in ms (navigation timing)
 
 export const RAGE_TAPS = 3, RAGE_MS = 1000, DEAD_MS = 600;
 export const INTERACTIVE = "button,a[href],summary,label,select,input,textarea,[role=button],[role=tab],[role=link],[role=menuitem],[role=option],[role=switch],[role=checkbox],[data-view],[data-ux],[tabindex]:not([tabindex='-1'])";
@@ -27,6 +34,24 @@ export const PRIVATE = "[contenteditable],input,textarea,select,.ct-msg,.ct-user
 export const NO_DEAD = "input,textarea,select,[contenteditable],a[target],label,option";
 
 export const EVENT_CODES = new Set(["t", "a", "v"]);
+export const SLOW_TAP_MS = 200;
+const word = (x) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+// Which device this is, from what the browser tells about itself. model: Android's model name via client hints (Chrome only).
+export function deviceInfo(nav = globalThis.navigator, win = globalThis.window, model = "") {
+  const ua = String(nav?.userAgent ?? ""), sw = win?.screen?.width ?? 0, sh = win?.screen?.height ?? 0, short = Math.min(sw, sh) || Math.min(win?.innerWidth ?? 0, win?.innerHeight ?? 0);
+  const touch = (nav?.maxTouchPoints ?? 0) > 0 || Boolean(win?.matchMedia?.("(pointer:coarse)")?.matches);
+  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && touch);
+  const os = /Android/.test(ua) ? "android" : /iPhone/.test(ua) ? "iphone" : ipad ? "ipad" : /Mac OS X|Macintosh/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /CrOS/.test(ua) ? "chromebook" : /Linux/.test(ua) ? "linux" : "other";
+  const fromUa = os === "android" ? (ua.match(/Android [\d.]+; ([^;)]+?)(?: Build\/|\))/)?.[1] ?? "") : "";
+  const m = word(model || (fromUa && fromUa !== "K" ? fromUa : ""));
+  const dev = m || os;
+  const kind = (win?.innerWidth ?? 0) > 1920 && !touch ? "tv" : touch && short && short < 600 ? "phone" : touch && !["mac", "windows", "linux"].includes(os) ? "tablet" : "laptop";
+  const shell = /; wv\)/.test(ua) || (os === "android" && /Version\/[\d.]+/.test(ua)) ? "webview"
+    : win?.matchMedia?.("(display-mode: standalone)")?.matches || nav?.standalone ? "pwa"
+    : /Edg\//.test(ua) ? "edge" : /Firefox\//.test(ua) ? "firefox" : /Chrome\/|CriOS/.test(ua) ? "chrome" : /Safari\//.test(ua) ? "safari" : "other";
+  const num = (x, k = 1) => Number.isFinite(x) ? Math.round(x * k) : -1;
+  return { dev, kind, shell, cores: num(nav?.hardwareConcurrency), mem10: num(nav?.deviceMemory, 10), w: num(sw), h: num(sh), dpr10: num(win?.devicePixelRatio, 10) };
+}
 const hash = (s) => { let h = 2166136261; for (const ch of String(s)) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
 const pad = (n) => String(n).padStart(2, "0");
 export const dayNs = (d) => `ux-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -79,6 +104,7 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
   const session = Math.floor(Math.random() * 36 ** 6).toString(36);
   let batch = null, queue = [], screen = null, shownAt = null, spent = 0, lastMut = 0, part = 1, sending = null, timer = null, stopped = false;
   const taps = new Map(), rage = { id: null, ev: null, last: 0 }, errs = new Map();
+  const perf = { n: 0, ms: 0, max: 0, slow: 0, worst: 0, spent: 0, shown: doc?.visibilityState === "hidden" ? null : now() };
   try { part = Number(win?.localStorage?.getItem("ux-part:" + dayNs(new Date(now())))) || 1; } catch {}
 
   const fresh = () => ({ s: session, t: now(), i: [], e: [] });
@@ -130,8 +156,16 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
     errs.set(key, push("e", kind, name, h, ix(at || "?"), 1));
   }
 
+  // Speed since the last batch, added straight into the batch (not via push, which can itself flush).
+  function perfRow() {
+    const t = now(), vis = Math.round(perf.spent + (perf.shown == null ? 0 : t - perf.shown));
+    if (!perf.n && !perf.slow && vis < 1000) return;
+    batch ??= fresh(); batch.e.push([Math.max(0, t - batch.t), "p", perf.n, Math.round(perf.ms), Math.round(perf.max), perf.slow, Math.round(perf.worst), vis]);
+    Object.assign(perf, { n: 0, ms: 0, max: 0, slow: 0, worst: 0, spent: 0, shown: perf.shown == null ? null : t });
+  }
   async function flush({ keepalive = false } = {}) {
     if (timer) { clearTimer(timer); timer = null; }
+    if (!stopped || keepalive) perfRow();
     if (batch?.e.length) { queue.push(batch); batch = null; }
     if (queue.length > 30) queue = queue.slice(-30);
     if (sending || !queue.length) return sending;
@@ -154,8 +188,8 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
     flush({ keepalive: true });
   }
   function onVisibility() {
-    if (doc.visibilityState === "hidden") pause();
-    else if (shownAt == null) shownAt = now();
+    if (doc.visibilityState === "hidden") { if (perf.shown != null) { perf.spent += now() - perf.shown; perf.shown = null; } pause(); }
+    else { if (shownAt == null) shownAt = now(); if (perf.shown == null) perf.shown = now(); }
   }
 
   const listeners = [];
@@ -172,6 +206,20 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
   }
   setScreen(getScreen());
 
+  // Freezes and slow taps from the browser's own timing (Chrome: long animation frames; Firefox/Safari: what they support).
+  const observers = [];
+  const watch = (type, fn, extra = {}) => { try { if (!win?.PerformanceObserver?.supportedEntryTypes?.includes(type)) return false; const o = new win.PerformanceObserver((l) => { if (!stopped) l.getEntries().forEach(fn); }); o.observe({ type, buffered: type === "navigation", ...extra }); observers.push(o); return true; } catch { return false; } };
+  const freeze = (e) => { if (e.duration < 50) return; perf.n++; perf.ms += e.duration; perf.max = Math.max(perf.max, e.duration); };
+  if (!watch("long-animation-frame", freeze)) watch("longtask", freeze);
+  watch("event", (e) => { if (!/^(pointerup|click|keydown)$/.test(e.name) || e.duration < SLOW_TAP_MS) return; perf.slow++; perf.worst = Math.max(perf.worst, e.duration); }, { durationThreshold: 104 });
+  let loaded = false;
+  const loadRow = (e) => { if (loaded || !(e.loadEventEnd > 0)) return; loaded = true; push("l", Math.round(e.responseStart), Math.round(e.domContentLoadedEventEnd), Math.round(e.loadEventEnd)); };
+  if (!watch("navigation", loadRow)) on(win, "load", () => setTimer(() => { const n = win?.performance?.getEntriesByType?.("navigation")?.[0]; if (n) loadRow(n); }, 0));
+  // Which device: once per page load (Chrome on Android adds the exact model, e.g. Pixel 10, a moment later).
+  const deviceRow = (model) => { if (stopped) return; const d = deviceInfo(win?.navigator, win, model); push("h", ix(d.dev), ix(d.kind), ix(d.shell), d.cores, d.mem10, d.w, d.h, d.dpr10); };
+  const hints = win?.navigator?.userAgentData;
+  if (hints?.mobile && hints.getHighEntropyValues) hints.getHighEntropyValues(["model"]).then((v) => deviceRow(v?.model), () => deviceRow()); else deviceRow();
+
   // A structured event (see EVENT_CODES above): short id-like strings are indexed, numbers rounded, anything else dropped.
   function event(code, ...vals) {
     if (stopped || !EVENT_CODES.has(code)) return;
@@ -183,7 +231,7 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
     screen: setScreen,
     event,
     flush,
-    stop() { stopped = true; listeners.forEach((f) => f()); observer?.disconnect(); return flush({ keepalive: true }); },
+    stop() { perfRow(); stopped = true; listeners.forEach((f) => f()); observer?.disconnect(); observers.forEach((o) => o.disconnect()); return flush({ keepalive: true }); },
     get pending() { return (batch?.e.length ?? 0) + queue.reduce((n, b) => n + b.e.length, 0); },
     _batch: () => batch,
   };

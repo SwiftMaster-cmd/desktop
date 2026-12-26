@@ -48,3 +48,17 @@ test("an error not seen before the window is new; junk entries are skipped", () 
 test("dayList walks back across months", () => {
   assert.deepEqual(dayList(new Date(2026, 11, 2), 3), ["2026-11-30", "2026-12-01", "2026-12-02"]);
 });
+
+test("devices: frozen share, slowest tap and load per device; worst device first", async () => {
+  const { digest, digestText, deviceName } = await import("../public/ux-digest.mjs");
+  const I = ["pixel-10", "phone", "webview", "linux", "laptop", "firefox"];
+  const day = { date: "2026-12-26", data: [{ h12: [
+    { s: "a", t: 1, i: I, e: [[0, "h", 0, 1, 2, 8, 80, 412, 915, 26], [10, "l", 300, 2400, 4100], [20, "p", 12, 9000, 1400, 3, 760, 60000]] },
+    { s: "a", t: 70000, i: I, e: [[0, "p", 2, 1000, 300, 0, 0, 40000]] },
+    { s: "b", t: 1, i: I, e: [[0, "h", 3, 4, 5, 16, -1, 2560, 1440, 10], [5, "p", 1, 600, 600, 0, 0, 120000]] },
+  ] }] };
+  const d = digest([day]);
+  assert.deepEqual(d.devices.map((x) => [x.name, Math.round(100 * x.frozen), x.worstTap, x.loadP50, x.tone]), [["Pixel 10 · kiosk", 10, 760, 4100, "warn"], ["Laptop", 1, 0, null, ""]]);
+  assert.equal(deviceName("iphone", "phone", "safari"), "iPhone");
+  assert.match(digestText(d, "Day"), /10%.*Pixel 10 · kiosk/);
+});

@@ -79,9 +79,9 @@ const b = mountAccountLinking({ root: document.getElementById("al-b"), previewEl
 await a.refresh(); await b.refresh();${CL}`,
   "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
 <script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
-const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance"];
+const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance", "pixel-10", "phone", "webview"];
 const e = [[0, "c", 1], [1, "c", 1], [2, "c", 1], [3, "r", 1, 4], [4, "d", 3], [5, "c", 3], [6, "c", 4], [7, "c", 5], [8, "c", 15], [9, "c", 17], [10, "n", 0, 2, 64000], [11, "n", 2, 18, 920000], [12, "e", "err", "TypeError", "k2j", 6, 3], [13, "e", "rej", "AbortError", "p0q", 6, 1],
-  [20, "t", 1300, 9000, 7, 0, 0], [21, "t", 14500, 62000, 7, 1, 0], [22, "t", -1, 4000, 16, 0, 0], [30, "v", 8, 9, 1, 50, 0, 10, 11, 13, 14], [31, "v", 8, 12, 0], [40, "s", 18, 30000]];
+  [20, "t", 1300, 9000, 7, 0, 0], [21, "t", 14500, 62000, 7, 1, 0], [22, "t", -1, 4000, 16, 0, 0], [30, "v", 8, 9, 1, 50, 0, 10, 11, 13, 14], [31, "v", 8, 12, 0], [40, "s", 18, 30000], [41, "h", 19, 20, 21, 8, 80, 412, 915, 26], [42, "l", 300, 2400, 4100], [43, "p", 12, 9000, 1400, 3, 760, 60000]];
 const N = Date.now(), Hr = 36e5, opsRow = (at, outdated) => ({ at, src: { onepay: { t: at - 40 * Hr, s: "reauthorization-required" }, health: { t: at - 2 * Hr }, icloud: { t: at - Hr, s: "connected" }, hub: { t: at - 6e4, s: "running" } },
   job: { overnight: { t: at - 9 * Hr, ok: true, r: "1 shipped, 1 blocked" }, codex: { t: at - 0.4 * Hr, ok: true, r: "no change" }, checkins: { t: at - 85 * Hr, ok: false, r: "0 of 3 due today" }, reload: { t: at - 5 * Hr, ok: true, r: "restarted when idle" } },
   ins: { outdated }, q: { claude: { h5: 33, wk: 42 }, codex: { h5: 0, wk: 100, lim: true } } });
@@ -90,7 +90,7 @@ const td = new Date(N), today = td.getFullYear() + "-" + String(td.getMonth() + 
 const notify = { [today]: [...rep(9, S("chat", "", 1)), ...rep(6, ev("chat", "o", 9e4)), ev("chat", "a", 4000), ...rep(7, S("nudge", "spend")), ...rep(5, ev("nudge", "x", 6e4, "spend")), ...rep(4, S("nudge", "sleep")), ev("nudge", "o", 3e5, "sleep"),
   ...rep(6, S("shift", "before")), ...rep(3, S("checkin", "evening")), ...rep(2, ev("checkin", "o", 12e5, "evening"))] };
 const local = { days: 7, replies: { day: 4, week: 21, byWho: { "_owner-local": 15, "friend-example-com": 6 } }, errors: { day: 0, week: 1 }, tokPerSec: { avg: 9.5, p50: 9.4, last: 9.8 }, firstTokenMs: { p50: 2100, p90: 6400 }, uptime: { day: 96.5, week: 92.1, checks: 1900 }, vram: { last: 0.5, avg: 0.5 }, model: "qwen3.5:4b", up: true, series: [["12-05",null,null],["12-06",null,null],["12-07",6.1,80],["12-08",6.3,91],["12-09",8.9,100],["12-10",9.5,96],["12-11",9.8,100]].map(([d,t,u]) => ({ day: "2026-" + d, replies: t ? 3 : 0, tokPerSec: t, uptime: u })) }; const d = digest([{ date: "today", data: [{ h10: [{ s: "a", t: T, i: I, e }] }] }], { ops, notify, local, screens: [{ view: "home", name: "Home" }, { view: "claude", name: "Claude" }, { view: "finance", name: "Finances" }, { view: "photos", name: "Photos" }, { view: "radar", name: "Discovery Radar" }] });
-const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true; g.querySelector('[data-ux="usage:notify"]').open = true;${CL}`,
+const g = renderBoard(document.getElementById("ux-digest"), d); g.querySelector('[data-ux="usage:errors"]').open = true; g.querySelector('[data-ux="usage:kit"]').open = true; g.querySelector('[data-ux="usage:ops"]').open = true; g.querySelector('[data-ux="usage:notify"]').open = true; g.querySelector('[data-ux="usage:devices"]').open = true;${CL}`,
 };
 const WIDTHS = [[390, 760], [900, 700]];
 
@@ -222,7 +222,7 @@ const probe = `(${function () {
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];
-    if (!g || tiles.length !== 11) bad.push(`usage board has ${tiles.length} tiles (want 11)`);
+    if (!g || tiles.length !== 12) bad.push(`usage board has ${tiles.length} tiles (want 12)`);
     else { const gr = g.getBoundingClientRect(), cols = getComputedStyle(g).gridTemplateColumns.split(" ").length, want = vw <= 650 ? 2 : 4;
       if (cols !== want) bad.push(`usage board has ${cols} columns at ${vw}px (want ${want})`);
       if (gr.right > vw + 1 || g.scrollWidth > g.clientWidth + 1) bad.push("usage board overflows sideways");

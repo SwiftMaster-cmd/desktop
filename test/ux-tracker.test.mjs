@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as DEV from "../public/ux-tracker.mjs";
 import { createTracker, elementId, cleanLabel, dayNs, hourKey, INTERACTIVE, PRIVATE, NO_DEAD } from "../public/ux-tracker.mjs";
 
 // Minimal DOM stand-ins: an element answers closest()/matches() for the tracker's own selectors from flags.
@@ -20,7 +21,8 @@ function rig({ status = 200 } = {}) {
   const tap = (target) => handlers.click({ target });
   return { tr, sent, tap, advance, doc, handlers, wh, get now() { return t; } };
 }
-const events = (b) => b.e.map(([, c, ...r]) => [c, ...r.map((x, k) => (typeof x === "number" && ["c", "d", "r"].includes(c) && k === 0) || (c === "n" && k < 2) || (c === "s" && k === 0) ? b.i[x] : x)]);
+// Device/speed rows (h, p, l) have their own tests below.
+const events = (b) => b.e.filter(([, c]) => !["h", "p", "l"].includes(c)).map(([, c, ...r]) => [c, ...r.map((x, k) => (typeof x === "number" && ["c", "d", "r"].includes(c) && k === 0) || (c === "n" && k < 2) || (c === "s" && k === 0) ? b.i[x] : x)]);
 
 test("labels drop digits, money, emails and sentences", () => {
   assert.equal(cleanLabel("Send"), "Send");
@@ -100,7 +102,7 @@ test("a full day namespace (413) spills to -2; offline keeps the batch for the n
   r.tap(el("button", { text: "A" })); await r.tr.flush();
   assert.deepEqual(r.sent.map((s) => s.ns.slice(-2)), [r.sent[0].ns.slice(-2), "-2"]);
   const off = rig({ status: 0 }); off.tap(el("button", { text: "B" })); await off.tr.flush();
-  assert.equal(off.tr.pending, 1);
+  assert.equal(off.tr.pending, 2); // the tap + this page's device row
 });
 
 test("100 events flush on their own; a batch stays well under the store's per-entry budget", async () => {
@@ -109,4 +111,41 @@ test("100 events flush on their own; a batch stays well under the store's per-en
   await r.tr.flush();
   assert.ok(r.sent.length >= 1);
   assert.ok(JSON.stringify(r.sent[0].value).length < 4000, JSON.stringify(r.sent[0].value).length);
+});
+
+test("device row: Pixel model from client hints, kiosk web view, laptop and TV", () => {
+  const { deviceInfo } = DEV;
+  const phone = { screen: { width: 412, height: 915 }, innerWidth: 412, innerHeight: 800, devicePixelRatio: 2.625, matchMedia: (q) => ({ matches: q === "(pointer:coarse)" }) };
+  const chromeUa = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Mobile Safari/537.36";
+  assert.deepEqual(deviceInfo({ userAgent: chromeUa, maxTouchPoints: 5, hardwareConcurrency: 8, deviceMemory: 8 }, phone, "Pixel 10"),
+    { dev: "pixel-10", kind: "phone", shell: "chrome", cores: 8, mem10: 80, w: 412, h: 915, dpr10: 26 });
+  assert.equal(deviceInfo({ userAgent: chromeUa, maxTouchPoints: 5 }, phone).dev, "android"); // reduced UA, no hint: just the OS
+  const wv = "Mozilla/5.0 (Linux; Android 16; Pixel 10 Build/BD1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0 Mobile Safari/537.36";
+  const k = deviceInfo({ userAgent: wv, maxTouchPoints: 5 }, phone);
+  assert.equal(k.dev, "pixel-10"); assert.equal(k.shell, "webview");
+  const ip = deviceInfo({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", maxTouchPoints: 5 }, { ...phone, screen: { width: 393, height: 852 } });
+  assert.deepEqual([ip.dev, ip.kind, ip.shell, ip.mem10], ["iphone", "phone", "safari", -1]);
+  const lap = { screen: { width: 2560, height: 1440 }, innerWidth: 1280, innerHeight: 700, devicePixelRatio: 1, matchMedia: () => ({ matches: false }) };
+  const fx = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+  assert.deepEqual([deviceInfo({ userAgent: fx }, lap).kind, deviceInfo({ userAgent: fx }, lap).shell, deviceInfo({ userAgent: fx }, lap).dev], ["laptop", "firefox", "linux"]);
+  assert.equal(deviceInfo({ userAgent: fx }, { ...lap, innerWidth: 2560 }).kind, "tv");
+});
+
+test("speed rows: freezes and slow taps add up per batch with visible time; load timings once", async () => {
+  let t = Date.UTC(2026, 11, 7, 15), sent = [], obs = {};
+  class PO { constructor(f) { this.f = f; } observe({ type }) { obs[type] = this.f; } disconnect() {} static supportedEntryTypes = ["long-animation-frame", "event", "navigation"]; }
+  const doc = { visibilityState: "visible", documentElement: {}, addEventListener() {}, removeEventListener() {} };
+  const win = { PerformanceObserver: PO, navigator: { userAgent: "Firefox/140.0 X11; Linux", hardwareConcurrency: 4 }, screen: { width: 1920, height: 1080 }, innerWidth: 1200, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false }) };
+  const tr = createTracker({ doc, win, now: () => t, send: async (b) => { sent.push(b); return 200; }, setTimer: () => 0, clearTimer() {} });
+  const feed = (type, list) => obs[type]({ getEntries: () => list });
+  feed("long-animation-frame", [{ duration: 30 }, { duration: 120 }, { duration: 900 }]);
+  feed("event", [{ name: "pointerup", duration: 480 }, { name: "click", duration: 150 }, { name: "pointermove", duration: 900 }]);
+  feed("navigation", [{ responseStart: 80.4, domContentLoadedEventEnd: 900, loadEventEnd: 1500 }]);
+  feed("navigation", [{ responseStart: 1, domContentLoadedEventEnd: 1, loadEventEnd: 1 }]);
+  t += 60000; await tr.flush();
+  const b = sent[0].value, rows = (c) => b.e.filter((e) => e[1] === c).map((e) => e.slice(2));
+  assert.deepEqual(rows("p"), [[2, 1020, 900, 1, 480, 60000]]);
+  assert.deepEqual(rows("l"), [[80, 900, 1500]]);
+  const h = rows("h")[0]; assert.deepEqual([b.i[h[0]], b.i[h[1]], b.i[h[2]], h[3]], ["linux", "laptop", "firefox", 4]);
+  t += 500; await tr.flush(); assert.equal(sent.length, 1); // nothing new and under a second visible: no empty row
 });
