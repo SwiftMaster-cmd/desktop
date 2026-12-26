@@ -19,7 +19,8 @@ export function watchAccessError(req, owner) {
   const a = String(req.socket?.remoteAddress ?? "");
   if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(a)) return "Local access only.";
   if (req.headers["x-forwarded-for"] && (!owner || String(req.headers["tailscale-user-login"] ?? "").toLowerCase() !== owner.toLowerCase())) return "Only the owner's Tailscale login can sync a watch.";
-  if (String(req.headers[WATCH_SOURCE_HEADER] ?? "").toLowerCase() !== "samsung-health") return `Add the header ${WATCH_SOURCE_HEADER}: samsung-health in the HC Webhook app.`;
+  // HC Webhook's QR setup can only add X-Api-Key, so that header works too. It isn't a secret: identity comes from Tailscale.
+  if (![req.headers[WATCH_SOURCE_HEADER], req.headers["x-api-key"]].some((v) => String(v ?? "").toLowerCase() === "samsung-health")) return `Add the header ${WATCH_SOURCE_HEADER}: samsung-health in the HC Webhook app.`;
   return null;
 }
 

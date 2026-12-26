@@ -40,6 +40,7 @@ test("only the owner's Tailscale login (or the laptop) with the source header ca
   const req = (headers, ip = "127.0.0.1") => ({ headers, socket: { remoteAddress: ip } });
   const ok = { "x-desktop-source": "samsung-health" };
   assert.equal(watchAccessError(req(ok), "me@x"), null);
+  assert.equal(watchAccessError(req({ "x-api-key": "samsung-health" }), "me@x"), null, "the QR setup's header works");
   assert.equal(watchAccessError(req({ ...ok, "x-forwarded-for": "100.1.1.1", "tailscale-user-login": "me@x" }), "me@x"), null);
   assert.match(watchAccessError(req({ ...ok, "x-forwarded-for": "100.1.1.1", "tailscale-user-login": "other@x" }), "me@x"), /owner/);
   assert.match(watchAccessError(req({ ...ok, "cf-ray": "1" }), "me@x"), /Tailscale/);
