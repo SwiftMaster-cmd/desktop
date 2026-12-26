@@ -77,6 +77,9 @@ const pState = summarizeAuthProviders({ uid: "u2", email: "kiosk@example.com", p
 const a = mountAccountLinking({ root: document.getElementById("al-a"), previewEl: document.getElementById("prev-a"), getState: async () => gState, linkGoogle: async () => gState, linkPassword: async () => gState, updatePassword: async () => gState });
 const b = mountAccountLinking({ root: document.getElementById("al-b"), previewEl: document.getElementById("prev-b"), getState: async () => pState, linkGoogle: async () => pState, linkPassword: async () => pState, updatePassword: async () => pState });
 await a.refresh(); await b.refresh();${CL}`,
+  // Lite mode with the real module + real CSS: motion off everywhere, the working orbit light kept (owner likes it).
+  "lite-real": `<div class="ct-compose ct-working" id="lite-compose" style="height:60px;position:relative"></div><div id="lite-spin" style="animation:ct-orbit 1s linear infinite;width:20px;height:20px;background:#555"></div>
+<script type="module">import { startLiteMode } from "/lite-mode.mjs"; localStorage.setItem("lite-mode", JSON.stringify({ on: true, forced: true })); startLiteMode();${CL}`,
   "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
 <script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
 const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance", "pixel-10", "phone", "webview"];
@@ -219,6 +222,12 @@ const probe = `(${function () {
       const r = card.getBoundingClientRect();
       if (r.right > vw + 1 || card.scrollWidth > card.clientWidth + 1) bad.push("account-linking card overflows sideways at " + vw + "px");
     }
+  }
+  if (document.body.dataset.scenario === "lite-real") {
+    const on = document.documentElement.classList.contains("lite");
+    if (!on) bad.push("lite class not applied by the real module");
+    if (getComputedStyle(document.getElementById("lite-spin")).animationName !== "none") bad.push("lite: animations still run");
+    if (getComputedStyle(document.getElementById("lite-compose"), "::before").animationName !== "ct-orbit") bad.push("lite: working orbit light was turned off");
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];

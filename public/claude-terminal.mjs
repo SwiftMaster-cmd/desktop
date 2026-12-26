@@ -20,7 +20,7 @@ const MIC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
 // Show/hide with a short exit animation (.ct-leaving), honoring reduced motion.
-const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("lite"); // lite: see lite-mode.mjs
 function reveal(node, open) {
   clearTimeout(node._leaveTimer);
   if (open) { node.classList.remove("ct-leaving"); node.hidden = false; return; }

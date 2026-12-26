@@ -44,7 +44,8 @@ let mobileShell;
 import { mountOrganizer } from "./organizer.mjs";
 let organizerUI;
 import { mountPeople } from "./people.mjs";
-import { startUxTracker } from "./ux-tracker.mjs";
+import { startUxTracker, uxEvent } from "./ux-tracker.mjs";
+import { startLiteMode } from "./lite-mode.mjs";
 import { digest as uxDigest, renderBoard as renderUxBoard, dayList as uxDays } from "./ux-digest.mjs";
 import { NS as OPS_NS, collectLocal as opsLocal, collectApi as opsApi, writePart as opsWrite } from "./health-ops.mjs";
 import { NS as NOTIFY_NS, armAct, takeParam as takeNotifyParam, oldKeys as notifyOldKeys } from "./ux-notify.mjs";
@@ -287,7 +288,8 @@ async function openDesktop() {
   mobileShell?.setAuthenticated(true);
   heartbeatUI?.start();
   accountLinkingUI?.refresh();
-  uxTracker ??= startUxTracker(() => state.view); // taps, screen time, errors, rage/dead taps → /local/store ux-*
+  uxTracker ??= startUxTracker(() => state.view);
+  liteMode ??= startLiteMode({ onChange: (on, why) => { if (on && why !== "saved") uxEvent("a", "lite-on", Math.round(100 * why.frozenMs / why.visibleMs), 0); } }); // slow device → lite (no AI) // taps, screen time, errors, rage/dead taps → /local/store ux-*
   $("#password").value = "";
   $("#confirm-password").value = "";
   if(state.view === "analytics")$("#refresh-stats").click();
@@ -297,7 +299,7 @@ async function reload() {
   state.items = result.items;
   render();
 }
-let uxTracker = null;
+let uxTracker = null, liteMode = null;
 const knownViews = new Set([...registeredViews,...workspaces.map(s=>s.name)]);
 const viewScroll = new Map();
 // Switching assistants inside the chat keeps the page's own view in step, so a refresh reopens the assistant you were on (it used to snap back to the last Codex/Antigravity page).

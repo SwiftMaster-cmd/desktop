@@ -1,5 +1,5 @@
 // Shared escaped Markdown/widget renderer for the private and People chat surfaces.
-const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("lite"); // lite: see lite-mode.mjs
 // ---------- Rich message rendering ----------
 // Safe by construction: every piece of text is escaped first, then a small set of formats is added back.
 // Understands: tiers (## Should know / ## Can know), lists (labels, steps, tasks), code, tables,

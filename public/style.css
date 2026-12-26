@@ -5747,3 +5747,7 @@ html[data-tv],html[data-tv] *{cursor:none!important;}
 .account-link-status { margin: 0 !important; font-size: .88rem; font-weight: 500; color: var(--text) !important; }
 .account-link-status[data-tone="ok"] { color: var(--action) !important; }
 .account-link-status[data-tone="error"] { color: var(--danger, #e5604d) !important; }
+
+/* Lite mode (lite-mode.mjs): a device that measured itself as freezing drops motion, blur and glow work. The working orbit stays. */
+html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;scroll-behavior:auto!important}
+html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite!important}
