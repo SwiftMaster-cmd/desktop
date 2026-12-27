@@ -145,6 +145,7 @@ async function manage(r) {
   const { rank, loadRecords } = await import("./trading-methods.mjs");
   const lab = await import("./trading-lab.mjs");
   spawnSync(process.execPath, [join(import.meta.dirname, "kalshi-backtest/backfill.mjs"), "1", "1"], { timeout: 900000, stdio: "ignore" }); // fresh settled paths
+  try { const { refreshSpot } = await import("./kalshi-backtest/spot-cache.mjs"); await refreshSpot({ hours: 6 }); } catch {} // minute spot for fair-value replays
   const long = loadRecords({ since: now - 14 * DAY }), changes = readJsonl(CHANGES);
   let picks = {}; try { picks = JSON.parse(fs.readFileSync(PICKS, "utf8")); } catch {}
   const regime = lab.marketType(long, now, picks._type?.label);
