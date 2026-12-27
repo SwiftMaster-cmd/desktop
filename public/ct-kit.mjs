@@ -813,10 +813,25 @@ export function kitMain() {
         else { if (np) np.hidden = true; body.hidden = false; find.hidden = false; }
         if (mini) mini.hidden = on;
       };
+      // Lock screen / Control Center: song name, cover and next/previous instead of ±10s. Set here and mirrored by the page (phones read either).
+      const ms = navigator.mediaSession;
+      const tellPage = (m) => parent.postMessage({ ctView: ID, musicMeta: m }, "*");
+      const nowPlaying = (s) => {
+        const meta = { id: s.id, title: s.title || "", artist: s.artist || "", album: s.album || "", art: s.art || "" };
+        tellPage(meta);
+        if (!ms || typeof MediaMetadata === "undefined") return;
+        const put = (src) => { try { ms.metadata = new MediaMetadata({ title: meta.title, artist: meta.artist, album: meta.album, artwork: src ? [{ src, sizes: "512x512" }] : [] }); } catch {} };
+        put(""); if (s.art) art(document.createElement("i"), s.art)?.then((u) => { if (cur()?.id === s.id) put(u); }, () => {});
+      };
+      const act = (op) => { if (op === "next") return go(nextIdx()); if (op === "prev") return audio.currentTime > 4 ? (audio.currentTime = 0) : go(at - 1); if (op === "pause") return audio.pause(); if (op === "resume") return audio.play().catch(() => {}); };
+      if (ms) for (const [k, op] of [["nexttrack", "next"], ["previoustrack", "prev"], ["play", "resume"], ["pause", "pause"]]) try { ms.setActionHandler(k, () => act(op)); } catch {}
+      if (ms) for (const k of ["seekforward", "seekbackward"]) try { ms.setActionHandler(k, null); } catch {}
+      const state = () => { const st = audio.paused ? "paused" : "playing"; if (ms) try { ms.playbackState = st; if (audio.duration) ms.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch {} tellPage({ state: st, duration: audio.duration || 0, position: audio.currentTime || 0 }); };
       const go = async (i) => {
         if (!queue.length) return; if (i >= queue.length) i = 0; if (i < 0) i = queue.length - 1;
         at = i; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ".5"));
+        nowPlaying(s);
         try { const u = await blobUrl(`/local/music/stream/${s.id}`); if (tok !== loadTok) return URL.revokeObjectURL(u); if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src); audio.src = u; await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
         catch (e) { if (tok !== loadTok) return; if (e.name === "NotAllowedError") { ppIcons(); root.querySelectorAll("[data-a=pp]").forEach((b) => b.classList.add("k-mu-nudge")); } else kit.note(`Couldn't play: ${e.message}`, "warn"); } // the phone wants one tap first
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ""));
@@ -825,6 +840,7 @@ export function kitMain() {
       const startQueue = (list, i = 0, shuf = false) => { queue = list.slice(); shuffle = shuf; go(shuf ? Math.floor(Math.random() * queue.length) : i); };
       audio.addEventListener("play", () => root.querySelectorAll(".k-mu-nudge").forEach((b) => b.classList.remove("k-mu-nudge")));
       audio.addEventListener("play", ppIcons); audio.addEventListener("pause", ppIcons);
+      audio.addEventListener("play", state); audio.addEventListener("pause", state); audio.addEventListener("loadedmetadata", state);
       audio.addEventListener("timeupdate", () => {
         const d = audio.duration, t = audio.currentTime; if (!d) return;
         const l = mini?.querySelector(".k-mu-line i"); if (l) l.style.width = `${(t / d) * 100}%`;
@@ -936,7 +952,7 @@ export function kitMain() {
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
         if (c.op === "play" || c.op === "shuffle") return runQuick(c.q || "", c.op === "shuffle");
         if (c.op === "pause") return audio.pause(); if (c.op === "resume") return audio.src ? audio.play().catch(() => {}) : runQuick("", true);
-        if (c.op === "next") return go(nextIdx()); if (c.op === "prev") return go(at - 1); });
+        if (c.op === "next" || c.op === "prev") return act(c.op); });
       if (opts.compact) root.classList.add("compact");
       // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
       const fitH = () => { const max = window.__VIEW_MAX || 640, top = root.getBoundingClientRect().top + scrollY; let below = 0; for (let n = root.nextElementSibling; n; n = n.nextElementSibling) if (!/^(SCRIPT|STYLE)$/.test(n.tagName) && getComputedStyle(n).position !== "fixed") below += n.getBoundingClientRect().height + 10;

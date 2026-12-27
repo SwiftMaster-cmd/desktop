@@ -2128,7 +2128,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       else if (f._h0 != null) { f.style.height = f._h0; f._h0 = null; }
       return;
     }
-    if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; } return; }
+    if (e.data.musicMeta) { pageNowPlaying(f, e.data.musicMeta); return; }
+    if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
       input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
@@ -2566,6 +2567,19 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Typed music commands run on this page with no AI turn: "play witt", "shuffle", "pause", "next"… drive a small player docked above the
   // message box. play/shuffle <words> only counts when the library actually has a match; anything else goes to the chat as normal.
   let musicDock = null;
+  // The phone's lock screen / Control Center reads the page's Media Session: mirror the playing view's song and route next/prev back to it.
+  let npFrame = null;
+  const pageNowPlaying = (f, m) => {
+    const ms = navigator.mediaSession; if (!ms) return;
+    const send = (op) => npFrame?.isConnected && npFrame.contentWindow?.postMessage({ ctMusicCmd: { op } }, "*");
+    if (npFrame !== f) { npFrame = f; for (const [k, op] of [["nexttrack", "next"], ["previoustrack", "prev"], ["play", "resume"], ["pause", "pause"]]) try { ms.setActionHandler(k, () => send(op)); } catch {}
+      for (const k of ["seekforward", "seekbackward"]) try { ms.setActionHandler(k, null); } catch {} }
+    try {
+      if (m.title != null && typeof MediaMetadata !== "undefined") { const id = /^[\w-]{1,80}$/.test(m.art || "") ? m.art : "";
+        ms.metadata = new MediaMetadata({ title: String(m.title).slice(0, 200), artist: String(m.artist || "").slice(0, 200), album: String(m.album || "").slice(0, 200), artwork: id ? [{ src: `/local/music/art/${id}`, sizes: "512x512" }] : [] }); }
+      if (m.state === "playing" || m.state === "paused") { ms.playbackState = m.state; if (m.duration > 0) ms.setPositionState({ duration: +m.duration, position: Math.min(+m.position || 0, +m.duration), playbackRate: 1 }); }
+    } catch {}
+  };
   const MUSIC_RX = /^(play|shuffle|pause|stop music|resume|next|skip|prev|previous)(?:\s+(.{1,80}))?$/i;
   const tellDock = (op, q = "") => musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op, q } }, "*");
   async function musicCommand(text) {
