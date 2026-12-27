@@ -2164,10 +2164,22 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
         return fetch("/local/music/api/manage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ids, name: name == null ? undefined : String(name).slice(0, 80), playlist }) })
           .then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
       }
+      // Songs and covers stay on this phone for good (Cache Storage on the page's origin): downloaded once, then instant and offline.
+      // Library lists are kept too, as a fallback when the laptop can't be reached.
+      const box = () => typeof caches === "undefined" ? Promise.reject(new Error("no storage")) : caches.open(MUSIC_KEEP);
+      if (op === "stored") return box().then((c) => c.keys()).then((ks) => reply({ data: { ids: ks.map((k) => new URL(k.url).pathname).filter((x) => x.startsWith("/local/music/stream/")).map((x) => x.slice(20)) } }), () => reply({ data: { ids: [] } }));
       if (!okPath.test(String(path || ""))) return reply({ error: "Not a music path." });
-      const r = fetch(path, { cache: "no-store" });
-      if (op === "bytes") r.then(async (x) => { if (!x.ok) return fail(x, await x.json().catch(() => ({}))); const b = await x.arrayBuffer(); reply({ data: b, type: x.headers.get("content-type") || "" }, [b]); }).catch(() => reply({ error: "Laptop unreachable" }));
-      else r.then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
+      const keep = /^\/local\/music\/(stream|art)\//.test(path);
+      if (op === "save") return (async () => { const c = await box(); if (await c.match(path)) return reply({ data: { ok: true, had: true } }); const x = await fetch(path, { cache: "no-store" }); if (!x.ok) return fail(x, {}); await c.put(path, x); keepForGood(); reply({ data: { ok: true } }); })().catch(() => reply({ error: "Laptop unreachable" }));
+      if (op === "bytes") return (async () => {
+        let x = keep ? await box().then((c) => c.match(path)).catch(() => null) : null;
+        if (!x) { x = await fetch(path, { cache: "no-store" }); if (x.ok && keep) { const copy = x.clone(); box().then((c) => c.put(path, copy)).then(keepForGood).catch(() => {}); } }
+        if (!x.ok) return fail(x, await x.json().catch(() => ({})));
+        const b = await x.arrayBuffer(); reply({ data: b, type: x.headers.get("content-type") || "" }, [b]);
+      })().catch(() => reply({ error: "Laptop unreachable" }));
+      const lists = /^\/local\/music\/api\/(albums|album\/|playlists|playlist\/)/.test(path);
+      fetch(path, { cache: "no-store" }).then(async (x) => { if (x.ok && lists) { const copy = x.clone(); box().then((c) => c.put(path, copy)).catch(() => {}); } const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); })
+        .catch(async () => { const hit = lists ? await box().then((c) => c.match(path)).catch(() => null) : null; hit ? reply({ data: await hit.json() }) : reply({ error: "Laptop unreachable" }); });
       return;
     }
     if (e.data.store) { // kit.store: the sealed view asks the page to read or save its small JSON namespace on this laptop
@@ -2569,6 +2581,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // Typed music commands run on this page with no AI turn: "play witt", "shuffle", "pause", "next"… drive a small player docked above the
   // message box. play/shuffle <words> only counts when the library actually has a match; anything else goes to the chat as normal.
   let musicDock = null;
+  const MUSIC_KEEP = "ct-music-keep-v1";
+  let keptForGood = false; // ask the browser once to never clear the saved songs on its own
+  const keepForGood = () => { if (!keptForGood) { keptForGood = true; navigator.storage?.persist?.().catch(() => {}); } };
   // The phone's lock screen / Control Center reads the page's Media Session: mirror the playing view's song and route next/prev back to it.
   let npFrame = null;
   const pageNowPlaying = (f, m) => {

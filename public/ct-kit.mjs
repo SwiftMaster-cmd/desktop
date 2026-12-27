@@ -795,6 +795,11 @@ export function kitMain() {
         .k-mu-up[data-s=ok] .ic{color:var(--canvas,#000);background:var(--text)}.k-mu-up[data-s=bad] small{color:#e26a6a}
         .k-mu-up[data-s] .k-mu-bar2{display:none}
         /* bubbly pass: rounder, softer, springy */
+        .k-mu-row.saved time::after{content:"";display:inline-block;width:7px;height:7px;margin-left:7px;border-radius:50%;background:var(--aur1);vertical-align:1px}
+        .k-mu-pl.dl{position:relative;overflow:hidden;background:linear-gradient(135deg,color-mix(in srgb,var(--aur1) 70%,var(--soft)),color-mix(in srgb,var(--aur1) 20%,var(--soft)))}
+        .k-mu-pl.dl i{position:absolute;left:0;bottom:0;height:4px;width:calc(var(--p,0) * 100%);background:var(--text);border-radius:0 4px 4px 0;transition:width .4s;opacity:0}.k-mu-pl.dl.busy i{opacity:.8}
+        .k-mu-pl.dl.busy b::after{content:"";display:inline-block;width:10px;height:10px;margin-left:7px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:k-mu-spin .8s linear infinite;vertical-align:-1px}
+        .k-mu-pl.dl.done{background:var(--soft)}
         .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
         .k-mu{--mu-r:20px;--spring:cubic-bezier(.34,1.56,.64,1)}
@@ -858,20 +863,31 @@ export function kitMain() {
       // Songs load whole before they play, so skipping waited on a download. The next 10 in the queue (plus the one before) download
       // in the background, one after another, so next/prev and taps in Up next start at once. Shuffle is a real reordered queue, so
       // "next" is known ahead of time.
-      const AHEAD = 10, KEEP = AHEAD + 3, songs = new Map(), ready = new Set();
+      const AHEAD = 10, KEEP = AHEAD + 3, songs = new Map(), ready = new Set(), saved = new Set(); // saved: kept on this phone for good by the page
       // The phone's link to the laptop drops downloads now and then (Tailscale, screen lock): try each song 3 times before giving up.
       const fetchSong = async (id) => { let last; for (const wait of [0, 1200, 3500]) { if (wait) await new Promise((r) => setTimeout(r, wait)); try { return await blobUrl(`/local/music/stream/${id}`); } catch (e) { last = e; if (/Not a music path|Not allowed/.test(e.message)) break; } } throw last; };
-      const song = (id) => { if (!songs.has(id)) { const pr = fetchSong(id); pr.then(() => { ready.add(id); dots(); }, () => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
+      const song = (id) => { if (!songs.has(id)) { const pr = fetchSong(id); pr.then(() => { ready.add(id); saved.add(id); dots(); }, () => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
       const trim = () => { for (const [id, pr] of songs) { if (songs.size <= KEEP) break; if (id === cur()?.id) continue; songs.delete(id); ready.delete(id); pr.then((u) => { if (audio.src !== u) URL.revokeObjectURL(u); }, () => {}); } };
       const ahead = () => { const ids = []; for (let k = 1; k <= AHEAD && k < queue.length; k++) { const j = at + k; if (j >= queue.length && !shuffle) break; ids.push(queue[j % queue.length].id); } if (at > 0) ids.push(queue[at - 1].id); return [...new Set(ids)].filter((id) => id !== cur()?.id); };
       const blobUrlCached = (id) => song(id); // the playing song comes from the same cache as the downloads ahead
       let warmTok = 0;
       const warm = async () => { const t = ++warmTok; for (const id of ahead()) { if (t !== warmTok) return; await song(id).catch(() => {}); } };
-      const dots = () => { if (!np) return; np.querySelectorAll(".k-mu-q .k-mu-row").forEach((r) => r.classList.toggle("ready", ready.has(r.dataset.id))); const c = np.querySelector(".k-mu-qn"); if (c) { const n = ahead().filter((id) => ready.has(id)).length; c.textContent = n ? `${n} ready` : ""; } };
+      const dots = () => { root.querySelectorAll(".k-mu-row[data-id]").forEach((r) => r.classList.toggle("saved", saved.has(r.dataset.id))); offline(); if (!np) return; np.querySelectorAll(".k-mu-q .k-mu-row").forEach((r) => r.classList.toggle("ready", ready.has(r.dataset.id) || saved.has(r.dataset.id))); const c = np.querySelector(".k-mu-qn"); if (c) { const n = ahead().filter((id) => ready.has(id)).length; c.textContent = n ? `${n} ready` : ""; } };
+      call({ op: "stored" }).then((r) => { for (const id of r.data?.ids || []) saved.add(id); dots(); }, () => {});
+      // "Download all": every song in the library kept on this phone, one after another (the page stores them; nothing moves into this view).
+      let library = null, dl = false;
+      const allSongs = async () => library ||= (await Promise.all(((await get("/local/music/api/albums?type=alphabeticalByName")).albums || []).map((a) => get(`/local/music/api/album/${a.id}`).then((x) => x.songList || [], () => [])))).flat();
+      const offline = () => { const b = root.querySelector("[data-a=dlall]"); if (!b || dl) return; const n = library ? library.filter((x) => saved.has(x.id)).length : saved.size;
+        b.querySelector("b").textContent = library && n >= library.length ? "All on your phone" : "Download all"; b.querySelector("small").textContent = library ? `${n} of ${library.length} on your phone` : `${n} on your phone`; b.classList.toggle("done", !!library && n >= library.length); };
+      const downloadAll = async (b) => { if (dl) return; dl = true; b.classList.add("busy");
+        try { const all = await allSongs(); let n = all.filter((x) => saved.has(x.id)).length;
+          for (const x of all) { if (saved.has(x.id)) continue; b.querySelector("small").textContent = `${n} of ${all.length} · saving…`; b.style.setProperty("--p", n / all.length);
+            for (const wait of [0, 1500, 4000]) { if (wait) await new Promise((r) => setTimeout(r, wait)); try { await call({ op: "save", path: `/local/music/stream/${x.id}` }); saved.add(x.id); n++; break; } catch {} } dots(); }
+        } catch {} dl = false; b.classList.remove("busy"); b.style.setProperty("--p", 1); dots(); };
       const cur = () => queue[at];
       const eq = () => `<span class="k-mu-eq${audio.paused ? " paused" : ""}"><i></i><i></i><i></i></span>`;
       const songRow = (x, i, numbered) => `<button class="k-mu-row" data-i="${i}" data-id="${esc(x.id)}">${numbered ? `<span class="n">${x.track || i + 1}</span>` : `<i class="k-mu-cov" data-art="${esc(x.art || "")}"></i>`}<span><b>${esc(x.title || "")}</b><small>${esc(numbered ? (x.artist || "") : [x.artist, x.album].filter(Boolean).join(" · "))}</small></span><time>${fmt(x.duration)}</time></button>`;
-      const marks = () => { root.querySelectorAll(".k-mu-row").forEach((r) => { const on = r.dataset.id === cur()?.id; r.classList.toggle("on", on); const n = r.querySelector(".n"); if (n) { if (on) { n.dataset.n ??= n.textContent; n.innerHTML = eq(); } else if (n.dataset.n) { n.textContent = n.dataset.n; delete n.dataset.n; } } }); };
+      const marks = () => { root.querySelectorAll(".k-mu-row[data-id]").forEach((r) => r.classList.toggle("saved", saved.has(r.dataset.id))); root.querySelectorAll(".k-mu-row").forEach((r) => { const on = r.dataset.id === cur()?.id; r.classList.toggle("on", on); const n = r.querySelector(".n"); if (n) { if (on) { n.dataset.n ??= n.textContent; n.innerHTML = eq(); } else if (n.dataset.n) { n.textContent = n.dataset.n; delete n.dataset.n; } } }); };
       const ppIcons = () => { root.querySelectorAll("[data-a=pp]").forEach((b) => (b.innerHTML = ico(audio.paused ? "play" : "pause", b.classList.contains("k-mu-big") ? 30 : 22))); root.querySelectorAll(".k-mu-eq").forEach((e) => e.classList.toggle("paused", audio.paused)); };
       const drawMini = () => {
         const s = cur(); if (!s) return;
@@ -907,6 +923,7 @@ export function kitMain() {
         const pl = await get("/local/music/api/playlists").then((r) => r.playlists || [], () => []);
         const card = (id, name, sub, cls = "") => `<button class="k-mu-pl ${cls}" data-pl="${esc(id)}"><b>${esc(name)}</b><small>${esc(sub)}</small></button>`;
         box.innerHTML = card("*starred", "Starred songs", "your favorites", "star") + pl.map((l) => card(l.id, l.name, `${l.songs || 0} songs`)).join("") + `<button class="k-mu-pl add" data-a="saveq"><b>+ Save queue</b><small>as a playlist</small></button>`;
+        box.insertAdjacentHTML("afterbegin", `<button class="k-mu-pl dl" data-a="dlall"><b>Download all</b><small>…</small><i></i></button>`); allSongs().then(offline, () => {}); offline();
       };
       const drawNp = () => {
         const s = cur(); if (!s || !np) return;
@@ -979,6 +996,7 @@ export function kitMain() {
           if (a === "next") return go(nextIdx());
           if (a === "prev") return audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1);
           if (a === "shuffle") return setShuffle(!shuffle);
+          if (a === "dlall") return downloadAll(e.target.closest("button"));
           if (a === "toQueue") { const sc = np?.querySelector(".k-mu-sc"); return sc?.scrollTo({ top: sc.scrollTop > 40 ? 0 : sc.querySelector(".k-mu-npm").offsetHeight, behavior: "smooth" }); }
           if (a === "saveq") { const name = `Queue · ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })} ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; const b = e.target.closest("button"); b.querySelector("b").textContent = "Saving…";
             return call({ op: "manage", action: "createPlaylist", name, ids: queue.slice(0, 500).map((x) => x.id) }).then(() => lists(), (er) => { b.querySelector("b").textContent = er.message; }); }
