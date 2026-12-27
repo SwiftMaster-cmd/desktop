@@ -754,10 +754,11 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     muPP.innerHTML = muNow.state === 'playing' ? MU_PAUSE : MU_PLAY;
   });
   let muY0 = null, muSwiped = 0;
-  mu.addEventListener('touchstart', (e) => { muY0 = e.touches[0].clientY; }, { passive: true });
-  mu.addEventListener('touchmove', (e) => { if (muY0 == null) return; const d = e.touches[0].clientY - muY0; mu.getAnimations().forEach((a) => a.cancel());
+  let muX0 = 0;
+  mu.addEventListener('touchstart', (e) => { muY0 = e.touches[0].clientY; muX0 = e.touches[0].clientX; }, { passive: true });
+  mu.addEventListener('touchmove', (e) => { if (muY0 == null) return; const d = e.touches[0].clientY - muY0; if (Math.abs(e.touches[0].clientX - muX0) > Math.abs(d)) { mu.style.transform = ''; return; } mu.getAnimations().forEach((a) => a.cancel());
     mu.style.transform = d < 0 ? `translateY(${Math.max(-16, d * 0.32).toFixed(1)}px) scale(${(1 + Math.min(0.14, -d / 280)).toFixed(3)})` : `translateY(${Math.min(10, d * 0.25).toFixed(1)}px) scale(${(1 - Math.min(0.08, d / 400)).toFixed(3)})`; }, { passive: true });
-  const muEnd = (e) => { if (muY0 == null) return; const d = (e.changedTouches?.[0]?.clientY ?? muY0) - muY0; muY0 = null; const from = mu.style.transform; mu.style.transform = '';
+  const muEnd = (e) => { if (muY0 == null) return; const d = (e.changedTouches?.[0]?.clientY ?? muY0) - muY0, dx = (e.changedTouches?.[0]?.clientX ?? muX0) - muX0; muY0 = null; if (Math.abs(dx) > Math.abs(d)) { mu.style.transform = ''; return; } const from = mu.style.transform; mu.style.transform = '';
     if (from) mu.animate([{ transform: from }, { transform: 'none' }], { duration: 520, easing: CT_SPRING });
     if (Math.abs(d) > 22) { muSwiped = Date.now(); dispatchEvent(new CustomEvent('ct-music-swipe', { detail: { dir: d < 0 ? 'up' : 'down' } })); } };
   mu.addEventListener('touchend', muEnd, { passive: true }); mu.addEventListener('touchcancel', muEnd, { passive: true });
@@ -765,6 +766,111 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   muPP.onclick = (e) => { e.stopPropagation(); dispatchEvent(new CustomEvent('ct-music-cmd', { detail: { op: muNow.state === 'playing' ? 'pause' : 'resume' } })); };
   addEventListener('resize', muRoll);
   island.append(mu, pg, menu);
+  // Island deck (owner, Dec 27): the island is a row of glances (music, health, money, next up), one shown at a time.
+  // Swipe sideways to move past it to the next; tap a glance (or swipe it up) for a view with more. Music comes to the front when a song starts.
+  const GL_ICON = {
+    health: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.6-4.6-9.4-9.4C1.2 7.6 3.5 4.5 6.9 4.5c2 0 3.5 1.1 5.1 3 1.6-1.9 3.1-3 5.1-3 3.4 0 5.7 3.1 4.3 6.6-1.8 4.8-9.4 9.4-9.4 9.4z"/></svg>',
+    money: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.9 3v1.9c1.9.3 3.3 1.5 3.6 3.4h-2.2c-.2-.9-1-1.6-2.3-1.6-1.4 0-2.2.7-2.2 1.6 0 .8.6 1.3 2.6 1.8 2.6.6 4.5 1.6 4.5 4 0 1.9-1.5 3.2-4 3.5V19.5h-1.8v-1.9c-2.2-.3-3.8-1.6-4-3.7h2.2c.2 1.1 1.1 1.8 2.7 1.8 1.5 0 2.5-.7 2.5-1.7 0-.9-.6-1.4-2.8-1.9-2.4-.6-4.3-1.5-4.3-3.9 0-1.7 1.4-3 3.7-3.3V3z"/></svg>',
+    next: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm1 2.5v4.1l3.2 1.9-1 1.7L11 12.7V7.5z"/></svg>',
+  };
+  const mkGl = (k) => { const c = el('div', 'ct-isl-mu ct-isl-gl is-off'); c.dataset.s = 'idle'; c.dataset.k = k; c.innerHTML = `<button type="button" class="ct-isl-mu-main" aria-label="${k}"><i class="ct-isl-mu-cov">${GL_ICON[k]}</i><span class="ct-isl-mu-t"><b><span></span></b></span></button>`; return c; };
+  const glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), deck = [mu, glHealth, glMoney, glNext];
+  mu.after(glHealth, glMoney, glNext);
+  let deckAt = Math.min(3, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 1) || 0)), deckSwiped = 0;
+  const liveDeck = () => deck.filter((c) => c === mu || c.dataset.ready === '1');
+  const showDeck = (dir = 0) => {
+    const L = liveDeck(), cur = L.includes(deck[deckAt]) ? deck[deckAt] : L[0]; // the card you left on comes back once its data loads
+    for (const c of deck) { c.classList.toggle('is-off', c !== cur); c.querySelector('.ct-isl-dots')?.remove(); }
+    if (cur !== mu) glRoll(cur);
+    if (L.length > 1) { const d = el('span', 'ct-isl-dots'); d.innerHTML = L.map((c) => `<i${c === cur ? ' class="on"' : ''}></i>`).join(''); cur.append(d); }
+    if (dir) cur.animate([{ translate: `${dir * 28}px 0`, scale: '.82', opacity: 0 }, { translate: '0 0', scale: '1', opacity: 1 }], { duration: 560, easing: CT_SPRING });
+  };
+  const moveDeck = (dir) => {
+    const L = liveDeck(), cur = L.includes(deck[deckAt]) ? deck[deckAt] : L[0];
+    if (L.length < 2) return void cur.animate([{ translate: '0 0' }, { translate: `${-dir * 8}px 0` }, { translate: '0 0' }], { duration: 420, easing: CT_SPRING });
+    deckAt = deck.indexOf(L[(L.indexOf(cur) + dir + L.length) % L.length]); localStorage.setItem('ct-isl-deck', String(deckAt)); showDeck(dir);
+    if (deck[deckAt] !== mu) dispatchEvent(new CustomEvent('ct-glance-close'));
+  };
+  for (const c of deck) { let x0 = null, y0 = 0;
+    c.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    c.addEventListener('touchmove', (e) => { if (x0 == null) return; const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) c.style.translate = `${(dx / (1 + Math.abs(dx) / 120) * 0.6).toFixed(1)}px 0`;
+      else if (c !== mu && Math.abs(dy) > 6) c.style.translate = `0 ${(dy < 0 ? Math.max(-14, dy * 0.3) : Math.min(10, dy * 0.25)).toFixed(1)}px`; }, { passive: true });
+    const end = (e) => { if (x0 == null) return; const t = e.changedTouches?.[0], dx = (t?.clientX ?? x0) - x0, dy = (t?.clientY ?? y0) - y0; x0 = null;
+      const tr = c.style.translate; c.style.translate = '';
+      if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.2) { deckSwiped = Date.now(); muSwiped = Date.now(); return moveDeck(dx < 0 ? 1 : -1); }
+      if (tr) c.animate([{ translate: tr }, { translate: '0 0' }], { duration: 500, easing: CT_SPRING });
+      if (c !== mu && Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx)) { deckSwiped = Date.now(); dispatchEvent(new CustomEvent(dy < 0 ? 'ct-glance-open' : 'ct-glance-close', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k), only: 'open' } })); } };
+    c.addEventListener('touchend', end, { passive: true }); c.addEventListener('touchcancel', end, { passive: true }); }
+  let wheelAt = 0; island.addEventListener('wheel', (e) => { if (Math.abs(e.deltaX) < 18 || Math.abs(e.deltaX) < Math.abs(e.deltaY) || Date.now() - wheelAt < 450) return; wheelAt = Date.now(); moveDeck(e.deltaX > 0 ? 1 : -1); }, { passive: true }); // trackpad sideways on desktop
+  addEventListener('ct-music-state', (e) => { if (e.detail?.state === 'playing' && deck[deckAt] !== mu) { deckAt = 0; showDeck(-1); } });
+  // Glance data: watch health (summary + week) and money/shifts (/local/notify/glance). A glance hides when its data is missing.
+  let glData = {};
+  const glDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const getJ = (u) => fetch(u, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const hmin = (m) => `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m`;
+  const usd = (n) => `$${(Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+  const tclock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const ageTxt = (ms) => { const h = (Date.now() - ms) / 3600e3; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)} days ago`; };
+  const dayTxt = (ms) => { const d = new Date(ms), t = new Date(); t.setHours(0, 0, 0, 0); const n = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'short' }); };
+  const glRoll = (c) => { const t = c.querySelector('.ct-isl-mu-t'), b = t.querySelector('b'); t.classList.remove('is-roll'); requestAnimationFrame(() => { const over = b.scrollWidth - t.clientWidth; if (t.clientWidth && over > 4) { t.style.setProperty('--rd', `${-over - 12}px`); t.style.setProperty('--rt', `${Math.max(6, over / 16)}s`); t.classList.add('is-roll'); } }); }; // long glance text slides like a song title
+  const setGl = (c, text, tone) => { c.querySelector('.ct-isl-mu-t b span').textContent = text || ''; c.dataset.tone = tone || ''; c.dataset.ready = text ? '1' : ''; c.querySelector('.ct-isl-mu-main').setAttribute('aria-label', text || c.dataset.k); };
+  const nextTxt = (g) => { if (!g) return '';
+    if (g.next) return g.next.now ? `On shift · till ${tclock(Date.parse(g.next.end))}` : `${g.next.ot ? 'OT' : 'Shift'} ${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}`;
+    if (g.upcoming?.[0]) return `${g.upcoming[0].title} · ${tclock(Date.parse(g.upcoming[0].at))}`;
+    if (g.ot?.next) return `OT day ${dayTxt(Date.parse(g.ot.next + 'T12:00:00'))}`; return ''; };
+  async function loadGlances() {
+    const [h, w, g] = await Promise.all([getJ(`/local/health/api/summary?date=${glDay()}`), getJ(`/local/health/api/week?date=${glDay()}`), getJ('/local/notify/glance')]);
+    glData = { h, w, g };
+    const s = h?.sleep, r = h?.ring, hp = [];
+    if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} sleep`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
+    setGl(glHealth, hp.join(' · '), s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
+    const m = g?.money;
+    if (m) { const left = m.caps.week - m.week; setGl(glMoney, `${left >= 0 ? `${usd(left)} left this week` : `${usd(-left)} over this week`}${m.stale && m.syncedAt ? ` · ${ageTxt(m.syncedAt).replace(' ago', ' old')}` : ''}`, left < 0 || m.month.betting > 0 ? 'bad' : left < 25 || m.stale ? 'warn' : 'ok'); }
+    else setGl(glMoney, '');
+    setGl(glNext, nextTxt(g), g?.next?.ot ? 'warn' : '');
+    showDeck();
+  }
+  // The view behind each glance: built here from the same numbers, opened by the chat pane as a sheet (views are sealed, so data is embedded).
+  const J = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  function glanceSrc(k) {
+    const { h, w, g } = glData, out = [];
+    if (k === 'health') {
+      const s = h?.sleep, r = h?.ring ?? {}, src = (s?.source ?? r.source) === 'ring' ? 'Ultrahuman ring' : 'Galaxy Watch';
+      out.push(`kit.title("Health", ${J(src + (r.syncedAt ? ' · synced ' + tclock(r.syncedAt * 1000) : ''))});`);
+      const st = []; if (s?.asleepMin != null) st.push([hmin(s.asleepMin), 'sleep', s.asleepMin < 360 ? 'bad' : s.asleepMin < 420 ? 'warn' : 'ok']);
+      if (r.steps != null) st.push([r.steps.toLocaleString(), 'steps', r.steps >= 10000 ? 'ok' : '']); if (r.hrAvg != null) st.push([`${r.hrAvg} bpm`, 'avg heart']); if (r.spo2 != null) st.push([`${r.spo2}%`, 'SpO2']);
+      if (st.length) out.push(`kit.stats(${J(st.slice(0, 4))});`);
+      if (s?.asleepMin != null) out.push(`kit.progress(${J(`Sleep ${s.start ? `${tclock(s.start * 1000)}–${tclock(s.end * 1000)}` : ''} · goal 7.5h`)}, ${s.asleepMin}, 450);`);
+      const days = (w?.days ?? []).filter((d) => d.sleepMin != null);
+      if (days.length > 1) out.push(`kit.chart("bar", "Sleep this week", ${J(days.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), `${(d.sleepMin / 60).toFixed(1)}h`]))});`);
+      const sd = (w?.days ?? []).filter((d) => d.steps != null);
+      if (sd.length > 1) out.push(`kit.chart("bar", "Steps this week", ${J(sd.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), d.steps]))});`);
+      if (!st.length) out.push('kit.note("No health data yet today.", "warn");');
+    } else if (k === 'money') {
+      const m = g?.money;
+      if (!m) out.push('kit.title("Money"); kit.note("OnePay data is not available right now.", "warn");');
+      else { const left = m.caps.week - m.week;
+        out.push(`kit.title("Money", ${J('OnePay · synced ' + (m.syncedAt ? ageTxt(m.syncedAt) : 'never'))});`);
+        out.push(`kit.stats(${J([[usd(m.week), 'this week', left < 0 ? 'bad' : left < 25 ? 'warn' : 'ok'], [left >= 0 ? usd(left) : `-${usd(-left)}`, left >= 0 ? `left of ${usd(m.caps.week)}` : `over ${usd(m.caps.week)}`, left < 0 ? 'bad' : ''], [usd(m.today), `today of ${usd(m.caps.day)}`, m.today > m.caps.day ? 'warn' : '']])});`);
+        if (m.stale) out.push(`kit.note(${J(`**Data is ${ageTxt(m.syncedAt ?? 0).replace(' ago', '')} old.** Recent spending may be missing.`)}, "warn");`);
+        if (m.month.betting > 0) out.push(`kit.note(${J(`**Betting:** ${usd(m.month.betting)} this month (cap $0).`)}, "bad");`);
+        for (const [key, label] of [['gas', 'Gas'], ['food', 'Food'], ['other', 'Everything else']]) out.push(`kit.progress(${J(`${label} this month${m.month[key] > m.caps[key] ? ' · over' : ''}`)}, ${m.month[key]}, ${m.caps[key]});`);
+        const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], dd = (m.days ?? []).map((v, i) => [wd[i], v]).filter((x) => x[1] != null);
+        if (dd.length > 1) out.push(`kit.chart("bar", "Spent per day", ${J(dd.map(([d, v]) => [d, usd(v)]))});`);
+        if (m.recent?.length) out.push(`kit.rows(${J(m.recent.map((t) => ({ title: t.what, meta: usd(t.amount), detail: `${t.kind} · ${dayTxt(t.at)} ${tclock(t.at)}`, tone: t.kind === 'betting' ? 'bad' : '' })))});`); }
+    } else {
+      out.push('kit.title("Next up");');
+      const rows = []; if (g?.next) rows.push({ title: g.next.now ? 'On shift now' : g.next.ot ? 'OT shift' : 'Shift', meta: `${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}–${tclock(Date.parse(g.next.end))}`, detail: g.next.where || '', tone: g.next.ot ? 'warn' : '' });
+      for (const u of g?.upcoming ?? []) rows.push({ title: u.title, meta: `${dayTxt(Date.parse(u.at))} ${tclock(Date.parse(u.at))}`, detail: u.body || '' });
+      if (rows.length) out.push(`kit.rows(${J(rows)});`); else out.push('kit.note("Nothing scheduled in the next day.", "info");');
+      if (g?.ot) out.push(`kit.progress(${J(`OT days this month${g.ot.next ? ' · next ' + dayTxt(Date.parse(g.ot.next + 'T12:00:00')) : ''}`)}, ${g.ot.done}, ${g.ot.total});`);
+    }
+    return out.join('\n');
+  }
+  for (const c of [glHealth, glMoney, glNext]) c.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; c.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); dispatchEvent(new CustomEvent('ct-glance-open', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k) } })); };
+  { loadGlances(); setInterval(() => { if (!document.hidden) loadGlances(); }, 5 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) loadGlances(); }); showDeck(); } // sources answer only for the owner; anything that fails just stays hidden
+
   // One glass capsule, fixed-width cells, one pill. Position is a single number (--p = fractional cell index), so
   // there is nothing to measure: tap/paint set it to an integer and the CSS spring glides; dragging sets it
   // continuously from your finger with the transition off, and release snaps to the nearest cell.
@@ -2662,6 +2768,25 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     musicDock.getAnimations().forEach((a) => a.cancel());
     musicDock.animate([{ clipPath: 'inset(0 0 0 0 round 28px)', transform: from }, { clipPath: up ? `inset(${d}px 0 0 0 round 28px)` : `inset(0 0 ${d}px 0 round 28px)`, transform: 'none' }], { duration: 230, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
   };
+  function ensureScrim() { if (!musicScrim) { musicScrim = el("div", "ct-music-scrim"); musicScrim.onclick = () => glanceDock ? closeGlance() : musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op: "slim" } }, "*"); } return musicScrim; } // tap outside: close the glance, or the full player goes back to the pill
+  // Glance sheets: tapping health / money / next in the island opens its view here (same sheet look and motion as the music player).
+  let glanceDock = null, glanceKind = null;
+  const closeGlance = () => {
+    if (!glanceDock) return; const d = glanceDock, up = getComputedStyle(d).top === 'auto'; glanceDock = null; glanceKind = null; musicScrim?.classList.remove('on');
+    if (matchMedia('(prefers-reduced-motion:reduce)').matches) return d.remove();
+    d.getAnimations().forEach((a) => a.cancel()); d.animate([{ transform: 'none', opacity: 1 }, { transform: `translateY(${up ? 34 : -34}px) scale(.55)`, opacity: 0 }], { duration: 260, easing: 'cubic-bezier(.55,0,.8,.25)', fill: 'forwards' }).onfinish = () => d.remove();
+  };
+  addEventListener('ct-glance-close', () => closeGlance());
+  addEventListener('ct-glance-open', (e) => {
+    if (!claudePane.offsetParent) return; const { kind, src, only } = e.detail || {}; if (!src) return;
+    if (glanceKind === kind) { if (only !== 'open') closeGlance(); return; }
+    closeGlance(); if (musicDock && !musicDock.classList.contains('is-tucked')) { musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: 'collapse' } }, '*'); dockAway(() => setDockOpen(false)); }
+    glanceKind = kind; glanceDock = el('div', 'ct-view ct-music-dock ct-glance-dock is-big'); glanceDock.dataset.k = kind;
+    const t = document.createElement('template'); t.className = 'ct-view-src'; t.content.append(document.createTextNode(src)); glanceDock.append(t);
+    ensureScrim(); claudePane.insertBefore(musicScrim, form); claudePane.insertBefore(glanceDock, form); requestAnimationFrame(() => musicScrim.classList.add('on'));
+    mountViews(glanceDock.parentNode);
+  });
+  addEventListener('ct-music-toggle', () => closeGlance());
   addEventListener('ct-music-swipe', (e) => {
     if (!claudePane.offsetParent) return; const up = e.detail?.dir === 'up';
     if (!musicDock) { if (up) dispatchEvent(new CustomEvent('ct-music-toggle')); return; }
@@ -2711,8 +2836,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const t = document.createElement("template"); t.className = "ct-view-src";
     t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...o }).replace(/</g, "\\u003c")})`));
     musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);
-    if (!musicScrim) { musicScrim = el("div", "ct-music-scrim"); musicScrim.onclick = () => musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op: "slim" } }, "*"); } // tap outside the full player: back to the pill
-    claudePane.insertBefore(musicScrim, musicDock);
+    ensureScrim(); claudePane.insertBefore(musicScrim, musicDock);
   }
   const cleanQueue = (list) => (Array.isArray(list) ? list : []).slice(0, 300).filter((x) => x && /^[\w.:-]{1,80}$/.test(x.id ?? "")).map((x) => ({ id: x.id, title: String(x.title ?? "").slice(0, 200), artist: String(x.artist ?? "").slice(0, 120), album: String(x.album ?? "").slice(0, 120), art: /^[\w.:-]{1,120}$/.test(x.art ?? "") ? x.art : "", duration: Number(x.duration) || 0 }));
   form.onsubmit = async (e) => {

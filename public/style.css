@@ -5764,6 +5764,13 @@ html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite
 @keyframes ct-mu-pop{from{opacity:0;transform:translateY(-10px) scale(.6)}}
 .ct-music-dock.is-big:not(.is-tucked){--dock-scrim:0 0 #0000} /* the dim is its own layer (fades on the GPU, tap it to shrink) */
 .ct-music-dock .ct-view-frame{transition:opacity .2s!important}
+/* Island deck: glances (health, money, next up) share the music chip's shape; one shows at a time, dots say where you are */
+.ct-isl-mu.is-off{display:none!important}
+.ct-isl-mu{position:relative}
+.ct-isl-gl .ct-isl-mu-t{max-width:min(210px,52vw)}.ct-isl-gl.ct-isl-mu{max-width:min(270px,70vw);background:color-mix(in srgb,var(--text) 7%,transparent)}
+.ct-isl-gl .ct-isl-mu-t,.ct-island.is-busy .ct-isl-gl .ct-isl-mu-t{display:block!important}
+.ct-isl-gl .ct-isl-mu-cov{color:var(--muted)}.ct-isl-gl[data-tone=ok] .ct-isl-mu-cov{color:#3fbf7f}.ct-isl-gl[data-tone=warn] .ct-isl-mu-cov{color:#f0a030}.ct-isl-gl[data-tone=bad] .ct-isl-mu-cov{color:#ff6b5f}
+.ct-isl-dots{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);display:flex;gap:3px;pointer-events:none}.ct-isl-dots i{width:4px;height:4px;border-radius:50%;background:var(--text);opacity:.25;transition:opacity .3s,width .3s}.ct-isl-dots i.on{opacity:.85;width:9px;border-radius:3px}
 .ct-music-scrim{position:absolute;inset:0;z-index:3;background:#000a;opacity:0;pointer-events:none;transition:opacity .32s ease}.ct-music-scrim.on{opacity:1;pointer-events:auto}
 @media (pointer:coarse){.ct-music-dock{top:auto;bottom:calc(var(--ct-compose-h,76px) + 8px)}.ct-music-dock:not(.is-tucked){transform-origin:50% 100%}@keyframes ct-mu-pop{from{opacity:0;transform:translateY(24px) scale(.6)}}} /* phones: the note sits under the message box, so the player rises from it */
 @keyframes ct-mu-drop{from{opacity:0;transform:translateY(-14px) scale(.94)}}

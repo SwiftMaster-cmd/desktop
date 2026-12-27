@@ -18,6 +18,19 @@ export function spendKind(t) {
   return "other";
 }
 
+// Numbers for the header island's money glance: same sums as the check-in lines, plus how old the data is (never hidden when stale).
+export function moneyGlance(m, at) {
+  if (!m) return null;
+  const txs = (m.txs ?? []).filter(isSpend), when = (t) => { const w = whenOf(t); return Number.isFinite(w) ? w : Date.parse(t.date); };
+  const d = new Date(at), dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const weekStart = dayStart - ((d.getDay() + 6) % 7) * DAY, monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const sum = (from, kind) => Math.round(txs.filter((t) => when(t) >= from && when(t) <= at && (!kind || spendKind(t) === kind)).reduce((a, t) => a + +t.amount, 0) * 100) / 100;
+  const days = []; for (let i = 0; i < 7; i++) { const s = weekStart + i * DAY; days.push(s > at ? null : Math.round(txs.filter((t) => when(t) >= s && when(t) < s + DAY).reduce((a, t) => a + +t.amount, 0) * 100) / 100); }
+  const recent = txs.filter((t) => when(t) <= at).sort((a, b) => when(b) - when(a)).slice(0, 5).map((t) => ({ at: when(t), what: String(t.merchant_name || t.description || "?").slice(0, 40), amount: Math.round(+t.amount * 100) / 100, kind: spendKind(t) }));
+  return { syncedAt: Number.isFinite(m.syncedAt) ? m.syncedAt : null, stale: !(Number.isFinite(m.syncedAt) && at - m.syncedAt < 12 * HOUR), caps: CAPS,
+    today: sum(dayStart), week: sum(weekStart), days, month: { gas: sum(monthStart, "gas"), food: sum(monthStart, "food"), other: sum(monthStart, "other"), vaping: sum(monthStart, "vaping"), betting: sum(monthStart, "betting") }, recent };
+}
+
 function moneyLines(m, at) {
   if (!m) return ["Money: OnePay data unavailable."];
   const txs = (m.txs ?? []).filter(isSpend), when = (t) => { const w = whenOf(t); return Number.isFinite(w) ? w : Date.parse(t.date); };

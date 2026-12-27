@@ -31,6 +31,7 @@ const hiddenReply = (markup) => `<div id="kit-history" style="display:none">${bu
 const SCEN = {
   ...Object.fromEntries(['claude', 'codex', 'together'].map(provider => [`chat-recovery-${provider}`, `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`])),
   'chat-recovery-claude-unaccepted': `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`,
+  'island-deck': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/qa/island-deck-fixture.mjs">${CL}`,
   'chat-switcher-open': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
   'chat-switcher-pick': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
   "kit-history-hidden": hiddenReply(historyReply),
@@ -121,6 +122,20 @@ const probe = `(${function () {
     if (!document.querySelector('.ct-log')?.textContent.includes('Recovered reply from the laptop.')) bad.push('saved answer was not recovered');
     if (!document.querySelector('.ct-conn')?.hidden) bad.push('retry bar remained after successful recovery');
     if (document.querySelector('.ct-compose')?.classList.contains('ct-working')) bad.push('composer remained working after recovery');
+  }
+  if (document.body.dataset.scenario === 'island-deck') { // island = a deck of glances; sideways moves to the next, tap opens its sheet
+    const r = window.__deck;
+    if (!r) bad.push('fixture did not run'); else {
+      bad.push(...r.errors.map((e) => 'error: ' + e));
+      if (r.first?.length !== 1 || !/^health:2h 22m sleep · 15\.6k steps$/.test(r.first[0])) bad.push('island did not show the health glance: ' + JSON.stringify(r.first));
+      if (r.dots !== 4) bad.push(`expected 4 deck dots, got ${r.dots}`);
+      if (r.afterSwipe?.length !== 1 || !/^money:\$12 left this week · 38h old$/.test(r.afterSwipe[0])) bad.push('swipe did not move to money: ' + JSON.stringify(r.afterSwipe));
+      if (r.sheet !== 'money' || !r.sheetFrame || r.sheetTitle !== 'Money') bad.push(`money sheet did not open (${r.sheet}, ${r.sheetTitle})`);
+      if (!r.scrim) bad.push('no dim behind the sheet');
+      if (!(r.sheetH > 200)) bad.push(`money sheet view did not render (${r.sheetH}px)`);
+      if (r.closed !== true) bad.push('tapping the dim did not close the sheet');
+      if (bad.length) bad.push('trace: ' + JSON.stringify(r.trace));
+    }
   }
   if (document.body.dataset.scenario.startsWith('chat-switcher-')) { // six assistants fold behind one button at the start of the message box
     const r = window.__switcher;
@@ -341,12 +356,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : ""}" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : name === "island-deck" ? "?ms=3800" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name === "island-deck" ? 3000 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();
