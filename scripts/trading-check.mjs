@@ -2,8 +2,8 @@
 // Hourly trading check (owner, Dec 26: "check it every hour and make changes or manage it so it's operating properly and not constantly losing").
 // Code part: every Kalshi book (owner + members with a hunter on) → balance, last-hour hunts (bought / skipped and why), 7-day
 // hold-to-result cents per entry band from real fills + settlements, trading timers that failed. Flags what is wrong.
-// --manage: when something is flagged, a headless Claude (sonnet) gets the report and may edit hunt-plan.json lanes only
-// (pause or narrow a losing / always-vetoed lane), at most one change per book per 24h. rules.json caps are never touched.
+// --manage: method picker (below) — switches each book's hunt lanes to the saved/adjusted method that is earning on recent
+// markets, or sits the book out. rules.json caps are never touched.
 // --post: posts the report (+ any change) to #trading. Usage: node scripts/trading-check.mjs [--post] [--manage] [--dry]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -82,6 +82,7 @@ export function text(r, change) {
   for (const b of r.rows) {
     const trend = b.usd != null && b.prev != null ? (b.usd > b.prev * 1.01 ? "📈 up vs 24h ago" : b.usd < b.prev * 0.99 ? "📉 down vs 24h ago" : "➖ flat vs 24h") : "";
     const bands = Object.entries(b.bands).sort((a, c) => c[1].n - a[1].n).slice(0, 3).map(([k, v]) => `${k} ${v.avg > 0 ? "+" : ""}${v.avg}¢ (${v.n})`).join(", ");
+    if (b.top) L.push(`  methods now: ${b.top.join(" · ")}`);
     L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
   }
   if (r.flags.length) L.push("**Needs attention**", ...r.flags.map((f) => `• ${f}`)); else L.push("Nothing flagged.");
@@ -89,31 +90,51 @@ export function text(r, change) {
   return L.join("\n").slice(0, 1900);
 }
 
-function manage(r) {
-  const recent = readJsonl(CHANGES).filter((c) => c.at > now - DAY);
-  const blockedBooks = new Set(recent.map((c) => c.book));
-  const editable = r.rows.filter((b) => b.flags.length && !blockedBooks.has(b.id)).map((b) => ({ id: b.id, plan: join(b.home, ".local/share/kalshi-bot/hunt-plan.json") })).filter((b) => fs.existsSync(b.plan));
-  if (!editable.length) return null;
-  const prompt = [
-    "You manage Kalshi hunters for the laptop owner, who asked: check trading every hour, make changes so it operates properly and is not constantly losing.",
-    "Report (numbers are real, from fills and settlements):", JSON.stringify(r.rows.map(({ home, ...b }) => b)), "Flags:", ...r.flags,
-    "Changes made in the last 24h:", JSON.stringify(recent),
-    `You may edit ONLY these hunt-plan.json files: ${editable.map((b) => `${b.id} → ${b.plan}`).join("; ")}. Read the file first.`,
-    "Allowed changes: set a lane's \"on\": false (pause it) or narrow its minPrice/maxPrice/minCloseMin/maxCloseMin, when the report shows that lane's band losing over >=30 settled bets, or that lane being skipped by the second opinion nearly every try (a rule the reviewer always rejects only wastes reviews).",
-    "Never touch rules.json, money caps, stop-loss, maxPerBetPct, floors, or blocked coins. Never widen a lane or raise size. At most ONE change per book. If nothing clearly qualifies, change nothing.",
-    "Keep valid JSON. End with one line per book you changed: CHANGED <book>: <lane> <what> because <numbers>. Or a single line: NO CHANGE: <why>.",
-  ].join("\n");
-  const allow = editable.flatMap((b) => [`Edit(/${b.plan})`, `Read(/${b.plan})`]);
-  const p = spawnSync(CLAUDE, ["-p", "--model", "sonnet", "--tools", "Read,Edit", "--allowedTools", ...allow, "--", prompt], { encoding: "utf8", timeout: 300000 });
-  const lines = (p.stdout ?? "").trim().split("\n").filter((l) => /^(CHANGED|NO CHANGE)/.test(l.trim()));
-  for (const l of lines.filter((x) => x.startsWith("CHANGED"))) { const book = /^CHANGED (\S+?):/.exec(l)?.[1]; fs.appendFileSync(CHANGES, JSON.stringify({ at: now, book, what: l.slice(0, 300) }) + "\n", { mode: 0o600 }); }
-  for (const b of editable) { try { JSON.parse(fs.readFileSync(b.plan, "utf8")); } catch { lines.push(`⚠️ ${b.id} hunt-plan.json is not valid JSON after the edit — check it`); } }
-  return lines.join(" · ").slice(0, 600) || null;
+// Method picker (owner, Dec 26: "determine what's best based on what's working… switch between or adjust them… not one will just
+// work forever"): every saved setup + adjusted crypto lanes are replayed on the last 72h of settled markets (trading-methods.mjs).
+// The best qualifying method's lanes go into the book's hunt-plan.json (rules.json, caps, floors untouched). None qualifies → the
+// book sits out (lanes off) until one does. Hysteresis: a working method is kept 12h unless it stops qualifying.
+const PICKS = join(STATE, "picks.json");
+export function pickFor({ book, plan, ranked, last, now = Date.now() }) {
+  const best = ranked.find((m) => m.ok) ?? null, cur = last?.method ?? null;
+  const curRow = ranked.find((m) => m.name === cur);
+  if (best && (cur === best.name || best.name === "current")) return null;
+  if (best && cur && cur !== "sit out" && curRow?.ok && now - (last?.at ?? 0) < 12 * HOUR) return null; // keep a working method a while
+  if (!best) {
+    const lanes = Array.isArray(plan.lanes) ? plan.lanes : [];
+    if (cur === "sit out" && lanes.every((l) => l.on === false)) return null;
+    return { method: "sit out", plan: { ...plan, lanes: lanes.map((l) => ({ ...l, on: false })) }, why: `no method earned on both halves of the last 72h (best: ${ranked[0]?.name} ${(100 * (ranked[0]?.s.roi ?? 0)).toFixed(0)}%/$ over ${ranked[0]?.s.n ?? 0})` };
+  }
+  const keep = { floorUSD: plan.floorUSD, excludeTickers: plan.excludeTickers, on: plan.on };
+  return { method: best.name, plan: { ...best.plan, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) }, why: `${best.name}: +${(100 * best.s.roi).toFixed(1)}% per $ over ${best.s.n} replayed bets, up in both halves` };
+}
+
+async function manage(r) {
+  const { rank, loadRecords } = await import("./trading-methods.mjs");
+  spawnSync(process.execPath, [join(import.meta.dirname, "kalshi-backtest/backfill.mjs"), "1", "1"], { timeout: 900000, stdio: "ignore" }); // fresh settled paths
+  const records = loadRecords({ since: now - 72 * HOUR });
+  let picks = {}; try { picks = JSON.parse(fs.readFileSync(PICKS, "utf8")); } catch {}
+  const out = [];
+  for (const b of r.rows) {
+    const file = join(b.home, ".local/share/kalshi-bot/hunt-plan.json"); let plan; try { plan = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
+    if (plan.mode !== "rule" || plan.on === false) continue;
+    const ranked = rank({ current: plan, records, now });
+    b.top = ranked.slice(0, 3).map((m) => `${m.name} ${m.s.roi >= 0 ? "+" : ""}${(100 * m.s.roi).toFixed(0)}%/$ (${m.s.n})${m.ok ? " ✓" : ""}`);
+    const pk = pickFor({ book: b.id, plan, ranked, last: picks[b.id], now });
+    if (!pk) continue;
+    fs.writeFileSync(join(STATE, `${b.id}-plan-before-${now}.json`), JSON.stringify(plan, null, 1), { mode: 0o600 });
+    fs.writeFileSync(file, JSON.stringify(pk.plan, null, 1), { mode: 0o600 });
+    picks[b.id] = { method: pk.method, at: now, why: pk.why };
+    fs.appendFileSync(CHANGES, JSON.stringify({ at: now, book: b.id, what: `${pk.method}: ${pk.why}` }) + "\n", { mode: 0o600 });
+    out.push(`${b.id} → ${pk.why}`);
+  }
+  fs.writeFileSync(PICKS, JSON.stringify(picks, null, 1), { mode: 0o600 });
+  return out.join(" · ").slice(0, 700) || null;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const r = report();
-  const change = args.has("--manage") && r.flags.length && !args.has("--dry") ? manage(r) : null;
+  const change = args.has("--manage") && !args.has("--dry") ? await manage(r) : null;
   const t = text(r, change);
   process.stdout.write(t + "\n");
   if (args.has("--post") && !args.has("--dry")) execFileSync(DISCORD, ["send", TRADING_CH, t, "--confirm"], { encoding: "utf8", timeout: 60000 });
