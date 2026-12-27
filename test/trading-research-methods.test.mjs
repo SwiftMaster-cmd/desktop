@@ -77,3 +77,15 @@ test("live fairPicks: picks the side whose fair value clears ask + fee, sized by
   assert.equal(picks.length, 1); assert.equal(picks[0].side, "yes"); assert.equal(picks[0].price, 0.58); assert.ok(picks[0].prob > 0.9);
   assert.ok(picks[0].count * (picks[0].price + 0.02) <= 40 * 0.25 + 0.6, "stake follows quarter-Kelly of cash");
 });
+
+import { buildTable, decide, estimate, keysFor } from "../scripts/kalshi-backtest/state.mjs";
+test("market-state method: learns which side paid in a state, shrinks thin evidence, skips without enough samples", () => {
+  // 80 markets where YES at ~55¢ with 7 min left always won → the table says buy YES there; NO there always lost
+  const recs = Array.from({ length: 80 }, (_, i) => ({ tk: `KXETH15M-26DEC${String(10 + (i % 15)).padStart(2, "0")}1200-00`, result: "yes", exp: Date.UTC(2026, 11, 10 + (i % 15), 17, 0) + i * 1000, p: [[7, 54, 55]] }));
+  const T = buildTable(recs, { regimeOf: () => "calm" });
+  const yes = estimate(T, keysFor({ side: "yes", ask: 0.55, minutesLeft: 7, fu: null, regime: "calm" }));
+  assert.ok(yes.cents > 20 && yes.cents < 43, "positive but shrunk below the raw +43¢");
+  const pick = decide(T, { yesAsk: 0.55, noAsk: 0.46, minutesLeft: 7, fu: null, regime: "calm" });
+  assert.equal(pick.side, "yes");
+  assert.equal(decide(T, { yesAsk: 0.55, noAsk: 0.46, minutesLeft: 7, fu: null, regime: "calm" }, { minN: 500 }), null, "not enough evidence");
+});

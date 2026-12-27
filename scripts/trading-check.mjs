@@ -154,6 +154,18 @@ async function manage(r) {
   const records = typed, windowH = regime.label === "unknown" ? 72 : 14 * 24;
   const cells = lab.ledger({ books: r.rows.map((b) => ({ id: b.id, trades: b._trades, settlements: b._history?.settlements?.rows ?? [] })), changes, records: long, typeFn: lab.marketType });
   r.lab = { regime, lines: lab.labLines(cells, regime.label) };
+  // market-state method (owner, Dec 27 "based on where the market is… test, plan, execute, all automatic"): walk-forward on the last
+  // 7 days of 15-min crypto (each day judged only by a table built from earlier days). It must earn on 5+ of 7 days and ≥ +1¢/bet
+  // before any book may trade it; until then it is reported only.
+  try {
+    const S = await import("./kalshi-backtest/state.mjs"), { loadSpot, COINS } = await import("./kalshi-backtest/spot-cache.mjs");
+    const recs = long.filter((x) => /15M-/.test(x.tk)), spot = Object.fromEntries(COINS.map((c) => [c, loadSpot(c)])), rc = new Map();
+    const regimeOf = (t) => { const h = Math.floor(t / HOUR); if (!rc.has(h)) rc.set(h, lab.regimeAt(recs, h * HOUR).label); return rc.get(h); };
+    const w = S.walkForward(recs, { spot, regimeOf, days: 7, trainDays: 7, now, minCents: 2 });
+    const ready = w.upDays >= 5 && w.avg >= 1;
+    r.lab.lines.push(`market-state method (walk-forward 7d): ${w.n} bets, ${w.avg >= 0 ? "+" : ""}${w.avg.toFixed(1)}¢/bet, up ${w.upDays}/7 days${ready ? " ✓ READY for a test book" : " — not trading"}`);
+    if (ready) r.flags = [...(r.flags ?? []), "market-state method passed walk-forward: ready to wire live on a test book"];
+  } catch (e) { r.lab.lines.push(`market-state method: check failed (${String(e.message).slice(0, 80)})`); }
   picks._type = { label: regime.label, move: regime.move, at: now };
   const out = [], taken = new Set();
   for (const b of bookOrder(r.rows)) {
