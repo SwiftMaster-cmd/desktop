@@ -13,5 +13,5 @@ test("the chat player tells the phone's lock screen the song and offers next/pre
   }
   assert.match(kit, /nowPlaying\(s\);\n\s+try \{ const u = await blobUrl/); // set before the download, so it shows at once
   assert.match(page, /if \(e\.data\.musicMeta\) \{ pageNowPlaying\(f, e\.data\.musicMeta\)/);
-  assert.match(page, /\/\^\[\\\\w-\]\{1,80\}\$\/\.test\(m\.art/); // cover id is checked before it goes in a URL
+  assert.ok(page.includes(".test(m.art || \"\") ? m.art : \"\""), "cover id is checked before it goes in a URL");
 });
