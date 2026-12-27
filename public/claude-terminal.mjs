@@ -2146,6 +2146,26 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       r.then(async (x) => { const j = await x.json().catch(() => ({})); reply(x.ok ? { data: j } : { error: j.error || "Failed", status: x.status, data: j }); }).catch(() => reply({ error: "Laptop unreachable" }));
       return;
     }
+    if (e.data.music) { // kit.music: the sealed view can't reach the network, so the page fetches music API reads, art/stream bytes and uploads for it — music paths only
+      const { req, op, path, name, data, ids, action } = e.data.music, reply = (m, tr) => f.contentWindow?.postMessage({ ctMusic: req, ...m }, "*", tr || []);
+      const okPath = /^\/local\/music\/(api\/(status|albums|search|playlists|album\/[\w.:-]{1,80}|playlist\/[\w.:-]{1,80})(\?[\w=&%.+-]{0,200})?|(art|stream)\/[\w.:-]{1,80})$/;
+      const fail = (x, j) => reply({ error: j?.error || `Failed (${x.status})` });
+      if (op === "upload") {
+        if (!(data instanceof ArrayBuffer) || !name) return reply({ error: "Send a file." });
+        return fetch("/local/music/api/upload?name=" + encodeURIComponent(String(name).slice(0, 200)), { method: "POST", body: data, headers: { "content-type": "application/octet-stream" } })
+          .then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
+      }
+      if (op === "manage") {
+        if (!["star", "unstar", "scrobble"].includes(action)) return reply({ error: "Not allowed." });
+        return fetch("/local/music/api/manage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ids }) })
+          .then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
+      }
+      if (!okPath.test(String(path || ""))) return reply({ error: "Not a music path." });
+      const r = fetch(path, { cache: "no-store" });
+      if (op === "bytes") r.then(async (x) => { if (!x.ok) return fail(x, await x.json().catch(() => ({}))); const b = await x.arrayBuffer(); reply({ data: b, type: x.headers.get("content-type") || "" }, [b]); }).catch(() => reply({ error: "Laptop unreachable" }));
+      else r.then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
+      return;
+    }
     if (e.data.store) { // kit.store: the sealed view asks the page to read or save its small JSON namespace on this laptop
       const { req, op, ns, key, value } = e.data.store, reply = (m) => f.contentWindow?.postMessage({ ctStore: req, ...m }, "*");
       const r = op === "get" ? fetch(`/local/store?ns=${encodeURIComponent(ns)}`, { cache: "no-store" })

@@ -675,6 +675,119 @@ export function kitMain() {
       });
       return { get: () => call("get"), set: (k, v) => call("set", k, v), append: (k, v) => call("append", k, v), remove: (k) => call("delete", k) };
     },
+    // kit.music({ tab: "play" | "upload", q }): find + play the laptop's Navidrome library, and upload songs to it, right in the chat.
+    // Sealed view: every read, song, cover and upload goes through the page (music paths only), as bytes → blob: URLs.
+    music(opts = {}) {
+      const call = (msg, tr) => new Promise((ok, fail) => {
+        const req = Math.random().toString(36).slice(2);
+        const on = (e) => { if (e.data?.ctMusic !== req) return; removeEventListener("message", on); clearTimeout(t); e.data.error ? fail(new Error(e.data.error)) : ok(e.data); };
+        const t = setTimeout(() => { removeEventListener("message", on); fail(new Error("No answer from the laptop")); }, msg.op === "get" ? 15000 : 180000);
+        addEventListener("message", on); parent.postMessage({ ctView: ID, music: { req, ...msg } }, "*", tr || []);
+      });
+      const get = (path) => call({ op: "get", path }).then((r) => r.data);
+      const blobUrl = (path) => call({ op: "bytes", path }).then((r) => URL.createObjectURL(new Blob([r.data], { type: r.type || "" })));
+      if (!document.getElementById("k-mu-css")) document.head.insertAdjacentHTML("beforeend", `<style id="k-mu-css">
+        .k-mu{display:grid;gap:8px}.k-mu[hidden]{display:none}.k-mu-q{width:100%;box-sizing:border-box;border:0;border-radius:11px;background:var(--soft);color:var(--text);font:15px system-ui;padding:10px 12px;outline:none}
+        .k-mu-q:focus{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 30%,transparent)}
+        .k-mu-albums{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+        .k-mu-al{border:0;background:none;padding:0;text-align:left;color:var(--text);cursor:pointer;touch-action:manipulation;min-width:0}
+        .k-mu-al i{display:block;aspect-ratio:1;border-radius:10px;background:var(--soft) center/cover no-repeat}.k-mu-al b,.k-mu-al small{display:block;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-al small{color:var(--muted)}
+        .k-mu-song{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;width:100%;border:0;background:var(--soft);color:var(--text);border-radius:11px;padding:6px 10px 6px 6px;text-align:left;cursor:pointer;touch-action:manipulation;font:13.5px system-ui}
+        .k-mu-song+.k-mu-song{margin-top:4px}.k-mu-song i{width:36px;height:36px;border-radius:8px;background:var(--tile) center/cover no-repeat}.k-mu-song span{min-width:0}.k-mu-song b,.k-mu-song small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-song b{font-weight:600}.k-mu-song small{color:var(--muted);font-size:12px}
+        .k-mu-song.on{background:color-mix(in srgb,var(--aur1) 20%,var(--soft))}
+        .k-mu-bar{position:sticky;bottom:0;display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;padding:8px;border-radius:14px;background:var(--tile);box-shadow:0 2px 10px #0003}
+        .k-mu-bar i{width:44px;height:44px;border-radius:9px;background:var(--soft) center/cover no-repeat}.k-mu-bar b,.k-mu-bar small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}.k-mu-bar small{color:var(--muted);font-size:12px}
+        .k-mu-ctl{display:flex;gap:4px}.k-mu-ctl button{width:40px;height:40px;border:0;border-radius:50%;background:var(--soft);color:var(--text);font-size:16px;cursor:pointer;touch-action:manipulation}
+        .k-mu-seek{grid-column:1/-1;width:100%;accent-color:var(--text)}
+        .k-mu-drop{display:grid;place-items:center;gap:6px;padding:22px 12px;border-radius:14px;border:1.5px dashed color-mix(in srgb,var(--text) 25%,transparent);text-align:center;cursor:pointer;color:var(--muted);font:14px system-ui}
+        .k-mu-drop b{color:var(--text);font-size:15px}.k-mu-drop.over{background:var(--soft)}
+        .k-mu-up{display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px 10px;border-radius:11px;background:var(--soft);font:13px system-ui}.k-mu-up+.k-mu-up{margin-top:4px}.k-mu-up span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-up small{color:var(--muted)}.k-mu-up[data-s=ok] small{color:var(--ok,#3a3)}.k-mu-up[data-s=bad] small{color:var(--bad,#c44)}
+        .k-mu-msg{color:var(--muted);font:13px system-ui;padding:4px 2px}
+      </style>`);
+      const root = add(`<div class="k-mu"></div>`);
+      const tabs = add(`<div class="k-tabs"><button data-t="play">Play</button><button data-t="upload">Upload</button></div>`); root.before(tabs);
+      const play = document.createElement("div"), up = document.createElement("div"); play.className = up.className = "k-mu"; root.append(play, up);
+      const show = (t) => { tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === t)); play.hidden = t !== "play"; up.hidden = t !== "upload"; };
+      tabs.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.t); });
+      const fmt = (s) => !s ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      const arts = new Map(), art = (el, id) => { if (!id) return; const set = (u) => (el.style.backgroundImage = `url("${u}")`); if (arts.has(id)) return arts.get(id).then(set, () => {}); const pr = blobUrl(`/local/music/art/${id}`); arts.set(id, pr); pr.then(set, () => {}); };
+      // ---- Play tab
+      play.innerHTML = `<input class="k-mu-q" type="search" placeholder="Search songs, albums, artists" enterkeyhint="search" value="${esc(opts.q || "")}"><div class="k-mu-res"></div>`;
+      const q = play.querySelector(".k-mu-q"), res = play.querySelector(".k-mu-res");
+      const audio = new Audio(); audio.preload = "auto";
+      let queue = [], at = -1, bar = null, loadTok = 0;
+      const songRows = (list) => `<div>${list.map((x, i) => `<button class="k-mu-song" data-i="${i}"><i data-art="${esc(x.art || "")}"></i><span><b>${esc(x.title || "")}</b><small>${esc([x.artist, x.album].filter(Boolean).join(" · "))}</small></span><small>${fmt(x.duration)}</small></button>`).join("")}</div>`;
+      const paintArt = (box) => box.querySelectorAll("[data-art]").forEach((el) => { art(el, el.dataset.art); el.removeAttribute("data-art"); });
+      const mark = () => res.querySelectorAll(".k-mu-song").forEach((b) => b.classList.toggle("on", res._list?.[b.dataset.i]?.id === queue[at]?.id));
+      const drawBar = () => {
+        const s = queue[at]; if (!s) return;
+        if (!bar) { bar = document.createElement("div"); bar.className = "k-mu-bar"; play.append(bar); bar.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.a === "pp") audio.paused ? audio.play().catch(() => {}) : audio.pause(); if (b.dataset.a === "next") go(at + 1); if (b.dataset.a === "prev") audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1); }); }
+        bar.innerHTML = `<i></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><span class="k-mu-ctl"><button data-a="prev" aria-label="Previous">⏮</button><button data-a="pp" aria-label="Play or pause">${audio.paused ? "▶" : "⏸"}</button><button data-a="next" aria-label="Next">⏭</button></span><input class="k-mu-seek" type="range" min="0" max="1000" value="0" aria-label="Position">`;
+        art(bar.querySelector("i"), s.art);
+        bar.querySelector(".k-mu-seek").addEventListener("input", (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; });
+      };
+      const go = async (i) => {
+        if (i < 0 || i >= queue.length) return; at = i; const s = queue[i], tok = ++loadTok; drawBar(); mark();
+        const pp = bar.querySelector('[data-a="pp"]'); pp.textContent = "…";
+        try { const u = await blobUrl(`/local/music/stream/${s.id}`); if (tok !== loadTok) return URL.revokeObjectURL(u); if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src); audio.src = u; await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
+        catch (e) { pp.textContent = "▶"; kit.note(`Couldn't play: ${e.message}`, "warn"); }
+      };
+      audio.addEventListener("play", () => { const b = bar?.querySelector('[data-a="pp"]'); if (b) b.textContent = "⏸"; });
+      audio.addEventListener("pause", () => { const b = bar?.querySelector('[data-a="pp"]'); if (b) b.textContent = "▶"; });
+      audio.addEventListener("timeupdate", () => { const r = bar?.querySelector(".k-mu-seek"); if (r && audio.duration) r.value = Math.round((audio.currentTime / audio.duration) * 1000); });
+      audio.addEventListener("ended", () => go(at + 1));
+      const onRes = async (e) => {
+        const sb = e.target.closest(".k-mu-song"); if (sb) { queue = res._list.slice(); return go(Number(sb.dataset.i)); }
+        const ab = e.target.closest(".k-mu-al"); if (!ab) return;
+        res.innerHTML = `<div class="k-mu-msg">Opening…</div>`;
+        try { const a = await get(`/local/music/api/album/${ab.dataset.id}`); res.innerHTML = `<div class="k-mu-msg"><b>${esc(a.name || "")}</b> · ${esc(a.artist || "")}</div>${songRows(a.songList || [])}`; res._list = a.songList || []; paintArt(res); mark(); }
+        catch (err) { res.innerHTML = `<div class="k-mu-msg">${esc(err.message)}</div>`; }
+      };
+      res.addEventListener("click", onRes);
+      const albumGrid = (list) => `<div class="k-mu-albums">${list.map((a) => `<button class="k-mu-al" data-id="${esc(a.id)}"><i data-art="${esc(a.art || "")}"></i><b>${esc(a.name || "")}</b><small>${esc(a.artist || "")}</small></button>`).join("")}</div>`;
+      const home = async () => {
+        res.innerHTML = `<div class="k-mu-msg">Loading library…</div>`;
+        try {
+          const st = await get("/local/music/api/status");
+          if (!st.connected) { res.innerHTML = `<div class="k-mu-msg">The music server isn't signed in yet. Open Music on the Desktop once to sign in.</div>`; return; }
+          if (!st.songs) { res.innerHTML = `<div class="k-mu-msg">No songs yet${st.scanning ? " (scanning…)" : ""}. Add some in Upload.</div>`; if (!opts.tab) show("upload"); return; }
+          const [rec, all] = await Promise.all([get("/local/music/api/albums?type=recent").catch(() => ({ albums: [] })), get("/local/music/api/albums?type=newest")]);
+          const r = (rec.albums || []).slice(0, 6), n = (all.albums || []).slice(0, 12);
+          res.innerHTML = `<div class="k-mu-msg">${st.songs} songs</div>${r.length ? `<div class="k-mu-msg">Recently played</div>${albumGrid(r)}` : ""}<div class="k-mu-msg">Newest</div>${albumGrid(n)}`; paintArt(res);
+        } catch (e) { res.innerHTML = `<div class="k-mu-msg">${esc(e.message)}</div>`; }
+      };
+      let qt = 0;
+      const search = async () => {
+        const v = q.value.trim(); if (!v) return home();
+        try { const r = await get(`/local/music/api/search?q=${encodeURIComponent(v)}`); if (q.value.trim() !== v) return;
+          res.innerHTML = (r.songs?.length ? songRows(r.songs) : "") + (r.albums?.length ? `<div class="k-mu-msg">Albums</div>${albumGrid(r.albums)}` : "") || `<div class="k-mu-msg">Nothing found for “${esc(v)}”.</div>`;
+          res._list = r.songs || []; paintArt(res); mark(); } catch (e) { res.innerHTML = `<div class="k-mu-msg">${esc(e.message)}</div>`; }
+      };
+      q.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(search, 300); });
+      q.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(qt); search(); q.blur(); } });
+      // ---- Upload tab
+      up.innerHTML = `<label class="k-mu-drop"><b>Choose songs</b><span>audio files · up to 150 MB each</span><input type="file" accept="audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav,.aac" multiple hidden></label><div class="k-mu-list"></div>`;
+      const inp = up.querySelector("input"), drop = up.querySelector(".k-mu-drop"), list = up.querySelector(".k-mu-list");
+      const send = async (files) => {
+        let added = 0;
+        for (const fl of files) {
+          const row = document.createElement("div"); row.className = "k-mu-up"; row.innerHTML = `<span>${esc(fl.name)}</span><small>waiting</small>`; list.append(row);
+          const tag = (t, st) => { row.querySelector("small").textContent = t; row.dataset.s = st || ""; };
+          if (!/\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(fl.name)) { tag("not an audio file", "bad"); continue; }
+          if (fl.size > 150 * 1024 * 1024) { tag("over 150 MB", "bad"); continue; }
+          tag("sending…");
+          try { const b = await fl.arrayBuffer(); await call({ op: "upload", name: fl.name, data: b }, [b]); tag("added", "ok"); added++; } catch (e) { tag(e.message, "bad"); }
+        }
+        if (added) { const n = document.createElement("div"); n.className = "k-mu-msg"; n.textContent = `${added} added. The library picks them up in a moment.`; list.append(n); setTimeout(() => { if (!q.value.trim()) home(); }, 4000); }
+      };
+      inp.addEventListener("change", () => { send([...inp.files]); inp.value = ""; });
+      drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+      drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); send([...(e.dataTransfer?.files || [])]); });
+      show(opts.tab === "upload" ? "upload" : "play");
+      opts.q ? search() : home();
+      return root;
+    },
     ask(options) { const box = add(`<div class="k-ask">${options.map((o) => `<button>${esc(o)}</button>`).join("")}</div>`); box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, ask: b.textContent }, "*"); b.classList.add("sent"); }); return box; },
     /** decode an element's text in (scramble → settle), the chat's signature motion */
     decode(el) {
