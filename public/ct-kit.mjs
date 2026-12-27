@@ -811,6 +811,10 @@ export function kitMain() {
         .k-mu-roll.on{text-overflow:clip;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 14px),transparent)}
         .k-mu-roll.on>i{display:inline-block;font-style:normal;padding-left:10px;animation:k-mu-roll var(--rt,8s) ease-in-out infinite}
         @keyframes k-mu-roll{0%,18%{transform:translateX(0)}50%,68%{transform:translateX(var(--rd))}100%{transform:translateX(0)}}
+        .k-mu-sent{display:grid;grid-template-columns:44px minmax(0,1fr) 40px;gap:12px;align-items:center;width:100%;padding:10px 12px;border-radius:22px;text-align:left;background:color-mix(in srgb,var(--soft) 85%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent);animation:k-mu-pop .45s var(--spring,ease)}
+        .k-mu-sent .ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--aur1),color-mix(in srgb,var(--aur1) 40%,var(--soft)));color:#fff}
+        .k-mu-sent b,.k-mu-sent small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-sent b{font:700 15px system-ui}.k-mu-sent small{font:12.5px system-ui;color:var(--muted)}
+        .k-mu-sent .pl{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000)}.k-mu-sent.on .pl{opacity:.35}
         .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
         /* iPhone pans a frame's page sideways even when nothing overflows: the player only moves up/down; rows that scroll sideways opt back in */
@@ -861,6 +865,16 @@ export function kitMain() {
         @media (prefers-reduced-motion:reduce){.k-mu *{animation:none!important;transition:none!important}}
       </style>`);
       const fmt = (s) => !isFinite(s) || !s ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      // Music started from a reply plays in the chat's top-bar player; the reply keeps a small card (tap to play it there again).
+      const wants = (Array.isArray(opts.queue) && opts.queue.length) || opts.play != null || opts.shuffle;
+      if (wants && !opts.compact) {
+        const ask = { queue: Array.isArray(opts.queue) ? opts.queue : undefined, label: opts.label, play: opts.play, shuffle: opts.shuffle };
+        const n = Array.isArray(opts.queue) ? opts.queue.length : 0, name = opts.label || (typeof opts.play === "string" && opts.play) || (typeof opts.shuffle === "string" && opts.shuffle) || (opts.shuffle ? "Shuffle" : "Music");
+        const live = window.__VIEW_LIVE !== false, card = add(`<button class="k-mu-sent${live ? " on" : ""}"><span class="ic">${ico("note", 20)}</span><span><b>${esc(name)}</b><small>${live ? "Playing in the top bar" : "Tap to play in the top bar"}${n ? ` · ${n} songs` : ""}</small></span><span class="pl">${ico("play", 18)}</span></button>`);
+        const send = () => { parent.postMessage({ ctView: ID, musicToDock: ask }, "*"); card.classList.add("on"); card.querySelector("small").textContent = `Playing in the top bar${n ? ` · ${n} songs` : ""}`; };
+        card.addEventListener("click", send); if (live) send();
+        return card;
+      }
       const root = add(`<div class="k-mu">
         <div class="k-mu-top"><div class="k-mu-seg"><button data-t="play">Listen</button><button data-t="upload">Upload</button></div>
           <label class="k-mu-find">${ico("search", 18)}<input type="search" placeholder="Songs, albums, artists" enterkeyhint="search" aria-label="Search music"></label></div>
@@ -1119,6 +1133,7 @@ export function kitMain() {
       };
       const runQuick = (q, shuf) => quick(q, shuf).then(() => { if (!root.classList.contains("compact")) openNp(true); }).catch((e) => kit.note(e.message, "warn"));
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
+        if (c.op === "queue" && Array.isArray(c.queue) && c.queue.length) { setQueue(c.queue.map(tidy), !!c.shuffle, String(c.label || "")); return go(0); }
         if (c.op === "play" || c.op === "shuffle") return runQuick(c.q || "", c.op === "shuffle");
         if (c.op === "pause") return audio.pause(); if (c.op === "resume") return stall ? go(at) : audio.src ? audio.play().catch(() => {}) : runQuick("", true);
         if (c.op === "next" || c.op === "prev") return act(c.op); });

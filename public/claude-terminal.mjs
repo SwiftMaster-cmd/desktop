@@ -2131,6 +2131,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     }
     if (e.data.musicMeta?.state === "playing") for (const o of viewFrames.values()) if (o !== f && o.isConnected) o.contentWindow?.postMessage({ ctMusicCmd: { op: "pause" } }, "*"); // one song at a time across every player
     if (e.data.musicMeta) { pageNowPlaying(f, e.data.musicMeta); return; }
+    if (e.data.musicToDock) { const m = e.data.musicToDock, queue = cleanQueue(m.queue); // a reply asked for music: play it in the top bar
+      if (queue.length) dockMusic({ queue, label: String(m.label ?? "").slice(0, 60), shuffle: !!m.shuffle }); else if (m.shuffle) dockMusic({ shuffle: typeof m.shuffle === "string" ? m.shuffle.slice(0, 80) : true }); else if (m.play != null) dockMusic({ play: String(m.play).slice(0, 80) });
+      return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
@@ -2610,13 +2613,18 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       const r = await fetch(q ? `/local/music/api/search?q=${encodeURIComponent(q)}` : "/local/music/api/status", { cache: "no-store" }); if (!r.ok) return false;
       const j = await r.json(); if (q ? !(j.songs?.length || j.albums?.length) : !j.songs) return false;
     } catch { return false; }
-    if (musicDock) { tellDock(op, q); return true; }
-    musicDock = el("div", "ct-view ct-music-dock");
-    const t = document.createElement("template"); t.className = "ct-view-src";
-    t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...(op === "shuffle" ? { shuffle: q || true } : { play: q }) })})`));
-    musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);
+    dockMusic(op === "shuffle" ? { shuffle: q || true } : { play: q });
     return true;
   }
+  // The top-bar player: typed commands and music started from a reply both play here, never as a player lost up in the chat.
+  function dockMusic(o) {
+    if (musicDock) { musicDock.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: o.queue ? { op: "queue", queue: o.queue, label: o.label, shuffle: !!o.shuffle } : { op: o.shuffle ? "shuffle" : "play", q: typeof o.shuffle === "string" ? o.shuffle : o.play || "" } }, "*"); return; }
+    musicDock = el("div", "ct-view ct-music-dock");
+    const t = document.createElement("template"); t.className = "ct-view-src";
+    t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...o }).replace(/</g, "\\u003c")})`));
+    musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);
+  }
+  const cleanQueue = (list) => (Array.isArray(list) ? list : []).slice(0, 300).filter((x) => x && /^[\w.:-]{1,80}$/.test(x.id ?? "")).map((x) => ({ id: x.id, title: String(x.title ?? "").slice(0, 200), artist: String(x.artist ?? "").slice(0, 120), album: String(x.album ?? "").slice(0, 120), art: /^[\w.:-]{1,120}$/.test(x.art ?? "") ? x.art : "", duration: Number(x.duration) || 0 }));
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!attachments.length && MUSIC_RX.test(input.value.trim()) && await musicCommand(input.value)) { input.value = ""; input.oninput?.(); return; }
