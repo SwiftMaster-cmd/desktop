@@ -132,6 +132,9 @@ export function createKalshiLive({ connection, trader = null, dataDir, mode = 'l
       const m = s.markets.get(tk), n = num(p.position_fp) ?? num(p.position), cost = Math.abs(num(p.market_exposure_dollars) ?? NaN);
       if (!m || m.status !== 'active' || !n || !Number.isFinite(cost) || cost <= 0) continue;
       if (t - (exiting.get(tk) ?? 0) < (num(R.sellSlipCents ?? R.swingExits?.sellSlipCents) !== null ? 10_000 : 60_000) || swingOwned(home).has(tk)) continue; // tight sells retry every 10s // swing positions exit on the swing trader's own rules
+      // holdCrypto (owner, Dec 27 "Run it"): crypto price markets are held to the result. Dan's replay: 67 crypto stop sells
+      // got $802.97, holding would have paid $926.00 (+$123); early exits pay a 2nd fee + the spread. Sports exits unchanged.
+      if (R.holdCrypto === true && /^KX(BTC|ETH|SOL|XRP|DOGE|BNB|HYPE)/.test(tk)) continue;
       const side = n > 0 ? 'yes' : 'no', count = Math.abs(n), avg = cost / count, bid = num(m[side + '_bid_dollars']);
       // swingExits: positions bought under swingMaxAvg (default 60¢) exit on their own rules (e.g. 5% stop + trailing take),
       // so favorites and swing bets can run side by side on one account. Other positions use the account rules.

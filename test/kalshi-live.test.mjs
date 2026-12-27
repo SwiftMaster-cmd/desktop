@@ -103,6 +103,18 @@ test('owner stop-loss / take-profit: code sells the whole position with a floor 
   assert.equal(orders.at(-1).by, 'auto-take-profit');
 });
 
+test('holdCrypto: crypto positions are held to the result (no auto stop/take), other markets still exit', async () => {
+  // Owner, Dec 27 ("Run it"): Dan's replay showed crypto stop-loss sells lost $123 in a week vs holding (67 stops, 34 would have won).
+  for (const [tk, sells] of [['KXBTC15M-26DEC271200-00', 0], ['KX-A', 1]]) {
+    const orders = []; const R = { approved: true, exitMode: 'flat', stopLossPct: 25, takeProfitPct: 20, holdCrypto: true };
+    const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
+    const s = setup({ trader }); s.st.positions = [{ ticker: tk, position_fp: '5.00', market_exposure_dollars: '2.5000' }];
+    s.st.market = { ...s.st.market, ticker: tk, yes_bid_dollars: '0.5000' }; await s.live.tick();
+    s.st.market = { ...s.st.market, yes_bid_dollars: '0.3000' }; s.clock.t += 61_000; await s.live.tick();
+    assert.equal(orders.length, sells, tk);
+  }
+});
+
 test('risk exits scale with the entry price: favorites get tight stops, every take-profit is reachable', async () => {
   const orders = []; const R = { approved: true, stopLossPct: 35, takeProfitPct: 60 };
   const trader = { rules: () => R, order: async o => { orders.push(o); return { sent: true, filled: o.count }; } };
