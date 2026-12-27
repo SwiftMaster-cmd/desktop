@@ -5753,5 +5753,6 @@ html.lite *,html.lite *::before,html.lite *::after{animation:none!important;tran
 html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite!important}
 
 /* Typed music commands ("play witt"): a small player docked above the message box */
-.ct-music-dock{position:absolute;left:10px;right:10px;bottom:calc(var(--ct-compose-h,90px) + 8px);z-index:4;max-width:720px;margin:0 auto!important;padding:0!important;background:none!important}
+.ct-music-dock{position:absolute;left:10px;right:10px;top:6px;z-index:4;max-width:720px;margin:0 auto!important;padding:0!important;background:none!important}
 .ct-music-dock .ct-view-frame{width:100%;border:0;display:block}
+.ct-claude:has(>.ct-music-dock) .ct-log{padding-top:84px}
