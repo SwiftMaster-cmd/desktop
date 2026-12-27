@@ -684,7 +684,13 @@ export function kitMain() {
         const t = setTimeout(() => { removeEventListener("message", on); fail(new Error("No answer from the laptop")); }, msg.op === "get" ? 15000 : 180000);
         addEventListener("message", on); parent.postMessage({ ctView: ID, music: { req, ...msg } }, "*", tr || []);
       });
-      const get = (path) => call({ op: "get", path }).then((r) => r.data);
+      // Titles from files often repeat the artist ("Witt Lowry - Move On (Prod. By Dan Haynes)"): drop the artist, move the producer credit out.
+      const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const tidy = (x) => { if (!x || typeof x.title !== "string") return x; let t = x.title.trim(), credit = "";
+        if (x.artist) t = t.replace(new RegExp(`^${reEsc(x.artist.trim())}\\s*[-–—:|]\\s*`, "i"), "");
+        t = t.replace(/\s*[([]\s*prod(?:uced)?\.?\s*(?:by)?\s*([^)\]]+)[)\]]\s*/i, (_, who) => { credit = who.trim(); return " "; }).trim();
+        return { ...x, title: t || x.title, credit, album: /^\[unknown/i.test(x.album || "") ? "" : x.album }; };
+      const get = (path) => call({ op: "get", path }).then((r) => { const d = r.data; if (d && Array.isArray(d.songList)) d.songList = d.songList.map(tidy); if (d && Array.isArray(d.songs)) d.songs = d.songs.map(tidy); if (d && /^\[unknown/i.test(d.name || "")) d.name = d.artist ? `${d.artist} · songs` : "Songs"; if (d && Array.isArray(d.albums)) d.albums.forEach((a) => { if (/^\[unknown/i.test(a.name || "")) a.name = a.artist ? `${a.artist} · songs` : "Songs"; }); return d; });
       const blobUrl = (path) => call({ op: "bytes", path }).then((r) => URL.createObjectURL(new Blob([r.data], { type: r.type || "" })));
       const I = { // 24px icons
         play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>',
@@ -724,7 +730,7 @@ export function kitMain() {
         .k-mu-play-on{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000);box-shadow:0 4px 12px #0007;opacity:0;transform:translateY(6px);transition:.2s}
         .k-mu-card:hover .k-mu-play-on,.k-mu-card:focus-visible .k-mu-play-on{opacity:1;transform:none}
         .k-mu-list{display:grid;gap:2px}
-        .k-mu-row{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;width:100%;text-align:left;padding:6px;border-radius:12px}
+        .k-mu-row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;padding:6px;border-radius:12px}
         .k-mu-row:active{background:var(--soft)}@media(hover:hover){.k-mu-row:hover{background:var(--soft)}}
         .k-mu-row .k-mu-cov{width:44px;border-radius:9px;box-shadow:none}
         .k-mu-row .n{width:44px;text-align:center;color:var(--muted);font:600 13px system-ui;font-variant-numeric:tabular-nums}
@@ -734,7 +740,7 @@ export function kitMain() {
         .k-mu-eq{display:inline-flex;gap:2px;align-items:flex-end;height:14px}.k-mu-eq i{width:3px;background:var(--aur1);border-radius:1px;animation:k-mu-eq .9s ease-in-out infinite alternate}
         .k-mu-eq i:nth-child(2){animation-delay:-.3s}.k-mu-eq i:nth-child(3){animation-delay:-.6s}.k-mu-eq.paused i{animation-play-state:paused}
         @keyframes k-mu-eq{0%{height:3px}100%{height:14px}}
-        .k-mu-alb{display:grid;grid-template-columns:128px 1fr;gap:14px;align-items:end}
+        .k-mu-alb{display:grid;grid-template-columns:128px minmax(0,1fr);gap:14px;align-items:end}
         .k-mu-alb .k-mu-cov{border-radius:12px}
         .k-mu-alb h2{margin:0;font:750 20px/1.15 system-ui;letter-spacing:-.02em;overflow-wrap:anywhere}.k-mu-alb p{margin:4px 0 10px;color:var(--muted);font:13px system-ui}
         .k-mu-acts{display:flex;gap:8px}
@@ -742,7 +748,7 @@ export function kitMain() {
         .k-mu-btn.pri{background:var(--text);color:var(--canvas,#000)!important}
         .k-mu-back{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font:600 13px system-ui!important;margin:-2px 0 -4px -4px;height:30px}
         .k-mu-empty{display:grid;place-items:center;gap:8px;text-align:center;padding:26px 12px;color:var(--muted);font:14px system-ui}.k-mu-empty b{color:var(--text);font:650 16px system-ui}
-        .k-mu-mini{position:relative;z-index:3;display:grid;grid-template-columns:46px 1fr auto auto auto;gap:10px;align-items:center;padding:8px 8px 10px;border-radius:16px;overflow:hidden;
+        .k-mu-mini{position:relative;z-index:3;display:grid;grid-template-columns:46px minmax(0,1fr) auto auto auto;gap:10px;align-items:center;padding:8px 8px 10px;border-radius:16px;overflow:hidden;
           background:color-mix(in srgb,var(--tile) 88%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px -10px #000c,inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent);cursor:pointer}
         .k-mu-mini .k-mu-cov{width:46px;border-radius:10px;box-shadow:none}
         .k-mu-mini b,.k-mu-mini small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-mini b{font:600 14px system-ui}.k-mu-mini small{font:12.5px system-ui;color:var(--muted)}
@@ -762,7 +768,7 @@ export function kitMain() {
         .k-mu-np.paused .k-mu-art .k-mu-cov{transform:scale(.88)}
         .k-mu-art .k-mu-cov.in{animation:k-mu-in .45s cubic-bezier(.2,.9,.25,1)}.k-mu-art .k-mu-cov.out{opacity:0;transform:scale(.92) translateX(-14px)}
         @keyframes k-mu-in{from{opacity:0;transform:scale(.9) translateX(16px)}}
-        .k-mu-np .t{width:100%;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
+        .k-mu-np .t{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
         .k-mu-np .t b,.k-mu-np .t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-np .t b{font:750 20px system-ui;letter-spacing:-.015em}.k-mu-np .t small{font:15px system-ui;color:color-mix(in srgb,var(--text) 70%,transparent)}
         .k-mu-seek{width:100%}.k-mu-seek input{width:100%;margin:0;height:22px;accent-color:var(--text);cursor:pointer}
         .k-mu-seek div{display:flex;justify-content:space-between;font:12px system-ui;color:color-mix(in srgb,var(--text) 65%,transparent);font-variant-numeric:tabular-nums;margin-top:-2px}
@@ -773,7 +779,7 @@ export function kitMain() {
         .k-mu-pull i{display:block;animation:k-mu-nudge-up 1.8s ease-in-out infinite}@keyframes k-mu-nudge-up{0%,60%,100%{transform:none}30%{transform:translateY(-4px)}}
         .k-mu-q{padding:6px 12px 16px;scroll-snap-align:start;display:grid;gap:8px}
         .k-mu-from{margin:-6px 2px 0;font:12.5px system-ui;color:color-mix(in srgb,var(--text) 60%,transparent)}
-        .k-mu-q .k-mu-row{grid-template-columns:40px 1fr 10px;animation:k-mu-row .35s both cubic-bezier(.2,.9,.25,1)}@keyframes k-mu-row{from{opacity:0;transform:translateY(8px)}}
+        .k-mu-q .k-mu-row{grid-template-columns:40px minmax(0,1fr) 10px;animation:k-mu-row .35s both cubic-bezier(.2,.9,.25,1)}@keyframes k-mu-row{from{opacity:0;transform:translateY(8px)}}
         .k-mu-q .k-mu-row .k-mu-cov{width:40px}
         .k-mu-rd{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb,var(--text) 18%,transparent);transition:background .3s,box-shadow .3s}
         .k-mu-row.ready .k-mu-rd{background:var(--aur1);box-shadow:0 0 0 3px color-mix(in srgb,var(--aur1) 22%,transparent)}
@@ -787,7 +793,7 @@ export function kitMain() {
           background-size:100% 1.5px,100% 1.5px,1.5px 100%,1.5px 100%;background-position:0 0,0 100%,0 0,100% 0;background-repeat:no-repeat;transition:background-color .2s}
         .k-mu-drop .ic{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--tile);color:var(--aur1);box-shadow:0 8px 20px -10px #000}
         .k-mu-drop b{font:700 16px system-ui}.k-mu-drop small{color:var(--muted);font:13px system-ui}.k-mu-drop.over{background-color:color-mix(in srgb,var(--aur1) 14%,var(--soft))}
-        .k-mu-up{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--soft)}
+        .k-mu-up{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--soft)}
         .k-mu-up .ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--tile);color:var(--muted)}
         .k-mu-up span{min-width:0}.k-mu-up b{display:block;font:550 13.5px system-ui;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-up small{font:12px system-ui;color:var(--muted)}
         .k-mu-bar2{height:3px;border-radius:2px;margin-top:5px;background:color-mix(in srgb,var(--text) 10%,transparent);overflow:hidden}.k-mu-bar2 i{display:block;height:100%;width:40%;background:var(--aur1);border-radius:2px;animation:k-mu-ind 1.1s ease-in-out infinite}
@@ -800,6 +806,11 @@ export function kitMain() {
         .k-mu-pl.dl i{position:absolute;left:0;bottom:0;height:4px;width:calc(var(--p,0) * 100%);background:var(--text);border-radius:0 4px 4px 0;transition:width .4s;opacity:0}.k-mu-pl.dl.busy i{opacity:.8}
         .k-mu-pl.dl.busy b::after{content:"";display:inline-block;width:10px;height:10px;margin-left:7px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:k-mu-spin .8s linear infinite;vertical-align:-1px}
         .k-mu-pl.dl.done{background:var(--soft)}
+        .k-mu-npm{width:100%;min-width:0}.k-mu-np .t span,.k-mu-mini>span{min-width:0;overflow:hidden}
+        .k-mu-roll{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.k-mu-roll>i{font-style:normal}
+        .k-mu-roll.on{text-overflow:clip;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 14px),transparent)}
+        .k-mu-roll.on>i{display:inline-block;font-style:normal;padding-left:10px;animation:k-mu-roll var(--rt,8s) ease-in-out infinite}
+        @keyframes k-mu-roll{0%,18%{transform:translateX(0)}50%,68%{transform:translateX(var(--rd))}100%{transform:translateX(0)}}
         .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
         /* iPhone pans a frame's page sideways even when nothing overflows: the player only moves up/down; rows that scroll sideways opt back in */
@@ -823,7 +834,7 @@ export function kitMain() {
         .k-mu-row.on{background:color-mix(in srgb,var(--aur1) 13%,transparent)}
         .k-mu-btn{height:42px;padding:0 20px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent)}.k-mu-btn.pri{box-shadow:0 8px 20px -8px #000a}
         .k-mu-alb .k-mu-cov{border-radius:26px}
-        .k-mu-mini{border-radius:26px;padding:8px 10px 11px 8px;grid-template-columns:48px 1fr auto auto auto;background:color-mix(in srgb,var(--tile) 78%,transparent);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);box-shadow:0 14px 34px -12px #000d,inset 0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent);animation:k-mu-pop .5s var(--spring)}
+        .k-mu-mini{border-radius:26px;padding:8px 10px 11px 8px;grid-template-columns:48px minmax(0,1fr) auto auto auto;background:color-mix(in srgb,var(--tile) 78%,transparent);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);box-shadow:0 14px 34px -12px #000d,inset 0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent);animation:k-mu-pop .5s var(--spring)}
         @keyframes k-mu-pop{from{opacity:0;transform:translateY(-10px) scale(.92)}}
         .k-mu-mini .k-mu-cov{width:48px;border-radius:50%;box-shadow:inset 0 0 0 3px color-mix(in srgb,#000 25%,transparent);animation:k-mu-spin 9s linear infinite;animation-play-state:paused}
         .k-mu.playing .k-mu-mini .k-mu-cov{animation-play-state:running}@keyframes k-mu-spin{to{transform:rotate(360deg)}}
@@ -896,15 +907,19 @@ export function kitMain() {
       const drawMini = () => {
         const s = cur(); if (!s) return;
         if (!mini) { mini = document.createElement("div"); mini.className = "k-mu-mini"; root.append(mini); }
-        mini.innerHTML = `<i class="k-mu-cov"></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="dock" aria-label="Close player">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
-        art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons(); if (stall) stalled(true);
+        mini.innerHTML = `<i class="k-mu-cov"></i><span><b class="k-mu-roll"><i>${esc(s.title || "")}</i></b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="dock" aria-label="Close player">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
+        art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons(); if (stall) stalled(true); roll(mini.querySelector(".k-mu-roll"));
       };
+      // A title still too long for its line slides back and forth (pauses at each end) instead of widening the player.
+      const roll = (el) => { if (!el) return; el.classList.remove("on"); requestAnimationFrame(() => { const inner = el.firstElementChild; if (!inner || !el.clientWidth) return; const over = inner.scrollWidth - el.clientWidth + 14;
+        if (over > 4) { el.style.setProperty("--rd", `${-over}px`); el.style.setProperty("--rt", `${Math.max(6, over / 18)}s`); el.classList.add("on"); } }); };
+      addEventListener("resize", () => root.querySelectorAll(".k-mu-roll").forEach(roll));
       let npSong = null;
       const buildNp = () => {
         np.innerHTML = `<div class="hd"><button class="k-mu-ib" data-a="close" aria-label="Close">${ico("down")}</button><span class="al"></span><button class="k-mu-ib" data-a="toQueue" aria-label="Up next">${ico("list")}</button></div>
           <div class="k-mu-sc"><div class="k-mu-npm">
             <div class="k-mu-art"><i class="k-mu-cov"></i></div>
-            <div class="t"><span><b></b><small></small></span><button class="k-mu-ib" data-a="star" aria-label="Star"></button></div>
+            <div class="t"><span><b class="k-mu-roll"><i></i></b><small></small></span><button class="k-mu-ib" data-a="star" aria-label="Star"></button></div>
             <div class="k-mu-seek"><input type="range" min="0" max="1000" value="0" aria-label="Position"><div><span class="a">0:00</span><span class="b">0:00</span></div></div>
             <div class="k-mu-ctl"><button class="k-mu-ib" data-a="shuffle" aria-label="Shuffle">${ico("shuffle")}</button><button class="k-mu-ib" data-a="prev" aria-label="Previous">${ico("prev", 28)}</button><button class="k-mu-big" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next", 28)}</button><span class="k-mu-ib"></span></div>
             <button class="k-mu-pull" data-a="toQueue"><i>${ico("up", 16)}</i>Up next</button></div>
@@ -932,8 +947,8 @@ export function kitMain() {
       const drawNp = () => {
         const s = cur(); if (!s || !np) return;
         if (!np.firstChild) buildNp();
-        np.querySelector(".al").textContent = s.album || "Now playing";
-        const t = np.querySelector(".t"); t.querySelector("b").textContent = s.title || ""; t.querySelector("small").textContent = s.artist || "";
+        np.querySelector(".al").textContent = s.album || from || "Now playing";
+        const t = np.querySelector(".t"); t.querySelector("b i").textContent = s.title || ""; t.querySelector("small").textContent = [s.artist, s.credit && `prod. ${s.credit}`].filter(Boolean).join(" · "); roll(t.querySelector(".k-mu-roll"));
         const st = np.querySelector("[data-a=star]"); st.classList.toggle("on", !!s.starred); st.innerHTML = ico(s.starred ? "starOn" : "star");
         np.querySelector("[data-a=shuffle]").classList.toggle("on", shuffle);
         np.querySelector(".b").textContent = "-" + fmt(s.duration);
@@ -945,7 +960,7 @@ export function kitMain() {
         npOpen = on;
         if (on) { if (!np) { np = document.createElement("div"); np.className = "k-mu-np"; root.insertBefore(np, root.querySelector(".k-mu-top").nextSibling); } drawNp(); np.hidden = false; body.hidden = true; find.hidden = true; np.classList.remove("rise"); void np.offsetWidth; np.classList.add("rise"); }
         else { if (np) np.hidden = true; body.hidden = false; find.hidden = false; }
-        if (mini) mini.hidden = on;
+        if (mini) { mini.hidden = on; if (!on) roll(mini.querySelector(".k-mu-roll")); }
       };
       // Lock screen / Control Center: song name, cover and next/previous instead of ±10s. Set here and mirrored by the page (phones read either).
       const ms = navigator.mediaSession;
