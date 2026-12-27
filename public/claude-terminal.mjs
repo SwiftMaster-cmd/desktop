@@ -2099,6 +2099,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // ----- views: sandboxed live pages with the kit preloaded; they grow to fit what they show -----
   const VIEW_VARS = ["--text", "--muted", "--canvas", "--aur1", "--aur2", "--aur3", "--aur4", "--aur-glow", "--ct-tile", "--ct-soft", "--ct-line", "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
   const viewFrames = new Map();
+  let liveViews = 0; // until when newly mounted views count as part of a live reply (autoplay allowed)
   function mountViews(root) {
     for (const v of root.querySelectorAll(".ct-view:not(.ct-mounted)")) {
       const src = viewSource(v.querySelector(".ct-view-src")?.content.textContent ?? ""); if (!src.trim()) continue;
@@ -2112,7 +2113,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
       f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
       f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
-      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${src}</body></html>`;
+      f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_LIVE=${Date.now() < liveViews || v.classList.contains("ct-music-dock")};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${src}</body></html>`;
       viewFrames.set(id, f);
       f.addEventListener("load", () => v.classList.add("ct-view-ready"), { once: true });
       v.append(f); frameIO.observe(f);
@@ -2128,6 +2129,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       else if (f._h0 != null) { f.style.height = f._h0; f._h0 = null; }
       return;
     }
+    if (e.data.musicMeta?.state === "playing") for (const o of viewFrames.values()) if (o !== f && o.isConnected) o.contentWindow?.postMessage({ ctMusicCmd: { op: "pause" } }, "*"); // one song at a time across every player
     if (e.data.musicMeta) { pageNowPlaying(f, e.data.musicMeta); return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
@@ -2149,7 +2151,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       return;
     }
     if (e.data.music) { // kit.music: the sealed view can't reach the network, so the page fetches music API reads, art/stream bytes and uploads for it — music paths only
-      const { req, op, path, name, data, ids, action } = e.data.music, reply = (m, tr) => f.contentWindow?.postMessage({ ctMusic: req, ...m }, "*", tr || []);
+      const { req, op, path, name, data, ids, action, playlist } = e.data.music, reply = (m, tr) => f.contentWindow?.postMessage({ ctMusic: req, ...m }, "*", tr || []);
       const okPath = /^\/local\/music\/(api\/(status|albums|search|playlists|random|album\/[\w.:-]{1,80}|playlist\/[\w.:-]{1,80})(\?[\w=&%.+-]{0,200})?|(art|stream)\/[\w.:-]{1,80})$/;
       const fail = (x, j) => reply({ error: j?.error || `Failed (${x.status})` });
       if (op === "upload") {
@@ -2158,8 +2160,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
           .then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
       }
       if (op === "manage") {
-        if (!["star", "unstar", "scrobble"].includes(action)) return reply({ error: "Not allowed." });
-        return fetch("/local/music/api/manage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ids }) })
+        if (!["star", "unstar", "scrobble"].includes(action) && !["createPlaylist", "addToPlaylist"].includes(action)) return reply({ error: "Not allowed." }); // nothing that deletes
+        return fetch("/local/music/api/manage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ids, name: name == null ? undefined : String(name).slice(0, 80), playlist }) })
           .then(async (x) => { const j = await x.json().catch(() => ({})); x.ok ? reply({ data: j }) : fail(x, j); }).catch(() => reply({ error: "Laptop unreachable" }));
       }
       if (!okPath.test(String(path || ""))) return reply({ error: "Not a music path." });
@@ -2702,6 +2704,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error ?? `${who()} is unavailable.`), { status: r.status });
       clearTimeout(headerTimer);
       connOk();
+      liveViews = Infinity; // views that arrive in this reply may start music; views loaded from history never do
       await consumeChatStream(r, { signal: runController.signal, onEvent(ev) {
           running.lastEventAt = Date.now();
           if (turnGeneration !== generation) return;
@@ -2765,6 +2768,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
         addError(t, err.message);
       }
     } finally {
+      liveViews = Date.now() + 4000;
       clearTimeout(headerTimer);
       if (turnGeneration !== generation) { clearInterval(clock); if (frame) cancelAnimationFrame(frame); return; }
       if (ux.end !== "busy") uxEvent("t", ux.first, performance.now() - t.startedAt, runController.signal.aborted && !recovering ? "stop" : ux.end, ux.files, ux.again);

@@ -698,6 +698,8 @@ export function kitMain() {
         down: '<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
         search: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
         note: '<path d="M9 18.5a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V5.6l11-2.1v12.9a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V7.3L11 9v9.5z" transform="translate(-1 1)"/>',
+        list: '<path d="M4 7h11M4 12h11M4 17h7M18 14v6m-3-3h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        up: '<path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
         check: '<path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
       };
       const ico = (n, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true">${I[n]}</svg>`;
@@ -746,17 +748,40 @@ export function kitMain() {
         .k-mu-mini b,.k-mu-mini small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-mini b{font:600 14px system-ui}.k-mu-mini small{font:12.5px system-ui;color:var(--muted)}
         .k-mu-ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center}.k-mu-ib:active{background:var(--soft)}
         .k-mu-line{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in srgb,var(--text) 10%,transparent)}.k-mu-line i{display:block;height:100%;width:0;background:var(--text);border-radius:0 2px 2px 0}
-        .k-mu-np{position:relative;flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;align-items:center;gap:12px;padding:10px 16px 14px;border-radius:22px;overflow:hidden;isolation:isolate;background:var(--tile)}
-        .k-mu-np::before{content:"";position:absolute;inset:-40px;z-index:-1;background:var(--np-art,none) center/cover;filter:blur(40px) saturate(1.6) brightness(.55);opacity:.9}
-        .k-mu-np>*{flex:none}.k-mu-np .hd{width:100%;display:flex;justify-content:space-between;align-items:center;color:color-mix(in srgb,var(--text) 80%,transparent);font:650 12px system-ui;letter-spacing:.06em;text-transform:uppercase}
-        .k-mu-np .k-mu-cov{flex:1 1 0;min-height:60px;width:auto;max-width:min(100%,320px);aspect-ratio:1;border-radius:18px;box-shadow:0 22px 50px -18px #000}
+        .k-mu-np{position:relative;flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;isolation:isolate;background:var(--tile)}
+        .k-mu-np.rise{animation:k-mu-rise .42s cubic-bezier(.2,.9,.25,1)}@keyframes k-mu-rise{from{opacity:0;transform:translateY(18px) scale(.97)}}
+        .k-mu-np::before{content:"";position:absolute;inset:-60px;z-index:-1;background:var(--np-art,none) center/cover;filter:blur(46px) saturate(1.7) brightness(.5);opacity:.95;transition:background-image .6s;animation:k-mu-drift 24s ease-in-out infinite alternate}
+        @keyframes k-mu-drift{to{transform:scale(1.15) rotate(6deg)}}
+        .k-mu-np::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to bottom,transparent 40%,color-mix(in srgb,var(--tile) 55%,transparent));opacity:0;transition:opacity .35s}.k-mu-np.deep::after{opacity:1}
+        .k-mu-np .hd{flex:none;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px 0;color:color-mix(in srgb,var(--text) 80%,transparent);font:650 12px system-ui;letter-spacing:.06em;text-transform:uppercase}
+        .k-mu-np .hd .al{flex:1;min-width:0;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+        .k-mu-sc{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y proximity;scrollbar-width:none}.k-mu-sc::-webkit-scrollbar{display:none}
+        .k-mu-npm{height:100%;min-height:330px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px 18px 6px;scroll-snap-align:start}.k-mu-npm>*{flex:none}
+        .k-mu-art{position:relative;flex:1 1 0!important;min-height:60px;width:100%;display:grid;place-items:center}
+        .k-mu-art .k-mu-cov{grid-area:1/1;height:100%;max-height:320px;width:auto;max-width:100%;aspect-ratio:1;border-radius:18px;box-shadow:0 24px 50px -18px #000;transition:transform .5s cubic-bezier(.3,1.4,.5,1),opacity .35s}
+        .k-mu-np.paused .k-mu-art .k-mu-cov{transform:scale(.88)}
+        .k-mu-art .k-mu-cov.in{animation:k-mu-in .45s cubic-bezier(.2,.9,.25,1)}.k-mu-art .k-mu-cov.out{opacity:0;transform:scale(.92) translateX(-14px)}
+        @keyframes k-mu-in{from{opacity:0;transform:scale(.9) translateX(16px)}}
         .k-mu-np .t{width:100%;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
         .k-mu-np .t b,.k-mu-np .t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-np .t b{font:750 20px system-ui;letter-spacing:-.015em}.k-mu-np .t small{font:15px system-ui;color:color-mix(in srgb,var(--text) 70%,transparent)}
         .k-mu-seek{width:100%}.k-mu-seek input{width:100%;margin:0;height:22px;accent-color:var(--text);cursor:pointer}
         .k-mu-seek div{display:flex;justify-content:space-between;font:12px system-ui;color:color-mix(in srgb,var(--text) 65%,transparent);font-variant-numeric:tabular-nums;margin-top:-2px}
         .k-mu-ctl{width:100%;display:flex;justify-content:space-between;align-items:center}
-        .k-mu-big{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000)!important;box-shadow:0 10px 26px -8px #000b;transition:transform .15s}.k-mu-big:active{transform:scale(.94)}
-        .k-mu-ctl .k-mu-ib{width:48px;height:48px}.k-mu-ib.on{color:var(--aur1)}
+        .k-mu-big{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000)!important;box-shadow:0 10px 26px -8px #000b;transition:transform .15s}.k-mu-big:active{transform:scale(.92)}
+        .k-mu-ctl .k-mu-ib{width:48px;height:48px;transition:transform .15s}.k-mu-ctl .k-mu-ib:active{transform:scale(.85)}.k-mu-ib.on{color:var(--aur1)}
+        .k-mu-pull{display:flex;flex-direction:column;align-items:center;gap:0;padding:2px 14px 0;color:color-mix(in srgb,var(--text) 60%,transparent);font:650 11px system-ui!important;letter-spacing:.06em;text-transform:uppercase}
+        .k-mu-pull i{display:block;animation:k-mu-nudge-up 1.8s ease-in-out infinite}@keyframes k-mu-nudge-up{0%,60%,100%{transform:none}30%{transform:translateY(-4px)}}
+        .k-mu-q{padding:6px 12px 16px;scroll-snap-align:start;display:grid;gap:8px}
+        .k-mu-from{margin:-6px 2px 0;font:12.5px system-ui;color:color-mix(in srgb,var(--text) 60%,transparent)}
+        .k-mu-q .k-mu-row{grid-template-columns:40px 1fr 10px;animation:k-mu-row .35s both cubic-bezier(.2,.9,.25,1)}@keyframes k-mu-row{from{opacity:0;transform:translateY(8px)}}
+        .k-mu-q .k-mu-row .k-mu-cov{width:40px}
+        .k-mu-rd{width:7px;height:7px;border-radius:50%;background:color-mix(in srgb,var(--text) 18%,transparent);transition:background .3s,box-shadow .3s}
+        .k-mu-row.ready .k-mu-rd{background:var(--aur1);box-shadow:0 0 0 3px color-mix(in srgb,var(--aur1) 22%,transparent)}
+        .k-mu-qn{color:var(--aur1)!important}
+        .k-mu-pls{display:grid;grid-auto-flow:column;grid-auto-columns:140px;gap:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}.k-mu-pls::-webkit-scrollbar{display:none}
+        .k-mu-pl{display:grid;align-content:end;gap:2px;height:86px;padding:10px 12px;border-radius:16px;text-align:left;background:linear-gradient(135deg,color-mix(in srgb,var(--aur1) 45%,var(--soft)),var(--soft));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent);transition:transform .15s}
+        .k-mu-pl:active{transform:scale(.96)}.k-mu-pl b{font:700 14px system-ui}.k-mu-pl small{font:12px system-ui;color:color-mix(in srgb,var(--text) 65%,transparent)}
+        .k-mu-pl.star{background:linear-gradient(135deg,#e0a43a,color-mix(in srgb,#e0a43a 25%,var(--soft)))}.k-mu-pl.add{background:var(--soft)}.k-mu-pl.busy{opacity:.55}
         .k-mu-drop{display:grid;place-items:center;gap:10px;padding:30px 16px;border-radius:20px;text-align:center;cursor:pointer;background:var(--soft);
           background-image:repeating-linear-gradient(90deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(90deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(0deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(0deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px);
           background-size:100% 1.5px,100% 1.5px,1.5px 100%,1.5px 100%;background-position:0 0,0 100%,0 0,100% 0;background-repeat:no-repeat;transition:background-color .2s}
@@ -784,13 +809,18 @@ export function kitMain() {
       const paint = (box) => box.querySelectorAll("[data-art]").forEach((el) => { art(el, el.dataset.art); el.removeAttribute("data-art"); });
       // ---- player state
       const audio = new Audio(); audio.preload = "auto";
-      let queue = [], at = -1, shuffle = false, loadTok = 0, mini = null, np = null, npOpen = false, view = null, upNext = null;
-      // Songs load whole before they play, so skipping waited on a download. Keep the next/previous songs downloaded in the background
-      // (up to 5 in memory) so next/prev start at once.
-      const songs = new Map();
-      const song = (id) => { if (!songs.has(id)) { const pr = blobUrl(`/local/music/stream/${id}`); pr.catch(() => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
-      const trim = () => { for (const [id, pr] of songs) { if (songs.size <= 5) break; if (id === cur()?.id) continue; songs.delete(id); pr.then((u) => { if (audio.src !== u) URL.revokeObjectURL(u); }, () => {}); } };
-      const warm = () => { const ids = [queue[upNext ?? -1], queue[at + 1], queue[at - 1]].filter(Boolean).map((x) => x.id); for (const id of [...new Set(ids)]) if (id !== cur()?.id) song(id); };
+      let queue = [], orig = null, from = "", at = -1, shuffle = false, loadTok = 0, mini = null, np = null, npOpen = false, view = null;
+      // Songs load whole before they play, so skipping waited on a download. The next 10 in the queue (plus the one before) download
+      // in the background, one after another, so next/prev and taps in Up next start at once. Shuffle is a real reordered queue, so
+      // "next" is known ahead of time.
+      const AHEAD = 10, KEEP = AHEAD + 3, songs = new Map(), ready = new Set();
+      const song = (id) => { if (!songs.has(id)) { const pr = blobUrl(`/local/music/stream/${id}`); pr.then(() => { ready.add(id); dots(); }, () => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
+      const trim = () => { for (const [id, pr] of songs) { if (songs.size <= KEEP) break; if (id === cur()?.id) continue; songs.delete(id); ready.delete(id); pr.then((u) => { if (audio.src !== u) URL.revokeObjectURL(u); }, () => {}); } };
+      const ahead = () => { const ids = []; for (let k = 1; k <= AHEAD && k < queue.length; k++) { const j = at + k; if (j >= queue.length && !shuffle) break; ids.push(queue[j % queue.length].id); } if (at > 0) ids.push(queue[at - 1].id); return [...new Set(ids)].filter((id) => id !== cur()?.id); };
+      const blobUrlCached = (id) => song(id); // the playing song comes from the same cache as the downloads ahead
+      let warmTok = 0;
+      const warm = async () => { const t = ++warmTok; for (const id of ahead()) { if (t !== warmTok) return; await song(id).catch(() => {}); } };
+      const dots = () => { if (!np) return; np.querySelectorAll(".k-mu-q .k-mu-row").forEach((r) => r.classList.toggle("ready", ready.has(r.dataset.id))); const c = np.querySelector(".k-mu-qn"); if (c) { const n = ahead().filter((id) => ready.has(id)).length; c.textContent = n ? `${n} ready` : ""; } };
       const cur = () => queue[at];
       const eq = () => `<span class="k-mu-eq${audio.paused ? " paused" : ""}"><i></i><i></i><i></i></span>`;
       const songRow = (x, i, numbered) => `<button class="k-mu-row" data-i="${i}" data-id="${esc(x.id)}">${numbered ? `<span class="n">${x.track || i + 1}</span>` : `<i class="k-mu-cov" data-art="${esc(x.art || "")}"></i>`}<span><b>${esc(x.title || "")}</b><small>${esc(numbered ? (x.artist || "") : [x.artist, x.album].filter(Boolean).join(" · "))}</small></span><time>${fmt(x.duration)}</time></button>`;
@@ -802,20 +832,50 @@ export function kitMain() {
         mini.innerHTML = `<i class="k-mu-cov"></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="dock" aria-label="Close player">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
         art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons();
       };
+      let npSong = null;
+      const buildNp = () => {
+        np.innerHTML = `<div class="hd"><button class="k-mu-ib" data-a="close" aria-label="Close">${ico("down")}</button><span class="al"></span><button class="k-mu-ib" data-a="toQueue" aria-label="Up next">${ico("list")}</button></div>
+          <div class="k-mu-sc"><div class="k-mu-npm">
+            <div class="k-mu-art"><i class="k-mu-cov"></i></div>
+            <div class="t"><span><b></b><small></small></span><button class="k-mu-ib" data-a="star" aria-label="Star"></button></div>
+            <div class="k-mu-seek"><input type="range" min="0" max="1000" value="0" aria-label="Position"><div><span class="a">0:00</span><span class="b">0:00</span></div></div>
+            <div class="k-mu-ctl"><button class="k-mu-ib" data-a="shuffle" aria-label="Shuffle">${ico("shuffle")}</button><button class="k-mu-ib" data-a="prev" aria-label="Previous">${ico("prev", 28)}</button><button class="k-mu-big" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next", 28)}</button><span class="k-mu-ib"></span></div>
+            <button class="k-mu-pull" data-a="toQueue"><i>${ico("up", 16)}</i>Up next</button></div>
+            <div class="k-mu-q"><div class="k-mu-h">Up next<small class="k-mu-qn"></small></div><div class="k-mu-from"></div><div class="k-mu-list k-mu-ql"></div>
+              <div class="k-mu-h">Playlists<small></small></div><div class="k-mu-pls"></div></div></div>`;
+        np.querySelector("input").addEventListener("input", (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; });
+        const sc = np.querySelector(".k-mu-sc"); sc.addEventListener("scroll", () => np.classList.toggle("deep", sc.scrollTop > 40), { passive: true });
+        lists();
+      };
+      const drawQueue = () => {
+        if (!np) return; const box = np.querySelector(".k-mu-ql"); if (!box) return;
+        const n = Math.min(40, queue.length - 1), rows = [];
+        for (let k = 1; k <= n; k++) { const j = at + k; if (j >= queue.length && !shuffle) break; const x = queue[j % queue.length]; rows.push(`<button class="k-mu-row" data-qi="${j % queue.length}" data-id="${esc(x.id)}" style="animation-delay:${Math.min(k, 12) * 28}ms"><i class="k-mu-cov" data-art="${esc(x.art || "")}"></i><span><b>${esc(x.title || "")}</b><small>${esc(x.artist || "")}</small></span><i class="k-mu-rd" title="Downloaded"></i></button>`); }
+        box.innerHTML = rows.join("") || `<div class="k-mu-empty" style="padding:14px">Nothing after this song</div>`;
+        np.querySelector(".k-mu-from").textContent = from ? `Playing from ${from}${shuffle ? " · shuffled" : ""}` : shuffle ? "Shuffled" : "";
+        paint(box); dots();
+      };
+      const lists = async () => {
+        const box = np?.querySelector(".k-mu-pls"); if (!box) return;
+        const pl = await get("/local/music/api/playlists").then((r) => r.playlists || [], () => []);
+        const card = (id, name, sub, cls = "") => `<button class="k-mu-pl ${cls}" data-pl="${esc(id)}"><b>${esc(name)}</b><small>${esc(sub)}</small></button>`;
+        box.innerHTML = card("*starred", "Starred songs", "your favorites", "star") + pl.map((l) => card(l.id, l.name, `${l.songs || 0} songs`)).join("") + `<button class="k-mu-pl add" data-a="saveq"><b>+ Save queue</b><small>as a playlist</small></button>`;
+      };
       const drawNp = () => {
         const s = cur(); if (!s || !np) return;
-        np.innerHTML = `<div class="hd"><button class="k-mu-ib" data-a="close" aria-label="Close">${ico("down")}</button><span>${esc(s.album || "Now playing")}</span><span style="width:40px"></span></div>
-          <i class="k-mu-cov"></i>
-          <div class="t"><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib${s.starred ? " on" : ""}" data-a="star" aria-label="Star">${ico(s.starred ? "starOn" : "star")}</button></div>
-          <div class="k-mu-seek"><input type="range" min="0" max="1000" value="0" aria-label="Position"><div><span class="a">0:00</span><span class="b">-${fmt(s.duration)}</span></div></div>
-          <div class="k-mu-ctl"><button class="k-mu-ib${shuffle ? " on" : ""}" data-a="shuffle" aria-label="Shuffle">${ico("shuffle")}</button><button class="k-mu-ib" data-a="prev" aria-label="Previous">${ico("prev", 28)}</button><button class="k-mu-big" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next", 28)}</button><span style="width:48px"></span></div>`;
-        const c = np.querySelector(".k-mu-cov"); art(c, s.art)?.then((u) => np.style.setProperty("--np-art", `url("${u}")`), () => {});
-        np.querySelector("input").addEventListener("input", (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; });
-        ppIcons();
+        if (!np.firstChild) buildNp();
+        np.querySelector(".al").textContent = s.album || "Now playing";
+        const t = np.querySelector(".t"); t.querySelector("b").textContent = s.title || ""; t.querySelector("small").textContent = s.artist || "";
+        const st = np.querySelector("[data-a=star]"); st.classList.toggle("on", !!s.starred); st.innerHTML = ico(s.starred ? "starOn" : "star");
+        np.querySelector("[data-a=shuffle]").classList.toggle("on", shuffle);
+        np.querySelector(".b").textContent = "-" + fmt(s.duration);
+        if (npSong !== s.id) { npSong = s.id; const w = np.querySelector(".k-mu-art"), c = document.createElement("i"); c.className = "k-mu-cov in"; w.querySelectorAll(".k-mu-cov").forEach((o) => { o.classList.add("out"); setTimeout(() => o.remove(), 380); }); w.append(c);
+          art(c, s.art)?.then((u) => np.style.setProperty("--np-art", `url("${u}")`), () => {}); }
+        drawQueue(); ppIcons();
       };
       const openNp = (on) => {
         npOpen = on;
-        if (on) { if (!np) { np = document.createElement("div"); np.className = "k-mu-np"; root.insertBefore(np, root.querySelector(".k-mu-top").nextSibling); } drawNp(); np.hidden = false; body.hidden = true; find.hidden = true; np.scrollIntoView?.({ block: "nearest" }); }
+        if (on) { if (!np) { np = document.createElement("div"); np.className = "k-mu-np"; root.insertBefore(np, root.querySelector(".k-mu-top").nextSibling); } drawNp(); np.hidden = false; body.hidden = true; find.hidden = true; np.classList.remove("rise"); void np.offsetWidth; np.classList.add("rise"); }
         else { if (np) np.hidden = true; body.hidden = false; find.hidden = false; }
         if (mini) mini.hidden = on;
       };
@@ -835,16 +895,20 @@ export function kitMain() {
       const state = () => { const st = audio.paused ? "paused" : "playing"; if (ms) try { ms.playbackState = st; if (audio.duration) ms.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch {} tellPage({ state: st, duration: audio.duration || 0, position: audio.currentTime || 0 }); };
       const go = async (i) => {
         if (!queue.length) return; if (i >= queue.length) i = 0; if (i < 0) i = queue.length - 1;
-        at = i; upNext = null; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
+        at = i; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ".5"));
         nowPlaying(s);
-        try { const u = await song(s.id); if (tok !== loadTok) return; audio.src = u; upNext = pickNext(); warm(); await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
+        try { const u = await blobUrlCached(s.id); if (tok !== loadTok) return; audio.src = u; warm(); await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
         catch (e) { if (tok !== loadTok) return; if (e.name === "NotAllowedError") { ppIcons(); root.querySelectorAll("[data-a=pp]").forEach((b) => b.classList.add("k-mu-nudge")); } else kit.note(`Couldn't play: ${e.message}`, "warn"); } // the phone wants one tap first
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ""));
       };
-      const pickNext = () => shuffle && queue.length > 1 ? (at + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length : at + 1;
-      const nextIdx = () => upNext ?? pickNext(); // shuffle picks the next song ahead of time so it is already downloaded
-      const startQueue = (list, i = 0, shuf = false) => { queue = list.slice(); shuffle = shuf; go(shuf ? Math.floor(Math.random() * queue.length) : i); };
+      const nextIdx = () => at + 1; // go() wraps; shuffle already reordered the queue, so the next song is downloaded ahead
+      const setQueue = (list, shuf, label = "") => { orig = shuf ? list.slice() : null; queue = shuf ? mix(list) : list.slice(); shuffle = !!shuf; from = label; };
+      const setShuffle = (on) => { const c = cur(); if (on === shuffle) return;
+        if (on) { orig = queue.slice(); const rest = mix(queue.filter((_, k) => k !== at)); queue = c ? [c, ...rest] : rest; at = c ? 0 : -1; }
+        else { queue = orig || queue; orig = null; at = c ? Math.max(0, queue.findIndex((x) => x.id === c.id)) : -1; }
+        shuffle = on; warm(); drawNp(); };
+      const startQueue = (list, i = 0, shuf = false, label = view?.label || "") => { setQueue(list, shuf, label); go(shuf ? 0 : i); };
       audio.addEventListener("play", () => root.querySelectorAll(".k-mu-nudge").forEach((b) => b.classList.remove("k-mu-nudge")));
       audio.addEventListener("play", ppIcons); audio.addEventListener("pause", ppIcons);
       audio.addEventListener("play", state); audio.addEventListener("pause", state); audio.addEventListener("loadedmetadata", state);
@@ -854,13 +918,17 @@ export function kitMain() {
         if (npOpen && np) { const r = np.querySelector("input"); if (r && document.activeElement !== r) r.value = Math.round((t / d) * 1000); const a = np.querySelector(".a"), b = np.querySelector(".b"); if (a) a.textContent = fmt(t); if (b) b.textContent = "-" + fmt(d - t); }
       });
       audio.addEventListener("ended", () => { if (at < queue.length - 1 || shuffle) go(nextIdx()); });
+      audio.addEventListener("play", () => np?.classList.remove("paused")); audio.addEventListener("pause", () => np?.classList.add("paused"));
       root.addEventListener("click", async (e) => {
         const a = e.target.closest("[data-a]")?.dataset.a;
         if (a) { e.stopPropagation();
           if (a === "pp") { if (!audio.src) return go(at < 0 ? 0 : at); return audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
           if (a === "next") return go(nextIdx());
           if (a === "prev") return audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1);
-          if (a === "shuffle") { shuffle = !shuffle; upNext = pickNext(); warm(); return drawNp(); }
+          if (a === "shuffle") return setShuffle(!shuffle);
+          if (a === "toQueue") { const sc = np?.querySelector(".k-mu-sc"); return sc?.scrollTo({ top: sc.scrollTop > 40 ? 0 : sc.querySelector(".k-mu-npm").offsetHeight, behavior: "smooth" }); }
+          if (a === "saveq") { const name = `Queue · ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })} ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; const b = e.target.closest("button"); b.querySelector("b").textContent = "Saving…";
+            return call({ op: "manage", action: "createPlaylist", name, ids: queue.slice(0, 500).map((x) => x.id) }).then(() => lists(), (er) => { b.querySelector("b").textContent = er.message; }); }
           if (a === "close") { if (opts.compact) { openNp(false); root.classList.add("compact"); return; } return openNp(false); }
           if (a === "dock") { audio.pause(); return parent.postMessage({ ctView: ID, musicDock: "close" }, "*"); }
           if (a === "star") { const s = cur(); s.starred = !s.starred; drawNp(); return call({ op: "manage", action: s.starred ? "star" : "unstar", ids: [s.id] }).catch(() => {}); }
@@ -871,6 +939,10 @@ export function kitMain() {
           if (a === "fresh") { show("play"); q.value = ""; return home(); }
           return;
         }
+        const qr = e.target.closest("[data-qi]"); if (qr) return go(Number(qr.dataset.qi));
+        const pl = e.target.closest("[data-pl]"); if (pl) { const id = pl.dataset.pl; pl.classList.add("busy");
+          const list = id === "*starred" ? await get("/local/music/api/albums?type=starred").then(async (r) => (await Promise.all((r.albums || []).map((a) => get(`/local/music/api/album/${a.id}`).then((x) => x.songList || [], () => [])))).flat(), () => []) : await get(`/local/music/api/playlist/${id}`).then((r) => r.songList || [], () => []);
+          pl.classList.remove("busy"); if (!list.length) return kit.note("That playlist is empty", "warn"); setQueue(list, shuffle, pl.querySelector("b").textContent); go(0); return np?.querySelector(".k-mu-sc")?.scrollTo({ top: 0, behavior: "smooth" }); }
         if (e.target.closest(".k-mu-mini")) { if (root.classList.contains("compact")) { root.classList.remove("compact"); fitH(); } return openNp(true); }
         const row = e.target.closest(".k-mu-row"); if (row && view?.list) return startQueue(view.list, Number(row.dataset.i));
         const card = e.target.closest(".k-mu-card"); if (card) return openAlbum(card.dataset.id);
@@ -895,7 +967,7 @@ export function kitMain() {
         body.innerHTML = `<div class="k-mu-alb"><i class="k-mu-cov"></i><div><h2>&nbsp;</h2></div></div>`;
         try {
           const a = await get(`/local/music/api/album/${id}`), list = a.songList || [];
-          view = { list, back: () => { body.innerHTML = prev; paint(body); view = null; marks(); } };
+          view = { list, label: a.name || "", back: () => { body.innerHTML = prev; paint(body); view = null; marks(); } };
           const mins = Math.round(list.reduce((s, x) => s + (x.duration || 0), 0) / 60);
           body.innerHTML = `<div class="k-mu-alb-wrap"><button class="k-mu-back" data-a="back">${ico("back", 18)}Back</button>
             <div class="k-mu-alb"><i class="k-mu-cov" data-art="${esc(a.art || "")}"></i><div><h2>${esc(a.name || "")}</h2><p>${esc([a.artist, a.year, `${list.length} songs, ${mins} min`].filter(Boolean).join(" · "))}</p>
@@ -910,7 +982,7 @@ export function kitMain() {
         try {
           const r = await get(`/local/music/api/search?q=${encodeURIComponent(v)}`); if (q.value.trim() !== v) return;
           const songs = r.songs || [];
-          view = { list: songs };
+          view = { list: songs, label: `“${v}”` };
           body.innerHTML = (songs.length ? `<div class="k-mu-h">Songs<small>${songs.length}</small></div><div class="k-mu-list">${songs.slice(0, 20).map((x, i) => songRow(x, i, false)).join("")}</div>` : "") + shelf("Albums", r.albums || []) || say("No matches", `Nothing for “${v}” yet.`);
           paint(body); marks();
         } catch (e) { body.innerHTML = say("Search failed", e.message); }
@@ -944,7 +1016,7 @@ export function kitMain() {
       const quick = async (query, shuf) => {
         const v = norm(query);
         if (!v) { const al = ((await get("/local/music/api/albums?type=random")).albums || []).slice(0, 6); const lists = await Promise.all(al.map((a) => get(`/local/music/api/album/${a.id}`).then((x) => x.songList || [], () => []))); const all = mix(lists.flat());
-          if (!all.length) throw new Error("No songs yet"); queue = all; shuffle = true; return go(0); }
+          if (!all.length) throw new Error("No songs yet"); setQueue(all, true, "your library"); return go(0); }
         const r = await get(`/local/music/api/search?q=${encodeURIComponent(query)}`), songs = r.songs || [], albums = r.albums || [];
         const hit = (x) => { const n = norm(x); return n === v ? 3 : n.startsWith(v) ? 2 : n.includes(v) ? 1 : 0; };
         const best = Math.max(0, ...songs.map((x) => hit(x.artist)));
@@ -953,7 +1025,7 @@ export function kitMain() {
         if (!list.length) { list = songs.filter((x) => hit(x.title)); label = list[0]?.title; }
         if (!list.length) list = songs;
         if (!list.length) throw new Error(`No match for “${query}”`);
-        queue = best || shuf ? mix(list) : list; shuffle = !!(best || shuf); await go(0); return label;
+        setQueue(list, best || shuf, label || ""); await go(0); return label;
       };
       const runQuick = (q, shuf) => quick(q, shuf).then(() => { if (!root.classList.contains("compact")) openNp(true); }).catch((e) => kit.note(e.message, "warn"));
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
@@ -967,7 +1039,7 @@ export function kitMain() {
       fitH(); setTimeout(fitH, 0); addEventListener("load", fitH); addEventListener("resize", fitH);
       show(opts.tab === "upload" ? "upload" : "play");
       opts.q ? search() : home();
-      if (opts.play != null || opts.shuffle) runQuick(typeof opts.play === "string" ? opts.play : typeof opts.shuffle === "string" ? opts.shuffle : "", !!opts.shuffle);
+      if ((opts.play != null || opts.shuffle) && window.__VIEW_LIVE !== false) runQuick(typeof opts.play === "string" ? opts.play : typeof opts.shuffle === "string" ? opts.shuffle : "", !!opts.shuffle);
       return root;
     },
     ask(options) { const box = add(`<div class="k-ask">${options.map((o) => `<button>${esc(o)}</button>`).join("")}</div>`); box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, ask: b.textContent }, "*"); b.classList.add("sent"); }); return box; },
