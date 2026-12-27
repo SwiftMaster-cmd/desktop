@@ -2570,7 +2570,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const tellDock = (op, q = "") => musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op, q } }, "*");
   async function musicCommand(text) {
     const m = MUSIC_RX.exec(text.trim()); if (!m) return false;
-    let op = m[1].toLowerCase(); const q = (m[2] || "").trim();
+    let op = m[1].toLowerCase(), q = (m[2] || "").trim();
+    if (/^(some |my |the )?(music|songs?|tunes|something|anything|random|everything|it|all)( please)?$/i.test(q)) { if (op === "play") op = "shuffle"; q = ""; } // "play music" = shuffle the library
     op = { skip: "next", previous: "prev", "stop music": "pause" }[op] || op;
     if (["pause", "resume", "next", "prev"].includes(op)) { if (q || !musicDock) return false; tellDock(op); return true; }
     if (op === "play" && !q && musicDock) { tellDock("resume"); return true; }
