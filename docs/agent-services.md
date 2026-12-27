@@ -25,6 +25,7 @@ The local Desktop runs at `http://127.0.0.1:3000`. Its owner-only routes accept 
 | Laptop metrics | Shared system report / hub | `get_data_hub_status` with system report, or the published system read tools. Hub metadata is also at `http://127.0.0.1:41820/api/status`. |
 | Local AI | Desktop Ollama adapter | `GET /local/ollama/stats?days=7`; implementation: `local-host/member-space.mjs`. Do not include unrelated/private chat histories in checks. |
 | Assistant usage | Desktop resources API | `GET /local/resources/digest?days=7`; implementation: `local-host/resources.mjs`. These are recorded usage estimates, not a provider bill. |
+| Trading health | Hourly trading check | `node scripts/trading-check.mjs --dry` prints every Kalshi book (last-hour buys/skips and why, 7-day held-to-result cents per entry band) and failed trading timers. `trading-check.timer` runs it at :05 with `--post --manage` (posts to #trading; Claude may pause or narrow a losing / always-vetoed hunt lane, one change per book per 24h, never rules.json). Changes log: `~/.local/state/trading-check/changes.jsonl`. |
 | Overnight work | Existing task CLI | `~/.local/bin/overnight list` reads queue/status. Adding work is a write and must be relevant to the user's request. |
 | GitHub, Firebase, Cloudflare and other configured providers | Native MCP configuration | Discover available tools and verify the relevant provider. Claude and Codex have separate client registrations/OAuth storage even when using the same underlying account/API. Never copy OAuth caches between them. |
 

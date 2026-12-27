@@ -13,6 +13,9 @@ import { readPlan } from "./hunt-plan.mjs";
 import { memberHome } from "../member-kalshi.mjs";
 
 const BOUGHT = new Set(); // rule mode: one buy per market per member (runs repeat every minute inside the window)
+// rule mode: a market the second opinion already turned down is not re-asked every 15s for the rest of its life (Dec 26: Gabe 290 / Dan 169 PASS vetoes in 48h, same markets re-reviewed over and over).
+export const VETOED = new Set();
+const tickerOf = (l) => (/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1];
 const TICKER = /^[A-Z0-9][A-Z0-9._-]{2,80}$/;
 
 /** Add a real close-in-minutes figure. The "ends" stamp has no year and no clock, so the model was guessing and skipping. */
@@ -263,7 +266,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${(/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1]}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), splitFree: plan.splitFree === true, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
+  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${tickerOf(l)}`) && !VETOED.has(`${book}:${tickerOf(l)}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), splitFree: plan.splitFree === true, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
   if (plan.mode === "rule" && Number(plan.flipPrice) > 0) {
     const stops = await recentStops(tradesFile ?? join(book === "owner" ? homedir() : memberHome(book), ".local/state/kalshi-bot/trades.jsonl"), now);
     if (stops.size) { const have = new Set(picks.map((p) => p.ticker)); picks.push(...reentryPicks(list.filter((l) => !have.has((/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1])), stops, { perBet, minPrice: plan.minPrice ?? 0.77, maxPrice: plan.maxPrice ?? 0.88, flipPrice: Number(plan.flipPrice), maxReentries: Number(plan.maxReentries ?? 2), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 })); }
@@ -284,6 +287,7 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
       const res = out.join("\n"); let v = null; try { v = JSON.parse(res); } catch {}
       const blocked = v?.blocked?.length ? v.blocked.join("; ") : null;
       const filled = Number(v?.filled ?? v?.fillCount ?? 0); if (v?.sent === true && filled > 0) BOUGHT.add(`${book}:${p.ticker}`);
+      if (blocked && /second opinion says PASS/.test(blocked)) VETOED.add(`${book}:${p.ticker}`);
       if (!blocked && v?.sent === true && !(filled > 0)) { placed.push(`unfilled ${p.ticker} @${Math.round(p.price * 100)}¢ (price moved; retries next check)`); continue; }
       placed.push(blocked ? `skipped ${p.ticker} (${blocked.slice(0, 80)})` : `${p.side.toUpperCase()} ${p.ticker} ${p.count}@${Math.round(p.price * 100)}¢`);
     } catch (e) { placed.push(`skipped ${p.ticker} (${String(e.message).slice(0, 80)})`); }

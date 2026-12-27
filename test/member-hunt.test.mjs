@@ -227,3 +227,13 @@ test("splitFree: free cash is split over this check's picks; a lone pick gets ha
   assert.deepEqual(rulePicks([L("KXA-1", 86)], o).map((p) => p.count), [3]);            // $3.50 / 0.88
   assert.deepEqual(rulePicks([L("KXA-1", 86), L("KXB-1", 80)], o).map((p) => p.count), [3, 4]); // $3.50 each
 });
+
+test("rule mode: a market the second opinion turned down is not re-asked on the next checks", async () => {
+  const list = ["[CRYPTO] KXETH15M-26DEC262115-15 | up | YES 64/66¢ | vol 9 | ends x"];
+  let orders = 0;
+  const kalshi = () => ({ connection: { status: async () => ({ account: { balanceUSD: 20 } }) }, trader: { status: () => ({ approved: true, spent: { todayUSD: 0 } }), rules: () => ({ maxOrderUSD: 2.5, maxDayUSD: 25 }), order: async () => { orders++; return { ok: false, blocked: ["second opinion says PASS at 19%: no edge"] }; } } });
+  const opts = { fetchImpl: noLive, kalshi, run: async () => ({ text: "" }), list, plan: { mode: "rule", minPrice: 0.6 } };
+  const first = await huntMember("vv", opts); const second = await huntMember("vv", opts);
+  assert.match(first.line, /skipped .*second opinion/);
+  assert.equal(orders, 1); assert.match(second.line, /PASS/);
+});
