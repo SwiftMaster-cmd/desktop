@@ -732,7 +732,29 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     const home = row && row.offsetParent !== null ? row : island;
     if (pick.parentNode !== home) home.prepend(pick);
   };
-  island.append(pg, menu);
+  // Music lives in the island like a Dynamic Island: a quiet note when nothing plays; cover, rolling title and play/pause while a song
+  // is on (just the cover when an assistant is working too). Tap it to drop the full player down; tap again to tuck it back.
+  const mu = el('div', 'ct-isl-mu'); mu.dataset.s = 'idle';
+  mu.innerHTML = '<button type="button" class="ct-isl-mu-main" aria-label="Music"><i class="ct-isl-mu-cov"></i><span class="ct-isl-mu-t"><b><span></span></b></span></button><button type="button" class="ct-isl-mu-pp" aria-label="Play or pause"></button>';
+  const MU_NOTE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M9 18.5a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V5.6l11-2.1v12.9a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V7.3L11 9v9.5z" transform="translate(-1 1)"/></svg>';
+  const MU_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>', MU_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>';
+  const muCov = mu.querySelector('.ct-isl-mu-cov'), muT = mu.querySelector('.ct-isl-mu-t'), muTitle = muT.querySelector('b span'), muPP = mu.querySelector('.ct-isl-mu-pp');
+  muCov.innerHTML = MU_NOTE; let muNow = {};
+  const muRoll = () => { muT.classList.remove('is-roll'); requestAnimationFrame(() => { const over = muTitle.scrollWidth - muT.clientWidth; if (muT.clientWidth && over > 4) { muT.style.setProperty('--rd', `${-over - 12}px`); muT.style.setProperty('--rt', `${Math.max(6, over / 16)}s`); muT.classList.add('is-roll'); } }); };
+  addEventListener('ct-music-state', (e) => {
+    const m = e.detail || {}, was = muNow.id; muNow = { ...muNow, ...m };
+    if (m.gone) { muNow = {}; mu.dataset.s = 'idle'; muCov.style.backgroundImage = ''; muCov.innerHTML = MU_NOTE; mu.classList.remove('is-open'); return; }
+    mu.dataset.s = muNow.title ? (muNow.state === 'playing' ? 'playing' : 'paused') : 'idle';
+    if (m.open != null) mu.classList.toggle('is-open', !!m.open);
+    if (muNow.id && muNow.id !== was) { muTitle.textContent = muNow.title || ''; mu.setAttribute('aria-label', `${muNow.title || 'Music'}${muNow.artist ? ' · ' + muNow.artist : ''}`);
+      muCov.innerHTML = ''; muCov.style.backgroundImage = /^[\w.:-]{1,120}$/.test(muNow.art || '') ? `url("/local/music/art/${muNow.art}")` : ''; if (!muCov.style.backgroundImage) muCov.innerHTML = MU_NOTE;
+      mu.classList.remove('is-new'); void mu.offsetWidth; mu.classList.add('is-new'); muRoll(); }
+    muPP.innerHTML = muNow.state === 'playing' ? MU_PAUSE : MU_PLAY;
+  });
+  mu.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); dispatchEvent(new CustomEvent('ct-music-toggle')); };
+  muPP.onclick = (e) => { e.stopPropagation(); dispatchEvent(new CustomEvent('ct-music-cmd', { detail: { op: muNow.state === 'playing' ? 'pause' : 'resume' } })); };
+  addEventListener('resize', muRoll);
+  island.append(mu, pg, menu);
   // One glass capsule, fixed-width cells, one pill. Position is a single number (--p = fractional cell index), so
   // there is nothing to measure: tap/paint set it to an integer and the CSS spring glides; dragging sets it
   // continuously from your finger with the transition off, and release snaps to the nearest cell.
@@ -2134,7 +2156,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (e.data.musicToDock) { const m = e.data.musicToDock, queue = cleanQueue(m.queue); // a reply asked for music: play it in the top bar
       if (queue.length) dockMusic({ queue, label: String(m.label ?? "").slice(0, 60), shuffle: !!m.shuffle }); else if (m.shuffle) dockMusic({ shuffle: typeof m.shuffle === "string" ? m.shuffle.slice(0, 80) : true }); else if (m.play != null) dockMusic({ play: String(m.play).slice(0, 80) });
       return; }
-    if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
+    if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
+    if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
       input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
@@ -2589,7 +2612,16 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const keepForGood = () => { if (!keptForGood) { keptForGood = true; navigator.storage?.persist?.().catch(() => {}); } };
   // The phone's lock screen / Control Center reads the page's Media Session: mirror the playing view's song and route next/prev back to it.
   let npFrame = null;
+  let musicNow = {};
+  const tellIsland = (m) => { musicNow = { ...musicNow, ...m }; dispatchEvent(new CustomEvent('ct-music-state', { detail: m })); };
+  const setDockOpen = (open) => { if (!musicDock) return; musicDock.classList.toggle('is-tucked', !open); tellIsland({ open }); };
+  addEventListener('ct-music-toggle', () => {
+    if (!musicDock) { if (claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({ open: true }); return; }
+    const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'open' : 'collapse' } }, '*'); setDockOpen(open);
+  });
+  addEventListener('ct-music-cmd', (e) => { if (musicDock && ['pause', 'resume', 'next', 'prev'].includes(e.detail?.op)) tellDock(e.detail.op); });
   const pageNowPlaying = (f, m) => {
+    if (musicDock?.contains(f)) tellIsland(m.title != null ? { id: m.id, title: m.title, artist: m.artist, art: m.art } : { state: m.state });
     const ms = navigator.mediaSession; if (!ms) return;
     const send = (op) => npFrame?.isConnected && npFrame.contentWindow?.postMessage({ ctMusicCmd: { op } }, "*");
     if (npFrame !== f) { npFrame = f; for (const [k, op] of [["nexttrack", "next"], ["previoustrack", "prev"], ["play", "resume"], ["pause", "pause"]]) try { ms.setActionHandler(k, () => send(op)); } catch {}
@@ -2619,7 +2651,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // The top-bar player: typed commands and music started from a reply both play here, never as a player lost up in the chat.
   function dockMusic(o) {
     if (musicDock) { musicDock.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: o.queue ? { op: "queue", queue: o.queue, label: o.label, shuffle: !!o.shuffle } : { op: o.shuffle ? "shuffle" : "play", q: typeof o.shuffle === "string" ? o.shuffle : o.play || "" } }, "*"); return; }
-    musicDock = el("div", "ct-view ct-music-dock");
+    musicDock = el("div", `ct-view ct-music-dock${o.open ? "" : " is-tucked"}`); tellIsland({ open: !!o.open });
     const t = document.createElement("template"); t.className = "ct-view-src";
     t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...o }).replace(/</g, "\\u003c")})`));
     musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);

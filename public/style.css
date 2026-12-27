@@ -5756,4 +5756,29 @@ html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite
 .ct-music-dock{position:absolute;left:10px;right:10px;top:6px;z-index:4;max-width:720px;margin:0 auto!important;padding:0!important;background:none!important}
 .ct-music-dock .ct-view-frame{width:1px;min-width:100%;max-width:100%;border:0;display:block}
 .ct-view,.ct-music-dock{overflow-x:clip}
-.ct-claude:has(>.ct-music-dock) .ct-log{padding-top:84px}
+.ct-music-dock.is-tucked{visibility:hidden;height:0!important;overflow:hidden;pointer-events:none}
+.ct-music-dock:not(.is-tucked){animation:ct-mu-drop .42s cubic-bezier(.2,.9,.25,1);transform-origin:50% 0;box-shadow:0 24px 60px -20px #000c;border-radius:28px}
+@keyframes ct-mu-drop{from{opacity:0;transform:translateY(-14px) scale(.94)}}
+/* island music: idle note → live song (cover spins, title rolls) → cover only while an assistant also works */
+.ct-isl-mu{flex:none;display:flex;align-items:center;gap:2px;height:36px;max-width:0;opacity:0;overflow:hidden;border-radius:12px;transition:max-width .45s cubic-bezier(.34,1.3,.64,1),opacity .3s,background-color .3s}
+.ct-isl-mu{max-width:40px;opacity:1}
+.ct-isl-mu-main{display:flex;align-items:center;gap:8px;min-width:0;height:36px;padding:0 6px;border:0;background:none;color:var(--muted);font:inherit;cursor:pointer;border-radius:12px}
+.ct-isl-mu-cov{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:center/cover no-repeat}
+.ct-isl-mu-cov svg{width:17px;height:17px}
+.ct-isl-mu-t{display:none;min-width:0;max-width:140px;overflow:hidden;white-space:nowrap;font-size:.82rem;font-weight:650;color:var(--text)}
+.ct-isl-mu-t.is-roll{-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}
+.ct-isl-mu-t b{font-weight:inherit;display:inline-block}
+.ct-isl-mu-t.is-roll b{animation:ct-isl-roll var(--rt,8s) ease-in-out infinite}
+@keyframes ct-isl-roll{0%,18%{transform:none}50%,68%{transform:translateX(var(--rd))}100%{transform:none}}
+.ct-isl-mu-pp{display:none;flex:none;width:32px;height:32px;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer;place-items:center}
+.ct-isl-mu-pp svg{width:18px;height:18px}
+.ct-isl-mu:not([data-s=idle]){max-width:230px;background:color-mix(in srgb,var(--text) 7%,transparent)}
+.ct-isl-mu:not([data-s=idle]) .ct-isl-mu-t,.ct-isl-mu:not([data-s=idle]) .ct-isl-mu-pp{display:grid}
+.ct-isl-mu:not([data-s=idle]) .ct-isl-mu-t{display:block}
+.ct-isl-mu[data-s=playing] .ct-isl-mu-cov{animation:ct-isl-spin 9s linear infinite;box-shadow:inset 0 0 0 2px #0004}
+@keyframes ct-isl-spin{to{transform:rotate(360deg)}}
+.ct-isl-mu.is-new{animation:ct-isl-pop .5s cubic-bezier(.34,1.56,.64,1)}@keyframes ct-isl-pop{40%{transform:scale(1.06)}}
+.ct-isl-mu.is-open{background:color-mix(in srgb,var(--text) 14%,transparent)}
+.ct-island.is-busy .ct-isl-mu:not([data-s=idle]){max-width:76px}.ct-island.is-busy .ct-isl-mu-t{display:none!important}
+.ct-isl-mu button:active{transform:scale(.92)}
+@media (prefers-reduced-motion:reduce){.ct-isl-mu,.ct-isl-mu *{animation:none!important;transition:none!important}}

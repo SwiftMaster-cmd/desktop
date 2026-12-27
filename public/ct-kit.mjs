@@ -815,6 +815,7 @@ export function kitMain() {
         .k-mu-sent .ic{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--aur1),color-mix(in srgb,var(--aur1) 40%,var(--soft)));color:#fff}
         .k-mu-sent b,.k-mu-sent small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-sent b{font:700 15px system-ui}.k-mu-sent small{font:12.5px system-ui;color:var(--muted)}
         .k-mu-sent .pl{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000)}.k-mu-sent.on .pl{opacity:.35}
+        .k-mu-tuck{flex:none;margin-left:auto}
         .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
         /* iPhone pans a frame's page sideways even when nothing overflows: the player only moves up/down; rows that scroll sideways opt back in */
@@ -1033,7 +1034,8 @@ export function kitMain() {
           if (a === "toQueue") { const sc = np?.querySelector(".k-mu-sc"); return sc?.scrollTo({ top: sc.scrollTop > 40 ? 0 : sc.querySelector(".k-mu-npm").offsetHeight, behavior: "smooth" }); }
           if (a === "saveq") { const name = `Queue · ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })} ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; const b = e.target.closest("button"); b.querySelector("b").textContent = "Saving…";
             return call({ op: "manage", action: "createPlaylist", name, ids: queue.slice(0, 500).map((x) => x.id) }).then(() => lists(), (er) => { b.querySelector("b").textContent = er.message; }); }
-          if (a === "close") { if (opts.compact) { openNp(false); root.classList.add("compact"); return; } return openNp(false); }
+          if (a === "close") { if (opts.compact) return tuck(); return openNp(false); }
+          if (a === "collapse") return tuck();
           if (a === "dock") { audio.pause(); return parent.postMessage({ ctView: ID, musicDock: "close" }, "*"); }
           if (a === "star") { const s = cur(); s.starred = !s.starred; drawNp(); return call({ op: "manage", action: s.starred ? "star" : "unstar", ids: [s.id] }).catch(() => {}); }
           if (a === "back") return view?.back?.();
@@ -1047,7 +1049,7 @@ export function kitMain() {
         const pl = e.target.closest("[data-pl]"); if (pl) { const id = pl.dataset.pl; pl.classList.add("busy");
           const list = id === "*starred" ? await get("/local/music/api/albums?type=starred").then(async (r) => (await Promise.all((r.albums || []).map((a) => get(`/local/music/api/album/${a.id}`).then((x) => x.songList || [], () => [])))).flat(), () => []) : await get(`/local/music/api/playlist/${id}`).then((r) => r.songList || [], () => []);
           pl.classList.remove("busy"); if (!list.length) return kit.note("That playlist is empty", "warn"); setQueue(list, shuffle, pl.querySelector("b").textContent); go(0); return np?.querySelector(".k-mu-sc")?.scrollTo({ top: 0, behavior: "smooth" }); }
-        if (e.target.closest(".k-mu-mini")) { if (root.classList.contains("compact")) { root.classList.remove("compact"); fitH(); } return openNp(true); }
+        if (e.target.closest(".k-mu-mini")) { if (root.classList.contains("compact")) return unfold(); return openNp(true); }
         const row = e.target.closest(".k-mu-row"); if (row && view?.list) return startQueue(view.list, Number(row.dataset.i));
         const card = e.target.closest(".k-mu-card"); if (card) return openAlbum(card.dataset.id);
       });
@@ -1133,11 +1135,16 @@ export function kitMain() {
       };
       const runQuick = (q, shuf) => quick(q, shuf).then(() => { if (!root.classList.contains("compact")) openNp(true); }).catch((e) => kit.note(e.message, "warn"));
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
+        if (c.op === "open") return unfold(); if (c.op === "collapse") return tuck();
         if (c.op === "queue" && Array.isArray(c.queue) && c.queue.length) { setQueue(c.queue.map(tidy), !!c.shuffle, String(c.label || "")); return go(0); }
         if (c.op === "play" || c.op === "shuffle") return runQuick(c.q || "", c.op === "shuffle");
         if (c.op === "pause") return audio.pause(); if (c.op === "resume") return stall ? go(at) : audio.src ? audio.play().catch(() => {}) : runQuick("", true);
         if (c.op === "next" || c.op === "prev") return act(c.op); });
-      if (opts.compact) root.classList.add("compact");
+      if (opts.compact && !opts.open) root.classList.add("compact");
+      if (opts.compact) root.querySelector(".k-mu-top").insertAdjacentHTML("beforeend", `<button class="k-mu-ib k-mu-tuck" data-a="collapse" aria-label="Tuck the player away">${ico("down")}</button>`);
+      // In the chat's top bar the player tucks into the island (compact) and drops down from it when opened.
+      const tuck = () => { openNp(false); root.classList.add("compact"); parent.postMessage({ ctView: ID, musicDock: "tuck" }, "*"); };
+      const unfold = () => { root.classList.remove("compact"); fitH(); if (cur()) openNp(true); else show("play"); parent.postMessage({ ctView: ID, musicDock: "open" }, "*"); };
       // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
       const fitH = () => { const max = window.__VIEW_MAX || 640, top = root.getBoundingClientRect().top + scrollY; let below = 0; for (let n = root.nextElementSibling; n; n = n.nextElementSibling) if (!/^(SCRIPT|STYLE)$/.test(n.tagName) && getComputedStyle(n).position !== "fixed") below += n.getBoundingClientRect().height + 10;
         root.style.setProperty("--mu-h", `${Math.max(380, Math.min(opts.maxH || 760, max - top - below - 14))}px`); };
