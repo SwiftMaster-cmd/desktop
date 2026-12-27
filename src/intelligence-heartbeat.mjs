@@ -15,7 +15,10 @@ export function appendEvent(root,event,now=new Date().toISOString()){
 export function queueWork(root,{id,type,references=[],priority='normal',reason},now){
  if(root.jobs[id])return root.jobs[id];
  if(Object.keys(root.jobs).length>=200)fail(413,'Intelligence work history is full. Export before expanding storage.');
- return root.jobs[id]={id,type,priority,reason,references:[...new Set(references)],state:'queued',version:1,attempts:0,createdAt:now,nextAttemptAt:now};
+ // createdAt is the FIFO key for equal priorities; keep it strictly increasing so a job queued in the same
+ // millisecond as an earlier one (e.g. a tick's auto dashboard after an explicit request) never jumps it via the id tie-break.
+ const latest=Object.values(root.jobs).reduce((max,job)=>job.createdAt>max?job.createdAt:max,''),createdAt=now>latest?now:new Date(Date.parse(latest)+1).toISOString();
+ return root.jobs[id]={id,type,priority,reason,references:[...new Set(references)],state:'queued',version:1,attempts:0,createdAt,nextAttemptAt:now};
 }
 export function reconcileSnapshots(root,scan,now=new Date().toISOString()){
  const changed=[];for(const coverage of scan.coverage){if(coverage.status!=='available')continue;const module=coverage.module,current=scan.snapshots[module],previous=root.snapshots[module];
