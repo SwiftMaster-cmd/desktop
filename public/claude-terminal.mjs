@@ -851,7 +851,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type !== 'open-url') return;
     const u = new URL(e.data.url), chat = u.searchParams.get('chat'), session = u.searchParams.get('session');
-    if (!['claude', 'antigravity', 'grok', 'codex', 'together', 'local'].includes(chat)) return;
+    if (!['claude', 'antigravity', 'grok', 'codex', 'together', 'local', 'people'].includes(chat)) return; // people = Gabe/guest messages
     if (/^[0-9a-f-]{36}$/i.test(session ?? '')) pref(chat === 'claude' ? 'session' : 'session.' + chat, session);
     reloadFor("notify-tap", () => { location.href = u.href; });
   });

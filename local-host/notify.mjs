@@ -242,7 +242,17 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   const chatUrl = (chat, sessionId) => `/?view=claude&chat=${encodeURIComponent(chat)}${sessionId ? "&session=" + encodeURIComponent(sessionId) : ""}`;
   // One-off alerts use the same durable, per-device delivery evidence as reminders.
   // Only accepted devices are done; transient failures survive a process restart.
+  // A bare "/?view=claude" link (check-ins, nudges, shift alerts) opens the coach chat those alerts belong to,
+  // not whichever chat was open last (owner, Dec 26: a tap must open that chat).
+  async function coachLink(payload) {
+    if (typeof payload?.url !== "string") return payload;
+    const u = new URL(payload.url, "http://x");
+    if (u.pathname !== "/" || u.searchParams.get("view") !== "claude" || u.searchParams.has("chat")) return payload;
+    let session = null; try { session = JSON.parse(await readFile(join(dir, "checkins.json"), "utf8"))?.session; } catch {}
+    return { ...payload, url: chatUrl("claude", /^[0-9a-f-]{36}$/i.test(session ?? "") ? session : null) };
+  }
   async function notifyEvent(key, pref, payload) {
+    payload = await coachLink(payload);
     const go = await tx((s) => {
       s.sent ??= {};
       if (s.sent[key] || s.events[key]?.closed || !prefsOf(s)[pref] || !s.devices.some((d) => !d.disabled)) return false;
