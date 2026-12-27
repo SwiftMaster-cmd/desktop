@@ -109,6 +109,8 @@ def extract_body(msg, max_chars=12000):
         else:
             plain.append(text)
     body = plain[0].strip() if plain else (strip_html(html_part[0]) if html_part else "")
+    if plain and re.match(r"(?is)\s*(<!doctype|<html|<table|<div)", body):  # some senders (Merrill) put HTML in the text/plain part
+        body = strip_html(body)
     body = re.sub(r"\r\n?", "\n", body)
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     return body[:max_chars], attachments
