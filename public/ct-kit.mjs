@@ -1021,8 +1021,8 @@ export function kitMain() {
       box.addEventListener("click", (e) => { const el = e.target.closest(".k-tile"); if (el && el.parentNode !== box) return; if (!el || held) { held = false; return; } open(el.dataset.more ? moreTile : shown[+el.dataset.i], el); });
       return box;
     },
-    /** the info guide — "Should know / Can know" behind a small (i) at the very end of the view. It never adds height:
-     *  the layers open in a sheet inside the view. know({ "Should know": [...], "Can know": [...] })
+    /** the info guide — optional extras only ("Can know") behind a small (i) at the very end of the view; needed info belongs on the surface. It never adds height:
+     *  the layers open in a sheet inside the view. know({ "Can know": [...] })
      *  Items: "**Label:** text" strings (inline `code` ok) or {code:"…"} for a copyable block. */
     know(layers) {
       const names = Object.keys(layers).filter((k) => layers[k]?.length); if (!names.length) return null;

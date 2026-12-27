@@ -46,6 +46,7 @@ const SCEN = {
   "reply-checks": bubV("Opening sentence.", checks),
   "reply-slim-view": bubV("Opening sentence.", view(KNOW, true)),
   "reply-wide-view": bubV("Opening sentence.", view(`kit.title("Board","sub");kit.stats([["85","commits"],["3","bad","bad"]]);kit.chart("bar","Hours",[["Mon","8h"],["Tue","6h"],["Wed","9h"]]);` + KNOW)),
+  "know-surface": bubV("Opening sentence.", view(`kit.note("**Not checked:** the phone layout — needed info stays on the surface, never behind the (i).","warn");kit.know({"Can know":["**File:** x"]});`, true)),
   "know-open": bubV("Opening sentence.", view(KNOW + `document.querySelector(".k-info").click();`, true)),
   "pair-long": user("A long message from the user that has to wrap over several lines inside the blue bubble. ".repeat(3)) + bub("<p>" + "And a long reply that also wraps. ".repeat(8) + "</p>"),
   "compose-one-line": `<form class="ct-compose ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:40px">Short</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
