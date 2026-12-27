@@ -81,7 +81,7 @@ await a.refresh(); await b.refresh();${CL}`,
   "lite-real": `<div class="ct-compose ct-working" id="lite-compose" style="height:60px;position:relative"></div><div id="lite-spin" style="animation:ct-orbit 1s linear infinite;width:20px;height:20px;background:#555"></div>
 <script type="module">import { startLiteMode } from "/lite-mode.mjs"; localStorage.setItem("lite-mode", JSON.stringify({ on: true, forced: true })); startLiteMode();${CL}`,
   // Real mobile shell + simulated keyboard: closing it (any way a phone or kiosk reports it) must release the squeezed layout.
-  "keyboard-real": `<div id="kb-fixture"></div><textarea id="kb-box" style="width:200px;height:40px"></textarea><script type="module" src="/qa/keyboard-fixture.mjs">${CL}`,
+  "keyboard-real": `<div id="kb-fixture"></div><textarea id="kb-box" style="width:200px;height:40px"></textarea><div id="kb-wrap" style="height:300px;overflow:hidden"><div style="height:600px"></div><textarea id="kb-box2" style="width:200px;height:40px"></textarea></div><script type="module" src="/qa/keyboard-fixture.mjs">${CL}`,
   "ux-digest": `<section class="analytics-screen"><div class="uxd-head"><h2>Usage</h2><div class="uxd-span"><button class="active">Day</button><button>Week</button></div></div><div id="ux-digest"></div></section>
 <script type="module">import { digest, renderBoard } from "/ux-digest.mjs";
 const T = Date.now() - 36e5, I = ["home", "home|Save|button", "claude", "home|Nothing|button", "claude|Send|button", "finance|view:finance|button", "app.mjs:120:4", "done", "v1", "render", "board", "know", "tile", "tabs", "rows", "claude|Stop generating now please|button", "error", "settings|Theme|button", "finance", "pixel-10", "phone", "webview"];
@@ -242,6 +242,9 @@ const probe = `(${function () {
     if (at("closed-no-event").vh || at("closed-window-resize").vh) bad.push("keyboard: visible-height left behind after closing");
     if (at("android-typing").open || at("android-typing").vh) bad.push("keyboard: Android/kiosk (page resizes itself) got squeezed again");
     if (k.androidWrites) bad.push(`keyboard: typing on Android rewrote the layout ${k.androidWrites}x (screen flashes)`);
+    if (!k.pushed) bad.push("keyboard: fixture could not push the box up");
+    if (k.afterClose) bad.push(`keyboard: box stayed pushed up ${k.afterClose}px after the keyboard closed`);
+    if (k.afterBlur) bad.push(`keyboard: box stayed pushed up ${k.afterBlur}px after leaving the box`);
   }
   if (document.body.dataset.scenario === "ux-digest") { // compact board: 2 columns on a phone, 4 wide; an open tile spans its row, detail fits
     const g = document.querySelector(".uxd-board"), tiles = [...document.querySelectorAll(".uxd-tile")];

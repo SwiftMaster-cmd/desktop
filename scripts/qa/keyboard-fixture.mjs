@@ -29,5 +29,16 @@ try {
   let writes = 0; new MutationObserver((l) => { writes += l.length; }).observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] }); new MutationObserver((l) => { writes += l.length; }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   for (let i = 0; i < 8; i++) { vv.offsetTop = i * 3; vv.dispatchEvent(new Event('scroll')); await wait(5); }
   await wait(30); state('android-typing'); r.androidWrites = writes;
+  // 5) Focusing the box scrolls a container the user can't scroll (overflow:hidden) to bring the box into view. After the
+  //    keyboard closes it must come back down, or the box stays up with no way to scroll back (Dec 26 report).
+  box.blur(); Object.defineProperty(window, 'innerHeight', { value: full, configurable: true }); vv.height = full; vv.offsetTop = 0; dispatchEvent(new Event('resize')); await wait(30);
+  const wrap = document.getElementById('kb-wrap'), field = document.getElementById('kb-box2');
+  field.focus(); vv.height = full - 320; vv.dispatchEvent(new Event('resize')); wrap.scrollTop = 240; await wait(30);
+  r.pushed = wrap.scrollTop;
+  vv.height = full; vv.dispatchEvent(new Event('resize')); await wait(30); r.afterClose = wrap.scrollTop; // back button: focus stays
+  field.focus(); vv.height = full - 320; vv.dispatchEvent(new Event('resize')); wrap.scrollTop = 240; await wait(30);
+  let outs = 0; document.addEventListener('focusout', () => outs++);
+  field.blur(); if (!outs) document.dispatchEvent(new FocusEvent('focusout')); // headless windows without focus skip the event phones fire
+  await wait(60); r.afterBlur = wrap.scrollTop; // Send / tap away
 } catch (e) { r.errors.push(String(e)); }
 r.done = true;

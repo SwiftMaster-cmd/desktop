@@ -49,8 +49,17 @@ export function mountMobileShell({ getTools, icon, toast }) {
   // squeezed into the visible area. Where the page itself resizes (Android Chrome, kiosk web views) nothing is done here:
   // squeezing again there pushed the box to the top and flashed on every keystroke (Dec 26). Closing always releases it,
   // and one late re-check catches a close the browser reports late or never.
-  let recheck = 0;
+  let recheck = 0, lastField = null, tallest = 0, shrunk = false;
   const root = document.documentElement;
+  // Focusing a box scrolls the containers above it to bring it into view, even ones the user can't scroll (overflow
+  // hidden), so after the keyboard closes the box stayed up with no way back down (Dec 26). Put them back on close.
+  const unstick = () => {
+    if (root.classList.contains("allow-zoom")) return;
+    for (let el = lastField?.parentElement; el && el !== root; el = el.parentElement) {
+      if (el.scrollTop && /hidden|clip/.test(getComputedStyle(el).overflowY)) el.scrollTop = 0;
+    }
+    if (window.scrollY) window.scrollTo(0, 0);
+  };
   const keyboardUp = () => {
     const viewport = window.visualViewport;
     const typing = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]');
@@ -58,6 +67,12 @@ export function mountMobileShell({ getTools, icon, toast }) {
   };
   function keyboard() {
     const viewport = window.visualViewport, opened = keyboardUp(), was = document.body.classList.contains("keyboard-open");
+    const field = document.activeElement?.matches('input,textarea,select,[contenteditable="true"]') ? document.activeElement : null;
+    if (field) lastField = field;
+    const vh = viewport?.height ?? window.innerHeight; tallest = Math.max(tallest, vh);
+    if (vh < tallest - 120) shrunk = true;
+    else if (shrunk) { shrunk = false; unstick(); } // keyboard went away (back button keeps focus)
+    if (!field && lastField) { unstick(); lastField = null; } // left the box (Send, tap away)
     if (opened !== was) document.body.classList.toggle("keyboard-open", opened);
     if (opened) {
       root.style.setProperty("--visible-height", `${viewport.height}px`);
@@ -73,7 +88,7 @@ export function mountMobileShell({ getTools, icon, toast }) {
   window.visualViewport?.addEventListener("resize", keyboard);
   window.visualViewport?.addEventListener("scroll", keyboard);
   window.addEventListener("resize", keyboard);
-  window.addEventListener("orientationchange", () => setTimeout(keyboard, 300));
+  window.addEventListener("orientationchange", () => { tallest = 0; shrunk = false; setTimeout(keyboard, 300); });
   document.addEventListener("focusin", keyboard);
   document.addEventListener("focusout", () => requestAnimationFrame(keyboard));
   window.addEventListener("beforeinstallprompt", (event) => {
