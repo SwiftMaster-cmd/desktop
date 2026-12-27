@@ -675,8 +675,8 @@ export function kitMain() {
       });
       return { get: () => call("get"), set: (k, v) => call("set", k, v), append: (k, v) => call("append", k, v), remove: (k) => call("delete", k) };
     },
-    // kit.music({ tab: "play" | "upload", q }): find + play the laptop's Navidrome library, and upload songs to it, right in the chat.
-    // Sealed view: every read, song, cover and upload goes through the page (music paths only), as bytes → blob: URLs.
+    // kit.music({ tab: "play" | "upload", q }): the laptop's Navidrome library in the chat — shelves, search, album pages, a mini player that
+    // expands into Now Playing, and an Upload tab. Sealed view: every read, song, cover and upload goes through the page (music paths only).
     music(opts = {}) {
       const call = (msg, tr) => new Promise((ok, fail) => {
         const req = Math.random().toString(36).slice(2);
@@ -686,99 +686,227 @@ export function kitMain() {
       });
       const get = (path) => call({ op: "get", path }).then((r) => r.data);
       const blobUrl = (path) => call({ op: "bytes", path }).then((r) => URL.createObjectURL(new Blob([r.data], { type: r.type || "" })));
+      const I = { // 24px icons
+        play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>',
+        pause: '<rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/>',
+        next: '<path d="M5 6.2v11.6a.8.8 0 0 0 1.25.66L14 13v4.6a1 1 0 0 0 2 0V6.4a1 1 0 0 0-2 0V11L6.25 5.54A.8.8 0 0 0 5 6.2z" transform="translate(2 0)"/>',
+        prev: '<path d="M19 6.2v11.6a.8.8 0 0 1-1.25.66L10 13v4.6a1 1 0 0 1-2 0V6.4a1 1 0 0 1 2 0V11l7.75-5.46A.8.8 0 0 1 19 6.2z" transform="translate(-2 0)"/>',
+        shuffle: '<path d="M16 4h4v4M20 4l-6.5 6.5M4 20l6-6M16 20h4v-4M20 20 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+        star: '<path d="m12 3.5 2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+        starOn: '<path d="m12 3.5 2.6 5.3 5.9.86-4.25 4.14 1 5.86L12 16.9l-5.25 2.76 1-5.86L3.5 9.66l5.9-.86z"/>',
+        back: '<path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+        down: '<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+        search: '<circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        note: '<path d="M9 18.5a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V5.6l11-2.1v12.9a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.3 2.5.9V7.3L11 9v9.5z" transform="translate(-1 1)"/>',
+        check: '<path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+      };
+      const ico = (n, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true">${I[n]}</svg>`;
       if (!document.getElementById("k-mu-css")) document.head.insertAdjacentHTML("beforeend", `<style id="k-mu-css">
-        .k-mu{display:grid;gap:8px}.k-mu[hidden]{display:none}.k-mu-q{width:100%;box-sizing:border-box;border:0;border-radius:11px;background:var(--soft);color:var(--text);font:15px system-ui;padding:10px 12px;outline:none}
-        .k-mu-q:focus{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 30%,transparent)}
-        .k-mu-albums{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
-        .k-mu-al{border:0;background:none;padding:0;text-align:left;color:var(--text);cursor:pointer;touch-action:manipulation;min-width:0}
-        .k-mu-al i{display:block;aspect-ratio:1;border-radius:10px;background:var(--soft) center/cover no-repeat}.k-mu-al b,.k-mu-al small{display:block;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-al small{color:var(--muted)}
-        .k-mu-song{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;width:100%;border:0;background:var(--soft);color:var(--text);border-radius:11px;padding:6px 10px 6px 6px;text-align:left;cursor:pointer;touch-action:manipulation;font:13.5px system-ui}
-        .k-mu-song+.k-mu-song{margin-top:4px}.k-mu-song i{width:36px;height:36px;border-radius:8px;background:var(--tile) center/cover no-repeat}.k-mu-song span{min-width:0}.k-mu-song b,.k-mu-song small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-song b{font-weight:600}.k-mu-song small{color:var(--muted);font-size:12px}
-        .k-mu-song.on{background:color-mix(in srgb,var(--aur1) 20%,var(--soft))}
-        .k-mu-bar{position:sticky;bottom:0;display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;padding:8px;border-radius:14px;background:var(--tile);box-shadow:0 2px 10px #0003}
-        .k-mu-bar i{width:44px;height:44px;border-radius:9px;background:var(--soft) center/cover no-repeat}.k-mu-bar b,.k-mu-bar small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}.k-mu-bar small{color:var(--muted);font-size:12px}
-        .k-mu-ctl{display:flex;gap:4px}.k-mu-ctl button{width:40px;height:40px;border:0;border-radius:50%;background:var(--soft);color:var(--text);font-size:16px;cursor:pointer;touch-action:manipulation}
-        .k-mu-seek{grid-column:1/-1;width:100%;accent-color:var(--text)}
-        .k-mu-drop{display:grid;place-items:center;gap:6px;padding:22px 12px;border-radius:14px;border:1.5px dashed color-mix(in srgb,var(--text) 25%,transparent);text-align:center;cursor:pointer;color:var(--muted);font:14px system-ui}
-        .k-mu-drop b{color:var(--text);font-size:15px}.k-mu-drop.over{background:var(--soft)}
-        .k-mu-up{display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px 10px;border-radius:11px;background:var(--soft);font:13px system-ui}.k-mu-up+.k-mu-up{margin-top:4px}.k-mu-up span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-up small{color:var(--muted)}.k-mu-up[data-s=ok] small{color:var(--ok,#3a3)}.k-mu-up[data-s=bad] small{color:var(--bad,#c44)}
-        .k-mu-msg{color:var(--muted);font:13px system-ui;padding:4px 2px}
+        .k-mu{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;--mu-r:14px;min-width:0}.k-mu>*{min-width:0}.k-mu-upl{display:grid;gap:10px}.k-mu [hidden]{display:none!important}
+        .k-mu :where(button){font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+        .k-mu-top{display:flex;gap:8px;align-items:center}
+        .k-mu-seg{display:flex;padding:3px;border-radius:999px;background:var(--soft);flex:none}
+        .k-mu-seg button{padding:7px 14px;border-radius:999px;font:650 13px system-ui;color:var(--muted)}.k-mu-seg button.on{background:var(--tile);color:var(--text);box-shadow:0 1px 4px #0004}
+        .k-mu-find{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0 12px;height:38px;border-radius:999px;background:var(--soft);color:var(--muted)}
+        .k-mu-find input{flex:1;min-width:0;border:0;background:none;color:var(--text);font:15px system-ui;outline:none;height:100%}
+        .k-mu-find:focus-within{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 28%,transparent)}
+        .k-mu-h{display:flex;align-items:baseline;justify-content:space-between;margin:6px 2px -2px;font:700 16px system-ui;letter-spacing:-.01em}.k-mu-h small{font:500 12px system-ui;color:var(--muted)}
+        .k-mu-shelf{display:grid;grid-auto-flow:column;grid-auto-columns:132px;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 6px;scrollbar-width:none;touch-action:pan-x pan-y}
+        .k-mu-shelf::-webkit-scrollbar{display:none}
+        .k-mu-card{scroll-snap-align:start;text-align:left;min-width:0;display:grid;gap:6px}
+        .k-mu-cov{position:relative;display:block;aspect-ratio:1;border-radius:var(--mu-r);background:var(--soft) center/cover no-repeat;box-shadow:0 6px 18px -8px #000a;overflow:hidden}
+        .k-mu-cov:empty::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,color-mix(in srgb,var(--text) 7%,transparent) 50%,transparent 70%);background-size:220% 100%;animation:k-mu-sh 1.3s linear infinite}
+        .k-mu-cov.ok::after{display:none}
+        @keyframes k-mu-sh{to{background-position:-220% 0}}
+        .k-mu-card b,.k-mu-card small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-card b{font:600 13.5px system-ui}.k-mu-card small{font:12.5px system-ui;color:var(--muted);margin-top:-4px}
+        .k-mu-play-on{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000);box-shadow:0 4px 12px #0007;opacity:0;transform:translateY(6px);transition:.2s}
+        .k-mu-card:hover .k-mu-play-on,.k-mu-card:focus-visible .k-mu-play-on{opacity:1;transform:none}
+        .k-mu-list{display:grid;gap:2px}
+        .k-mu-row{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;width:100%;text-align:left;padding:6px;border-radius:12px}
+        .k-mu-row:active{background:var(--soft)}@media(hover:hover){.k-mu-row:hover{background:var(--soft)}}
+        .k-mu-row .k-mu-cov{width:44px;border-radius:9px;box-shadow:none}
+        .k-mu-row .n{width:44px;text-align:center;color:var(--muted);font:600 13px system-ui;font-variant-numeric:tabular-nums}
+        .k-mu-row span{min-width:0}.k-mu-row b,.k-mu-row small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-row b{font:550 14.5px system-ui}.k-mu-row small{font:12.5px system-ui;color:var(--muted)}
+        .k-mu-row time{color:var(--muted);font:12.5px system-ui;font-variant-numeric:tabular-nums}
+        .k-mu-row.on b{color:var(--aur1)}
+        .k-mu-eq{display:inline-flex;gap:2px;align-items:flex-end;height:14px}.k-mu-eq i{width:3px;background:var(--aur1);border-radius:1px;animation:k-mu-eq .9s ease-in-out infinite alternate}
+        .k-mu-eq i:nth-child(2){animation-delay:-.3s}.k-mu-eq i:nth-child(3){animation-delay:-.6s}.k-mu-eq.paused i{animation-play-state:paused}
+        @keyframes k-mu-eq{0%{height:3px}100%{height:14px}}
+        .k-mu-alb{display:grid;grid-template-columns:128px 1fr;gap:14px;align-items:end}
+        .k-mu-alb .k-mu-cov{border-radius:12px}
+        .k-mu-alb h2{margin:0;font:750 20px/1.15 system-ui;letter-spacing:-.02em;overflow-wrap:anywhere}.k-mu-alb p{margin:4px 0 10px;color:var(--muted);font:13px system-ui}
+        .k-mu-acts{display:flex;gap:8px}
+        .k-mu-btn{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 16px;border-radius:999px;font:650 14px system-ui!important;background:var(--soft)}
+        .k-mu-btn.pri{background:var(--text);color:var(--canvas,#000)!important}
+        .k-mu-back{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font:600 13px system-ui!important;margin:-2px 0 -4px -4px;height:30px}
+        .k-mu-empty{display:grid;place-items:center;gap:8px;text-align:center;padding:26px 12px;color:var(--muted);font:14px system-ui}.k-mu-empty b{color:var(--text);font:650 16px system-ui}
+        .k-mu-mini{position:sticky;bottom:0;z-index:3;display:grid;grid-template-columns:46px 1fr auto auto;gap:10px;align-items:center;padding:8px 8px 10px;border-radius:16px;overflow:hidden;
+          background:color-mix(in srgb,var(--tile) 88%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px -10px #000c,inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent);cursor:pointer}
+        .k-mu-mini .k-mu-cov{width:46px;border-radius:10px;box-shadow:none}
+        .k-mu-mini b,.k-mu-mini small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-mini b{font:600 14px system-ui}.k-mu-mini small{font:12.5px system-ui;color:var(--muted)}
+        .k-mu-ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center}.k-mu-ib:active{background:var(--soft)}
+        .k-mu-line{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in srgb,var(--text) 10%,transparent)}.k-mu-line i{display:block;height:100%;width:0;background:var(--text);border-radius:0 2px 2px 0}
+        .k-mu-np{position:relative;display:grid;gap:14px;justify-items:center;padding:14px 16px 18px;border-radius:22px;overflow:hidden;isolation:isolate;background:var(--tile)}
+        .k-mu-np::before{content:"";position:absolute;inset:-40px;z-index:-1;background:var(--np-art,none) center/cover;filter:blur(40px) saturate(1.6) brightness(.55);opacity:.9}
+        .k-mu-np .hd{width:100%;display:flex;justify-content:space-between;align-items:center;color:color-mix(in srgb,var(--text) 80%,transparent);font:650 12px system-ui;letter-spacing:.06em;text-transform:uppercase}
+        .k-mu-np .k-mu-cov{width:min(78%,300px);border-radius:18px;box-shadow:0 22px 50px -18px #000}
+        .k-mu-np .t{width:100%;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
+        .k-mu-np .t b,.k-mu-np .t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-np .t b{font:750 20px system-ui;letter-spacing:-.015em}.k-mu-np .t small{font:15px system-ui;color:color-mix(in srgb,var(--text) 70%,transparent)}
+        .k-mu-seek{width:100%}.k-mu-seek input{width:100%;margin:0;height:22px;accent-color:var(--text);cursor:pointer}
+        .k-mu-seek div{display:flex;justify-content:space-between;font:12px system-ui;color:color-mix(in srgb,var(--text) 65%,transparent);font-variant-numeric:tabular-nums;margin-top:-2px}
+        .k-mu-ctl{width:100%;display:flex;justify-content:space-between;align-items:center}
+        .k-mu-big{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:var(--text);color:var(--canvas,#000)!important;box-shadow:0 10px 26px -8px #000b;transition:transform .15s}.k-mu-big:active{transform:scale(.94)}
+        .k-mu-ctl .k-mu-ib{width:48px;height:48px}.k-mu-ib.on{color:var(--aur1)}
+        .k-mu-drop{display:grid;place-items:center;gap:10px;padding:30px 16px;border-radius:20px;text-align:center;cursor:pointer;background:var(--soft);
+          background-image:repeating-linear-gradient(90deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(90deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(0deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px),repeating-linear-gradient(0deg,color-mix(in srgb,var(--text) 22%,transparent) 0 8px,transparent 8px 14px);
+          background-size:100% 1.5px,100% 1.5px,1.5px 100%,1.5px 100%;background-position:0 0,0 100%,0 0,100% 0;background-repeat:no-repeat;transition:background-color .2s}
+        .k-mu-drop .ic{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--tile);color:var(--aur1);box-shadow:0 8px 20px -10px #000}
+        .k-mu-drop b{font:700 16px system-ui}.k-mu-drop small{color:var(--muted);font:13px system-ui}.k-mu-drop.over{background-color:color-mix(in srgb,var(--aur1) 14%,var(--soft))}
+        .k-mu-up{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--soft)}
+        .k-mu-up .ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--tile);color:var(--muted)}
+        .k-mu-up span{min-width:0}.k-mu-up b{display:block;font:550 13.5px system-ui;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-up small{font:12px system-ui;color:var(--muted)}
+        .k-mu-bar2{height:3px;border-radius:2px;margin-top:5px;background:color-mix(in srgb,var(--text) 10%,transparent);overflow:hidden}.k-mu-bar2 i{display:block;height:100%;width:40%;background:var(--aur1);border-radius:2px;animation:k-mu-ind 1.1s ease-in-out infinite}
+        @keyframes k-mu-ind{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+        .k-mu-up[data-s=ok] .ic{color:var(--canvas,#000);background:var(--text)}.k-mu-up[data-s=bad] small{color:#e26a6a}
+        .k-mu-up[data-s] .k-mu-bar2{display:none}
       </style>`);
-      const root = add(`<div class="k-mu"></div>`);
-      const tabs = add(`<div class="k-tabs"><button data-t="play">Play</button><button data-t="upload">Upload</button></div>`); root.before(tabs);
-      const play = document.createElement("div"), up = document.createElement("div"); play.className = up.className = "k-mu"; root.append(play, up);
-      const show = (t) => { tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.t === t)); play.hidden = t !== "play"; up.hidden = t !== "upload"; };
-      tabs.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.t); });
-      const fmt = (s) => !s ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-      const arts = new Map(), art = (el, id) => { if (!id) return; const set = (u) => (el.style.backgroundImage = `url("${u}")`); if (arts.has(id)) return arts.get(id).then(set, () => {}); const pr = blobUrl(`/local/music/art/${id}`); arts.set(id, pr); pr.then(set, () => {}); };
-      // ---- Play tab
-      play.innerHTML = `<input class="k-mu-q" type="search" placeholder="Search songs, albums, artists" enterkeyhint="search" value="${esc(opts.q || "")}"><div class="k-mu-res"></div>`;
-      const q = play.querySelector(".k-mu-q"), res = play.querySelector(".k-mu-res");
+      const fmt = (s) => !isFinite(s) || !s ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      const root = add(`<div class="k-mu">
+        <div class="k-mu-top"><div class="k-mu-seg"><button data-t="play">Listen</button><button data-t="upload">Upload</button></div>
+          <label class="k-mu-find">${ico("search", 18)}<input type="search" placeholder="Songs, albums, artists" enterkeyhint="search" aria-label="Search music"></label></div>
+        <div class="k-mu-body"></div><div class="k-mu-upl" hidden></div></div>`);
+      const q = root.querySelector("input"), body = root.querySelector(".k-mu-body"), upl = root.querySelector(".k-mu-upl"), find = root.querySelector(".k-mu-find");
+      q.value = opts.q || "";
+      const show = (t) => { root.querySelectorAll(".k-mu-seg button").forEach((b) => b.classList.toggle("on", b.dataset.t === t)); body.hidden = t !== "play"; find.hidden = t !== "play"; upl.hidden = t !== "upload"; if (mini) mini.hidden = t !== "play" || npOpen; };
+      root.querySelector(".k-mu-seg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.t); });
+      const arts = new Map();
+      const art = (el, id) => { if (!el || !id) return; const set = (u) => { el.style.backgroundImage = `url("${u}")`; el.classList.add("ok"); }; if (!arts.has(id)) arts.set(id, blobUrl(`/local/music/art/${id}`)); arts.get(id).then(set, () => el.classList.add("ok")); return arts.get(id); };
+      const paint = (box) => box.querySelectorAll("[data-art]").forEach((el) => { art(el, el.dataset.art); el.removeAttribute("data-art"); });
+      // ---- player state
       const audio = new Audio(); audio.preload = "auto";
-      let queue = [], at = -1, bar = null, loadTok = 0;
-      const songRows = (list) => `<div>${list.map((x, i) => `<button class="k-mu-song" data-i="${i}"><i data-art="${esc(x.art || "")}"></i><span><b>${esc(x.title || "")}</b><small>${esc([x.artist, x.album].filter(Boolean).join(" · "))}</small></span><small>${fmt(x.duration)}</small></button>`).join("")}</div>`;
-      const paintArt = (box) => box.querySelectorAll("[data-art]").forEach((el) => { art(el, el.dataset.art); el.removeAttribute("data-art"); });
-      const mark = () => res.querySelectorAll(".k-mu-song").forEach((b) => b.classList.toggle("on", res._list?.[b.dataset.i]?.id === queue[at]?.id));
-      const drawBar = () => {
-        const s = queue[at]; if (!s) return;
-        if (!bar) { bar = document.createElement("div"); bar.className = "k-mu-bar"; play.append(bar); bar.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.a === "pp") audio.paused ? audio.play().catch(() => {}) : audio.pause(); if (b.dataset.a === "next") go(at + 1); if (b.dataset.a === "prev") audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1); }); }
-        bar.innerHTML = `<i></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><span class="k-mu-ctl"><button data-a="prev" aria-label="Previous">⏮</button><button data-a="pp" aria-label="Play or pause">${audio.paused ? "▶" : "⏸"}</button><button data-a="next" aria-label="Next">⏭</button></span><input class="k-mu-seek" type="range" min="0" max="1000" value="0" aria-label="Position">`;
-        art(bar.querySelector("i"), s.art);
-        bar.querySelector(".k-mu-seek").addEventListener("input", (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; });
+      let queue = [], at = -1, shuffle = false, loadTok = 0, mini = null, np = null, npOpen = false, view = null;
+      const cur = () => queue[at];
+      const eq = () => `<span class="k-mu-eq${audio.paused ? " paused" : ""}"><i></i><i></i><i></i></span>`;
+      const songRow = (x, i, numbered) => `<button class="k-mu-row" data-i="${i}" data-id="${esc(x.id)}">${numbered ? `<span class="n">${x.track || i + 1}</span>` : `<i class="k-mu-cov" data-art="${esc(x.art || "")}"></i>`}<span><b>${esc(x.title || "")}</b><small>${esc(numbered ? (x.artist || "") : [x.artist, x.album].filter(Boolean).join(" · "))}</small></span><time>${fmt(x.duration)}</time></button>`;
+      const marks = () => { root.querySelectorAll(".k-mu-row").forEach((r) => { const on = r.dataset.id === cur()?.id; r.classList.toggle("on", on); const n = r.querySelector(".n"); if (n) { if (on) { n.dataset.n ??= n.textContent; n.innerHTML = eq(); } else if (n.dataset.n) { n.textContent = n.dataset.n; delete n.dataset.n; } } }); };
+      const ppIcons = () => { root.querySelectorAll("[data-a=pp]").forEach((b) => (b.innerHTML = ico(audio.paused ? "play" : "pause", b.classList.contains("k-mu-big") ? 30 : 22))); root.querySelectorAll(".k-mu-eq").forEach((e) => e.classList.toggle("paused", audio.paused)); };
+      const drawMini = () => {
+        const s = cur(); if (!s) return;
+        if (!mini) { mini = document.createElement("div"); mini.className = "k-mu-mini"; root.append(mini); }
+        mini.innerHTML = `<i class="k-mu-cov"></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button><div class="k-mu-line"><i></i></div>`;
+        art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons();
+      };
+      const drawNp = () => {
+        const s = cur(); if (!s || !np) return;
+        np.innerHTML = `<div class="hd"><button class="k-mu-ib" data-a="close" aria-label="Close">${ico("down")}</button><span>${esc(s.album || "Now playing")}</span><span style="width:40px"></span></div>
+          <i class="k-mu-cov"></i>
+          <div class="t"><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib${s.starred ? " on" : ""}" data-a="star" aria-label="Star">${ico(s.starred ? "starOn" : "star")}</button></div>
+          <div class="k-mu-seek"><input type="range" min="0" max="1000" value="0" aria-label="Position"><div><span class="a">0:00</span><span class="b">-${fmt(s.duration)}</span></div></div>
+          <div class="k-mu-ctl"><button class="k-mu-ib${shuffle ? " on" : ""}" data-a="shuffle" aria-label="Shuffle">${ico("shuffle")}</button><button class="k-mu-ib" data-a="prev" aria-label="Previous">${ico("prev", 28)}</button><button class="k-mu-big" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next", 28)}</button><span style="width:48px"></span></div>`;
+        const c = np.querySelector(".k-mu-cov"); art(c, s.art)?.then((u) => np.style.setProperty("--np-art", `url("${u}")`), () => {});
+        np.querySelector("input").addEventListener("input", (e) => { if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; });
+        ppIcons();
+      };
+      const openNp = (on) => {
+        npOpen = on;
+        if (on) { if (!np) { np = document.createElement("div"); np.className = "k-mu-np"; root.insertBefore(np, root.querySelector(".k-mu-top").nextSibling); } drawNp(); np.hidden = false; body.hidden = true; find.hidden = true; np.scrollIntoView?.({ block: "nearest" }); }
+        else { if (np) np.hidden = true; body.hidden = false; find.hidden = false; }
+        if (mini) mini.hidden = on;
       };
       const go = async (i) => {
-        if (i < 0 || i >= queue.length) return; at = i; const s = queue[i], tok = ++loadTok; drawBar(); mark();
-        const pp = bar.querySelector('[data-a="pp"]'); pp.textContent = "…";
+        if (!queue.length) return; if (i >= queue.length) i = 0; if (i < 0) i = queue.length - 1;
+        at = i; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
+        root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ".5"));
         try { const u = await blobUrl(`/local/music/stream/${s.id}`); if (tok !== loadTok) return URL.revokeObjectURL(u); if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src); audio.src = u; await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
-        catch (e) { pp.textContent = "▶"; kit.note(`Couldn't play: ${e.message}`, "warn"); }
+        catch (e) { if (tok === loadTok) kit.note(`Couldn't play: ${e.message}`, "warn"); }
+        root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ""));
       };
-      audio.addEventListener("play", () => { const b = bar?.querySelector('[data-a="pp"]'); if (b) b.textContent = "⏸"; });
-      audio.addEventListener("pause", () => { const b = bar?.querySelector('[data-a="pp"]'); if (b) b.textContent = "▶"; });
-      audio.addEventListener("timeupdate", () => { const r = bar?.querySelector(".k-mu-seek"); if (r && audio.duration) r.value = Math.round((audio.currentTime / audio.duration) * 1000); });
-      audio.addEventListener("ended", () => go(at + 1));
-      const onRes = async (e) => {
-        const sb = e.target.closest(".k-mu-song"); if (sb) { queue = res._list.slice(); return go(Number(sb.dataset.i)); }
-        const ab = e.target.closest(".k-mu-al"); if (!ab) return;
-        res.innerHTML = `<div class="k-mu-msg">Opening…</div>`;
-        try { const a = await get(`/local/music/api/album/${ab.dataset.id}`); res.innerHTML = `<div class="k-mu-msg"><b>${esc(a.name || "")}</b> · ${esc(a.artist || "")}</div>${songRows(a.songList || [])}`; res._list = a.songList || []; paintArt(res); mark(); }
-        catch (err) { res.innerHTML = `<div class="k-mu-msg">${esc(err.message)}</div>`; }
-      };
-      res.addEventListener("click", onRes);
-      const albumGrid = (list) => `<div class="k-mu-albums">${list.map((a) => `<button class="k-mu-al" data-id="${esc(a.id)}"><i data-art="${esc(a.art || "")}"></i><b>${esc(a.name || "")}</b><small>${esc(a.artist || "")}</small></button>`).join("")}</div>`;
+      const nextIdx = () => shuffle && queue.length > 1 ? (at + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length : at + 1;
+      const startQueue = (list, i = 0, shuf = false) => { queue = list.slice(); shuffle = shuf; go(shuf ? Math.floor(Math.random() * queue.length) : i); };
+      audio.addEventListener("play", ppIcons); audio.addEventListener("pause", ppIcons);
+      audio.addEventListener("timeupdate", () => {
+        const d = audio.duration, t = audio.currentTime; if (!d) return;
+        const l = mini?.querySelector(".k-mu-line i"); if (l) l.style.width = `${(t / d) * 100}%`;
+        if (npOpen && np) { const r = np.querySelector("input"); if (r && document.activeElement !== r) r.value = Math.round((t / d) * 1000); const a = np.querySelector(".a"), b = np.querySelector(".b"); if (a) a.textContent = fmt(t); if (b) b.textContent = "-" + fmt(d - t); }
+      });
+      audio.addEventListener("ended", () => { if (at < queue.length - 1 || shuffle) go(nextIdx()); });
+      root.addEventListener("click", async (e) => {
+        const a = e.target.closest("[data-a]")?.dataset.a;
+        if (a) { e.stopPropagation();
+          if (a === "pp") { if (!audio.src) return go(at < 0 ? 0 : at); return audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
+          if (a === "next") return go(nextIdx());
+          if (a === "prev") return audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1);
+          if (a === "shuffle") { shuffle = !shuffle; return drawNp(); }
+          if (a === "close") return openNp(false);
+          if (a === "star") { const s = cur(); s.starred = !s.starred; drawNp(); return call({ op: "manage", action: s.starred ? "star" : "unstar", ids: [s.id] }).catch(() => {}); }
+          if (a === "back") return view?.back?.();
+          if (a === "playall") return startQueue(view.list, 0, false);
+          if (a === "shufall") return startQueue(view.list, 0, true);
+          if (a === "toUpload") return show("upload");
+          if (a === "fresh") { show("play"); q.value = ""; return home(); }
+          return;
+        }
+        if (e.target.closest(".k-mu-mini")) return openNp(true);
+        const row = e.target.closest(".k-mu-row"); if (row && view?.list) return startQueue(view.list, Number(row.dataset.i));
+        const card = e.target.closest(".k-mu-card"); if (card) return openAlbum(card.dataset.id);
+      });
+      // ---- screens
+      const shelf = (title, list, note = "") => !list.length ? "" : `<div class="k-mu-h">${esc(title)}<small>${esc(note)}</small></div><div class="k-mu-shelf">${list.map((x) => `<button class="k-mu-card" data-id="${esc(x.id)}"><i class="k-mu-cov" data-art="${esc(x.art || "")}"><span class="k-mu-play-on">${ico("play", 18)}</span></i><b>${esc(x.name || "")}</b><small>${esc(x.artist || "")}</small></button>`).join("")}</div>`;
+      const skeleton = () => `<div class="k-mu-h">&nbsp;</div><div class="k-mu-shelf">${'<div class="k-mu-card"><i class="k-mu-cov"></i></div>'.repeat(4)}</div>`;
+      const say = (title, line, btn) => `<div class="k-mu-empty">${ico("note", 34)}<b>${esc(title)}</b><span>${esc(line)}</span>${btn || ""}</div>`;
       const home = async () => {
-        res.innerHTML = `<div class="k-mu-msg">Loading library…</div>`;
+        view = null; body.innerHTML = skeleton();
         try {
           const st = await get("/local/music/api/status");
-          if (!st.connected) { res.innerHTML = `<div class="k-mu-msg">The music server isn't signed in yet. Open Music on the Desktop once to sign in.</div>`; return; }
-          if (!st.songs) { res.innerHTML = `<div class="k-mu-msg">No songs yet${st.scanning ? " (scanning…)" : ""}. Add some in Upload.</div>`; if (!opts.tab) show("upload"); return; }
-          const [rec, all] = await Promise.all([get("/local/music/api/albums?type=recent").catch(() => ({ albums: [] })), get("/local/music/api/albums?type=newest")]);
-          const r = (rec.albums || []).slice(0, 6), n = (all.albums || []).slice(0, 12);
-          res.innerHTML = `<div class="k-mu-msg">${st.songs} songs</div>${r.length ? `<div class="k-mu-msg">Recently played</div>${albumGrid(r)}` : ""}<div class="k-mu-msg">Newest</div>${albumGrid(n)}`; paintArt(res);
-        } catch (e) { res.innerHTML = `<div class="k-mu-msg">${esc(e.message)}</div>`; }
+          if (!st.connected) { body.innerHTML = say("Music isn't signed in", "Open Music on the Desktop once to sign in."); return; }
+          if (!st.songs) { body.innerHTML = say(st.scanning ? "Adding your songs…" : "Your library is empty", st.scanning ? "This takes a moment." : "Upload songs from your phone or laptop.", `<button class="k-mu-btn pri" data-a="toUpload">Upload songs</button>`); if (!opts.tab && !st.scanning) show("upload"); return; }
+          const [rec, nw, fav] = await Promise.all(["recent", "newest", "starred"].map((t) => get(`/local/music/api/albums?type=${t}`).catch(() => ({ albums: [] }))));
+          body.innerHTML = shelf("Jump back in", (rec.albums || []).slice(0, 12)) + shelf("New in your library", (nw.albums || []).slice(0, 16), `${st.songs} songs`) + shelf("Starred", (fav.albums || []).slice(0, 12));
+          paint(body);
+        } catch (e) { body.innerHTML = say("Couldn't load music", e.message); }
+      };
+      const openAlbum = async (id) => {
+        const prev = body.innerHTML, sc = body.querySelector(".k-mu-shelf")?.scrollLeft;
+        body.innerHTML = `<div class="k-mu-alb"><i class="k-mu-cov"></i><div><h2>&nbsp;</h2></div></div>`;
+        try {
+          const a = await get(`/local/music/api/album/${id}`), list = a.songList || [];
+          view = { list, back: () => { body.innerHTML = prev; paint(body); view = null; marks(); } };
+          const mins = Math.round(list.reduce((s, x) => s + (x.duration || 0), 0) / 60);
+          body.innerHTML = `<button class="k-mu-back" data-a="back">${ico("back", 18)}Back</button>
+            <div class="k-mu-alb"><i class="k-mu-cov" data-art="${esc(a.art || "")}"></i><div><h2>${esc(a.name || "")}</h2><p>${esc([a.artist, a.year, `${list.length} songs, ${mins} min`].filter(Boolean).join(" · "))}</p>
+            <div class="k-mu-acts"><button class="k-mu-btn pri" data-a="playall">${ico("play", 18)}Play</button><button class="k-mu-btn" data-a="shufall">${ico("shuffle", 16)}Shuffle</button></div></div></div>
+            <div class="k-mu-list">${list.map((x, i) => songRow(x, i, true)).join("")}</div>`;
+          paint(body); marks();
+        } catch (e) { body.innerHTML = say("Couldn't open that album", e.message); }
       };
       let qt = 0;
       const search = async () => {
         const v = q.value.trim(); if (!v) return home();
-        try { const r = await get(`/local/music/api/search?q=${encodeURIComponent(v)}`); if (q.value.trim() !== v) return;
-          res.innerHTML = (r.songs?.length ? songRows(r.songs) : "") + (r.albums?.length ? `<div class="k-mu-msg">Albums</div>${albumGrid(r.albums)}` : "") || `<div class="k-mu-msg">Nothing found for “${esc(v)}”.</div>`;
-          res._list = r.songs || []; paintArt(res); mark(); } catch (e) { res.innerHTML = `<div class="k-mu-msg">${esc(e.message)}</div>`; }
+        try {
+          const r = await get(`/local/music/api/search?q=${encodeURIComponent(v)}`); if (q.value.trim() !== v) return;
+          const songs = r.songs || [];
+          view = { list: songs };
+          body.innerHTML = (songs.length ? `<div class="k-mu-h">Songs<small>${songs.length}</small></div><div class="k-mu-list">${songs.slice(0, 20).map((x, i) => songRow(x, i, false)).join("")}</div>` : "") + shelf("Albums", r.albums || []) || say("No matches", `Nothing for “${v}” yet.`);
+          paint(body); marks();
+        } catch (e) { body.innerHTML = say("Search failed", e.message); }
       };
-      q.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(search, 300); });
+      q.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(search, 280); });
       q.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(qt); search(); q.blur(); } });
-      // ---- Upload tab
-      up.innerHTML = `<label class="k-mu-drop"><b>Choose songs</b><span>audio files · up to 150 MB each</span><input type="file" accept="audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav,.aac" multiple hidden></label><div class="k-mu-list"></div>`;
-      const inp = up.querySelector("input"), drop = up.querySelector(".k-mu-drop"), list = up.querySelector(".k-mu-list");
+      // ---- Upload
+      upl.innerHTML = `<label class="k-mu-drop"><span class="ic">${ico("note", 28)}</span><b>Choose songs</b><small>or drop them here · up to 150 MB each</small><input type="file" accept="audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav,.aac" multiple hidden></label><div class="k-mu-list k-mu-ups"></div>`;
+      const inp = upl.querySelector("input"), drop = upl.querySelector(".k-mu-drop"), ups = upl.querySelector(".k-mu-ups");
+      const mb = (n) => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
       const send = async (files) => {
         let added = 0;
-        for (const fl of files) {
-          const row = document.createElement("div"); row.className = "k-mu-up"; row.innerHTML = `<span>${esc(fl.name)}</span><small>waiting</small>`; list.append(row);
-          const tag = (t, st) => { row.querySelector("small").textContent = t; row.dataset.s = st || ""; };
+        const rows = files.map((fl) => { const r = document.createElement("div"); r.className = "k-mu-up"; r.innerHTML = `<span class="ic">${ico("note", 18)}</span><span><b>${esc(fl.name)}</b><small>${mb(fl.size)} · waiting</small><div class="k-mu-bar2"><i></i></div></span><span class="st"></span>`; ups.append(r); return r; });
+        for (const [k, fl] of files.entries()) {
+          const row = rows[k], tag = (t, st) => { row.querySelector("small").textContent = `${mb(fl.size)} · ${t}`; if (st) row.dataset.s = st; if (st === "ok") row.querySelector(".ic").innerHTML = ico("check", 18); };
           if (!/\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(fl.name)) { tag("not an audio file", "bad"); continue; }
           if (fl.size > 150 * 1024 * 1024) { tag("over 150 MB", "bad"); continue; }
-          tag("sending…");
+          tag("uploading…");
           try { const b = await fl.arrayBuffer(); await call({ op: "upload", name: fl.name, data: b }, [b]); tag("added", "ok"); added++; } catch (e) { tag(e.message, "bad"); }
         }
-        if (added) { const n = document.createElement("div"); n.className = "k-mu-msg"; n.textContent = `${added} added. The library picks them up in a moment.`; list.append(n); setTimeout(() => { if (!q.value.trim()) home(); }, 4000); }
+        if (added) { const d = document.createElement("div"); d.className = "k-mu-empty"; d.style.padding = "10px"; d.innerHTML = `<span>${added} song${added > 1 ? "s" : ""} added</span><button class="k-mu-btn pri" data-a="fresh">${ico("play", 18)}Go listen</button>`; ups.append(d); }
       };
       inp.addEventListener("change", () => { send([...inp.files]); inp.value = ""; });
       drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
