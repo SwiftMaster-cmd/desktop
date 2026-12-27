@@ -784,7 +784,13 @@ export function kitMain() {
       const paint = (box) => box.querySelectorAll("[data-art]").forEach((el) => { art(el, el.dataset.art); el.removeAttribute("data-art"); });
       // ---- player state
       const audio = new Audio(); audio.preload = "auto";
-      let queue = [], at = -1, shuffle = false, loadTok = 0, mini = null, np = null, npOpen = false, view = null;
+      let queue = [], at = -1, shuffle = false, loadTok = 0, mini = null, np = null, npOpen = false, view = null, upNext = null;
+      // Songs load whole before they play, so skipping waited on a download. Keep the next/previous songs downloaded in the background
+      // (up to 5 in memory) so next/prev start at once.
+      const songs = new Map();
+      const song = (id) => { if (!songs.has(id)) { const pr = blobUrl(`/local/music/stream/${id}`); pr.catch(() => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
+      const trim = () => { for (const [id, pr] of songs) { if (songs.size <= 5) break; if (id === cur()?.id) continue; songs.delete(id); pr.then((u) => { if (audio.src !== u) URL.revokeObjectURL(u); }, () => {}); } };
+      const warm = () => { const ids = [queue[upNext ?? -1], queue[at + 1], queue[at - 1]].filter(Boolean).map((x) => x.id); for (const id of [...new Set(ids)]) if (id !== cur()?.id) song(id); };
       const cur = () => queue[at];
       const eq = () => `<span class="k-mu-eq${audio.paused ? " paused" : ""}"><i></i><i></i><i></i></span>`;
       const songRow = (x, i, numbered) => `<button class="k-mu-row" data-i="${i}" data-id="${esc(x.id)}">${numbered ? `<span class="n">${x.track || i + 1}</span>` : `<i class="k-mu-cov" data-art="${esc(x.art || "")}"></i>`}<span><b>${esc(x.title || "")}</b><small>${esc(numbered ? (x.artist || "") : [x.artist, x.album].filter(Boolean).join(" · "))}</small></span><time>${fmt(x.duration)}</time></button>`;
@@ -829,14 +835,15 @@ export function kitMain() {
       const state = () => { const st = audio.paused ? "paused" : "playing"; if (ms) try { ms.playbackState = st; if (audio.duration) ms.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch {} tellPage({ state: st, duration: audio.duration || 0, position: audio.currentTime || 0 }); };
       const go = async (i) => {
         if (!queue.length) return; if (i >= queue.length) i = 0; if (i < 0) i = queue.length - 1;
-        at = i; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
+        at = i; upNext = null; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ".5"));
         nowPlaying(s);
-        try { const u = await blobUrl(`/local/music/stream/${s.id}`); if (tok !== loadTok) return URL.revokeObjectURL(u); if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src); audio.src = u; await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
+        try { const u = await song(s.id); if (tok !== loadTok) return; audio.src = u; upNext = pickNext(); warm(); await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
         catch (e) { if (tok !== loadTok) return; if (e.name === "NotAllowedError") { ppIcons(); root.querySelectorAll("[data-a=pp]").forEach((b) => b.classList.add("k-mu-nudge")); } else kit.note(`Couldn't play: ${e.message}`, "warn"); } // the phone wants one tap first
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ""));
       };
-      const nextIdx = () => shuffle && queue.length > 1 ? (at + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length : at + 1;
+      const pickNext = () => shuffle && queue.length > 1 ? (at + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length : at + 1;
+      const nextIdx = () => upNext ?? pickNext(); // shuffle picks the next song ahead of time so it is already downloaded
       const startQueue = (list, i = 0, shuf = false) => { queue = list.slice(); shuffle = shuf; go(shuf ? Math.floor(Math.random() * queue.length) : i); };
       audio.addEventListener("play", () => root.querySelectorAll(".k-mu-nudge").forEach((b) => b.classList.remove("k-mu-nudge")));
       audio.addEventListener("play", ppIcons); audio.addEventListener("pause", ppIcons);
@@ -853,7 +860,7 @@ export function kitMain() {
           if (a === "pp") { if (!audio.src) return go(at < 0 ? 0 : at); return audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
           if (a === "next") return go(nextIdx());
           if (a === "prev") return audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1);
-          if (a === "shuffle") { shuffle = !shuffle; return drawNp(); }
+          if (a === "shuffle") { shuffle = !shuffle; upNext = pickNext(); warm(); return drawNp(); }
           if (a === "close") { if (opts.compact) { openNp(false); root.classList.add("compact"); return; } return openNp(false); }
           if (a === "dock") { audio.pause(); return parent.postMessage({ ctView: ID, musicDock: "close" }, "*"); }
           if (a === "star") { const s = cur(); s.starred = !s.starred; drawNp(); return call({ op: "manage", action: s.starred ? "star" : "unstar", ids: [s.id] }).catch(() => {}); }
