@@ -5759,13 +5759,13 @@ html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite
 .ct-music-dock .ct-view-frame{width:1px;min-width:100%;max-width:100%;border:0;display:block}
 .ct-view,.ct-music-dock{overflow-x:clip}
 .ct-music-dock.is-tucked{visibility:hidden;height:0!important;overflow:hidden;pointer-events:none}
-.ct-music-dock:not(.is-tucked){animation:ct-mu-pop .42s cubic-bezier(.3,1.25,.55,1)!important;transform-origin:50% 0;border-radius:28px;background:var(--surface-dock,transparent)!important;padding:var(--dock-pad,0)!important;max-height:calc(100% - 16px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;--dock-scrim:0 0 0 100vmax #0009;will-change:transform}
+.ct-music-dock:not(.is-tucked){animation:ct-mu-pop .55s cubic-bezier(.34,1.56,.64,1)!important;transform-origin:50% 0;border-radius:28px;background:var(--surface-dock,transparent)!important;padding:var(--dock-pad,0)!important;max-height:calc(100% - 16px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;--dock-scrim:0 0 0 100vmax #0009;will-change:transform}
 .ct-music-dock.is-big{--surface-dock:var(--surface,#141416);--dock-pad:8px;box-shadow:0 0 0 1px color-mix(in srgb,var(--text,#fff) 9%,transparent),0 24px 60px -20px #000e,var(--dock-scrim)} /* slim = the pill floats alone; big = an opaque sheet over a dimmed chat */
-@keyframes ct-mu-pop{from{opacity:0;transform:translateY(-8px) scale(.82)}}
+@keyframes ct-mu-pop{from{opacity:0;transform:translateY(-10px) scale(.6)}}
 .ct-music-dock.is-big:not(.is-tucked){--dock-scrim:0 0 #0000} /* the dim is its own layer (fades on the GPU, tap it to shrink) */
 .ct-music-dock .ct-view-frame{transition:opacity .2s!important}
 .ct-music-scrim{position:absolute;inset:0;z-index:3;background:#000a;opacity:0;pointer-events:none;transition:opacity .32s ease}.ct-music-scrim.on{opacity:1;pointer-events:auto}
-@media (pointer:coarse){.ct-music-dock{top:auto;bottom:calc(var(--ct-compose-h,76px) + 8px)}.ct-music-dock:not(.is-tucked){transform-origin:50% 100%}@keyframes ct-mu-pop{from{opacity:0;transform:translateY(16px) scale(.82)}}} /* phones: the note sits under the message box, so the player rises from it */
+@media (pointer:coarse){.ct-music-dock{top:auto;bottom:calc(var(--ct-compose-h,76px) + 8px)}.ct-music-dock:not(.is-tucked){transform-origin:50% 100%}@keyframes ct-mu-pop{from{opacity:0;transform:translateY(24px) scale(.6)}}} /* phones: the note sits under the message box, so the player rises from it */
 @keyframes ct-mu-drop{from{opacity:0;transform:translateY(-14px) scale(.94)}}
 /* island music: idle note → live song (cover spins, title rolls) → cover only while an assistant also works */
 .ct-isl-mu{flex:none;display:flex;align-items:center;gap:2px;height:36px;max-width:0;opacity:0;overflow:hidden;border-radius:12px;transition:max-width .4s cubic-bezier(.2,.9,.22,1),opacity .3s,background-color .3s}

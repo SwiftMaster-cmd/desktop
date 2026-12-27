@@ -7,6 +7,8 @@ import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
 import { uxEvent, viewEvent, reloadFor } from "./ux-tracker.mjs";
 import { publishNotificationContext } from "./notification-context.mjs";
+// A real spring (damped, ~14% overshoot) for the music island's bubbly motion; plain overshoot curve where linear() isn't supported.
+const CT_SPRING = (() => { try { if (!CSS.supports("animation-timing-function", "linear(0, 1)")) throw 0; const p = []; for (let i = 0; i <= 48; i++) { const t = i / 48; p.push((1 - Math.exp(-6.5 * t) * Math.cos(11 * t)).toFixed(3)); } p[48] = "1"; return `linear(${p.join(",")})`; } catch { return "cubic-bezier(.34,1.56,.64,1)"; } })();
 // "Claude & Terminal": chat with Claude Code and use a shell on the laptop.
 // Talks to the laptop's local host (/local/*), which only answers the owner over Tailscale.
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -751,7 +753,15 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       mu.classList.remove('is-new'); void mu.offsetWidth; mu.classList.add('is-new'); muRoll(); }
     muPP.innerHTML = muNow.state === 'playing' ? MU_PAUSE : MU_PLAY;
   });
-  mu.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); dispatchEvent(new CustomEvent('ct-music-toggle')); };
+  let muY0 = null, muSwiped = 0;
+  mu.addEventListener('touchstart', (e) => { muY0 = e.touches[0].clientY; }, { passive: true });
+  mu.addEventListener('touchmove', (e) => { if (muY0 == null) return; const d = e.touches[0].clientY - muY0; mu.getAnimations().forEach((a) => a.cancel());
+    mu.style.transform = d < 0 ? `translateY(${Math.max(-16, d * 0.32).toFixed(1)}px) scale(${(1 + Math.min(0.14, -d / 280)).toFixed(3)})` : `translateY(${Math.min(10, d * 0.25).toFixed(1)}px) scale(${(1 - Math.min(0.08, d / 400)).toFixed(3)})`; }, { passive: true });
+  const muEnd = (e) => { if (muY0 == null) return; const d = (e.changedTouches?.[0]?.clientY ?? muY0) - muY0; muY0 = null; const from = mu.style.transform; mu.style.transform = '';
+    if (from) mu.animate([{ transform: from }, { transform: 'none' }], { duration: 520, easing: CT_SPRING });
+    if (Math.abs(d) > 22) { muSwiped = Date.now(); dispatchEvent(new CustomEvent('ct-music-swipe', { detail: { dir: d < 0 ? 'up' : 'down' } })); } };
+  mu.addEventListener('touchend', muEnd, { passive: true }); mu.addEventListener('touchcancel', muEnd, { passive: true });
+  mu.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - muSwiped < 450) return; mu.animate([{ transform: 'scale(.9)' }, { transform: 'none' }], { duration: 480, easing: CT_SPRING }); dispatchEvent(new CustomEvent('ct-music-toggle')); };
   muPP.onclick = (e) => { e.stopPropagation(); dispatchEvent(new CustomEvent('ct-music-cmd', { detail: { op: muNow.state === 'playing' ? 'pause' : 'resume' } })); };
   addEventListener('resize', muRoll);
   island.append(mu, pg, menu);
@@ -2156,6 +2166,9 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (e.data.musicToDock) { const m = e.data.musicToDock, queue = cleanQueue(m.queue); // a reply asked for music: play it in the top bar
       if (queue.length) dockMusic({ queue, label: String(m.label ?? "").slice(0, 60), shuffle: !!m.shuffle }); else if (m.shuffle) dockMusic({ shuffle: typeof m.shuffle === "string" ? m.shuffle.slice(0, 80) : true }); else if (m.play != null) dockMusic({ play: String(m.play).slice(0, 80) });
       return; }
+    if (e.data.musicDrag != null) { if (musicDock?.contains(f)) dockDrag(e.data.musicDrag, e.data.act); return; }
+    if (e.data.musicDock === "slimming") { if (musicDock?.contains(f)) dockSlimming(); return; }
+    if (e.data.musicDock === "tuck") { if (musicDock?.contains(f)) dockAway(() => setDockOpen(false)); return; }
     if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
     if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { musicDock.classList.toggle("is-big", e.data.musicDock === "big"); setDockOpen(true); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
@@ -2622,14 +2635,45 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const dockMorph = (from, to) => {
     if (!musicDock || musicDock.classList.contains('is-tucked') || Math.abs(to - from) < 24 || !from || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
     const up = getComputedStyle(musicDock).top === 'auto', d = Math.max(0, to - from), r = ' round 28px';
-    if (to > from) musicDock.animate([{ clipPath: up ? `inset(${d}px 0 0 0${r})` : `inset(0 0 ${d}px 0${r})` }, { clipPath: `inset(0 0 0 0${r})` }], { duration: 440, easing: 'cubic-bezier(.2,.9,.22,1)' });
-    else musicDock.animate([{ transform: `translateY(${up ? -12 : 12}px) scale(1.03)`, opacity: .55 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.9,.22,1)' });
+    musicDock.getAnimations().forEach((a) => a.cancel());
+    if (to > from) { musicDock.animate([{ clipPath: up ? `inset(${d}px 0 0 0${r})` : `inset(0 0 ${d}px 0${r})` }, { clipPath: `inset(0 0 0 0${r})` }], { duration: 440, easing: 'cubic-bezier(.2,.9,.22,1)' }); musicDock.animate([{ transform: 'scale(.95)' }, { transform: 'none' }], { duration: 620, easing: CT_SPRING }); }
+    else musicDock.animate([{ transform: `translateY(${up ? 14 : -14}px) scale(.9)` }, { transform: 'none' }], { duration: 600, easing: CT_SPRING });
   };
+  // Your finger moves the player (rubber-banded); letting go springs it home, or carries on into grow / slim / tuck.
+  let lastDrag = '', awaying = false;
+  const dockDrag = (v, act) => {
+    if (!musicDock) return;
+    if (v !== 'end') { const a = Math.abs(v), up = v < 0, ty = up ? -Math.min(36, a * 0.35) : a * 0.8 / (1 + a / 360), s = up ? 1 + Math.min(0.06, a / 1400) : 1 - Math.min(0.12, a / 1600);
+      musicDock.getAnimations().forEach((x) => x.cancel()); musicDock.style.transform = `translateY(${ty.toFixed(1)}px) scale(${s.toFixed(3)})`; return; }
+    const from = musicDock.style.transform; musicDock.style.transform = '';
+    if (act === 'tuck' || act === 'slim') { lastDrag = from; return; } // the fly-away / fold carries on from where your finger left it
+    if (from) musicDock.animate([{ transform: from }, { transform: 'none' }], { duration: 560, easing: CT_SPRING });
+  };
+  const dockAway = (done) => {
+    if (!musicDock || musicDock.classList.contains('is-tucked') || matchMedia('(prefers-reduced-motion:reduce)').matches) { lastDrag = ''; return done(); }
+    if (awaying) return; awaying = true; musicScrim?.classList.remove('on');
+    const up = getComputedStyle(musicDock).top === 'auto', from = lastDrag || 'none'; lastDrag = ''; musicDock.getAnimations().forEach((a) => a.cancel());
+    const a = musicDock.animate([{ transform: from, opacity: 1 }, { transform: `translateY(${up ? 34 : -34}px) scale(.55)`, opacity: 0 }], { duration: 280, easing: 'cubic-bezier(.55,0,.8,.25)', fill: 'forwards' });
+    a.onfinish = () => { awaying = false; done(); a.cancel(); }; // hidden first, then drop the animation so it can't flash
+  };
+  const dockSlimming = () => { // the full player folds down toward the pill before it swaps
+    if (!musicDock || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+    musicScrim?.classList.remove('on'); const up = getComputedStyle(musicDock).top === 'auto', d = Math.max(0, musicDock.offsetHeight - 76), from = lastDrag || 'none'; lastDrag = '';
+    musicDock.getAnimations().forEach((a) => a.cancel());
+    musicDock.animate([{ clipPath: 'inset(0 0 0 0 round 28px)', transform: from }, { clipPath: up ? `inset(${d}px 0 0 0 round 28px)` : `inset(0 0 ${d}px 0 round 28px)`, transform: 'none' }], { duration: 230, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+  };
+  addEventListener('ct-music-swipe', (e) => {
+    if (!claudePane.offsetParent) return; const up = e.detail?.dir === 'up';
+    if (!musicDock) { if (up) dispatchEvent(new CustomEvent('ct-music-toggle')); return; }
+    const tucked = musicDock.classList.contains('is-tucked'), big = musicDock.classList.contains('is-big');
+    if (up) { if (tucked) dispatchEvent(new CustomEvent('ct-music-toggle')); else if (!big) tellDock('open'); }
+    else if (big) tellDock('slim'); else if (!tucked) dispatchEvent(new CustomEvent('ct-music-toggle'));
+  });
   // Load the player quietly (tucked) once the chat is idle, so the first tap on the note opens instantly instead of building it mid-animation.
   setTimeout(() => { const go = () => { if (chat !== "together" && chat !== "local" && !musicDock && claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({}); }; (window.requestIdleCallback || setTimeout)(go, { timeout: 4000 }); }, 2500);
   addEventListener('ct-music-toggle', () => {
     if (!musicDock) { if (claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({ open: true }); return; }
-    const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'slim' : 'collapse' } }, '*'); setDockOpen(open); // the note opens the slim pill; the pill grows on tap/swipe
+    const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'slim' : 'collapse' } }, '*'); if (open) setDockOpen(true); else dockAway(() => setDockOpen(false)); // the note opens the slim pill; the pill grows on tap/swipe
   });
   addEventListener('ct-music-cmd', (e) => { if (musicDock && ['pause', 'resume', 'next', 'prev'].includes(e.detail?.op)) tellDock(e.detail.op); });
   const pageNowPlaying = (f, m) => {

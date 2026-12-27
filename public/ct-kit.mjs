@@ -1151,14 +1151,21 @@ export function kitMain() {
       if (opts.compact) { root.classList.add("compact"); lastBox.get().then((d) => { if (d?.last?.title) { last = d.last; if (!cur()) drawMini(); } }, () => {}); drawMini(); }
       if (opts.compact) root.querySelector(".k-mu-top").insertAdjacentHTML("beforeend", `<button class="k-mu-ib k-mu-tuck" data-a="collapse" aria-label="Tuck the player away">${ico("down")}</button>`);
       // In the chat's top bar the player tucks into the island (compact) and drops down from it when opened.
-      const tuck = () => { openNp(false); root.classList.add("compact"); parent.postMessage({ ctView: ID, musicDock: "tuck" }, "*"); };
+      const tuck = () => { parent.postMessage({ ctView: ID, musicDock: "tuck" }, "*"); setTimeout(() => { openNp(false); root.classList.add("compact"); drawMini(); }, 300); }; // the page flies it into the note first
       const unfold = () => { root.classList.remove("compact"); fitH(); if (cur()) openNp(true); else show("play"); parent.postMessage({ ctView: ID, musicDock: "big" }, "*"); };
-      const slimDown = () => { openNp(false); root.classList.add("compact"); drawMini(); parent.postMessage({ ctView: ID, musicDock: "slim" }, "*"); };
+      const slimDown = () => { if (root.classList.contains("compact")) { drawMini(); return parent.postMessage({ ctView: ID, musicDock: "slim" }, "*"); }
+        parent.postMessage({ ctView: ID, musicDock: "slimming" }, "*"); // the page folds the big player down first, then it swaps to the pill
+        setTimeout(() => { openNp(false); root.classList.add("compact"); drawMini(); parent.postMessage({ ctView: ID, musicDock: "slim" }, "*"); }, 220); };
       // Swipe the pill up to grow it, down to tuck it; swipe the full player's top bar down to shrink back to the pill.
-      if (opts.compact) { let y0 = null, on = null;
+      if (opts.compact) { let y0 = null, on = null, raf = 0, last = 0;
+        const drag = (v) => { last = v; if (!raf) raf = requestAnimationFrame(() => { raf = 0; parent.postMessage({ ctView: ID, musicDrag: last }, "*"); }); }; // the page moves the player with your finger
         root.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; on = e.target.closest(".k-mu-mini") ? "mini" : e.target.closest(".k-mu-np .hd, .k-mu-top") ? "top" : null; }, { passive: true });
-        root.addEventListener("touchend", (e) => { if (y0 == null || !on) return; const dy = e.changedTouches[0].clientY - y0; y0 = null;
-          if (on === "mini" && dy < -28) unfold(); else if (on === "mini" && dy > 36) tuck(); else if (on === "top" && dy > 44) slimDown(); }, { passive: true }); }
+        root.addEventListener("touchmove", (e) => { if (y0 == null || !on) return; const d = e.touches[0].clientY - y0; drag(on === "top" ? Math.max(0, d) : d); }, { passive: true });
+        const end = (e) => { if (y0 == null || !on) return; const dy = (e.changedTouches?.[0]?.clientY ?? y0) - y0; y0 = null; cancelAnimationFrame(raf); raf = 0;
+          const act = on === "mini" && dy < -28 ? "grow" : on === "mini" && dy > 36 ? "tuck" : on === "top" && dy > 44 ? "slim" : "back";
+          parent.postMessage({ ctView: ID, musicDrag: "end", act }, "*");
+          if (on === "mini" && dy < -28) unfold(); else if (on === "mini" && dy > 36) tuck(); else if (on === "top" && dy > 44) slimDown(); };
+        root.addEventListener("touchend", end, { passive: true }); root.addEventListener("touchcancel", end, { passive: true }); }
       // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
       const fitH = () => { const max = window.__VIEW_MAX || 640, top = root.getBoundingClientRect().top + scrollY; let below = 0; for (let n = root.nextElementSibling; n; n = n.nextElementSibling) if (!/^(SCRIPT|STYLE)$/.test(n.tagName) && getComputedStyle(n).position !== "fixed") below += n.getBoundingClientRect().height + 10;
         root.style.setProperty("--mu-h", `${Math.max(380, Math.min(opts.maxH || 760, max - top - below - 14))}px`); };
