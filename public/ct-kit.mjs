@@ -702,7 +702,7 @@ export function kitMain() {
       };
       const ico = (n, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true">${I[n]}</svg>`;
       if (!document.getElementById("k-mu-css")) document.head.insertAdjacentHTML("beforeend", `<style id="k-mu-css">
-        .k-mu{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;--mu-r:14px;min-width:0}.k-mu>*{min-width:0}.k-mu-upl{display:grid;gap:10px}.k-mu [hidden]{display:none!important}
+        .k-mu{display:flex;flex-direction:column;gap:10px;--mu-r:14px;min-width:0;height:var(--mu-h,560px)}.k-mu>*{min-width:0;flex:none}.k-mu-body,.k-mu-upl{flex:1 1 0!important;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;gap:12px;scrollbar-width:none;border-radius:12px}.k-mu-body::-webkit-scrollbar,.k-mu-upl::-webkit-scrollbar{display:none}.k-mu-body:has(.k-mu-alb-wrap){display:flex;flex-direction:column;overflow:hidden}.k-mu-alb-wrap{flex:1;display:flex;flex-direction:column;gap:10px;min-height:0}.k-mu-alb-wrap .k-mu-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}.k-mu [hidden]{display:none!important}
         .k-mu :where(button){font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         .k-mu-top{display:flex;gap:8px;align-items:center}
         .k-mu-seg{display:flex;padding:3px;border-radius:999px;background:var(--soft);flex:none}
@@ -740,16 +740,16 @@ export function kitMain() {
         .k-mu-btn.pri{background:var(--text);color:var(--canvas,#000)!important}
         .k-mu-back{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font:600 13px system-ui!important;margin:-2px 0 -4px -4px;height:30px}
         .k-mu-empty{display:grid;place-items:center;gap:8px;text-align:center;padding:26px 12px;color:var(--muted);font:14px system-ui}.k-mu-empty b{color:var(--text);font:650 16px system-ui}
-        .k-mu-mini{position:sticky;bottom:0;z-index:3;display:grid;grid-template-columns:46px 1fr auto auto;gap:10px;align-items:center;padding:8px 8px 10px;border-radius:16px;overflow:hidden;
+        .k-mu-mini{position:relative;z-index:3;display:grid;grid-template-columns:46px 1fr auto auto;gap:10px;align-items:center;padding:8px 8px 10px;border-radius:16px;overflow:hidden;
           background:color-mix(in srgb,var(--tile) 88%,transparent);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 10px 30px -10px #000c,inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent);cursor:pointer}
         .k-mu-mini .k-mu-cov{width:46px;border-radius:10px;box-shadow:none}
         .k-mu-mini b,.k-mu-mini small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-mini b{font:600 14px system-ui}.k-mu-mini small{font:12.5px system-ui;color:var(--muted)}
         .k-mu-ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center}.k-mu-ib:active{background:var(--soft)}
         .k-mu-line{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in srgb,var(--text) 10%,transparent)}.k-mu-line i{display:block;height:100%;width:0;background:var(--text);border-radius:0 2px 2px 0}
-        .k-mu-np{position:relative;display:grid;gap:14px;justify-items:center;padding:14px 16px 18px;border-radius:22px;overflow:hidden;isolation:isolate;background:var(--tile)}
+        .k-mu-np{position:relative;flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;align-items:center;gap:12px;padding:10px 16px 14px;border-radius:22px;overflow:hidden;isolation:isolate;background:var(--tile)}
         .k-mu-np::before{content:"";position:absolute;inset:-40px;z-index:-1;background:var(--np-art,none) center/cover;filter:blur(40px) saturate(1.6) brightness(.55);opacity:.9}
-        .k-mu-np .hd{width:100%;display:flex;justify-content:space-between;align-items:center;color:color-mix(in srgb,var(--text) 80%,transparent);font:650 12px system-ui;letter-spacing:.06em;text-transform:uppercase}
-        .k-mu-np .k-mu-cov{width:min(78%,300px);border-radius:18px;box-shadow:0 22px 50px -18px #000}
+        .k-mu-np>*{flex:none}.k-mu-np .hd{width:100%;display:flex;justify-content:space-between;align-items:center;color:color-mix(in srgb,var(--text) 80%,transparent);font:650 12px system-ui;letter-spacing:.06em;text-transform:uppercase}
+        .k-mu-np .k-mu-cov{flex:1 1 0;min-height:60px;width:auto;max-width:min(100%,320px);aspect-ratio:1;border-radius:18px;box-shadow:0 22px 50px -18px #000}
         .k-mu-np .t{width:100%;display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
         .k-mu-np .t b,.k-mu-np .t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.k-mu-np .t b{font:750 20px system-ui;letter-spacing:-.015em}.k-mu-np .t small{font:15px system-ui;color:color-mix(in srgb,var(--text) 70%,transparent)}
         .k-mu-seek{width:100%}.k-mu-seek input{width:100%;margin:0;height:22px;accent-color:var(--text);cursor:pointer}
@@ -872,10 +872,10 @@ export function kitMain() {
           const a = await get(`/local/music/api/album/${id}`), list = a.songList || [];
           view = { list, back: () => { body.innerHTML = prev; paint(body); view = null; marks(); } };
           const mins = Math.round(list.reduce((s, x) => s + (x.duration || 0), 0) / 60);
-          body.innerHTML = `<button class="k-mu-back" data-a="back">${ico("back", 18)}Back</button>
+          body.innerHTML = `<div class="k-mu-alb-wrap"><button class="k-mu-back" data-a="back">${ico("back", 18)}Back</button>
             <div class="k-mu-alb"><i class="k-mu-cov" data-art="${esc(a.art || "")}"></i><div><h2>${esc(a.name || "")}</h2><p>${esc([a.artist, a.year, `${list.length} songs, ${mins} min`].filter(Boolean).join(" · "))}</p>
             <div class="k-mu-acts"><button class="k-mu-btn pri" data-a="playall">${ico("play", 18)}Play</button><button class="k-mu-btn" data-a="shufall">${ico("shuffle", 16)}Shuffle</button></div></div></div>
-            <div class="k-mu-list">${list.map((x, i) => songRow(x, i, true)).join("")}</div>`;
+            <div class="k-mu-list">${list.map((x, i) => songRow(x, i, true)).join("")}</div></div>`;
           paint(body); marks();
         } catch (e) { body.innerHTML = say("Couldn't open that album", e.message); }
       };
@@ -912,6 +912,10 @@ export function kitMain() {
       drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
       drop.addEventListener("dragleave", () => drop.classList.remove("over"));
       drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); send([...(e.dataTransfer?.files || [])]); });
+      // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
+      const fitH = () => { const max = window.__VIEW_MAX || 640, top = root.getBoundingClientRect().top + scrollY; let below = 0; for (let n = root.nextElementSibling; n; n = n.nextElementSibling) if (!/^(SCRIPT|STYLE)$/.test(n.tagName) && getComputedStyle(n).position !== "fixed") below += n.getBoundingClientRect().height + 10;
+        root.style.setProperty("--mu-h", `${Math.max(380, Math.min(opts.maxH || 760, max - top - below - 14))}px`); };
+      fitH(); setTimeout(fitH, 0); addEventListener("load", fitH); addEventListener("resize", fitH);
       show(opts.tab === "upload" ? "upload" : "play");
       opts.q ? search() : home();
       return root;
@@ -1064,7 +1068,7 @@ export function kitMain() {
   // Fit one screen: if a non-board view runs taller than the room it has, later pieces fold into "More" (in order).
   let fitted = false;
   const fitView = () => {
-    const max = window.__VIEW_MAX; if (fitted || !max || document.querySelector(".k-board, .k-fold, .k-viz")) return;
+    const max = window.__VIEW_MAX; if (fitted || !max || document.querySelector(".k-board, .k-fold, .k-viz, .k-mu")) return;
     const H = () => Math.ceil(document.body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(document.body).marginBottom || 0)); if (H() <= max + 4) return;
     const info = document.querySelector(".k-info-row");
     const pieces = [...document.body.children].filter((n) => n !== info && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(n.tagName) && !["fixed", "absolute"].includes(getComputedStyle(n).position) && !n.matches(".k-title"));
