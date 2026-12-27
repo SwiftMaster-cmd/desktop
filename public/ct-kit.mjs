@@ -1129,7 +1129,9 @@ export function kitMain() {
       fitH(); setTimeout(fitH, 0); addEventListener("load", fitH); addEventListener("resize", fitH);
       show(opts.tab === "upload" ? "upload" : "play");
       opts.q ? search() : home();
-      if ((opts.play != null || opts.shuffle) && window.__VIEW_LIVE !== false) runQuick(typeof opts.play === "string" ? opts.play : typeof opts.shuffle === "string" ? opts.shuffle : "", !!opts.shuffle);
+      // kit.music({ queue: [{ id, title, artist, art, duration }], label: "Hype" }): play a picked list (e.g. songs found by mood).
+      if (Array.isArray(opts.queue) && opts.queue.length && window.__VIEW_LIVE !== false) { setQueue(opts.queue.filter((x) => x && x.id).map(tidy), !!opts.shuffle, String(opts.label || "")); go(0).then(() => { if (!root.classList.contains("compact")) openNp(true); }); }
+      else if ((opts.play != null || opts.shuffle) && window.__VIEW_LIVE !== false) runQuick(typeof opts.play === "string" ? opts.play : typeof opts.shuffle === "string" ? opts.shuffle : "", !!opts.shuffle);
       return root;
     },
     ask(options) { const box = add(`<div class="k-ask">${options.map((o) => `<button>${esc(o)}</button>`).join("")}</div>`); box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, ask: b.textContent }, "*"); b.classList.add("sent"); }); return box; },
