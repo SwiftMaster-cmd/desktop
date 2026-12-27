@@ -28,7 +28,7 @@ const scopeFor = (ctx) => {
   return grant.kind === "session" ? `session:${grant.grantId}` : `once:${grant.id}`;
 };
 const toml = (s) => JSON.stringify(String(s)).replace(/[\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16));
-const codexFormat = (format) => format.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls ending with kit.know(...), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
+const codexFormat = (format) => format.replace(/TodoWrite to-do list/g, "to-do list (your plan tool)") + "\n\nCodex in this chat: your FINAL message of every turn must follow the kit shape above: one short opening sentence, then exactly one fenced `view` block of kit calls (anything needed on its surface; kit.know(...) last only for optional extras), then a `choices` block when there are next steps. Never end a turn with plain prose only, even for short or progress answers (use kit.checks or kit.note). Progress updates between steps stay one short line.";
 
 export function createRoomOwnerRunner({ run, home, claudeBin, codexBin, grokBin, timeoutMs, sessionsFile = null,
   dataDir = null, agentLaunches, replyFormat = "", codexReplyFormat = codexFormat(replyFormat), tracker = resources } = {}) {

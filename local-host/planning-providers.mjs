@@ -21,7 +21,7 @@ Reply in under 220 words with at most one question. Never invent agreement, evid
 // Same screen and kit as the other chats. The room adds the buttons, so a voice does not.
 const ROOM_FORMAT = `${REPLY_FORMAT}
 
-Together uses the same chat screen as the other assistants. Use that shape: one short opening sentence, then exactly one view block ending in kit.know. Do not add a choices block. The room adds its own.`;
+Together uses the same chat screen as the other assistants. Use that shape: one short opening sentence, then exactly one view block with everything needed on its surface (kit.know last only for optional extras). Do not add a choices block. The room adds its own.`;
 export const PLANNING_RULES = ROOM_RULES + "\n\n" + ROOM_FORMAT;
 
 const PLAN_TEMPLATE = (title) => `# ${title}\n\n_Shared plan for a Together room. Grok talks it through and challenges it, the owner decides, Claude builds it. Keep this current._\n\n## Goal\n\n## Context found\n\n## Options\n\n## Challenges\n\n## Decisions\n\n## Tasks\n`;
