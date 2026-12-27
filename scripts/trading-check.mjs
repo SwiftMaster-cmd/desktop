@@ -86,7 +86,7 @@ export function text(r, change) {
     if (b.top) L.push(`  methods now: ${b.top.join(" · ")}`);
     L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**${b.id === MAIN ? " (main — profit)" : TESTERS.includes(b.id) ? " (test)" : ""}: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
   }
-  if (r.lab) L.push(`**Market**: ${r.lab.regime.label}${r.lab.regime.flip != null ? ` (${Math.round(100 * r.lab.regime.flip)}% late flips, ${r.lab.regime.n} mkts/3h)` : ""}`, ...(r.lab.lines.length ? ["**Lab** (live, per market type)", ...r.lab.lines.map((x) => "  " + x)] : []));
+  if (r.lab) L.push(`**Market**: ${r.lab.regime.label}${r.lab.regime.move != null ? ` (odds move ${r.lab.regime.move}¢/min, last 6h, ${r.lab.regime.n} mkts)` : ""}`, ...(r.lab.lines.length ? ["**Lab** (live, per market type)", ...r.lab.lines.map((x) => "  " + x)] : []));
   if (r.flags.length) L.push("**Needs attention**", ...r.flags.map((f) => `• ${f}`)); else L.push("Nothing flagged.");
   if (change) L.push(`**Changed**: ${change}`);
   return L.join("\n").slice(0, 1900);
@@ -126,16 +126,20 @@ async function manage(r) {
   const { rank, loadRecords } = await import("./trading-methods.mjs");
   const lab = await import("./trading-lab.mjs");
   spawnSync(process.execPath, [join(import.meta.dirname, "kalshi-backtest/backfill.mjs"), "1", "1"], { timeout: 900000, stdio: "ignore" }); // fresh settled paths
-  const records = loadRecords({ since: now - 72 * HOUR }), changes = readJsonl(CHANGES);
-  const regime = lab.regimeAt(records, now);
-  const cells = lab.ledger({ books: r.rows.map((b) => ({ id: b.id, trades: b._trades, settlements: b._history?.settlements?.rows ?? [] })), changes, records: loadRecords({ since: now - 14 * DAY }) });
-  r.lab = { regime, lines: lab.labLines(cells, regime.label) };
+  const long = loadRecords({ since: now - 14 * DAY }), changes = readJsonl(CHANGES);
   let picks = {}; try { picks = JSON.parse(fs.readFileSync(PICKS, "utf8")); } catch {}
+  const regime = lab.marketType(long, now, picks._type?.label);
+  // replay on the last 14 days of markets of the current type (types persist for hours to a day), halves split at 7 days
+  const typed = regime.label === "unknown" ? loadRecords({ since: now - 72 * HOUR }) : lab.recordsOfType(long, regime.label);
+  const records = typed, windowH = regime.label === "unknown" ? 72 : 14 * 24;
+  const cells = lab.ledger({ books: r.rows.map((b) => ({ id: b.id, trades: b._trades, settlements: b._history?.settlements?.rows ?? [] })), changes, records: long, typeFn: lab.marketType });
+  r.lab = { regime, lines: lab.labLines(cells, regime.label) };
+  picks._type = { label: regime.label, move: regime.move, at: now };
   const out = [], taken = new Set();
   for (const b of bookOrder(r.rows)) {
     const file = join(b.home, ".local/share/kalshi-bot/hunt-plan.json"); let plan; try { plan = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
     if (plan.mode !== "rule" || plan.on === false) continue;
-    const all = rank({ current: plan, records, now }), tester = TESTERS.includes(b.id);
+    const all = rank({ current: plan, records, now, windowH }), tester = TESTERS.includes(b.id);
     let last = picks[b.id]; if (tester && taken.has(last?.method)) last = null; // tester must differ from Dan/others
     let pk, ranked = all;
     const exp = tester ? lab.experimentFor(lab.EXPERIMENTS(STATE), b.id, now) : null;
