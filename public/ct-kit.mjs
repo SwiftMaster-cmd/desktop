@@ -710,7 +710,7 @@ export function kitMain() {
       };
       const ico = (n, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true">${I[n]}</svg>`;
       if (!document.getElementById("k-mu-css")) document.head.insertAdjacentHTML("beforeend", `<style id="k-mu-css">
-        .k-mu{display:flex;flex-direction:column;gap:10px;--mu-r:14px;min-width:0;height:var(--mu-h,560px)}.k-mu>*{min-width:0;flex:none}.k-mu-body,.k-mu-upl{flex:1 1 0!important;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;gap:12px;scrollbar-width:none;border-radius:12px}.k-mu-body::-webkit-scrollbar,.k-mu-upl::-webkit-scrollbar{display:none}.k-mu.compact{height:auto}.k-mu-nudge{position:relative;background:var(--text)!important;color:var(--canvas,#000)!important}.k-mu-nudge::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--text);animation:k-mu-ping 1.4s ease-out infinite}@keyframes k-mu-ping{0%{opacity:.8;transform:scale(.9)}100%{opacity:0;transform:scale(1.35)}}.k-mu.compact>:not(.k-mu-mini){display:none!important}.k-mu.compact .k-mu-mini{display:grid!important}.k-mu-body:has(.k-mu-alb-wrap){display:flex;flex-direction:column;overflow:hidden}.k-mu-alb-wrap{flex:1;display:flex;flex-direction:column;gap:10px;min-height:0}.k-mu-alb-wrap .k-mu-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}.k-mu [hidden]{display:none!important}
+        .k-mu{display:flex;flex-direction:column;gap:10px;--mu-r:14px;min-width:0;height:var(--mu-h,560px)}.k-mu>*{min-width:0;flex:none}.k-mu-body,.k-mu-upl{flex:1 1 0!important;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;gap:12px;scrollbar-width:none;border-radius:12px}.k-mu-body::-webkit-scrollbar,.k-mu-upl::-webkit-scrollbar{display:none}.k-mu.compact{height:auto}.k-mu-nudge{position:relative;background:var(--text)!important;color:var(--canvas,#000)!important}.k-mu-nudge::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--text);animation:k-mu-ping 1.4s ease-out infinite}@keyframes k-mu-ping{0%{opacity:.8;transform:scale(.9)}100%{opacity:0;transform:scale(1.35)}}.k-mu.compact>:not(.k-mu-mini){display:none!important}.k-mu.compact .k-mu-mini{display:grid!important;background:var(--tile)!important;animation:k-mu-pop .5s var(--spring)}.k-mu-note{display:grid!important;place-items:center;aspect-ratio:1;background:linear-gradient(135deg,color-mix(in srgb,var(--text) 18%,var(--tile)),var(--tile))!important;color:var(--text);animation:none!important}.k-mu-mini.idle{grid-template-columns:48px minmax(0,1fr) auto auto auto}.k-mu-body:has(.k-mu-alb-wrap){display:flex;flex-direction:column;overflow:hidden}.k-mu-alb-wrap{flex:1;display:flex;flex-direction:column;gap:10px;min-height:0}.k-mu-alb-wrap .k-mu-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}.k-mu [hidden]{display:none!important}
         .k-mu :where(button){font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         .k-mu-top{display:flex;gap:8px;align-items:center}
         .k-mu-seg{display:flex;padding:3px;border-radius:999px;background:var(--soft);flex:none}
@@ -920,9 +920,12 @@ export function kitMain() {
       const marks = () => { root.querySelectorAll(".k-mu-row[data-id]").forEach((r) => r.classList.toggle("saved", saved.has(r.dataset.id))); root.querySelectorAll(".k-mu-row").forEach((r) => { const on = r.dataset.id === cur()?.id; r.classList.toggle("on", on); const n = r.querySelector(".n"); if (n) { if (on) { n.dataset.n ??= n.textContent; n.innerHTML = eq(); } else if (n.dataset.n) { n.textContent = n.dataset.n; delete n.dataset.n; } } }); };
       const ppIcons = () => { root.querySelectorAll("[data-a=pp]").forEach((b) => (b.innerHTML = ico(audio.paused ? "play" : "pause", b.classList.contains("k-mu-big") ? 30 : 22))); root.querySelectorAll(".k-mu-eq").forEach((e) => e.classList.toggle("paused", audio.paused)); };
       const drawMini = () => {
-        const s = cur(); if (!s) return;
+        const s = cur(); if (!s && !opts.compact) return;
         if (!mini) { mini = document.createElement("div"); mini.className = "k-mu-mini"; root.append(mini); }
-        mini.innerHTML = `<i class="k-mu-cov"></i><span><b class="k-mu-roll"><i>${esc(s.title || "")}</i></b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="dock" aria-label="Close player">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
+        // Slim viewer with nothing on: offer the last song (or a shuffle) so one tap starts music.
+        if (!s) { mini.classList.add("idle"); mini.innerHTML = `<i class="k-mu-cov k-mu-note">${ico("note", 22)}</i><span><b class="k-mu-roll"><i>${esc(last?.title || "Your library")}</i></b><small>${esc(last ? "Resume" + (last.artist ? " · " + last.artist : "") : "Tap play to shuffle")}</small></span><button class="k-mu-ib" data-a="ipp" aria-label="Play">${ico("play", 22)}</button><button class="k-mu-ib" data-a="grow" aria-label="Open the library">${ico("list")}</button><button class="k-mu-ib" data-a="collapse" aria-label="Tuck the player away">${ico("down")}</button>`; mini.hidden = false; roll(mini.querySelector(".k-mu-roll")); return; }
+        mini.classList.remove("idle");
+        mini.innerHTML = `<i class="k-mu-cov"></i><span><b class="k-mu-roll"><i>${esc(s.title || "")}</i></b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="collapse" aria-label="Tuck the player away">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
         art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons(); if (stall) stalled(true); roll(mini.querySelector(".k-mu-roll"));
       };
       // A title still too long for its line slides back and forth (pauses at each end) instead of widening the player.
@@ -982,7 +985,7 @@ export function kitMain() {
       const tellPage = (m) => parent.postMessage({ ctView: ID, musicMeta: m }, "*");
       const nowPlaying = (s) => {
         const meta = { id: s.id, title: s.title || "", artist: s.artist || "", album: s.album || "", art: s.art || "" };
-        tellPage(meta);
+        tellPage(meta); if (lastBox) { last = meta; lastBox.set("last", meta).catch(() => {}); }
         if (!ms || typeof MediaMetadata === "undefined") return;
         const put = (src) => { try { ms.metadata = new MediaMetadata({ title: meta.title, artist: meta.artist, album: meta.album, artwork: src ? [{ src, sizes: "512x512" }] : [] }); } catch {} };
         put(""); if (s.art) art(document.createElement("i"), s.art)?.then((u) => { if (cur()?.id === s.id) put(u); }, () => {});
@@ -1034,7 +1037,9 @@ export function kitMain() {
           if (a === "toQueue") { const sc = np?.querySelector(".k-mu-sc"); return sc?.scrollTo({ top: sc.scrollTop > 40 ? 0 : sc.querySelector(".k-mu-npm").offsetHeight, behavior: "smooth" }); }
           if (a === "saveq") { const name = `Queue · ${new Date().toLocaleDateString([], { month: "short", day: "numeric" })} ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; const b = e.target.closest("button"); b.querySelector("b").textContent = "Saving…";
             return call({ op: "manage", action: "createPlaylist", name, ids: queue.slice(0, 500).map((x) => x.id) }).then(() => lists(), (er) => { b.querySelector("b").textContent = er.message; }); }
-          if (a === "close") { if (opts.compact) return tuck(); return openNp(false); }
+          if (a === "close") { if (opts.compact) return slimDown(); return openNp(false); }
+          if (a === "grow") return unfold();
+          if (a === "ipp") return runQuick(last?.title || "", !last);
           if (a === "collapse") return tuck();
           if (a === "dock") { audio.pause(); return parent.postMessage({ ctView: ID, musicDock: "close" }, "*"); }
           if (a === "star") { const s = cur(); s.starred = !s.starred; drawNp(); return call({ op: "manage", action: s.starred ? "star" : "unstar", ids: [s.id] }).catch(() => {}); }
@@ -1135,16 +1140,25 @@ export function kitMain() {
       };
       const runQuick = (q, shuf) => quick(q, shuf).then(() => { if (!root.classList.contains("compact")) openNp(true); }).catch((e) => kit.note(e.message, "warn"));
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
+        if (c.op === "slim") return slimDown();
         if (c.op === "open") return unfold(); if (c.op === "collapse") return tuck();
         if (c.op === "queue" && Array.isArray(c.queue) && c.queue.length) { setQueue(c.queue.map(tidy), !!c.shuffle, String(c.label || "")); return go(0); }
         if (c.op === "play" || c.op === "shuffle") return runQuick(c.q || "", c.op === "shuffle");
         if (c.op === "pause") return audio.pause(); if (c.op === "resume") return stall ? go(at) : audio.src ? audio.play().catch(() => {}) : runQuick("", true);
         if (c.op === "next" || c.op === "prev") return act(c.op); });
-      if (opts.compact && !opts.open) root.classList.add("compact");
+      // Docked player has three sizes: tucked into the island's note, a slim pill, and the full player (grows from the pill).
+      let last = null; const lastBox = opts.compact ? kit.store("music-last") : null;
+      if (opts.compact) { root.classList.add("compact"); lastBox.get().then((d) => { if (d?.last?.title) { last = d.last; if (!cur()) drawMini(); } }, () => {}); drawMini(); }
       if (opts.compact) root.querySelector(".k-mu-top").insertAdjacentHTML("beforeend", `<button class="k-mu-ib k-mu-tuck" data-a="collapse" aria-label="Tuck the player away">${ico("down")}</button>`);
       // In the chat's top bar the player tucks into the island (compact) and drops down from it when opened.
       const tuck = () => { openNp(false); root.classList.add("compact"); parent.postMessage({ ctView: ID, musicDock: "tuck" }, "*"); };
-      const unfold = () => { root.classList.remove("compact"); fitH(); if (cur()) openNp(true); else show("play"); parent.postMessage({ ctView: ID, musicDock: "open" }, "*"); };
+      const unfold = () => { root.classList.remove("compact"); fitH(); if (cur()) openNp(true); else show("play"); parent.postMessage({ ctView: ID, musicDock: "big" }, "*"); };
+      const slimDown = () => { openNp(false); root.classList.add("compact"); drawMini(); parent.postMessage({ ctView: ID, musicDock: "slim" }, "*"); };
+      // Swipe the pill up to grow it, down to tuck it; swipe the full player's top bar down to shrink back to the pill.
+      if (opts.compact) { let y0 = null, on = null;
+        root.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; on = e.target.closest(".k-mu-mini") ? "mini" : e.target.closest(".k-mu-np .hd, .k-mu-top") ? "top" : null; }, { passive: true });
+        root.addEventListener("touchend", (e) => { if (y0 == null || !on) return; const dy = e.changedTouches[0].clientY - y0; y0 = null;
+          if (on === "mini" && dy < -28) unfold(); else if (on === "mini" && dy > 36) tuck(); else if (on === "top" && dy > 44) slimDown(); }, { passive: true }); }
       // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
       const fitH = () => { const max = window.__VIEW_MAX || 640, top = root.getBoundingClientRect().top + scrollY; let below = 0; for (let n = root.nextElementSibling; n; n = n.nextElementSibling) if (!/^(SCRIPT|STYLE)$/.test(n.tagName) && getComputedStyle(n).position !== "fixed") below += n.getBoundingClientRect().height + 10;
         root.style.setProperty("--mu-h", `${Math.max(380, Math.min(opts.maxH || 760, max - top - below - 14))}px`); };

@@ -2131,7 +2131,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       // how much room the view has so a master board fits one screen: the chat's height below where the view starts
       const lr = log.getBoundingClientRect(), vr = v.getBoundingClientRect(), fr = form.getBoundingClientRect();
       const bottom = Math.min(lr.bottom, fr.top > lr.top ? fr.top : lr.bottom); // the message box floats over the log's bottom edge
-      const maxH = Math.max(320, Math.round(bottom - Math.max(lr.top, vr.top) - 10));
+      const maxH = Math.max(320, Math.round(bottom - (v.classList.contains("ct-music-dock") ? lr.top + 14 : Math.max(lr.top, vr.top)) - 10)); // the docked player can grow over the whole chat
       const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
       f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
       f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
@@ -2157,6 +2157,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if (queue.length) dockMusic({ queue, label: String(m.label ?? "").slice(0, 60), shuffle: !!m.shuffle }); else if (m.shuffle) dockMusic({ shuffle: typeof m.shuffle === "string" ? m.shuffle.slice(0, 80) : true }); else if (m.play != null) dockMusic({ play: String(m.play).slice(0, 80) });
       return; }
     if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
+    if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { setDockOpen(true); musicDock.classList.toggle("is-big", e.data.musicDock === "big"); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
@@ -2614,10 +2615,10 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   let npFrame = null;
   let musicNow = {};
   const tellIsland = (m) => { musicNow = { ...musicNow, ...m }; dispatchEvent(new CustomEvent('ct-music-state', { detail: m })); };
-  const setDockOpen = (open) => { if (!musicDock) return; musicDock.classList.toggle('is-tucked', !open); tellIsland({ open }); };
+  const setDockOpen = (open) => { if (!musicDock) return; musicDock.classList.toggle('is-tucked', !open); if (!open) musicDock.classList.remove('is-big'); tellIsland({ open }); };
   addEventListener('ct-music-toggle', () => {
     if (!musicDock) { if (claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({ open: true }); return; }
-    const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'open' : 'collapse' } }, '*'); setDockOpen(open);
+    const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'slim' : 'collapse' } }, '*'); setDockOpen(open); // the note opens the slim pill; the pill grows on tap/swipe
   });
   addEventListener('ct-music-cmd', (e) => { if (musicDock && ['pause', 'resume', 'next', 'prev'].includes(e.detail?.op)) tellDock(e.detail.op); });
   const pageNowPlaying = (f, m) => {

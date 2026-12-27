@@ -5759,7 +5759,10 @@ html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite
 .ct-music-dock .ct-view-frame{width:1px;min-width:100%;max-width:100%;border:0;display:block}
 .ct-view,.ct-music-dock{overflow-x:clip}
 .ct-music-dock.is-tucked{visibility:hidden;height:0!important;overflow:hidden;pointer-events:none}
-.ct-music-dock:not(.is-tucked){animation:ct-mu-drop .42s cubic-bezier(.2,.9,.25,1);transform-origin:50% 0;border-radius:28px;background:var(--surface,#141416)!important;padding:8px!important;max-height:calc(100% - 16px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--text,#fff) 9%,transparent),0 24px 60px -20px #000e,0 0 0 100vmax #0009} /* an opaque sheet over a dimmed chat, never see-through; long players scroll inside it */
+.ct-music-dock:not(.is-tucked){animation:ct-mu-pop .5s cubic-bezier(.34,1.56,.64,1)!important;transform-origin:50% 0;border-radius:28px;background:var(--surface-dock,transparent)!important;padding:var(--dock-pad,0)!important;max-height:calc(100% - 16px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;--dock-scrim:0 0 0 100vmax #0009;transition:background .35s,padding .35s,box-shadow .35s}
+.ct-music-dock.is-big{--surface-dock:var(--surface,#141416);--dock-pad:8px;box-shadow:0 0 0 1px color-mix(in srgb,var(--text,#fff) 9%,transparent),0 24px 60px -20px #000e,var(--dock-scrim)} /* slim = the pill floats alone; big = an opaque sheet over a dimmed chat */
+@keyframes ct-mu-pop{from{opacity:0;transform:translateY(-10px) scale(.55)}}
+@media (pointer:coarse){.ct-music-dock{top:auto;bottom:calc(var(--ct-compose-h,76px) + 8px)}.ct-music-dock:not(.is-tucked){transform-origin:50% 100%}@keyframes ct-mu-pop{from{opacity:0;transform:translateY(22px) scale(.55)}}} /* phones: the note sits under the message box, so the player rises from it */
 @keyframes ct-mu-drop{from{opacity:0;transform:translateY(-14px) scale(.94)}}
 /* island music: idle note → live song (cover spins, title rolls) → cover only while an assistant also works */
 .ct-isl-mu{flex:none;display:flex;align-items:center;gap:2px;height:36px;max-width:0;opacity:0;overflow:hidden;border-radius:12px;transition:max-width .45s cubic-bezier(.34,1.3,.64,1),opacity .3s,background-color .3s}
