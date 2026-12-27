@@ -79,11 +79,11 @@ export function report() {
 // Public channel: no balances or bet amounts (owner, Dec 26) — only counts, cents per contract and up/down arrows.
 export function text(r, change) {
   const L = [`**Trading check** · ${new Date(now).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`];
-  for (const b of r.rows) {
+  for (const b of bookOrder(r.rows)) {
     const trend = b.usd != null && b.prev != null ? (b.usd > b.prev * 1.01 ? "📈 up vs 24h ago" : b.usd < b.prev * 0.99 ? "📉 down vs 24h ago" : "➖ flat vs 24h") : "";
     const bands = Object.entries(b.bands).sort((a, c) => c[1].n - a[1].n).slice(0, 3).map(([k, v]) => `${k} ${v.avg > 0 ? "+" : ""}${v.avg}¢ (${v.n})`).join(", ");
     if (b.top) L.push(`  methods now: ${b.top.join(" · ")}`);
-    L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
+    L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**${b.id === MAIN ? " (main — profit)" : TESTERS.includes(b.id) ? " (test)" : ""}: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
   }
   if (r.flags.length) L.push("**Needs attention**", ...r.flags.map((f) => `• ${f}`)); else L.push("Nothing flagged.");
   if (change) L.push(`**Changed**: ${change}`);
@@ -95,6 +95,16 @@ export function text(r, change) {
 // The best qualifying method's lanes go into the book's hunt-plan.json (rules.json, caps, floors untouched). None qualifies → the
 // book sits out (lanes off) until one does. Hysteresis: a working method is kept 12h unless it stops qualifying.
 const PICKS = join(STATE, "picks.json");
+// Roles (owner, Dec 26: "focus on Dan profiting — the others are test grounds"): Dan gets the best method that qualifies; each test
+// book runs a different promising method (positive over 20+ replayed bets, not Dan's, not another tester's) so live results show
+// what Dan should switch to next. Other books keep the plain best-qualifying pick.
+export const MAIN = "dan", TESTERS = ["gabe", "gabriel"];
+export function rankedFor(id, ranked, taken) {
+  if (!TESTERS.includes(id)) return ranked;
+  return ranked.filter((m) => m.name !== "current" && !taken.has(m.name)).map((m) => ({ ...m, ok: m.s.n >= 20 && m.s.roi > 0 }))
+    .sort((a, b) => (b.ok - a.ok) || (b.score - a.score));
+}
+export const bookOrder = (rows) => [...rows].sort((a, b) => (a.id === MAIN ? -1 : b.id === MAIN ? 1 : 0) || (TESTERS.includes(a.id) ? 1 : 0) - (TESTERS.includes(b.id) ? 1 : 0));
 export function pickFor({ book, plan, ranked, last, now = Date.now() }) {
   const best = ranked.find((m) => m.ok) ?? null, cur = last?.method ?? null;
   const curRow = ranked.find((m) => m.name === cur);
@@ -114,13 +124,15 @@ async function manage(r) {
   spawnSync(process.execPath, [join(import.meta.dirname, "kalshi-backtest/backfill.mjs"), "1", "1"], { timeout: 900000, stdio: "ignore" }); // fresh settled paths
   const records = loadRecords({ since: now - 72 * HOUR });
   let picks = {}; try { picks = JSON.parse(fs.readFileSync(PICKS, "utf8")); } catch {}
-  const out = [];
-  for (const b of r.rows) {
+  const out = [], taken = new Set();
+  for (const b of bookOrder(r.rows)) {
     const file = join(b.home, ".local/share/kalshi-bot/hunt-plan.json"); let plan; try { plan = JSON.parse(fs.readFileSync(file, "utf8")); } catch { continue; }
     if (plan.mode !== "rule" || plan.on === false) continue;
-    const ranked = rank({ current: plan, records, now });
+    const ranked = rankedFor(b.id, rank({ current: plan, records, now }), taken);
     b.top = ranked.slice(0, 3).map((m) => `${m.name} ${m.s.roi >= 0 ? "+" : ""}${(100 * m.s.roi).toFixed(0)}%/$ (${m.s.n})${m.ok ? " ✓" : ""}`);
-    const pk = pickFor({ book: b.id, plan, ranked, last: picks[b.id], now });
+    let last = picks[b.id]; if (TESTERS.includes(b.id) && taken.has(last?.method)) last = null; // tester must differ from Dan/others
+    const pk = pickFor({ book: b.id, plan, ranked, last, now });
+    const held = pk?.method ?? last?.method; if (held && held !== "sit out" && (b.id === MAIN || TESTERS.includes(b.id))) taken.add(held);
     if (!pk) continue;
     fs.writeFileSync(join(STATE, `${b.id}-plan-before-${now}.json`), JSON.stringify(plan, null, 1), { mode: 0o600 });
     fs.writeFileSync(file, JSON.stringify(pk.plan, null, 1), { mode: 0o600 });
