@@ -2128,6 +2128,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       else if (f._h0 != null) { f.style.height = f._h0; f._h0 = null; }
       return;
     }
+    if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
       input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
@@ -2148,7 +2149,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     }
     if (e.data.music) { // kit.music: the sealed view can't reach the network, so the page fetches music API reads, art/stream bytes and uploads for it — music paths only
       const { req, op, path, name, data, ids, action } = e.data.music, reply = (m, tr) => f.contentWindow?.postMessage({ ctMusic: req, ...m }, "*", tr || []);
-      const okPath = /^\/local\/music\/(api\/(status|albums|search|playlists|album\/[\w.:-]{1,80}|playlist\/[\w.:-]{1,80})(\?[\w=&%.+-]{0,200})?|(art|stream)\/[\w.:-]{1,80})$/;
+      const okPath = /^\/local\/music\/(api\/(status|albums|search|playlists|random|album\/[\w.:-]{1,80}|playlist\/[\w.:-]{1,80})(\?[\w=&%.+-]{0,200})?|(art|stream)\/[\w.:-]{1,80})$/;
       const fail = (x, j) => reply({ error: j?.error || `Failed (${x.status})` });
       if (op === "upload") {
         if (!(data instanceof ArrayBuffer) || !name) return reply({ error: "Send a file." });
@@ -2562,8 +2563,31 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   // A short hash of the last message sent, only to tell a resend from a new message (the text itself is never kept).
   let lastPromptKey = "";
   const promptKey = (p) => { let h = 2166136261; for (const ch of String(p ?? "")) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return String(h >>> 0); };
+  // Typed music commands run on this page with no AI turn: "play witt", "shuffle", "pause", "next"… drive a small player docked above the
+  // message box. play/shuffle <words> only counts when the library actually has a match; anything else goes to the chat as normal.
+  let musicDock = null;
+  const MUSIC_RX = /^(play|shuffle|pause|stop music|resume|next|skip|prev|previous)(?:\s+(.{1,80}))?$/i;
+  const tellDock = (op, q = "") => musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op, q } }, "*");
+  async function musicCommand(text) {
+    const m = MUSIC_RX.exec(text.trim()); if (!m) return false;
+    let op = m[1].toLowerCase(); const q = (m[2] || "").trim();
+    op = { skip: "next", previous: "prev", "stop music": "pause" }[op] || op;
+    if (["pause", "resume", "next", "prev"].includes(op)) { if (q || !musicDock) return false; tellDock(op); return true; }
+    if (op === "play" && !q && musicDock) { tellDock("resume"); return true; }
+    try {
+      const r = await fetch(q ? `/local/music/api/search?q=${encodeURIComponent(q)}` : "/local/music/api/status", { cache: "no-store" }); if (!r.ok) return false;
+      const j = await r.json(); if (q ? !(j.songs?.length || j.albums?.length) : !j.songs) return false;
+    } catch { return false; }
+    if (musicDock) { tellDock(op, q); return true; }
+    musicDock = el("div", "ct-view ct-music-dock");
+    const t = document.createElement("template"); t.className = "ct-view-src";
+    t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...(op === "shuffle" ? { shuffle: q || true } : { play: q }) })})`));
+    musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);
+    return true;
+  }
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (!attachments.length && MUSIC_RX.test(input.value.trim()) && await musicCommand(input.value)) { input.value = ""; input.oninput?.(); return; }
     const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
     const cuttingIn = chat === "together" && (running || following) && input.value.trim();
     if ((following || running) && !cuttingIn) {
