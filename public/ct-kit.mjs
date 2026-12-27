@@ -795,6 +795,7 @@ export function kitMain() {
         .k-mu-up[data-s=ok] .ic{color:var(--canvas,#000);background:var(--text)}.k-mu-up[data-s=bad] small{color:#e26a6a}
         .k-mu-up[data-s] .k-mu-bar2{display:none}
         /* bubbly pass: rounder, softer, springy */
+        .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
         .k-mu{--mu-r:20px;--spring:cubic-bezier(.34,1.56,.64,1)}
         .k-mu :where(button){transition:transform .28s var(--spring),background-color .2s,opacity .2s}.k-mu :where(button):active{transform:scale(.94)}
@@ -858,7 +859,9 @@ export function kitMain() {
       // in the background, one after another, so next/prev and taps in Up next start at once. Shuffle is a real reordered queue, so
       // "next" is known ahead of time.
       const AHEAD = 10, KEEP = AHEAD + 3, songs = new Map(), ready = new Set();
-      const song = (id) => { if (!songs.has(id)) { const pr = blobUrl(`/local/music/stream/${id}`); pr.then(() => { ready.add(id); dots(); }, () => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
+      // The phone's link to the laptop drops downloads now and then (Tailscale, screen lock): try each song 3 times before giving up.
+      const fetchSong = async (id) => { let last; for (const wait of [0, 1200, 3500]) { if (wait) await new Promise((r) => setTimeout(r, wait)); try { return await blobUrl(`/local/music/stream/${id}`); } catch (e) { last = e; if (/Not a music path|Not allowed/.test(e.message)) break; } } throw last; };
+      const song = (id) => { if (!songs.has(id)) { const pr = fetchSong(id); pr.then(() => { ready.add(id); dots(); }, () => songs.delete(id)); songs.set(id, pr); } else { const pr = songs.get(id); songs.delete(id); songs.set(id, pr); } trim(); return songs.get(id); };
       const trim = () => { for (const [id, pr] of songs) { if (songs.size <= KEEP) break; if (id === cur()?.id) continue; songs.delete(id); ready.delete(id); pr.then((u) => { if (audio.src !== u) URL.revokeObjectURL(u); }, () => {}); } };
       const ahead = () => { const ids = []; for (let k = 1; k <= AHEAD && k < queue.length; k++) { const j = at + k; if (j >= queue.length && !shuffle) break; ids.push(queue[j % queue.length].id); } if (at > 0) ids.push(queue[at - 1].id); return [...new Set(ids)].filter((id) => id !== cur()?.id); };
       const blobUrlCached = (id) => song(id); // the playing song comes from the same cache as the downloads ahead
@@ -874,7 +877,7 @@ export function kitMain() {
         const s = cur(); if (!s) return;
         if (!mini) { mini = document.createElement("div"); mini.className = "k-mu-mini"; root.append(mini); }
         mini.innerHTML = `<i class="k-mu-cov"></i><span><b>${esc(s.title || "")}</b><small>${esc(s.artist || "")}</small></span><button class="k-mu-ib" data-a="pp" aria-label="Play or pause"></button><button class="k-mu-ib" data-a="next" aria-label="Next">${ico("next")}</button>${opts.compact ? `<button class="k-mu-ib" data-a="dock" aria-label="Close player">${ico("down")}</button>` : ""}<div class="k-mu-line"><i></i></div>`;
-        art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons();
+        art(mini.querySelector(".k-mu-cov"), s.art); mini.hidden = npOpen || body.hidden; ppIcons(); if (stall) stalled(true);
       };
       let npSong = null;
       const buildNp = () => {
@@ -915,7 +918,7 @@ export function kitMain() {
         np.querySelector(".b").textContent = "-" + fmt(s.duration);
         if (npSong !== s.id) { npSong = s.id; const w = np.querySelector(".k-mu-art"), c = document.createElement("i"); c.className = "k-mu-cov in"; w.querySelectorAll(".k-mu-cov").forEach((o) => { o.classList.add("out"); setTimeout(() => o.remove(), 380); }); w.append(c);
           art(c, s.art)?.then((u) => np.style.setProperty("--np-art", `url("${u}")`), () => {}); }
-        drawQueue(); ppIcons();
+        drawQueue(); ppIcons(); if (stall) stalled(true);
       };
       const openNp = (on) => {
         npOpen = on;
@@ -933,19 +936,24 @@ export function kitMain() {
         const put = (src) => { try { ms.metadata = new MediaMetadata({ title: meta.title, artist: meta.artist, album: meta.album, artwork: src ? [{ src, sizes: "512x512" }] : [] }); } catch {} };
         put(""); if (s.art) art(document.createElement("i"), s.art)?.then((u) => { if (cur()?.id === s.id) put(u); }, () => {});
       };
-      const act = (op) => { if (op === "next") return go(nextIdx()); if (op === "prev") return audio.currentTime > 4 ? (audio.currentTime = 0) : go(at - 1); if (op === "pause") return audio.pause(); if (op === "resume") return audio.play().catch(() => {}); };
+      const act = (op) => { if (op === "next") return go(nextIdx()); if (op === "prev") return audio.currentTime > 4 ? (audio.currentTime = 0) : go(at - 1); if (op === "pause") return audio.pause(); if (op === "resume") return stall ? go(at) : audio.play().catch(() => {}); };
       if (ms) for (const [k, op] of [["nexttrack", "next"], ["previoustrack", "prev"], ["play", "resume"], ["pause", "pause"]]) try { ms.setActionHandler(k, () => act(op)); } catch {}
       if (ms) for (const k of ["seekforward", "seekbackward"]) try { ms.setActionHandler(k, null); } catch {}
       const state = () => { const st = audio.paused ? "paused" : "playing"; if (ms) try { ms.playbackState = st; if (audio.duration) ms.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch {} tellPage({ state: st, duration: audio.duration || 0, position: audio.currentTime || 0 }); };
       const go = async (i) => {
         if (!queue.length) return; if (i >= queue.length) i = 0; if (i < 0) i = queue.length - 1;
-        at = i; const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
+        at = i; stall = false; root.classList.remove("stalled"); const s = cur(), tok = ++loadTok; drawMini(); if (npOpen) drawNp(); marks();
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ".5"));
         nowPlaying(s);
         try { const u = await blobUrlCached(s.id); if (tok !== loadTok) return; audio.src = u; warm(); await audio.play(); call({ op: "manage", action: "scrobble", ids: [s.id] }).catch(() => {}); }
-        catch (e) { if (tok !== loadTok) return; if (e.name === "NotAllowedError") { ppIcons(); root.querySelectorAll("[data-a=pp]").forEach((b) => b.classList.add("k-mu-nudge")); } else kit.note(`Couldn't play: ${e.message}`, "warn"); } // the phone wants one tap first
+        catch (e) { if (tok !== loadTok) return; ppIcons(); root.querySelectorAll("[data-a=pp]").forEach((b) => b.classList.add("k-mu-nudge")); if (e.name !== "NotAllowedError") stalled(true); } // NotAllowed: the phone wants one tap first
         root.querySelectorAll("[data-a=pp]").forEach((b) => (b.style.opacity = ""));
       };
+      // A song that still couldn't download: say so on the player itself (no stacking notes) and retry on tap, when the chat comes back on screen, or when the phone is back online.
+      let stall = false;
+      const stalled = (on) => { stall = on; root.classList.toggle("stalled", on); const msg = "Connection dropped · tap play to retry"; for (const el of [mini?.querySelector("small"), np?.querySelector(".t small")]) if (el) el.textContent = on ? msg : cur()?.artist || ""; };
+      const retry = () => { if (stall && cur()) go(at); };
+      addEventListener("online", retry); addEventListener("message", (e) => { if (e.source === parent && e.data?.ctVisible === true) retry(); });
       const nextIdx = () => at + 1; // go() wraps; shuffle already reordered the queue, so the next song is downloaded ahead
       const setQueue = (list, shuf, label = "") => { orig = shuf ? list.slice() : null; queue = shuf ? mix(list) : list.slice(); shuffle = !!shuf; from = label; };
       const setShuffle = (on) => { const c = cur(); if (on === shuffle) return;
@@ -967,7 +975,7 @@ export function kitMain() {
       root.addEventListener("click", async (e) => {
         const a = e.target.closest("[data-a]")?.dataset.a;
         if (a) { e.stopPropagation();
-          if (a === "pp") { if (!audio.src) return go(at < 0 ? 0 : at); return audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
+          if (a === "pp") { if (stall || !audio.src) return go(at < 0 ? 0 : at); return audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
           if (a === "next") return go(nextIdx());
           if (a === "prev") return audio.currentTime > 3 ? (audio.currentTime = 0) : go(at - 1);
           if (a === "shuffle") return setShuffle(!shuffle);
@@ -1075,7 +1083,7 @@ export function kitMain() {
       const runQuick = (q, shuf) => quick(q, shuf).then(() => { if (!root.classList.contains("compact")) openNp(true); }).catch((e) => kit.note(e.message, "warn"));
       addEventListener("message", (e) => { const c = e.data?.ctMusicCmd; if (!c || e.source !== parent) return;
         if (c.op === "play" || c.op === "shuffle") return runQuick(c.q || "", c.op === "shuffle");
-        if (c.op === "pause") return audio.pause(); if (c.op === "resume") return audio.src ? audio.play().catch(() => {}) : runQuick("", true);
+        if (c.op === "pause") return audio.pause(); if (c.op === "resume") return stall ? go(at) : audio.src ? audio.play().catch(() => {}) : runQuick("", true);
         if (c.op === "next" || c.op === "prev") return act(c.op); });
       if (opts.compact) root.classList.add("compact");
       // One screen: the player takes the view's height budget minus what sits above/below it; lists scroll inside.
