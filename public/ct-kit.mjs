@@ -794,6 +794,50 @@ export function kitMain() {
         @keyframes k-mu-ind{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
         .k-mu-up[data-s=ok] .ic{color:var(--canvas,#000);background:var(--text)}.k-mu-up[data-s=bad] small{color:#e26a6a}
         .k-mu-up[data-s] .k-mu-bar2{display:none}
+        /* bubbly pass: rounder, softer, springy */
+        html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
+        .k-mu{--mu-r:20px;--spring:cubic-bezier(.34,1.56,.64,1)}
+        .k-mu :where(button){transition:transform .28s var(--spring),background-color .2s,opacity .2s}.k-mu :where(button):active{transform:scale(.94)}
+        .k-mu-seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;background:color-mix(in srgb,var(--soft) 85%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 6%,transparent)}
+        .k-mu-seg::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:999px;background:var(--tile);box-shadow:0 2px 10px -2px #0006,inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent);transition:transform .38s var(--spring)}
+        .k-mu-seg:has([data-t=upload].on)::before{transform:translateX(100%)}
+        .k-mu-seg button{position:relative;z-index:1;padding:8px 16px}.k-mu-seg button.on{background:none;box-shadow:none}
+        .k-mu-find{height:42px;padding:0 14px;background:color-mix(in srgb,var(--soft) 85%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 6%,transparent);transition:box-shadow .25s,transform .3s var(--spring)}
+        .k-mu-find:focus-within{transform:scale(1.015)}
+        .k-mu-h{font:800 18px system-ui;letter-spacing:-.02em;margin-top:10px}
+        .k-mu-shelf{grid-auto-columns:140px;gap:14px;padding:4px 4px 10px;overscroll-behavior-x:contain}
+        .k-mu-card{transition:transform .35s var(--spring)}.k-mu-card:active{transform:scale(.95)}
+        .k-mu-card .k-mu-cov{border-radius:24px;box-shadow:0 12px 26px -14px #000c,inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent)}
+        .k-mu-play-on{width:40px;height:40px;opacity:1;transform:scale(.8);box-shadow:0 6px 16px -4px #000a}.k-mu-card:active .k-mu-play-on{transform:scale(1)}
+        .k-mu-row{border-radius:18px;padding:7px 8px}.k-mu-row .k-mu-cov{border-radius:14px}
+        .k-mu-row.on{background:color-mix(in srgb,var(--aur1) 13%,transparent)}
+        .k-mu-btn{height:42px;padding:0 20px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 7%,transparent)}.k-mu-btn.pri{box-shadow:0 8px 20px -8px #000a}
+        .k-mu-alb .k-mu-cov{border-radius:26px}
+        .k-mu-mini{border-radius:26px;padding:8px 10px 11px 8px;grid-template-columns:48px 1fr auto auto auto;background:color-mix(in srgb,var(--tile) 78%,transparent);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);box-shadow:0 14px 34px -12px #000d,inset 0 0 0 1px color-mix(in srgb,var(--text) 9%,transparent);animation:k-mu-pop .5s var(--spring)}
+        @keyframes k-mu-pop{from{opacity:0;transform:translateY(-10px) scale(.92)}}
+        .k-mu-mini .k-mu-cov{width:48px;border-radius:50%;box-shadow:inset 0 0 0 3px color-mix(in srgb,#000 25%,transparent);animation:k-mu-spin 9s linear infinite;animation-play-state:paused}
+        .k-mu.playing .k-mu-mini .k-mu-cov{animation-play-state:running}@keyframes k-mu-spin{to{transform:rotate(360deg)}}
+        .k-mu-line{left:22px;right:22px;bottom:4px;height:4px;border-radius:4px;overflow:hidden}.k-mu-line i{border-radius:4px;background:linear-gradient(90deg,var(--aur1),var(--text));transition:width .25s linear}
+        .k-mu-ib{transition:transform .28s var(--spring),background-color .2s}.k-mu-ib:active{transform:scale(.82)}
+        .k-mu-np{border-radius:30px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent)}
+        .k-mu-art .k-mu-cov{border-radius:30px;box-shadow:0 28px 60px -20px #000,inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent)}
+        .k-mu-seek input{-webkit-appearance:none;appearance:none;height:26px;background:none}
+        .k-mu-seek input::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:color-mix(in srgb,var(--text) 22%,transparent)}
+        .k-mu-seek input::-moz-range-track{height:6px;border-radius:6px;background:color-mix(in srgb,var(--text) 22%,transparent)}
+        .k-mu-seek input::-moz-range-progress{height:6px;border-radius:6px;background:var(--text)}
+        .k-mu-seek input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-5px;border-radius:50%;background:var(--text);box-shadow:0 2px 8px #0008;transition:transform .25s var(--spring)}
+        .k-mu-seek input::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:var(--text);box-shadow:0 2px 8px #0008}
+        .k-mu-seek input:active::-webkit-slider-thumb{transform:scale(1.35)}
+        .k-mu-big{width:72px;height:72px;box-shadow:0 14px 30px -10px #000c,inset 0 -3px 0 color-mix(in srgb,#000 12%,transparent)}
+        .k-mu.playing .k-mu-big{animation:k-mu-breathe 2.6s ease-in-out infinite}@keyframes k-mu-breathe{50%{transform:scale(1.04)}}
+        .k-mu-pull{margin-top:2px;padding:5px 14px;border-radius:999px;background:color-mix(in srgb,var(--text) 9%,transparent);flex-direction:row;gap:5px}
+        .k-mu-q .k-mu-row{background:color-mix(in srgb,var(--tile) 35%,transparent);margin-bottom:2px}
+        .k-mu-row.ready .k-mu-rd{animation:k-mu-ready .5s var(--spring)}@keyframes k-mu-ready{from{transform:scale(0)}}
+        .k-mu-pl{border-radius:24px;height:92px}
+        .k-mu-pls{overscroll-behavior-x:contain;padding:2px 2px 8px}
+        .k-mu-drop{border-radius:28px}.k-mu-drop .ic{animation:k-mu-float 3s ease-in-out infinite}@keyframes k-mu-float{50%{transform:translateY(-5px)}}
+        .k-mu-up{border-radius:18px}
+        @media (prefers-reduced-motion:reduce){.k-mu *{animation:none!important;transition:none!important}}
       </style>`);
       const fmt = (s) => !isFinite(s) || !s ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
       const root = add(`<div class="k-mu">
@@ -919,6 +963,7 @@ export function kitMain() {
       });
       audio.addEventListener("ended", () => { if (at < queue.length - 1 || shuffle) go(nextIdx()); });
       audio.addEventListener("play", () => np?.classList.remove("paused")); audio.addEventListener("pause", () => np?.classList.add("paused"));
+      audio.addEventListener("play", () => root.classList.add("playing")); audio.addEventListener("pause", () => root.classList.remove("playing"));
       root.addEventListener("click", async (e) => {
         const a = e.target.closest("[data-a]")?.dataset.a;
         if (a) { e.stopPropagation();

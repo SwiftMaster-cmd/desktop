@@ -4260,7 +4260,7 @@ details.ct-tier {position:relative;}
 :root[data-theme=dark] .ct-view {--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;}
 .ct-view::before,.ct-view::after {display:none!important;}
 .ct-view {animation:none!important;}
-.ct-view-frame {display:block;width:100%;height:160px;border:0;background:transparent;opacity:0;transition:opacity .4s,height .45s cubic-bezier(.34,1.2,.64,1);}
+.ct-view-frame {display:block;width:1px;min-width:100%;max-width:100%;height:160px;border:0;background:transparent;opacity:0;transition:opacity .4s,height .45s cubic-bezier(.34,1.2,.64,1);}
 .ct-view-ready .ct-view-frame {opacity:1;}
 .ct-view-skel {display:grid;gap:8px;}
 .ct-view-skel i {display:block;height:54px;border-radius:14px;background:linear-gradient(100deg,var(--ct-tile) 30%,color-mix(in srgb,var(--aur1) 14%,var(--ct-tile)) 50%,var(--ct-tile) 70%);background-size:300% 100%;animation:ct-skel 1.4s ease-in-out infinite;}
@@ -5754,5 +5754,6 @@ html.lite .ct-compose.ct-working::before{animation:ct-orbit 2.4s linear infinite
 
 /* Typed music commands ("play witt"): a small player docked above the message box */
 .ct-music-dock{position:absolute;left:10px;right:10px;top:6px;z-index:4;max-width:720px;margin:0 auto!important;padding:0!important;background:none!important}
-.ct-music-dock .ct-view-frame{width:100%;border:0;display:block}
+.ct-music-dock .ct-view-frame{width:1px;min-width:100%;max-width:100%;border:0;display:block}
+.ct-view,.ct-music-dock{overflow-x:clip}
 .ct-claude:has(>.ct-music-dock) .ct-log{padding-top:84px}
