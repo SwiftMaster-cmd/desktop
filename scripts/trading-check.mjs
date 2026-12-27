@@ -87,8 +87,8 @@ export function text(r, change) {
     L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**${b.id === MAIN ? " (main — profit)" : TESTERS.includes(b.id) ? " (test)" : ""}: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
   }
   if (r.lab) L.push(`**Market**: ${r.lab.regime.label}${r.lab.regime.move != null ? ` (odds move ${r.lab.regime.move}¢/min, last 6h, ${r.lab.regime.n} mkts)` : ""}`, ...(r.lab.lines.length ? ["**Lab** (live, per market type)", ...r.lab.lines.map((x) => "  " + x)] : []));
+  if (change) L.push(`**Changed**: ${change}`); // before flags so the 1900-char cap never cuts it
   if (r.flags.length) L.push("**Needs attention**", ...r.flags.map((f) => `• ${f}`)); else L.push("Nothing flagged.");
-  if (change) L.push(`**Changed**: ${change}`);
   return L.join("\n").slice(0, 1900);
 }
 
@@ -149,7 +149,7 @@ async function manage(r) {
     } else {
       ranked = b.id === MAIN ? lab.danRanked({ ranked: all, cells, regime: regime.label, current: last?.method }) : tester ? lab.testerRanked({ ranked: all, cells, regime: regime.label, taken }) : all;
       pk = pickFor({ book: b.id, plan, ranked, last, now });
-      if (pk && b.id === MAIN) { const c = cells[`${pk.method}|${regime.label}`]; pk.why = pk.method === "sit out" ? `sit out: ${last?.method ?? "current method"} failed live in ${regime.label} markets and nothing is proven there yet` : `${pk.method}: proven on test books in ${regime.label} markets, ${c.avg > 0 ? "+" : ""}${c.avg}¢ over ${c.n} live buys`; }
+      if (pk && b.id === MAIN) { const c = cells[`${pk.method}|${regime.label}`]; pk.why = pk.method === "sit out" ? `sit out: ${last?.method ?? "current method"} loses in ${regime.label} markets (replay or live) and nothing is proven there yet` : `${pk.method}: proven on test books in ${regime.label} markets, ${c.avg > 0 ? "+" : ""}${c.avg}¢ over ${c.n} live buys`; }
       if (pk && tester && pk.method !== "sit out") pk.why = `${pk.method}: testing in ${regime.label} markets (${cells[`${pk.method}|${regime.label}`]?.n ?? 0} live buys so far; replay +${(100 * ranked.find((m) => m.name === pk.method).s.roi).toFixed(1)}%/$)`;
     }
     b.top = ranked.slice(0, 3).map((m) => `${m.name} ${m.s.roi >= 0 ? "+" : ""}${(100 * m.s.roi).toFixed(0)}%/$ (${m.s.n})${m.ok ? " ✓" : ""}`);
