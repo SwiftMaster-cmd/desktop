@@ -3,6 +3,7 @@
 // and code places each one through the member's OWN guarded trader, so the member's rules and caps decide every order.
 import { blockedPrefix } from "./blocked.mjs";
 import { spawn } from "node:child_process";
+import fsSync from "node:fs";
 import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -11,6 +12,7 @@ import { memberKalshi } from "../member-kalshi.mjs";
 import { runCli } from "./trade-cli.mjs";
 import { readPlan } from "./hunt-plan.mjs";
 import { memberHome } from "../member-kalshi.mjs";
+import { fairUpAt } from "../../scripts/kalshi-backtest/spot-cache.mjs";
 
 const BOUGHT = new Set(); // rule mode: one buy per market per member (runs repeat every minute inside the window)
 // rule mode: a market the second opinion already turned down is not re-asked every 15s for the rest of its life (Dec 26: Gabe 290 / Dan 169 PASS vetoes in 48h, same markets re-reviewed over and over).
@@ -212,6 +214,27 @@ export function reentryPicks(list, stops, { perBet, minPrice = 0.77, maxPrice = 
 
 // Live quotes for just the markets left after the window filter (one call per 100), so a rule hunt buys at the price
 // that is on the book now, not the one from the shared whole-exchange scan (up to a few minutes old).
+/** Fair-value picks for 15-min crypto (owner, Dec 27 research: "build all 5"): side fair value from Coinbase spot vs the market's open
+ * and 60-min vol (same model as the replay, closed candles only); buy the side whose fair value beats ask + fee by ≥ fairEdge ¢.
+ * kelly k → stake = k·(p − c)/(1 − c) of cash, capped at perBet. */
+export async function fairPicks(list, { fairEdge = 3, kelly = null, perBet, cashUSD, minPrice = 0.15, maxPrice = 0.85, maxPicks = Infinity, slip = 0.01, fetchImpl = fetch, now = Date.now() }) {
+  const tk = (l) => (/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1], tickers = [...new Set(list.map(tk).filter((t) => /^KX[A-Z]+15M-/.test(t ?? "")))];
+  if (!tickers.length) return [];
+  let mk = []; try { mk = (await (await fetchImpl(`https://api.elections.kalshi.com/trade-api/v2/markets?tickers=${tickers.slice(0, 100).join(",")}`, { signal: AbortSignal.timeout(8_000) })).json())?.markets ?? []; } catch { return []; }
+  const spots = new Map(), fee = (p) => 0.07 * p * (1 - p), picks = [];
+  for (const m of mk) {
+    const coin = /^KX([A-Z]+)15M-/.exec(m.ticker)?.[1], closeMs = Date.parse(m.close_time ?? ""); if (!coin || !Number.isFinite(closeMs)) continue;
+    if (!spots.has(coin)) { const map = new Map(); try { const rows = await (await fetchImpl(`https://api.exchange.coinbase.com/products/${coin}-USD/candles?granularity=60&start=${new Date(now - 80 * 60e3).toISOString()}&end=${new Date(now).toISOString()}`, { headers: { "User-Agent": "desktop-kalshi" }, signal: AbortSignal.timeout(8_000) })).json(); if (Array.isArray(rows)) for (const [t, , , , c] of rows) map.set(t, c); } catch {} spots.set(coin, map); }
+    const fu = fairUpAt(spots.get(coin), closeMs - 15 * 60e3, now, closeMs); if (fu === null) continue;
+    const bid = Number(m.yes_bid_dollars), ask = Number(m.yes_ask_dollars); if (!(bid > 0 && ask > 0 && ask < 1)) continue;
+    const sides = [["yes", ask, fu], ["no", 1 - bid, 1 - fu]].filter(([, a]) => a >= minPrice && a <= maxPrice).map(([side, a, f]) => ({ side, price: Math.min(0.99, Math.round((a + slip) * 100) / 100), f })).map((x) => ({ ...x, edge: x.f - x.price - fee(x.price) })).sort((a, b) => b.edge - a.edge);
+    const b = sides[0]; if (!b || b.edge < fairEdge / 100) continue;
+    const c = b.price + fee(b.price), usd = kelly != null ? Math.min(perBet, cashUSD * Number(kelly) * (b.f - c) / (1 - c)) : perBet, count = Math.floor(usd / (b.price + 0.02));
+    if (count >= 1) picks.push({ ticker: m.ticker, side: b.side, price: b.price, count, prob: Math.round(b.f * 100) / 100, why: `fair value ${Math.round(b.f * 100)}¢ vs ${Math.round(b.price * 100)}¢ + fee (spot vs open, 60-min vol)${kelly != null ? `, ${kelly}× Kelly` : ""}` });
+  }
+  return picks.sort((a, b) => (b.prob - b.price) - (a.prob - a.price)).slice(0, maxPicks);
+}
+
 export async function livePrices(list, { fetchImpl = fetch } = {}) {
   const tk = (l) => (/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1], tickers = [...new Set(list.map(tk).filter(Boolean))];
   if (!tickers.length) return list;
@@ -231,7 +254,13 @@ export async function livePrices(list, { fetchImpl = fetch } = {}) {
   });
 }
 
-async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null, tradesFile = null } = {}) {
+export function drawdown(book, plan, now, file = join(homedir(), ".local/state/trading-check/balances.jsonl")) {
+  if (!(Number(plan.ddStopPct) > 0 || Number(plan.ddHalvePct) > 0)) return null;
+  let peak = 0, cur = null; const since = now - (Number(plan.ddWindowH) || 72) * 3600e3;
+  try { for (const l of fsSync.readFileSync(file, "utf8").split("\n")) { if (!l) continue; let r; try { r = JSON.parse(l); } catch { continue; } if (r.book !== book) continue; if (r.at >= since) peak = Math.max(peak, r.usd); cur = r.usd; } } catch { return null; }
+  return peak > 0 && cur !== null ? { peak, now: cur, pct: 100 * (1 - cur / peak) } : null;
+}
+async function huntLane(book, { name = book, allowance = null, run = haikuRun, list = null, fetchImpl = fetch, now = Date.now(), kalshi = memberKalshi, plan = null, override = false, band = null, tradesFile = null, balancesFile } = {}) {
   plan ??= (() => { try { return readPlan(memberHome(book)); } catch { return {}; } })();
   if (plan.on === false) return { ok: true, line: "PASS: hunt plan is switched off." };
   if (allowance && plan.mode !== "rule") { const gate = await allowance.check(book); if (!gate.ok) return { ok: false, line: `PASS: ${name}'s weekly AI allowance is used up.` }; }
@@ -258,15 +287,21 @@ async function huntLane(book, { name = book, allowance = null, run = haikuRun, l
   if (band && bandRoom < 0.5) return { ok: true, quiet: true, line: `PASS: this lane's ${plan.maxOpenPct}% budget is in use ($${band.openUSD.toFixed(2)} open).` };
   const freeUSD = Math.min(bandRoom, Math.max(0, cashUSD - floorUSD));
   if (floorUSD > 0 && freeUSD < 0.5) return { ok: true, quiet: true, line: `PASS: cash $${cashUSD.toFixed(2)} is at the $${floorUSD.toFixed(0)} floor; no new bets.` };
+  // Drawdown breaker (owner, Dec 27 research "build all 5"): plan.ddStopPct / ddHalvePct (null = off) against the book's peak value
+  // over the last ddWindowH hours (hourly snapshots in trading-check/balances.jsonl): at ddHalvePct down bets are halved; at ddStopPct no new buys.
+  const dd = drawdown(book, plan, now, balancesFile);
+  if (dd && Number(plan.ddStopPct) > 0 && dd.pct >= Number(plan.ddStopPct)) return { ok: true, quiet: true, line: `PASS: drawdown breaker: $${dd.now.toFixed(2)} is ${dd.pct.toFixed(0)}% below the ${plan.ddWindowH ?? 72}h peak $${dd.peak.toFixed(2)} (stop at ${plan.ddStopPct}%).` };
+  const ddScale = dd && Number(plan.ddHalvePct) > 0 && dd.pct >= Number(plan.ddHalvePct) ? 0.5 : 1;
   const raw = trader.rules?.() ?? {};
   const laneRules = plan.sleeve ? (raw.splits ?? []).find((x) => x.name === plan.sleeve)?.rules ?? {} : {};
-  const perBet = Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, Number(plan.maxPerBetPct) > 0 ? cashUSD * Number(plan.maxPerBetPct) / 100 : Infinity, cashUSD, freeUSD));
+  const perBet = ddScale * Math.max(0, Math.min(Number(laneRules.maxOrderUSD ?? raw.maxOrderUSD) || cashUSD, Number(plan.maxPerBetUSD) || Infinity, Number(plan.maxPerBetPct) > 0 ? cashUSD * Number(plan.maxPerBetPct) / 100 : Infinity, cashUSD, freeUSD));
   const dayLeft = raw.maxDayUSD != null ? Math.max(0, Number(raw.maxDayUSD) - Number(rules.spent?.todayUSD ?? 0)) : cashUSD;
   const roomUSD = Math.min(cashUSD, freeUSD, dayLeft, Number(plan.maxPerRunUSD) || Infinity);
   if (roomUSD < 0.5) return { ok: true, line: `PASS: no room left today ($${dayLeft.toFixed(2)} of the daily cap, $${cashUSD.toFixed(2)} cash).` };
   if (!list.length) return { ok: true, line: "PASS: no open game markets soon." };
   let picks;
-  if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${tickerOf(l)}`) && !VETOED.has(`${book}:${tickerOf(l)}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), splitFree: plan.splitFree === true, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
+  if (plan.mode === "rule" && plan.fairEdge != null) picks = await fairPicks(list.filter((l) => !BOUGHT.has(`${book}:${tickerOf(l)}`)), { fairEdge: Number(plan.fairEdge), kelly: plan.kelly ?? null, perBet, cashUSD: Math.min(cashUSD, freeUSD), minPrice: plan.minPrice ?? 0.15, maxPrice: plan.maxPrice ?? 0.85, maxPicks: Number(plan.maxPicks) || Infinity, fetchImpl: fetchImpl ?? fetch, now });
+  else if (plan.mode === "rule") picks = rulePicks(list.filter((l) => !BOUGHT.has(`${book}:${tickerOf(l)}`) && !VETOED.has(`${book}:${tickerOf(l)}`)), { perBet, minPrice: plan.minPrice ?? 0.6, maxPrice: plan.maxPrice ?? 0.99, maxPicks: Number(plan.maxPicks) || Infinity, priceByMin: Array.isArray(plan.priceByMin) ? plan.priceByMin : null, freeUSD: Math.min(roomUSD, freeUSD), splitFree: plan.splitFree === true, slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 });
   if (plan.mode === "rule" && Number(plan.flipPrice) > 0) {
     const stops = await recentStops(tradesFile ?? join(book === "owner" ? homedir() : memberHome(book), ".local/state/kalshi-bot/trades.jsonl"), now);
     if (stops.size) { const have = new Set(picks.map((p) => p.ticker)); picks.push(...reentryPicks(list.filter((l) => !have.has((/^\[[^\]]+\] (\S+)/.exec(String(l)) ?? [])[1])), stops, { perBet, minPrice: plan.minPrice ?? 0.77, maxPrice: plan.maxPrice ?? 0.88, flipPrice: Number(plan.flipPrice), maxReentries: Number(plan.maxReentries ?? 2), slip: plan.slipCents != null ? Number(plan.slipCents) / 100 : 0.05 })); }

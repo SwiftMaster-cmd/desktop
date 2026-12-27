@@ -23,7 +23,22 @@ export const band = (p) => p < 0.35 ? "<35¢" : p < 0.65 ? "35–65¢" : p < 0.7
 export const skipKind = (s) => /second opinion/.test(s) ? "second opinion said no" : /insufficient|cash|floor|room/i.test(s) ? "no cash/room" : /history/i.test(s) ? "history gate" : "other guard";
 
 /** One book's numbers from its trades log + Kalshi fills/settlements. */
-export function bookStats({ trades, history, balanceUSD, now = Date.now() }) {
+/** Calibration (owner, Dec 27 research "build all 5"): 7-day Brier score of each filled buy's stated chance (prob, else price) vs the
+ * result (0 = perfect, 0.25 = coin flip; it must beat the market's own price) and closing-line value: the side's last mid before
+ * close minus the entry, in ¢ (positive = we bought before the price moved our way). closing: ticker → last YES mid (0–1). */
+export function calibration(trades, result, closing = new Map(), now = Date.now()) {
+  let n = 0, brier = 0, mkt = 0, cn = 0, clv = 0;
+  for (const x of trades) {
+    if (x.type !== "order" || x.action !== "buy" || !(Number(x.fillCount) > 0) || Date.parse(x.at) < now - 7 * DAY) continue;
+    const r = result.get(x.ticker); if (!r) continue;
+    const win = r === x.outcome ? 1 : 0, px = Number(x.price), p = Number(x.prob) > 0 && Number(x.prob) < 1 ? Number(x.prob) : px;
+    n++; brier += (p - win) ** 2; mkt += (px - win) ** 2;
+    const c = closing.get(x.ticker); if (c != null) { cn++; clv += 100 * ((x.outcome === "yes" ? c : 1 - c) - px); }
+  }
+  return n ? { n, brier: Math.round(1000 * brier / n) / 1000, market: Math.round(1000 * mkt / n) / 1000, clvN: cn, clv: cn ? Math.round(10 * clv / cn) / 10 : null } : null;
+}
+
+export function bookStats({ trades, history, balanceUSD, now = Date.now(), closing }) {
   const hr = trades.filter((x) => x.type === "order" && x.action === "buy" && Date.parse(x.at) > now - HOUR);
   const filled = hr.filter((x) => Number(x.fillCount) > 0), blocked = hr.filter((x) => x.blocked?.length);
   const why = {}; for (const x of blocked) { const k = skipKind(x.blocked[0]); why[k] = (why[k] ?? 0) + 1; }
@@ -40,7 +55,9 @@ export function bookStats({ trades, history, balanceUSD, now = Date.now() }) {
   if (hr.length >= 10 && blocked.length / hr.length > 0.8) flags.push(`${blocked.length} of ${hr.length} buys skipped this hour (${Object.entries(why).map(([k, v]) => `${v} ${k}`).join(", ")})`);
   for (const [k, b] of Object.entries(bands)) if (b.n >= 30 && b.avg <= -3) flags.push(`${k} bets lose ${-b.avg}¢ each held to result over 7d (${b.won}/${b.n} won)`);
   if (balanceUSD != null && balanceUSD < 1 && hr.length) flags.push(`cash $${balanceUSD.toFixed(2)}: hunter is running with nothing to bet`);
-  return { tried: hr.length, filled: filled.length, blocked: blocked.length, why, bands, flags };
+  const cal = calibration(trades, result, closing, now);
+  if (cal && cal.n >= 30 && cal.brier > cal.market + 0.01) flags.push(`stated chances are worse than the market's own prices (Brier ${cal.brier} vs ${cal.market}, ${cal.n} bets)`);
+  return { tried: hr.length, filled: filled.length, blocked: blocked.length, why, bands, cal, flags };
 }
 
 function timers() {
@@ -65,10 +82,12 @@ function lastBalance(id) { return readJsonl(BAL).filter((x) => x.book === id && 
 export function report() {
   const rows = [], all = [];
   fs.mkdirSync(STATE, { recursive: true, mode: 0o700 });
+  let closing = new Map();
+  try { for (const l of fs.readFileSync(join(H, ".local/state/kalshi-bot/history/records.jsonl"), "utf8").split("\n")) { if (!l) continue; let r; try { r = JSON.parse(l); } catch { continue; } if (r.exp < now - 8 * DAY || !Array.isArray(r.p) || !r.p.length) continue; const last = r.p.reduce((a, b) => (b[0] < a[0] ? b : a)); if (last[0] <= 3) closing.set(r.tk, (last[1] + last[2]) / 200); } } catch {}
   for (const b of books()) {
     const st = kalshi(b.home, "status"), usd = st ? Number(st.account?.balanceUSD ?? 0) + Number(st.account?.portfolioValueUSD ?? 0) : null;
     const _trades = readJsonl(join(b.home, ".local/state/kalshi-bot/trades.jsonl")), _history = kalshi(b.home, "history");
-    const s = bookStats({ trades: _trades, history: _history, balanceUSD: st?.account?.balanceUSD ?? null, now });
+    const s = bookStats({ trades: _trades, history: _history, balanceUSD: st?.account?.balanceUSD ?? null, now, closing });
     const prev = lastBalance(b.id);
     if (usd != null && !args.has("--dry")) fs.appendFileSync(BAL, JSON.stringify({ at: now, book: b.id, usd }) + "\n", { mode: 0o600 });
     rows.push({ ...b, usd, prev, ...s, _trades, _history }); all.push(...s.flags.map((f) => `${b.id}: ${f}`));
@@ -84,7 +103,7 @@ export function text(r, change) {
     const trend = b.usd != null && b.prev != null ? (b.usd > b.prev * 1.01 ? "📈 up vs 24h ago" : b.usd < b.prev * 0.99 ? "📉 down vs 24h ago" : "➖ flat vs 24h") : "";
     const bands = Object.entries(b.bands).sort((a, c) => c[1].n - a[1].n).slice(0, 3).map(([k, v]) => `${k} ${v.avg > 0 ? "+" : ""}${v.avg}¢ (${v.n})`).join(", ");
     if (b.top) L.push(`  methods now: ${b.top.join(" · ")}`);
-    L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**${b.id === MAIN ? " (main — profit)" : TESTERS.includes(b.id) ? " (test)" : ""}: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}`);
+    L.push(`${b.flags.length ? "⚠️" : "✅"} **${b.id}**${b.id === MAIN ? " (main — profit)" : TESTERS.includes(b.id) ? " (test)" : ""}: last hour ${b.filled} bought, ${b.blocked} skipped${b.tried ? "" : " (no tries)"} ${trend}${bands ? `\n  7d held-to-result per contract: ${bands}` : ""}${b.cal ? `\n  7d calibration: Brier ${b.cal.brier} (market ${b.cal.market}, ${b.cal.n} bets)${b.cal.clv != null ? ` · closing-line ${b.cal.clv > 0 ? "+" : ""}${b.cal.clv}¢ (${b.cal.clvN})` : ""}` : ""}`);
   }
   if (r.lab) L.push(`**Market**: ${r.lab.regime.label}${r.lab.regime.move != null ? ` (odds move ${r.lab.regime.move}¢/min, last 6h, ${r.lab.regime.n} mkts)` : ""}`, ...(r.lab.lines.length ? ["**Lab** (live, per market type)", ...r.lab.lines.map((x) => "  " + x)] : []));
   if (change) L.push(`**Changed**: ${change}`); // before flags so the 1900-char cap never cuts it
@@ -118,7 +137,7 @@ export function pickFor({ book, plan, ranked, last, now = Date.now() }) {
     if (cur === "sit out" && lanes.every((l) => l.on === false)) return null;
     return { method: "sit out", plan: { ...plan, lanes: lanes.map((l) => ({ ...l, on: false })) }, why: `no method earned on both halves of the last 72h (best: ${ranked[0]?.name} ${(100 * (ranked[0]?.s.roi ?? 0)).toFixed(0)}%/$ over ${ranked[0]?.s.n ?? 0})` };
   }
-  const keep = { floorUSD: plan.floorUSD, excludeTickers: plan.excludeTickers, on: plan.on };
+  const keep = { floorUSD: plan.floorUSD, excludeTickers: plan.excludeTickers, on: plan.on, ddStopPct: plan.ddStopPct, ddHalvePct: plan.ddHalvePct, ddWindowH: plan.ddWindowH };
   return { method: best.name, plan: { ...best.plan, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) }, why: `${best.name}: +${(100 * best.s.roi).toFixed(1)}% per $ over ${best.s.n} replayed bets, up in both halves` };
 }
 
@@ -157,6 +176,11 @@ async function manage(r) {
     if (!pk) continue;
     fs.writeFileSync(join(STATE, `${b.id}-plan-before-${now}.json`), JSON.stringify(plan, null, 1), { mode: 0o600 });
     fs.writeFileSync(file, JSON.stringify(pk.plan, null, 1), { mode: 0o600 });
+    // hold-to-result methods (Dec 27): the book's live exits follow the method — testers on/off with it; Dan only ever turns it ON
+    // (the owner chose hold for Dan on Dec 27 after the replay).
+    const hold = (pk.plan.lanes ?? [pk.plan]).some((l) => l.on !== false && l.hold === true);
+    try { const rf = join(b.home, ".local/share/kalshi-bot/rules.json"), R = JSON.parse(fs.readFileSync(rf, "utf8"));
+      if ((hold || b.id !== MAIN) && (R.holdCrypto === true) !== hold) { R.holdCrypto = hold; fs.writeFileSync(rf, JSON.stringify(R, null, 2) + "\n", { mode: 0o600 }); fs.appendFileSync(join(b.home, ".local/state/kalshi-bot/trades.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), type: "rules", by: "trading-check", key: "holdCrypto", from: !hold, to: hold }) + "\n"); } } catch {}
     picks[b.id] = { method: pk.method, at: now, why: pk.why };
     fs.appendFileSync(CHANGES, JSON.stringify({ at: now, book: b.id, method: pk.method, regime: regime.label, what: `${pk.method}: ${pk.why}` }) + "\n", { mode: 0o600 });
     out.push(`${b.id} → ${pk.why}`);
