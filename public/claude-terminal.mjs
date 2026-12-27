@@ -2157,7 +2157,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       if (queue.length) dockMusic({ queue, label: String(m.label ?? "").slice(0, 60), shuffle: !!m.shuffle }); else if (m.shuffle) dockMusic({ shuffle: typeof m.shuffle === "string" ? m.shuffle.slice(0, 80) : true }); else if (m.play != null) dockMusic({ play: String(m.play).slice(0, 80) });
       return; }
     if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
-    if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { setDockOpen(true); musicDock.classList.toggle("is-big", e.data.musicDock === "big"); } return; }
+    if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { musicDock.classList.toggle("is-big", e.data.musicDock === "big"); setDockOpen(true); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
@@ -2217,6 +2217,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       return;
     }
     if (!e.data.h) return;
+    if (musicDock?.contains(f)) { const to = Math.min(12000, Math.max(40, e.data.h)), from = f.offsetHeight; f.style.height = `${to}px`; musicDock.classList.add("ct-view-ready"); dockMorph(from, to); return; } // the docked player resizes in one step and morphs on the GPU (no per-frame layout, no chat refit)
     if (f._h0 != null) { f._h0 = `${Math.min(12000, Math.max(40, e.data.h))}px`; return; } // a sheet is open: keep its room, settle to the new height on close
     f.style.height = `${Math.min(12000, Math.max(40, e.data.h))}px`; f.closest(".ct-view")?.classList.add("ct-view-ready"); f.closest(".ct-view")?.classList.toggle("ct-view-slim", e.data.h <= 52); refit(120);
   });
@@ -2615,7 +2616,17 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   let npFrame = null;
   let musicNow = {};
   const tellIsland = (m) => { musicNow = { ...musicNow, ...m }; dispatchEvent(new CustomEvent('ct-music-state', { detail: m })); };
-  const setDockOpen = (open) => { if (!musicDock) return; musicDock.classList.toggle('is-tucked', !open); if (!open) musicDock.classList.remove('is-big'); tellIsland({ open }); };
+  const setDockOpen = (open) => { if (!musicDock) return; musicDock.classList.toggle('is-tucked', !open); if (!open) musicDock.classList.remove('is-big'); musicScrim?.classList.toggle('on', open && musicDock.classList.contains('is-big')); tellIsland({ open }); };
+  // Smooth size changes: grow = the full-size player is revealed by a clip that opens from the pill's edge; shrink = a quick settle. Transforms/clips only.
+  let musicScrim = null;
+  const dockMorph = (from, to) => {
+    if (!musicDock || musicDock.classList.contains('is-tucked') || Math.abs(to - from) < 24 || !from || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+    const up = getComputedStyle(musicDock).top === 'auto', d = Math.max(0, to - from), r = ' round 28px';
+    if (to > from) musicDock.animate([{ clipPath: up ? `inset(${d}px 0 0 0${r})` : `inset(0 0 ${d}px 0${r})` }, { clipPath: `inset(0 0 0 0${r})` }], { duration: 440, easing: 'cubic-bezier(.2,.9,.22,1)' });
+    else musicDock.animate([{ transform: `translateY(${up ? -12 : 12}px) scale(1.03)`, opacity: .55 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.9,.22,1)' });
+  };
+  // Load the player quietly (tucked) once the chat is idle, so the first tap on the note opens instantly instead of building it mid-animation.
+  setTimeout(() => { const go = () => { if (chat !== "together" && chat !== "local" && !musicDock && claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({}); }; (window.requestIdleCallback || setTimeout)(go, { timeout: 4000 }); }, 2500);
   addEventListener('ct-music-toggle', () => {
     if (!musicDock) { if (claudePane.offsetParent && !document.querySelector('.ct-music-dock')) dockMusic({ open: true }); return; }
     const open = musicDock.classList.contains('is-tucked'); musicDock.querySelector('iframe')?.contentWindow?.postMessage({ ctMusicCmd: { op: open ? 'slim' : 'collapse' } }, '*'); setDockOpen(open); // the note opens the slim pill; the pill grows on tap/swipe
@@ -2656,6 +2667,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     const t = document.createElement("template"); t.className = "ct-view-src";
     t.content.append(document.createTextNode(`kit.music(${JSON.stringify({ compact: true, tab: "play", ...o }).replace(/</g, "\\u003c")})`));
     musicDock.append(t); claudePane.insertBefore(musicDock, form); mountViews(musicDock.parentNode);
+    if (!musicScrim) { musicScrim = el("div", "ct-music-scrim"); musicScrim.onclick = () => musicDock?.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op: "slim" } }, "*"); } // tap outside the full player: back to the pill
+    claudePane.insertBefore(musicScrim, musicDock);
   }
   const cleanQueue = (list) => (Array.isArray(list) ? list : []).slice(0, 300).filter((x) => x && /^[\w.:-]{1,80}$/.test(x.id ?? "")).map((x) => ({ id: x.id, title: String(x.title ?? "").slice(0, 200), artist: String(x.artist ?? "").slice(0, 120), album: String(x.album ?? "").slice(0, 120), art: /^[\w.:-]{1,120}$/.test(x.art ?? "") ? x.art : "", duration: Number(x.duration) || 0 }));
   form.onsubmit = async (e) => {
