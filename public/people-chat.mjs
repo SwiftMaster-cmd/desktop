@@ -271,7 +271,7 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
   audience.type = "button"; audience.hidden = true; audience.setAttribute("aria-label", "Message audience"); audience.setAttribute("aria-pressed", "false"); approvals.hidden = true; approvals.setAttribute("aria-label", "Agent permissions");
   attach.type = "button"; attach.hidden = true; attach.setAttribute("aria-label", "Attach photos or files");
   picker.type = "file"; picker.multiple = true; picker.hidden = true; tray.hidden = true; tray.setAttribute("aria-label", "Attachments");
-  input.rows = 1; input.placeholder = "Message"; input.setAttribute("aria-label", "Message"); send.type = "submit"; send.setAttribute("aria-label", "Send");
+  input.rows = 1; input.placeholder = "Message"; input.setAttribute("aria-label", "Message"); multiTapSelect(input); send.type = "submit"; send.setAttribute("aria-label", "Send");
   const composeTools = el("div", "pc-compose-tools"); composeTools.append(audience);
   const plusMenu = el("div", "pc-plus-menu"); plusMenu.hidden = true;
   const plus = el("button", "pc-plus", "+"); plus.type = "button"; plus.setAttribute("aria-label", "Add"); plus.setAttribute("aria-expanded", "false");
@@ -840,4 +840,26 @@ export function mountPeopleChat({ root, toast, base = "/local/people", rooms = t
     status: () => ({ working: !!running, label: running ? `${running.provider} working` : "", since: runningSince, steps: 0, title: names[others()[0]] ?? "People" }),
     lock() { generation++; closeGifs(); closeSheet(); dm.lock(); mentionBar.hidden = true; replyDraft = null; gifDraft = null; paintDraft(); messageRows.clear(); reactionBusy.clear(); gifMedia.clear(); gifResolving.clear(); giphyClient = null; giphyBootstrap = null; es?.close(); es = null; clearTimeout(retry); clearTimeout(catchTimer); clearTimeout(resumeTimer); me = null; attach.hidden = true; audience.hidden = true; setAudience(false); permissions = { version: -1, pending: [], grants: [] }; approvals.hidden = true; approvals.replaceChildren(); setRunning(null); messages = []; clearFiles(); input.value = ""; sizeInput(); richReplies.cleanup(); log.replaceChildren(); root.hidden = true; root.style.display = "none"; },
   };
+}
+
+// Lives here (not its own file) because the guest door serves only its allowlisted modules.
+// Three quick taps in a message box select its whole draft, the same on a phone (where the browser's own triple-tap
+// is unreliable in a one-line box) and with a mouse (where the browser selects only one line or paragraph).
+// The owner's rage taps on "Message Claude" (Dec 20–26) were all 3–4 taps ~130ms apart, mostly followed by Send:
+// replacing a kept draft. data-multitap tells the ux tracker the burst is this gesture, not frustration.
+const MULTITAP_GAP = 400, MULTITAP_TAPS = 3;
+
+export function multiTapSelect(field, { now = () => Date.now(), later = (f) => setTimeout(f, 0) } = {}) {
+  let count = 0, last = -Infinity;
+  field.dataset.multitap = "select";
+  field.addEventListener("click", () => {
+    const t = now();
+    count = t - last < MULTITAP_GAP ? count + 1 : 1; last = t;
+    if (count < MULTITAP_TAPS) return;
+    count = 0;
+    if (!field.value) return;
+    // after the browser's own tap handling, which would otherwise move the caret back or keep a one-line selection
+    later(() => { if (document.activeElement !== field) field.focus({ preventScroll: true }); field.setSelectionRange(0, field.value.length, "forward"); });
+  });
+  return field;
 }

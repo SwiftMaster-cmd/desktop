@@ -142,7 +142,8 @@ export function createTracker({ send, getScreen = () => "home", now = () => Date
     push("c", k);
     const list = (taps.get(id) ?? []).filter((x) => t - x < RAGE_MS); list.push(t); taps.set(id, list);
     if (taps.size > 50) for (const key of taps.keys()) { if (key !== id) taps.delete(key); if (taps.size <= 25) break; }
-    if (list.length >= RAGE_TAPS) {
+    const multi = event.target?.closest?.("[data-multitap]"); // a box where 3 quick taps select its draft: the gesture, not rage
+    if (list.length >= RAGE_TAPS && !(multi && multi.value)) {
       if (rage.id === id && rage.ev && t - rage.last < RAGE_MS && batch?.e.includes(rage.ev)) rage.ev[3] = list.length;
       else rage.ev = push("r", k, list.length);
       rage.id = id; rage.last = t;

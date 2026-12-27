@@ -52,6 +52,7 @@ const SCEN = {
   "compose-multi": `<form class="ct-compose ct-multi ct-has-text"><div class="ct-compose-row"><textarea class="ct-input" style="height:132px">A much longer message that wraps over several lines of the message box so the box has to grow taller than one line.</textarea><button class="ct-send" type="button">&#8593;</button></div></form>`,
   // Real-DOM scenarios: the app's own markup and modules, never a copy (copies passed on Dec 6 while the app was still broken).
   "launcher-real": `<style>#launcher-fixture .sidebar{position:static!important;display:block!important;height:auto!important}#launcher-fixture .mobile-nav{position:static!important}</style><div id="launcher-fixture"></div><script type="module" src="/qa/launcher-fixture.mjs">${CL}`,
+  "multitap-real": `<style>#mt-fixture{height:520px;max-height:80vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="mt-fixture"></section><script type="module" src="/qa/multitap-fixture.mjs">${CL}`,
   "chat-view-real": `<style>#chat-fixture{height:680px;max-height:92vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/qa/chat-view-fixture.mjs">${CL}`,
   "board-open": bubV("Opening sentence.", view(`kit.title("Everything","sub");kit.board([{title:"Betting",value:"$80",tone:"bad",bar:1,peek:()=>{kit.note("**Cap** text","bad");kit.table(["Day","Amount"],[["Dec 1","$30"]]);}},{title:"Gas",value:"$119",tone:"warn",ring:.6,peek:()=>kit.progress("Gas",119,200)},{title:"Food",value:"$74",tone:"ok",spark:[1,3,2]}]);` + KNOW + `setTimeout(()=>document.querySelector(".k-tile").click(),300);`)) + `<p class="after">Text after the view</p>`,
   "reply-code": bub(`<p>Run this:</p><pre>npm run build && git push origin main --force-with-lease</pre>`),
@@ -152,6 +153,18 @@ const probe = `(${function () {
       if (r.marks.length < 4) bad.push("app marks missing: " + r.marks.length);
       for (const m of r.marks) if (!m.orb || m.text) bad.push(m.q + " is not the orb (" + m.text + ")");
     }
+  }
+  if (document.body.dataset.scenario === "multitap-real") { // real message box: 3 quick taps select the whole kept draft, and are not logged as rage
+    const r = window.__multitap ?? {};
+    if (!r.done) bad.push("multitap fixture did not finish (at " + r.step + ")");
+    for (const e of r.errors ?? []) bad.push("multitap fixture error: " + e);
+    if (r.label !== "Message Claude") bad.push("multitap: message box label is " + r.label);
+    if (!r.marked) bad.push("multitap: message box is not marked data-multitap");
+    if (r.selStart !== 0 || r.selEnd !== r.len) bad.push(`multitap: 3 taps selected ${r.selStart}-${r.selEnd} of ${r.len}, want the whole draft`);
+    if (r.after !== "new") bad.push("multitap: typing after 3 taps left " + JSON.stringify(r.after));
+    if (r.rageWithDraft) bad.push("multitap: select gesture was logged as " + r.rageWithDraft + " rage tap(s)");
+    if (r.rageEmpty !== 1) bad.push("multitap: 3 taps on an empty box logged " + r.rageEmpty + " rage taps, want 1");
+    if (String(r.twoTapSel) !== "4,4") bad.push("multitap: 2 taps moved the selection to " + r.twoTapSel);
   }
   if (document.body.dataset.scenario === "chat-view-real") { // real chat surface: a tapped tile and the (i) must show content, not a black or hidden frame
     const r = window.__chatView;
@@ -327,12 +340,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : ""}" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();

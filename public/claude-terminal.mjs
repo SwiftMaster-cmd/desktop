@@ -1,5 +1,5 @@
 import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp, calcRows, blocks, renderInto, viewSource } from "./chat-rich.mjs";
-import { mountPeopleChat } from "./people-chat.mjs";
+import { mountPeopleChat, multiTapSelect } from "./people-chat.mjs";
 import { createChatGestures } from "./chat-gestures.mjs";
 import { agreementGate } from "./agreement-gate.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
@@ -934,7 +934,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
 
   const log = el("div", "ct-log"); log.setAttribute("aria-live", "polite");
   const form = el("form", "ct-compose");
-  const input = el("textarea", "ct-input"); input.rows = 1; input.placeholder = `Message ${who()}…`; input.setAttribute("aria-label", `Message ${who()}`);
+  const input = el("textarea", "ct-input"); input.rows = 1; input.placeholder = `Message ${who()}…`; input.setAttribute("aria-label", `Message ${who()}`); multiTapSelect(input);
   const send = el("button", "ct-send"); send.type = "submit"; send.setAttribute("aria-label", "Send"); send.innerHTML = SEND_ICON;
   send.addEventListener("pointerdown", () => holdFocus()); send.addEventListener("mousedown", (e) => e.preventDefault());
   const iconBtn = (cls, label, glyph) => { const b = el("button", `ct-icon ${cls}`, glyph); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; return b; };
