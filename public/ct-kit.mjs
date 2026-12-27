@@ -802,6 +802,10 @@ export function kitMain() {
         .k-mu-pl.dl.done{background:var(--soft)}
         .k-mu.stalled .k-mu-mini small,.k-mu.stalled .k-mu-np .t small{color:#e8a24a}
         html:has(.k-mu),html:has(.k-mu) body{overflow-x:hidden;max-width:100%;overscroll-behavior-x:none}
+        /* iPhone pans a frame's page sideways even when nothing overflows: the player only moves up/down; rows that scroll sideways opt back in */
+        html:has(.k-mu),html:has(.k-mu) body,.k-mu{touch-action:pan-y;overflow-x:clip}
+        .k-mu-shelf,.k-mu-pls{touch-action:pan-x pan-y}.k-mu-seek input{touch-action:none}
+        .k-mu-np{contain:paint}
         .k-mu{--mu-r:20px;--spring:cubic-bezier(.34,1.56,.64,1)}
         .k-mu :where(button){transition:transform .28s var(--spring),background-color .2s,opacity .2s}.k-mu :where(button):active{transform:scale(.94)}
         .k-mu-seg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;background:color-mix(in srgb,var(--soft) 85%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 6%,transparent)}
