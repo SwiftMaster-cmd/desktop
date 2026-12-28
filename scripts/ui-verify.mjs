@@ -408,12 +408,14 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const port = server.address().port;
 
 const only = process.argv.slice(2), names = Object.keys(SCEN).filter((n) => !only.length || only.includes(n));
+// Own throwaway profile: an open Firefox on the laptop locks the default one and every render silently failed (Dec 28).
+const FXPROFILE = fs.mkdtempSync("/tmp/ui-verify-fx-");
 let failed = 0;
 for (const n of names) for (const [w, h] of (n.startsWith("tv-") ? [[2560, 1440]] : WIDTHS)) {
   const key = `${n}@${w}`, png = path.join(out, `${n}-${w}.png`);
   const url = `http://127.0.0.1:${port}/page?s=${n}&k=${encodeURIComponent(key)}`;
   // the report beacon carries ?k via location.search, so route it under the same key
-  await new Promise((resolve) => { const p = spawn("firefox", ["--headless", "--screenshot", png, `--window-size=${w},${h}`, url], { stdio: "ignore" }); const t = setTimeout(() => p.kill(), 25000); p.on("exit", () => { clearTimeout(t); resolve(); }); });
+  await new Promise((resolve) => { const p = spawn("firefox", ["--headless", "--no-remote", "--profile", FXPROFILE, "--screenshot", png, `--window-size=${w},${h}`, url], { stdio: "ignore" }); const t = setTimeout(() => p.kill(), 25000); p.on("exit", () => { clearTimeout(t); resolve(); }); });
   const bad = reports.get(key) ?? ["no report (page did not finish)"];
   if (bad.length) failed++;
   console.log(`${bad.length ? "FAIL" : "ok  "} ${key}${bad.length ? "\n       - " + bad.join("\n       - ") : ""}`);

@@ -16,6 +16,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 for (const name of ["style.css", "favicon.svg", "app-icon-192.png", "app-icon-512.png", "app-icon-v2-180.png", "app-icon-v2-192.png", "app-icon-v2-512.png"])
   await cp(resolve(root, "public", name), resolve(out, name));
+await writeFile(resolve(out, "style.css"), (await readFile(resolve(out, "style.css"), "utf8")).replace('@import "tokens.css";', await readFile(resolve(root, "public/tokens.css"), "utf8")));
 let html = await readFile(resolve(root, "public/index.html"), "utf8");
 html = html
   .replace(/<link rel="manifest"[^>]*>\s*/, "")
