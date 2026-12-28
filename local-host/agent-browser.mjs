@@ -134,7 +134,7 @@ export async function serve({ home = HOME, port = PORT } = {}) {
     let body = ""; for await (const c of req) { body += c; if (body.length > 50000) return reply(413, { error: "Too large." }); }
     let cmd; try { cmd = JSON.parse(body); } catch { return reply(400, { error: "Send JSON." }); }
     const quiet = cmd.op === "type"; // never log what was typed (it may be a password)
-    try { const out = await driver.run(cmd.op, cmd); if (!quiet && cmd.op !== "shot") console.log(new Date().toISOString(), cmd.op, cmd.url ?? cmd.n ?? cmd.key ?? ""); reply(200, { ok: true, ...out }); }
+    try { const out = await driver.run(cmd.op, cmd); if (!quiet && cmd.op !== "shot") console.log(new Date().toISOString(), cmd.op, cmd.url ? String(cmd.url).split(/[?#]/)[0] : cmd.n ?? cmd.key ?? ""); // no query strings: sign-in links carry state reply(200, { ok: true, ...out }); }
     catch (e) { reply(500, { ok: false, error: e.message }); }
   });
   await new Promise((ok) => srv.listen(port, "127.0.0.1", ok));
