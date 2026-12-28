@@ -774,8 +774,9 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     next: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm1 2.5v4.1l3.2 1.9-1 1.7L11 12.7V7.5z"/></svg>',
   };
   const mkGl = (k) => { const c = el('div', 'ct-isl-mu ct-isl-gl is-off'); c.dataset.s = 'idle'; c.dataset.k = k; c.innerHTML = `<button type="button" class="ct-isl-mu-main" aria-label="${k}"><i class="ct-isl-mu-cov">${GL_ICON[k]}</i><span class="ct-isl-mu-t"><b><span></span></b></span></button>`; return c; };
-  const glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), deck = [mu, glHealth, glMoney, glNext];
-  mu.after(glHealth, glMoney, glNext);
+  const glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), glWork = mkGl('work'), deck = [mu, glHealth, glMoney, glNext, glWork];
+  const workTime = el('small', 'ct-isl-time'); glWork.querySelector('.ct-isl-mu-main').append(workTime);
+  mu.after(glHealth, glMoney, glNext, glWork);
   let deckAt = Math.min(3, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 1) || 0)), deckSwiped = 0;
   const liveDeck = () => deck.filter((c) => c === mu || c.dataset.ready === '1');
   const showDeck = (dir = 0) => {
@@ -788,7 +789,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const moveDeck = (dir) => {
     const L = liveDeck(), cur = L.includes(deck[deckAt]) ? deck[deckAt] : L[0];
     if (L.length < 2) return void cur.animate([{ translate: '0 0' }, { translate: `${-dir * 8}px 0` }, { translate: '0 0' }], { duration: 420, easing: CT_SPRING });
-    deckAt = deck.indexOf(L[(L.indexOf(cur) + dir + L.length) % L.length]); localStorage.setItem('ct-isl-deck', String(deckAt)); showDeck(dir);
+    deckAt = deck.indexOf(L[(L.indexOf(cur) + dir + L.length) % L.length]); if (deck[deckAt] !== glWork) localStorage.setItem('ct-isl-deck', String(deckAt)); showDeck(dir);
     if (deck[deckAt] !== mu) dispatchEvent(new CustomEvent('ct-glance-close'));
   };
   for (const c of deck) { let x0 = null, y0 = 0;
@@ -800,6 +801,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       const tr = c.style.translate; c.style.translate = '';
       if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.2) { deckSwiped = Date.now(); muSwiped = Date.now(); return moveDeck(dx < 0 ? 1 : -1); }
       if (tr) c.animate([{ translate: tr }, { translate: '0 0' }], { duration: 500, easing: CT_SPRING });
+      if (c === glWork) { if (dy < -24 && Math.abs(dy) > Math.abs(dx)) { deckSwiped = Date.now(); if (!liveSheet) status.onclick(); } return; }
       if (c !== mu && Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx)) { deckSwiped = Date.now(); dispatchEvent(new CustomEvent(dy < 0 ? 'ct-glance-open' : 'ct-glance-close', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k), only: 'open' } })); } };
     c.addEventListener('touchend', end, { passive: true }); c.addEventListener('touchcancel', end, { passive: true }); }
   let wheelAt = 0; island.addEventListener('wheel', (e) => { if (Math.abs(e.deltaX) < 18 || Math.abs(e.deltaX) < Math.abs(e.deltaY) || Date.now() - wheelAt < 450) return; wheelAt = Date.now(); moveDeck(e.deltaX > 0 ? 1 : -1); }, { passive: true }); // trackpad sideways on desktop
@@ -814,7 +816,8 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const ageTxt = (ms) => { const h = (Date.now() - ms) / 3600e3; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)} days ago`; };
   const dayTxt = (ms) => { const d = new Date(ms), t = new Date(); t.setHours(0, 0, 0, 0); const n = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'short' }); };
   const glRoll = (c) => { const t = c.querySelector('.ct-isl-mu-t'), b = t.querySelector('b'); t.classList.remove('is-roll'); requestAnimationFrame(() => { const over = b.scrollWidth - t.clientWidth; if (t.clientWidth && over > 4) { t.style.setProperty('--rd', `${-over - 12}px`); t.style.setProperty('--rt', `${Math.max(6, over / 16)}s`); t.classList.add('is-roll'); } }); }; // long glance text slides like a song title
-  const setGl = (c, text, tone) => { c.querySelector('.ct-isl-mu-t b span').textContent = text || ''; c.dataset.tone = tone || ''; c.dataset.ready = text ? '1' : ''; c.querySelector('.ct-isl-mu-main').setAttribute('aria-label', text || c.dataset.k); };
+  const setGl = (c, text, tone) => { const sp = c.querySelector('.ct-isl-mu-t b span'), [main, ...rest] = String(text || '').split(' · ');
+    if (sp.dataset.t !== (text || '')) { sp.dataset.t = text || ''; sp.replaceChildren(main, ...(rest.length ? [el('i', 'ct-isl-sub', ' · ' + rest.join(' · '))] : [])); } c.dataset.tone = tone || ''; c.dataset.ready = text ? '1' : ''; c.querySelector('.ct-isl-mu-main').setAttribute('aria-label', text || c.dataset.k); };
   const nextTxt = (g) => { if (!g) return '';
     if (g.next) return g.next.now ? `On shift · till ${tclock(Date.parse(g.next.end))}` : `${g.next.ot ? 'OT' : 'Shift'} ${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}`;
     if (g.upcoming?.[0]) return `${g.upcoming[0].title} · ${tclock(Date.parse(g.upcoming[0].at))}`;
@@ -868,6 +871,16 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     }
     return out.join('\n');
   }
+  // Working card (owner, Dec 27): while an assistant works, the island shows what it's doing and for how long; tap it for the live steps.
+  let workPrev = null, workIco = '';
+  const deckWork = (label, secs, id) => {
+    const was = glWork.dataset.ready === '1', iw = deck.indexOf(glWork);
+    if (label && id !== workIco) { workIco = id; glWork.querySelector('.ct-isl-mu-cov').innerHTML = dockIcon(id); }
+    setGl(glWork, label, 'work'); if (workTime.textContent !== secs) workTime.textContent = secs;
+    if (label && !was) { workPrev = deckAt; deckAt = iw; showDeck(-1); }
+    else if (!label && was) { if (deckAt === iw) deckAt = workPrev ?? 1; workPrev = null; showDeck(1); }
+  };
+  glWork.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; glWork.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); status.onclick(); };
   for (const c of [glHealth, glMoney, glNext]) c.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; c.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); dispatchEvent(new CustomEvent('ct-glance-open', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k) } })); };
   { loadGlances(); setInterval(() => { if (!document.hidden) loadGlances(); }, 5 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) loadGlances(); }); showDeck(); } // sources answer only for the owner; anything that fails just stays hidden
 
@@ -938,7 +951,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   function paint() {
     const cur = router.current?.ui.currentTab?.() ?? dockTab;
     const active = cur === 'terminal' ? 'terminal' : router.current?.provider ?? dockTab;
-    let busy = 0, line = '';
+    let busy = 0, line = '', wLabel = '', wTime = '', wId = '';
     if (!drag?.on) setP(Math.max(0, ids.indexOf(active)));
     for (const [id] of DOCK) {
       const { b, what, meter, time } = beads.get(id), st = id === 'terminal' ? { working: false } : statusOf(id), on = id === active;
@@ -947,16 +960,16 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       // Context only where there's something to say: the open bead while it works (or any working bead on wide screens).
       const open = !!st.working && (on || matchMedia('(min-width: 900px)').matches);
       b.classList.toggle('is-open', open);
-      if (st.working) busy++;
+      if (st.working) { busy++; if (!wId) { wId = id; wLabel = short(st.label) || (st.remote ? 'on another device' : 'thinking'); wTime = st.since ? clock(performance.now() - st.since) : ''; } }
       if (open) {
         what.textContent = short(st.label) || (st.remote ? 'on another device' : 'thinking');
         const n = Math.min(5, st.steps ?? 0); [...meter.children].forEach((x, k) => x.classList.toggle('on', k < n)); meter.hidden = !st.steps;
         time.textContent = st.since ? clock(performance.now() - st.since) : '';
-        if (on) line = [what.textContent, time.textContent].filter(Boolean).join(' · ');
+        if (on) { line = [what.textContent, time.textContent].filter(Boolean).join(' · '); wLabel = what.textContent; wTime = time.textContent; wId = id; }
       }
       b.title = `${DOCK.find((d) => d[0] === id)[1]}${st.working ? ' · ' + (st.label || 'working') : st.error ? ' · last reply had a problem' : ''}`;
     }
-    island.classList.toggle('is-busy', busy > 0);
+    island.classList.toggle('is-busy', busy > 0); deckWork(busy ? (wLabel.charAt(0).toUpperCase() + wLabel.slice(1)) : '', busy ? wTime : '', wId);
     const curLabel = DOCK.find((d) => d[0] === active)?.[1] ?? 'Claude';
     if (pick.dataset.id !== active) { pick.dataset.id = active; pick.className = `ct-switch-btn ct-v-${active}${pop.hidden ? '' : ' on'}`; pick.innerHTML = `<span class="ct-bead-ico">${dockIcon(active)}</span><span class="ct-bead-light"></span>`; }
     const othersBusy = DOCK.some(([id]) => id !== active && beads.get(id).b.classList.contains('is-working'));
@@ -1624,7 +1637,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   quick.addEventListener("scroll", () => requestAnimationFrame(markCenter), { passive: true });
   input.addEventListener("focus", () => { form.classList.add("ct-focus"); paintQuick(); });
   input.addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== input && Date.now() > focusHeldUntil) { form.classList.remove("ct-focus"); paintQuick(); } }, 120); });
-  input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); if (chat === "together" && (running || following)) setBusy(true); };
+  input.oninput = () => { fitInput(); paintCompose(); chatPref("draft", input.value); paintQuick(); if ((chat === "together" || api() === "/local/claude") && (running || following)) setBusy(true); };
   input.value = chatPref("draft") || "";
   input.addEventListener("blur", () => { if (!input.value) form.classList.remove("ct-tools-open"); });
   const HINTS = ["Message"];
@@ -2520,7 +2533,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const empty = () => { turns = []; view = -1; paintPager(); log.replaceChildren(chat === "together" ? togetherWelcome() : soloWelcome()); };
 
   function setBusy(on) {
-    const cutIn = on && chat === "together" && input.value.trim();
+    const cutIn = on && (chat === "together" || api() === "/local/claude") && input.value.trim(); // typed text while working = send (cut in / steer), empty = stop
     form.classList.toggle("ct-working", on); setTimeout(() => paintQuick(), 0);
     showHint(on ? "" : HINTS[0]);
     send.classList.toggle("ct-busy", on && !cutIn); send.setAttribute("aria-label", cutIn || !on ? "Send" : "Stop"); send.title = cutIn || !on ? "Send" : "Stop";
@@ -2844,6 +2857,17 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (!attachments.length && MUSIC_RX.test(input.value.trim()) && await musicCommand(input.value)) { input.value = ""; input.oninput?.(); return; }
     const keepKeyboard = document.activeElement === input || Date.now() < focusHeldUntil;
     const cuttingIn = chat === "together" && (running || following) && input.value.trim();
+    // Claude: a message typed while it works steers the running reply (it joins the same turn); an empty send still stops.
+    if ((following || running) && api() === "/local/claude" && input.value.trim() && !attachments.length) {
+      const text = input.value.trim(), live = turns.at(-1), runId = running?.runId || followRunId;
+      input.value = ""; input.oninput();
+      const b = el("div", "ct-msg ct-user ct-steer"); b.append(el("div", "ct-text", text));
+      if (live?.work?.parentNode === live.el) live.el.insertBefore(b, live.work); else live?.el.append(b);
+      const r = await post(`${api()}/steer`, { text, ...(sessionId ? { sessionId } : {}), ...(runId ? { runId } : {}) }).catch(() => null);
+      if (r?.ok) { uxEvent("a", "steer"); return; }
+      b.remove(); if (!input.value) { input.value = text; input.oninput(); }
+      if (running || following) { toast?.("Couldn't add that to the running reply. Send it again when it finishes."); return; }
+    }
     if ((following || running) && !cuttingIn) {
       uxEvent("a", "stop");
       post(`${api()}/stop`, { ...(sessionId ? { sessionId } : {}), ...((running?.runId || followRunId) ? { runId: running?.runId || followRunId } : {}) });

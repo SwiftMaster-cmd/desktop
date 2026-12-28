@@ -85,6 +85,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
   const sessionsFile = join(env.DATA_DIR ?? here, "claude-sessions.json");
   const owner = (env.TAILSCALE_OWNER ?? "").toLowerCase();
   const claudeBin = env.CLAUDE_BIN ?? join(HOME, ".local/bin/claude");
+  const steers = new Map(); // runId → write a steering message into the running Claude turn
   const agyBin = env.ANTIGRAVITY_BIN ?? env.AGY_BIN ?? join(HOME, ".local/bin/agy");
   const terms = new Map();
   const runs = new Map();
@@ -211,7 +212,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
       // A conversation past the size limit continues in a fresh one with a short handoff (big transcripts make the chat slow).
       if (resumeId) { const f = await transcriptPath(resumeId); if (await shouldRoll(f, rollLimit(env))) { rolled = { fromId: resumeId, title: known?.title, file: f, turns: await recentTurns(f).catch(() => []) }; resumeId = null; } }
       launch = await launches.prepare({ provider: 'claude', sessionId: resumeId, known, prompt, cwd: requestedCwd, mode, runId, isolate: input.isolate === true });
-      const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--append-system-prompt", REPLY_FORMAT + '\n\n' + launch.instructions];
+      const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", mode, "--append-system-prompt", REPLY_FORMAT + '\n\n' + launch.instructions];
       if (resumeId) args.push('--resume', resumeId);
       // Automatic saver: lighter model/effort for light turns and a context cap so long chats don't re-read everything.
       if (input.model && /^[\w.\-\[\]]{1,80}$/.test(input.model)) args.push('--model', input.model);
@@ -230,7 +231,11 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     } finally { if (input.sessionId) startingSessions.delete(input.sessionId); }
     const cwd = launch.workspace.cwd;
     runs.set(runId, proc);
-    proc.stdin.end(rolled ? handoffPrompt(rolled, prompt) : prompt);
+    // Input stays open while Claude works so the owner can steer the running reply (/local/claude/steer); it closes at the first result.
+    const userLine = (text) => JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n";
+    proc.stdin.on("error", () => {});
+    proc.stdin.write(userLine(rolled ? handoffPrompt(rolled, prompt) : prompt));
+    steers.set(runId, (text) => { if (proc.stdin.writableEnded || proc.stdin.destroyed) return false; proc.stdin.write(userLine(text)); return true; });
     res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" });
     res.write(JSON.stringify({ type: "local_run", runId, taskId: launch.task.id, cwd, sourceCwd: launch.workspace.sourceCwd, isolated: launch.workspace.isolated, mode, provider: 'claude' }) + "\n");
     if (rolled) res.write(JSON.stringify({ type: "local_rollover", from: rolled.fromId }) + "\n");
@@ -254,6 +259,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         try {
           const ev = JSON.parse(line);
           if (ev.session_id && !runBySession.has(ev.session_id)) { if (rolled) noteRollover(rolled.fromId, ev.session_id); sessionId = ev.session_id; runBySession.set(sessionId, runId); launches.coordination.update(launch.task.id, { sessionId }); remember(); resources()?.rememberSession(sessionId, saver?.model); }
+          if (ev.type === 'result') { steers.delete(runId); if (!proc.stdin.writableEnded) proc.stdin.end(); }
           if (ev.type === 'result' && ev.is_error) resultError = true; if (ev.type === 'result' && typeof ev.result === 'string') replyText = ev.result;
           // Resource ledger: live allowance windows + this run's measured usage.
           if (ev.type === 'rate_limit_event') resources()?.claudeRateLimit(ev);
@@ -271,7 +277,7 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
     proc.stderr.on("data", (d) => { stderr = (stderr + d.toString("utf8")).slice(-4000); });
     proc.on("error", (e) => { resultError = true; out(JSON.stringify({ type: "local_error", error: "Could not start Claude: " + e.message }) + "\n"); });
     proc.on("close", async (code, signal) => {
-      runs.delete(runId); resources()?.liveEnd(runId);
+      runs.delete(runId); steers.delete(runId); resources()?.liveEnd(runId);
       if (sessionId && runBySession.get(sessionId) === runId) runBySession.delete(sessionId);
       launches.coordination.finish(launch.task.id, signal ? 'cancelled' : code || resultError ? 'failed' : 'completed', replyText);
       if (code && stderr) out(JSON.stringify({ type: "local_error", error: stderr.trim().split("\n").slice(-3).join("\n") }) + "\n");
@@ -578,6 +584,13 @@ export function createLocalTools(env, { agentLaunches, spawnProcess = spawn } = 
         json(res, 200, { path: file, size });
       } else if (p === "/local/claude" && req.method === "POST") {
         await runClaude(req, res);
+      } else if (p === "/local/claude/steer" && req.method === "POST") {
+        // A message typed while Claude works joins the running reply instead of stopping it.
+        const { runId, sessionId, text } = await body(req), t = String(text ?? "").trim().slice(0, 8000);
+        const steer = steers.get(runId ?? runBySession.get(sessionId));
+        if (!t) json(res, 400, { error: "Type a message first." });
+        else if (!steer?.(t)) json(res, 409, { error: "That reply already finished." });
+        else json(res, 200, { ok: true });
       } else if (p === "/local/claude/stop" && req.method === "POST") {
         const { runId, sessionId } = await body(req);
         const proc = runs.get(runId ?? runBySession.get(sessionId));

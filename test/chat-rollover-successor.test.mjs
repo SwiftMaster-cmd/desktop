@@ -18,7 +18,7 @@ test("a rolled-over chat id follows to its fresh chat on the next message", asyn
   const calls = [], fresh = "99999999-8888-7777-6666-555555555555";
   const spawnProcess = (bin, args) => {
     const p = new EventEmitter(); p.stdout = new PassThrough(); p.stderr = new PassThrough(); p.stdin = new PassThrough(); p.pid = 0; p.kill = () => {};
-    let input = ""; p.stdin.on("data", (d) => { input += d; }); p.stdin.on("end", () => { calls.push({ args, input }); if (!args.includes("--resume")) p.stdout.write(JSON.stringify({ type: "system", session_id: fresh }) + "\n"); p.stdout.end(); setImmediate(() => p.emit("close", 0, null)); });
+    let input = "", raw = ""; p.stdin.on("data", (d) => { raw += d; const i = raw.indexOf("\n"); if (i < 0 || input) return; input = JSON.parse(raw.slice(0, i)).message.content; if (!args.includes("--resume")) p.stdout.write(JSON.stringify({ type: "system", session_id: fresh }) + "\n"); p.stdout.write(JSON.stringify({ type: "result", result: "ok" }) + "\n"); }); p.stdin.on("end", () => { calls.push({ args, input }); p.stdout.end(); setImmediate(() => p.emit("close", 0, null)); });
     return p;
   };
   const launches = { prepare: async ({ sessionId }) => ({ instructions: "", workspace: { cwd: home, sourceCwd: home, isolated: false }, processEnv: {}, task: { id: "t" }, sessionId }), coordination: { attachProcess() {}, update() {}, finish() {} } };
