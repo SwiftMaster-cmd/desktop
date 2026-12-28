@@ -189,6 +189,9 @@ const photos = createPhotos({ ...env, DATA_DIR: dataDir });
 const { createMusic } = await import("./music.mjs");
 const music = createMusic({ ...env, DATA_DIR: dataDir });
 const { createEmailTools } = await import("./email-tools.mjs");
+// Agent browser window (owner, Dec 28): /local/browser lets the owner sign in to sites from the phone for Claude's headless Firefox.
+const { createBrowserRoute } = await import("./browser-route.mjs");
+const browserRoute = createBrowserRoute({ accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 // Nintendo play activity (read-only, owner-only): setup at /local/nintendo/setup; syncs hourly (tick checks every 5 min, runs at most once an hour).
 const { createNintendo } = await import("./nintendo.mjs");
 const nintendo = createNintendo({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
@@ -469,6 +472,7 @@ const server = createServer(async (req, res) => {
     if (await kalshiTools(req, res)) return;
     if (await emailTools(req, res)) return;
     if (await nintendo(req, res)) return;
+    if (await browserRoute(req, res)) return;
     if (await walmartHistory(req, res)) return;
     if (await walmart(req, res)) return;
     if (await photos(req, res)) return;
