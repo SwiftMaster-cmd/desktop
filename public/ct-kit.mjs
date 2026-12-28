@@ -162,6 +162,7 @@ export function kitMain() {
   .k-tile[data-tone=warn]::after{color:#f0a030}
   .k-tile .k-mini{display:block;height:22px;margin-top:4px}.k-tile .k-mini svg{display:block;height:100%;width:100%;overflow:visible}
   .k-tile.more{align-items:center;justify-content:center;background:var(--soft)}.k-tile.more b{font-size:16px;color:var(--muted)}
+  .k-board.k-settled>.k-tile{animation:none}.k-swap{opacity:.001}.k-tabs+div{transition:opacity .22s}
   .k-board>.k-tile{height:var(--th,74px);transition:transform .25s cubic-bezier(.34,1.56,.64,1),opacity .35s,box-shadow .35s}
   .k-board.has-open>.k-tile:not(.on){opacity:.5}
   .k-board>.k-tile.on{opacity:1;background:color-mix(in srgb,var(--aur1) 13%,var(--tile));box-shadow:var(--lit-1),0 0 0 1.5px color-mix(in srgb,var(--aur1) 70%,transparent),0 8px 22px -10px var(--aur-glow,#0008)}
@@ -257,6 +258,7 @@ export function kitMain() {
     /** chart(type "bar"|"line"|"donut", heading, rows [[label, v1, v2…]], {series:[names], onSelect(label)}) */
     chart(type, heading, rows, opts = {}) {
       const series = opts.series || ["Value"], u = unit(rows[0]?.[1] ?? ""), vals = rows.map((r) => series.map((_, k) => num(r[k + 1])));
+      type = kit.chartType(type, rows, vals, series);
       const c = kit.card(heading); c.classList.add("k-chart");
       if (series.length > 1) c.insertAdjacentHTML("beforeend", `<div class="k-legend">${series.map((s, k) => `<span><i style="background:${S(k)}"></i>${esc(s)}</span>`).join("")}</div>`);
       if (type === "donut") {
@@ -273,7 +275,8 @@ export function kitMain() {
         return c;
       }
       const W = 360, H = 190, L = 36, R = 8, T = 14, B = 24, pw = W - L - R, ph = H - T - B, all = vals.flat().filter(isFinite);
-      const lo = Math.min(0, ...all), hi = Math.max(0, ...all), stp = nice((hi - lo || 1) / 3), mn = Math.floor(lo / stp) * stp, mx = Math.ceil(hi / stp) * stp || stp, y = (v) => T + ph - ((v - mn) / (mx - mn)) * ph;
+      const span = Math.max(...all) - Math.min(...all), pad = type === "line" ? span * 0.15 || 1 : 0, zero = type !== "line" || Math.min(...all) <= 0 || Math.min(...all) < span * 0.5;
+      const lo = zero ? Math.min(0, ...all) : Math.min(...all) - pad, hi = zero ? Math.max(0, ...all) : Math.max(...all) + pad, stp = nice((hi - lo || 1) / 3), mn = Math.floor(lo / stp) * stp, mx = Math.ceil(hi / stp) * stp || stp, y = (v) => T + ph - ((v - mn) / (mx - mn)) * ph;
       let g = ""; for (let v = mn; v <= mx + stp / 2; v += stp) g += `<line class="k-grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="k-axis" x="${L - 5}" y="${y(v) + 3}" text-anchor="end">${esc(fnum(v, [u[0], u[1].length <= 2 ? u[1] : ""]))}</text>`;
       const n = rows.length, sw = pw / n, every = Math.ceil(n / 7); let m = "";
       rows.forEach((r, i) => { if (i % every === 0 || i === n - 1) m += `<text class="k-axis" x="${L + sw * (i + 0.5)}" y="${H - 7}" text-anchor="middle">${esc(String(r[0]).slice(0, 8))}</text>`; });
@@ -287,9 +290,19 @@ export function kitMain() {
         m += `<path class="k-line" pathLength="1" stroke="${S(k)}" d="${d}"/>` + pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="transparent" data-tip="${esc(p[2])}${series.length > 1 ? " · " + esc(s) : ""}: ${esc(fnum(p[3], u))}"/>`).join("");
         const lp = pts.at(-1); m += `<circle cx="${lp[0]}" cy="${lp[1]}" r="4" fill="${S(k)}"/><text class="k-val" x="${lp[0] - 6}" y="${lp[1] - 8}" text-anchor="end">${esc(fnum(lp[3], u))}</text>`;
       });
-      c.insertAdjacentHTML("beforeend", `<svg class="k-svg" viewBox="0 0 ${W} ${H}">${g}<line class="k-base" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>${m}</svg>`);
+      c.insertAdjacentHTML("beforeend", `<svg class="k-svg" viewBox="0 0 ${W} ${H}">${g}${zero ? `<line class="k-base" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>` : ""}${m}</svg>`);
       if (opts.onSelect) c.addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-label]"); if (b) opts.onSelect(b.dataset.label); });
       return c;
+    },
+    /** Chart picker (owner, Dec 27): the shape has to fit the data, whatever was asked for. A donut is a share of one whole (one series, no negatives, ≤8 parts);
+     *  a line needs 3+ points; many time-ordered points read better as a line than as bars. */
+    chartType(type, rows, vals, series) {
+      const n = rows.length, flat = vals.flat().filter(Number.isFinite);
+      const timeish = rows.every((r) => /^(\d{1,2}(:\d\d)?\s*[ap]m?|\d{1,2}[ap]|\d{1,2}:\d\d|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}-\d\d(-\d\d)?|\d{1,2}\/\d{1,2}|w(ee)?k\s*\d+|q[1-4])/i.test(String(r[0]).trim()));
+      if (type === "donut" && (series.length > 1 || flat.some((v) => v < 0) || n > 8 || n < 2)) type = "bar";
+      if (type === "line" && n < 3) type = "bar";
+      if (type === "bar" && timeish && n >= 12) type = "line";
+      return type;
     },
     /** progress bar with label: progress("Sign-ins", 1, 4) */
     progress(label, done, total) { return kit.card("", `<div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><b>${esc(label)}</b><span style="color:var(--muted)">${done} of ${total}</span></div><div class="k-bar"><i style="width:${Math.round((done / Math.max(1, total)) * 100)}%"></i></div>`); },
@@ -297,7 +310,10 @@ export function kitMain() {
     tabs(panels) {
       const names = Object.keys(panels), box = kit.card("");
       box.insertAdjacentHTML("beforeend", `<div class="k-tabs">${names.map((n, i) => `<button class="${i ? "" : "on"}">${esc(n)}</button>`).join("")}</div><div></div>`);
-      const body = box.lastElementChild, show = (i) => { box.querySelectorAll(".k-tabs button").forEach((b, k) => b.classList.toggle("on", k === i)); body.innerHTML = ""; const prev = mount; mount = body; panels[names[i]](); mount = prev; };
+      const body = box.lastElementChild, show = (i, glide = true) => { box.querySelectorAll(".k-tabs button").forEach((b, k) => b.classList.toggle("on", k === i));
+        const from = body.offsetHeight; body.style.height = glide && from ? from + "px" : ""; body.innerHTML = ""; body.classList.add("k-swap"); const prev = mount; mount = body; panels[names[i]](); mount = prev;
+        if (glide && from) { body.style.height = "auto"; const to = body.offsetHeight; body.style.height = from + "px"; void body.offsetHeight; body.style.transition = "height .32s cubic-bezier(.22,1,.36,1)"; body.style.height = to + "px";
+          setTimeout(() => { body.style.height = ""; body.style.transition = ""; }, 340); } requestAnimationFrame(() => body.classList.remove("k-swap")); };
       box.querySelector(".k-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show([...b.parentNode.children].indexOf(b)); });
       show(0); return box;
     },
@@ -1196,7 +1212,14 @@ export function kitMain() {
       let cols = columns();
       const cells = (list) => list.reduce((a, t) => a + Math.min(cols, t.span || 1), 0);
       let shown = tiles.slice(), rest = [];
+      // A mini visual must mean something (owner, Dec 27): a ring/bar needs a target the reader can see ("3 of 4", "37/100", "62%", or of:"…"),
+      // a spark needs 3+ real readings that actually move, dots need 2+. Otherwise the tile shows its value alone instead of a decoration.
+      const hasTarget = (t) => t.of != null || /\d\s*(?:\/|of)\s*\$?\d|\d\s*%/i.test(String(t.value ?? ""));
+      const realVals = (v) => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : []);
       const mini = (t) => {
+        if (t.spark) { const v = realVals(t.spark); if (v.length < 3 || Math.max(...v) === Math.min(...v)) return ""; t = { ...t, spark: v }; }
+        if ((t.bar != null || t.ring != null) && (!hasTarget(t) || !Number.isFinite(+(t.bar ?? t.ring)))) return "";
+        if (t.dots && realVals(t.dots).length < 2) return "";
         if (t.spark) { const v = t.spark, mn = Math.min(...v), mx = Math.max(...v), pts = v.map((x, i) => `${(i / Math.max(1, v.length - 1)) * 100},${20 - ((x - mn) / (mx - mn || 1)) * 20}`).join(" "); return `<span class="k-mini"><svg viewBox="0 -2 100 24" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="var(--aur1)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></span>`; }
         if (t.bar != null) return `<span class="k-mini" style="height:6px"><span class="k-bar" style="display:block"><i style="width:${Math.round(Math.max(0, Math.min(1, t.bar)) * 100)}%"></i></span></span>`;
         if (t.ring != null) { const f = Math.max(0, Math.min(1, t.ring)); return `<span class="k-mini" style="position:absolute;right:9px;bottom:9px;width:26px;height:26px"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="14" fill="none" stroke="var(--soft)" stroke-width="5"/><circle cx="18" cy="18" r="14" fill="none" stroke="var(--aur1)" stroke-width="5" stroke-linecap="round" pathLength="1" stroke-dasharray="${f} 1" transform="rotate(-90 18 18)"/></svg></span>`; }
@@ -1216,11 +1239,14 @@ export function kitMain() {
         rest = tiles.slice(shown.length);
         const rows = Math.ceil((cells(shown) + (rest.length ? 1 : 0)) / cols), h = Math.max(minH, Math.min(opts.maxH || 132, Math.floor((avail - gap * (rows - 1)) / rows)));
         box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.setProperty("--th", `${opts.all ? minH : h}px`);
+        const sig = `${cols}|${shown.length}|${rest.length}`; if (sig === laid) return; // same tiles: only the height changed, so nothing re-pops
+        if (laid) box.classList.add("k-settled"); laid = sig;
         box.innerHTML = shown.map(tileHtml).join("") + (rest.length ? `<div class="k-tile more" data-more="1"><b>+${rest.length}</b><span>more</span></div>` : "");
       };
+      let laid = "";
       let panel = null, openEl = null;
       box.style.gridTemplateColumns = `repeat(${cols},1fr)`; box.style.setProperty("--th", `${minH}px`);
-      box.innerHTML = tiles.map(tileHtml).join("");
+      box.innerHTML = tiles.map(tileHtml).join(""); laid = `${cols}|${tiles.length}|0`;
       requestAnimationFrame(() => requestAnimationFrame(fit)); addEventListener("load", fit); let rz, lw = innerWidth; addEventListener("resize", () => { if (innerWidth === lw) return; lw = innerWidth; clearTimeout(rz); rz = setTimeout(fit, 120); }); // height changes are the frame growing to fit us
       let bw = 0; new ResizeObserver(([e]) => { const w = e.contentRect.width; if (w <= 0 || w === bw) return; bw = w; requestAnimationFrame(fit); }).observe(box);
       // Tap a tile: it lights up and its detail unfolds right under its row, as tall as the detail and no taller; the rows below glide down.
@@ -1228,7 +1254,7 @@ export function kitMain() {
         if (!panel || el !== openEl) return; const p = panel; panel = null; openEl = null;
         el.classList.remove("on"); box.classList.remove("has-open");
         p.style.height = p.offsetHeight + "px"; void p.offsetHeight; p.classList.remove("open"); p.style.height = "0px";
-        setTimeout(() => { p.remove(); fit(); }, 440);
+        setTimeout(() => { p.remove(); if (!panel) fit(); }, 440);
       };
       const open = (t, el) => {
         if (openEl === el) return close(el);

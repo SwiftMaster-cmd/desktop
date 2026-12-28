@@ -38,6 +38,7 @@ const SCEN = {
   "kit-history-hidden": hiddenReply(historyReply),
   "kit-board-hidden": hiddenReply(boardReply),
   "kit-board-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);${CL}`,
+  "kit-fluid": `<div id="kit-history" style="width:300px">${bubV("Kit.", markupView(`<script>kit.board([{title:"Drive",value:"dry · 38°",tone:"ok",ring:0.85,peek:()=>kit.note("x")},{title:"Air",value:"37/100",ring:0.37,peek:()=>kit.note("y")},{title:"Flat",value:"5",spark:[5,5,5]},{title:"Wind",value:"37 mph",bar:0.9}]);kit.chart("line","Temps",[["10p",33],["12a",32],["2a",30],["4a",28],["6a",24],["8a",30],["10a",43]]);kit.chart("donut","Change",[["A",5],["B",-3]]);kit.tabs({"One":()=>kit.note("short"),"Two":()=>{kit.note("a");kit.note("b");kit.note("c")}});</script>`))}</div><script>const D=()=>document.querySelector("iframe").contentDocument;window.__kf={};setTimeout(()=>{const d=D(),t=[...d.querySelectorAll(".k-board>.k-tile")];window.__kf.minis=t.map(x=>!!x.querySelector(".k-mini"));window.__kf.first=t[0];t[0].click();setTimeout(()=>{t[0].click();setTimeout(()=>{window.__kf.same=D().querySelector(".k-board>.k-tile")===window.__kf.first;const ax=[...d.querySelectorAll(".k-chart")[0].querySelectorAll("text.k-axis")].map(x=>x.textContent);window.__kf.axis=ax;window.__kf.donutAsBar=!!d.querySelectorAll(".k-chart")[1].querySelector(".k-barm")&&!d.querySelectorAll(".k-chart")[1].querySelector(".k-slice");const tb=d.querySelectorAll(".k-tabs button")[1];const body=tb.closest(".k-card").lastElementChild;const h0=body.offsetHeight;tb.click();window.__kf.tabHeld=body.offsetHeight===h0;window.__kf.done=true},700)},500)},900);${CL}`,
   "kit-board-open-resize": `<div id="kit-history" style="width:300px">${bubV("Preview ready.", markupView(boardReply))}</div><script>const tile=()=>document.querySelector("iframe").contentDocument.querySelector(".k-tile");setTimeout(()=>{tile().click();window.__boardOpened=!!document.querySelector("iframe").contentDocument.querySelector(".k-tile.on")},180);setTimeout(()=>document.getElementById("kit-history").style.width="100%",350);setTimeout(()=>tile().click(),500);${CL}`,
   "kit-fold-hidden": hiddenReply(`<script>kit.title("Details");for(let i=0;i<10;i++)kit.note("Item "+(i+1)+": "+"A longer detail that wraps across lines. ".repeat(3));${KNOW}${CL}`),
   "kit-error-render": bubV("Preview unavailable.", markupView(`<script>kit.title("Preview");throw new TypeError("Fixture failure");${CL}`)),
@@ -138,6 +139,13 @@ const probe = `(${function () {
       if (bad.length) bad.push('trace: ' + JSON.stringify(r.trace));
     }
   }
+  if (document.body.dataset.scenario === "kit-fluid") { const r = window.__kf || {};
+        if (!r.done) bad.push("fixture did not finish");
+        else { if (JSON.stringify(r.minis) !== "[false,true,false,false]") bad.push("mini visuals without meaning still drawn: " + JSON.stringify(r.minis));
+          if (!r.same) bad.push("opening and closing a tile rebuilt every tile (they re-pop)");
+          if (r.axis.some((t) => /^0°?$/.test(t))) bad.push("temperature line chart still starts at 0: " + JSON.stringify(r.axis));
+          if (!r.donutAsBar) bad.push("donut with a negative part was not switched to bars");
+          if (!r.tabHeld) bad.push("tab swap jumped height instead of gliding"); } }
   if (document.body.dataset.scenario === 'island-steer') { // typing while Claude works steers the running reply; the island shows a working card
     const r = window.__steer;
     if (!r?.done) bad.push('fixture did not finish: ' + JSON.stringify(r)); else {
@@ -374,12 +382,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : name === "island-deck" ? "?ms=3800" : name === "island-steer" ? "?ms=5600" : ""}" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : name === "island-deck" ? "?ms=3800" : name === "island-steer" ? "?ms=5600" : name === "kit-fluid" ? "?ms=3600" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name === "island-deck" ? 3000 : name === "island-steer" ? 4800 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-fluid" ? 2600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name === "island-deck" ? 3000 : name === "island-steer" ? 4800 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();
