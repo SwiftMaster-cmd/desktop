@@ -242,6 +242,21 @@ def handle(req):
             picked = uids[-limit:]
             return {"ok": True, "query": q, "days": days, "totalMatches": len(uids), "messages": fetch_headers(M, picked)}
 
+        if action == "mailpieces":
+            # USPS Informed Delivery digests carry scanned envelopes as images; Gmail indexes the text on them,
+            # so one search per watched sender finds which digests show mail from it.
+            terms = [re.sub(r"[\r\n\"\\]+", " ", str(t)).strip()[:40] for t in (req.get("terms") or [])][:20]
+            days = max(1, min(30, int(req.get("days") or 2)))
+            hits = {}
+            if "gmail.com" in cfg["imap_host"]:
+                for t in terms:
+                    if not t:
+                        continue
+                    typ, data = M.uid("search", None, "X-GM-RAW", f'"from:informeddelivery.usps.com {t} newer_than:{days}d"')
+                    for u in (data[0].decode().split() if typ == "OK" and data and data[0] else []):
+                        hits.setdefault(u, []).append(t)
+            return {"ok": True, "hits": hits}
+
         if action == "message":
             uid = str(req.get("uid") or "").strip()
             if not uid.isdigit():

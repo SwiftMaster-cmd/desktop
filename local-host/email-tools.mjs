@@ -34,6 +34,27 @@ const RULES = [
   { kind: "security", label: "Security / Account", re: /\b(security\s+alert|new\s+sign-?in|verification\s+code|app\s+password|two-?factor|2-?step|password\s+changed|unusual\s+activity)\b/i },
 ];
 
+// Paper mail worth a heads-up (owner, Dec 28: a Merrill check came by mail and the scan missed it). USPS Informed Delivery
+// digests only show envelopes as images, so the helper asks Gmail (which reads text on those scans) which digests show these senders.
+export const WATCHED_MAIL = [
+  { term: "Merrill", kind: "bank" }, { term: "Bank of America", kind: "bank" }, { term: "OnePay", kind: "bank" },
+  { term: "Choice Financial", kind: "bank" }, { term: "Kalshi", kind: "bank" }, { term: "DraftKings", kind: "bank" },
+  { term: "Internal Revenue", kind: "bill" }, { term: "Department of the Treasury", kind: "bank" },
+  { term: "Social Security", kind: "bank" }, { term: "Kansas Department of Revenue", kind: "bill" },
+];
+const isMailDigest = (m) => /informeddelivery\.usps\.com/i.test(String(m?.from ?? ""));
+
+/** Mark USPS digests that show watched senders as actionable, with the senders in the subject. hits = { uid: [term] }. */
+export function flagMailDigests(messages, hits = {}, watched = WATCHED_MAIL) {
+  return messages.map((m) => {
+    const found = isMailDigest(m) ? [...new Set(hits[String(m.uid)] ?? [])] : [];
+    if (!found.length) return m;
+    const kind = watched.find((w) => found.includes(w.term))?.kind ?? "bank";
+    return { ...m, category: kind, categoryLabel: "Paper mail", actionable: true, mailFrom: found,
+      subject: `Paper mail arriving from ${found.join(", ")} (USPS scan)`, digestSubject: m.subject };
+  });
+}
+
 export function classifyEmail(m = {}) {
   const hay = `${m.from ?? ""} ${m.subject ?? ""}`;
   const matched = RULES.find((r) => r.re.test(hay));
@@ -120,7 +141,11 @@ export function createEmailTools(env = {}, { envFile = env.EMAIL_VAULT_FILE ?? D
         const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit")) || 40));
         const data = await call({ action: "inbox", days, limit });
         if (!data.ok) return json(res, 502, data), true;
-        const all = (data.messages ?? []).map(classifyEmail);
+        let all = (data.messages ?? []).map(classifyEmail);
+        if (all.some(isMailDigest)) {
+          const mp = await call({ action: "mailpieces", terms: WATCHED_MAIL.map((w) => w.term), days: Math.min(days + 1, 30) }).catch(() => null);
+          if (mp?.ok) all = flagMailDigests(all, mp.hits);
+        }
         const items = all.filter((m) => m.actionable);
         const counts = { bill: 0, bank: 0, receipt: 0, security: 0 };
         for (const m of items) if (counts[m.category] !== undefined) counts[m.category]++;

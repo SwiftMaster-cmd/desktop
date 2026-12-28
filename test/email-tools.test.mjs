@@ -87,3 +87,36 @@ test("email routes enforce owner-only access, triage bills, and preview send unl
   assert.equal(JSON.parse(sRes.body).sent, true);
   assert.equal(calls.filter((c) => c.action === "send").length, 1);
 });
+
+test("triage flags USPS digests that show watched senders (Merrill check by mail, Dec 28)", async () => {
+  const calls = [];
+  const handler = createEmailTools({ TAILSCALE_OWNER: "owner@example.com" }, {
+    envFile: "/tmp/unused.env",
+    exec: async (payload) => {
+      calls.push(payload);
+      if (payload.action === "inbox") return { ok: true, messages: [
+        { uid: "9", from: "USPS Informed Delivery <USPSInformeddelivery@email.informeddelivery.usps.com>", subject: "Your Daily Digest for Mon, 12/28 is ready to view" },
+        { uid: "8", from: "USPS Informed Delivery <USPSInformeddelivery@email.informeddelivery.usps.com>", subject: "Your Daily Digest for Sat, 12/26 is ready to view" },
+        { uid: "7", from: "Friend", subject: "Hey" },
+      ] };
+      if (payload.action === "mailpieces") return { ok: true, hits: { "9": ["Merrill"], "7": ["Merrill"] } };
+      return { ok: true };
+    },
+  });
+  const res = mockRes();
+  await handler(mockReq("GET", "/local/email/triage?days=2"), res);
+  const body = JSON.parse(res.body);
+  assert.equal(body.actionable, 1);
+  assert.equal(body.items[0].uid, "9");
+  assert.equal(body.items[0].category, "bank");
+  assert.match(body.items[0].subject, /Merrill/);
+  assert.ok(calls.find((c) => c.action === "mailpieces").terms.includes("Merrill"));
+});
+
+test("triage skips the mail search when no USPS digest is in the inbox", async () => {
+  const calls = [];
+  const handler = createEmailTools({ TAILSCALE_OWNER: "owner@example.com" }, { envFile: "/tmp/unused.env",
+    exec: async (p) => { calls.push(p); return p.action === "inbox" ? { ok: true, messages: [{ uid: "1", from: "Friend", subject: "Hey" }] } : { ok: true }; } });
+  await handler(mockReq("GET", "/local/email/triage"), mockRes());
+  assert.equal(calls.some((c) => c.action === "mailpieces"), false);
+});
