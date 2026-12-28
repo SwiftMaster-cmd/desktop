@@ -43,7 +43,7 @@ function mockWalmart({ pages = [[summary("200015831786540"), summary("2000158752
   return { fetchImpl, calls };
 }
 const tmp = async () => { const d = await mkdtemp(join(tmpdir(), "wmh-")); return { dataDir: d, keyFile: join(d, "vault", "walmart.key") }; };
-const mk = async (over = {}) => { const dirs = await tmp(), notes = []; const w = createWalmartHistory({ ...dirs, gapMs: 0, notify: (t) => notes.push(t), ...over }); return { w, dirs, notes }; };
+const mk = async (over = {}) => { const dirs = await tmp(), notes = []; const w = createWalmartHistory({ ...dirs, gapMs: 0, jitterMs: 0, notify: (t) => notes.push(t), ...over }); return { w, dirs, notes }; };
 
 test("setup capture: Chrome/Firefox cURL and bare Cookie header; keeps only allowlisted headers; detects signed-out", () => {
   const c = parseCapture(CURL);
@@ -110,8 +110,13 @@ test("expired sign-in and CAPTCHA pause syncing and DM once; rate limits and out
   clock += 7 * 3600e3; assert.equal((await w.tick()).skipped, true, "paused until sign-in"); assert.equal(notes.length, 1, "DM only once");
   delete status.PurchaseHistoryV2; assert.equal((await w.connect(CURL)).ok, true); assert.equal((await w.status()).needsSignIn, false);
   status.PurchaseHistoryV2 = () => new Response("<div id=px-captcha>Robot or human?</div>", { status: 200 });
-  assert.equal((await w.sync({ force: true })).reason, "captcha"); assert.equal(notes.length, 2); assert.match(notes[1], /human check/);
-  delete status.PurchaseHistoryV2; await w.connect(CURL);
+  // A bot check: no DM, no re-paste; everything (even a forced sync or a new paste) rests 12h, then resumes by itself.
+  assert.equal((await w.sync({ force: true })).reason, "captcha"); assert.equal(notes.length, 1, "no DM for a bot check");
+  let st = await w.status(); assert.equal(st.needsSignIn, false); assert.ok(Date.parse(st.restingUntil) - clock >= 11 * 3600e3);
+  delete status.PurchaseHistoryV2; const calls = m.calls.length;
+  assert.equal((await w.sync({ force: true })).reason, "cooloff"); assert.equal((await w.connect(CURL)).sync.reason, "cooloff"); assert.equal(m.calls.length, calls, "no requests while resting");
+  clock += 7 * 3600e3; assert.equal((await w.tick()).skipped, true, "still resting");
+  clock += 6 * 3600e3; const back = await w.tick(); assert.equal(back.ok, true, "resumes on its own with the same sign-in");
   status.PurchaseHistoryV2 = () => new Response("{}", { status: 429, headers: { "retry-after": "60" } });
   assert.equal((await w.sync({ force: true })).reason, "rate"); assert.ok(Date.parse((await w.status()).backoffUntil) - clock >= 3600e3, "waits at least an hour");
   status.PurchaseHistoryV2 = 503; assert.equal((await w.sync({ force: true })).reason, "api");

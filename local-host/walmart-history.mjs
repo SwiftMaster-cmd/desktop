@@ -239,13 +239,13 @@ export async function discordDm(text, { fetchImpl = fetch, envFile = join(homedi
 }
 
 export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault", "walmart-connector.key"), fetchImpl = fetch, notify = (t) => discordDm(t), accessCheck = () => null,
-  now = () => Date.now(), gapMs = 2000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), setupUrl = "https://pop-os.tail9425a0.ts.net/local/walmart/setup", maxPages = 40, enrichPerSync = 15 } = {}) {
+  now = () => Date.now(), gapMs = 7000, jitterMs = 4000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), setupUrl = "https://pop-os.tail9425a0.ts.net/local/walmart/setup", maxPages = 40, enrichPerSync = 5 } = {}) {
   const dir = join(dataDir, "walmart"); const box = secretBox(join(dir, "session.enc"), keyFile);
   let store = null; const st = async () => { if (!store) { await mkdir(dir, { recursive: true, mode: 0o700 }); store = purchaseStore(join(dir, "purchases.sqlite")); } return store; };
   const api = walmartApi({ fetchImpl }); const stateFile = join(dir, "history-state.json");
   const readState = async () => { try { return JSON.parse(await readFile(stateFile, "utf8")); } catch { return {}; } };
   const writeState = async (s) => { await mkdir(dir, { recursive: true, mode: 0o700 }); await writeFile(stateFile + ".new", JSON.stringify(s)); await rename(stateFile + ".new", stateFile); };
-  let last = 0; const pace = async () => { const wait = last + gapMs - now(); if (wait > 0) await sleep(wait); last = now(); };
+  let last = 0; const pace = async () => { const wait = last + gapMs + Math.floor(Math.random() * (jitterMs + 1)) - now(); if (wait > 0) await sleep(wait); last = now(); };
 
   async function connect(text, { wait = true } = {}) {
     const c = parseCapture(text);
@@ -265,14 +265,15 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
   async function doSync(force) {
     const s = await readState(), session = await box.read();
     if (!session.cookies) return { ok: false, reason: "not-connected", message: "Not connected yet." };
+    if ((s.coolUntil ?? 0) > now()) { const h = Math.ceil((s.coolUntil - now()) / 3600e3); step({ phase: "error", running: false, done: true, ok: false, kind: "cooloff", text: `Walmart flagged this laptop. Resting ${h}h so it clears on its own. Your saved orders are safe.` }); return { ok: false, reason: "cooloff", message: `Walmart flagged this laptop. It'll try again in about ${h}h.` }; }
     if (!force && s.needsSignIn) return { ok: false, reason: "auth", message: "Needs sign-in." };
     if (!force && (s.backoffUntil ?? 0) > now()) return { ok: false, reason: "backoff" };
     session.dirty = false; const db = await st(); let added = 0, updated = 0, pages = 0, seen = 0;
     progress = null; step({ phase: "signin", running: true, done: false, ok: null, startedAt: new Date(now()).toISOString(), pages: 0, seen: 0, added: 0, updated: 0, enriched: 0, text: "Checking your Walmart sign-in…" });
     const saveSession = async () => { if (session.dirty) { const { dirty, ...keep } = session; await box.write(keep); session.dirty = false; } };
     try {
-      let cursor = "", firstRun = !s.lastOkAt;
-      while (pages < (firstRun ? maxPages : 5)) {
+      let cursor = "", firstRun = !s.lastOkAt && db.counts().orders < 20;
+      while (pages < (firstRun ? maxPages : 2)) {
         await pace(); const page = await api.history(session, { cursor }); pages++; seen += page.orders.length;
         step({ phase: "list", pages, seen, text: pages === 1 ? `Signed in ✓ · reading your order list (${seen} so far)` : `Reading order list page ${pages} (${seen} orders so far)` });
         let fresh = 0;
@@ -307,21 +308,22 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
     } catch (e) {
       await saveSession().catch(() => {});
       const kind = e.kind ?? "api", failures = (s.failures ?? 0) + 1; db.logSync(false, kind, added, updated);
-      step({ phase: "error", running: false, done: true, ok: false, kind, text: { auth: "Walmart says this sign-in isn't valid. Copy a fresh request while signed in.", captcha: "Walmart asked for a human check. Pass it on walmart.com, then copy a fresh request.", rate: "Walmart is rate limiting. It'll retry in an hour.", api: "Walmart didn't answer properly. It'll retry soon." }[kind] ?? "Something went wrong." });
+      step({ phase: "error", running: false, done: true, ok: false, kind, text: { auth: "Walmart says this sign-in isn't valid. Copy a fresh request while signed in.", captcha: "Walmart flagged this laptop. It rests 12h, then resumes on its own. No new paste needed; your saved orders are safe.", rate: "Walmart is rate limiting. It'll retry in an hour.", api: "Walmart didn't answer properly. It'll retry soon." }[kind] ?? "Something went wrong." });
       const next = { ...s, lastErrorKind: kind, failures, lastTryAt: now() };
+      if (kind === "captcha") next.coolUntil = now() + 12 * 3600e3;
       if (kind === "auth" || kind === "captcha") {
-        next.needsSignIn = true; next.backoffUntil = 0;
-        if (!s.needsSignIn || !s.notifiedAt) { next.notifiedAt = new Date(now()).toISOString();
-          await Promise.resolve(notify(`🛒 Walmart purchase history needs you to sign in again (${kind === "captcha" ? "Walmart asked for a human check" : "the sign-in expired"}). Syncing is paused until then: ${setupUrl}`)).catch(() => {}); }
+        next.needsSignIn = kind === "auth"; next.backoffUntil = 0;
+        if (kind === "auth" && (!s.needsSignIn || !s.notifiedAt)) { next.notifiedAt = new Date(now()).toISOString();
+          await Promise.resolve(notify(`🛒 Walmart purchase history needs you to sign in again (the sign-in expired). Syncing is paused until then: ${setupUrl}`)).catch(() => {}); }
       } else if (kind === "rate") next.backoffUntil = now() + Math.max(e.retryMs || 0, 3600e3);
       else next.backoffUntil = now() + Math.min(5 * 60e3 * 2 ** (failures - 1), SIX_H);
       await writeState(next);
-      return { ok: false, reason: kind, added, updated, message: { auth: "Walmart sign-in expired. Copy a fresh request.", captcha: "Walmart asked for a human check. Open walmart.com in your browser, pass it, then copy a fresh request.", rate: "Walmart is rate limiting. It'll try again later.", api: "Walmart didn't answer properly. It'll retry." }[kind] };
+      return { ok: false, reason: kind, added, updated, message: { auth: "Walmart sign-in expired. Copy a fresh request.", captcha: "Walmart flagged this laptop. It rests 12h, then resumes on its own. No new paste needed.", rate: "Walmart is rate limiting. It'll try again later.", api: "Walmart didn't answer properly. It'll retry." }[kind] };
     }
   }
-  async function tick() { const s = await readState(); if (s.needsSignIn || now() - (s.lastTryAt ?? 0) < SIX_H) return { ok: true, skipped: true }; return sync(); }
+  async function tick() { const s = await readState(); if (s.needsSignIn || (s.coolUntil ?? 0) > now() || now() - (s.lastTryAt ?? 0) < SIX_H) return { ok: true, skipped: true }; return sync(); }
   async function status() { const s = await readState(), sess = await box.read(), c = sess.cookies ? (await st()).counts() : { orders: 0, items: 0, enriched: 0, products: 0 };
-    return { connected: Boolean(sess.cookies), needsSignIn: Boolean(s.needsSignIn), linkedAt: sess.linkedAt ?? null, lastOkAt: s.lastOkAt ?? null, lastErrorKind: s.lastErrorKind ?? null, backoffUntil: s.backoffUntil ? new Date(s.backoffUntil).toISOString() : null, progress, ...c }; }
+    return { connected: Boolean(sess.cookies), needsSignIn: Boolean(s.needsSignIn), linkedAt: sess.linkedAt ?? null, lastOkAt: s.lastOkAt ?? null, lastErrorKind: s.lastErrorKind ?? null, restingUntil: (s.coolUntil ?? 0) > now() ? new Date(s.coolUntil).toISOString() : null, backoffUntil: s.backoffUntil ? new Date(s.backoffUntil).toISOString() : null, progress, ...c }; }
 
   const json = (res, code, body) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
   const readBody = (req) => new Promise((ok) => { let b = ""; req.on("data", (d) => { b += d; if (b.length > 200e3) req.destroy(); }); req.on("end", () => { try { ok(JSON.parse(b || "{}")); } catch { ok({}); } }); req.on("error", () => ok({})); });
