@@ -15,6 +15,10 @@ test("browser window: owner-only, proxies allowed ops with only their fields, se
   r = res(); await route(req("POST", "/local/browser/api/type", { text: "hunter2", evil: "x" }), r); assert.equal(r.status, 200);
   assert.deepEqual(calls.at(-1), ["type", { text: "hunter2" }]);
   assert.ok(!r.body.includes("hunter2"), "typed text is never echoed back");
+  r = res(); await route(req("POST", "/local/browser/api/down", { x: 5, y: 6, text: "no" }), r); assert.equal(r.status, 200);
+  assert.deepEqual(calls.at(-1), ["down", { x: 5, y: 6 }], "press-and-hold starts with only a point");
+  r = res(); await route(req("POST", "/local/browser/api/up", { x: 1 }), r); assert.deepEqual(calls.at(-1), ["up", {}]);
+  r = res(); await route(req("GET", "/local/browser"), r); assert.match(r.body, /--r-xl/, "page uses the chat design tokens"); assert.match(r.body, /Back to chat/);
   r = res(); await route(req("POST", "/local/browser/api/eval", { js: "1" }), r); assert.equal(r.status, 404);
   assert.equal(await route(req("GET", "/local/other"), res()), false);
 });

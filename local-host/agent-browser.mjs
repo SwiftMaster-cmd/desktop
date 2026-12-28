@@ -81,6 +81,10 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
       }
       await pointer(Number(x), Number(y)); await settle(900); return where();
     },
+    // Press and hold (owner, Dec 28: Walmart's "PRESS & HOLD" check). down presses at x,y and keeps the button held until up.
+    async down({ x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [
+      { type: "pointerMove", x: Math.round(Number(x)), y: Math.round(Number(y)), origin: "viewport" }, { type: "pointerDown", button: 0 }] }] }); return { held: true }; },
+    async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(600); return where(); },
     async type({ text }) { await keys(String(text ?? "")); await settle(200); return { typed: String(text ?? "").length }; },
     async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k); await settle(key === "Enter" ? 1200 : 300); return where(); },
     async scroll({ dy = 600 }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: VIEW.width / 2, y: VIEW.height / 2, deltaX: 0, deltaY: Number(dy) }] }] }); await settle(400); return where(); },
