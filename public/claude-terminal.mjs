@@ -2248,7 +2248,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   }
 
   // ----- views: sandboxed live pages with the kit preloaded; they grow to fit what they show -----
-  const VIEW_VARS = ["--text", "--muted", "--canvas", "--aur1", "--aur2", "--aur3", "--aur4", "--aur-glow", "--ct-tile", "--ct-soft", "--ct-line", "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8"];
+  const VIEW_VARS = ["--text", "--muted", "--canvas", "--aur1", "--aur2", "--aur3", "--aur4", "--aur-glow", "--ct-tile", "--ct-soft", "--ct-line", "--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7", "--s8", ...["xs", "sm", "md", "lg", "xl", "pill"].map((n) => `--r-${n}`), ...["2xs", "xs", "sm", "md", "base", "lg", "xl", "2xl", "3xl"].map((n) => `--fs-${n}`)]; // design tokens (tokens.css) reach Kit views too
   const viewFrames = new Map();
   let liveViews = 0; // until when newly mounted views count as part of a live reply (autoplay allowed)
   function mountViews(root) {
