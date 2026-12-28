@@ -24,7 +24,7 @@ export async function readToken(home = HOME) {
 
 /** Minimal BiDi driver around one Firefox. All commands are serialized. */
 export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = process.env.FIREFOX_BIN || "firefox", log = () => {} } = {}) {
-  let proc = null, ws = null, ctx = null, seq = 0, chain = Promise.resolve();
+  let proc = null, ws = null, ctx = null, seq = 0, chain = Promise.resolve(), view = { ...VIEW }, dpr = 1;
   const pend = new Map();
   const send = (method, params = {}) => new Promise((ok, no) => {
     if (!ws || ws.readyState !== 1) return no(new Error("Browser is not connected."));
@@ -50,7 +50,7 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     await send("session.new", { capabilities: {} }).catch((e) => { if (!/session not created|already/i.test(e.message)) throw e; });
     const { contexts } = await send("browsingContext.getTree", {});
     ctx = contexts[0]?.context ?? (await send("browsingContext.create", { type: "tab" })).context;
-    await send("browsingContext.setViewport", { context: ctx, viewport: VIEW }).catch(() => {});
+    await send("browsingContext.setViewport", { context: ctx, viewport: view, devicePixelRatio: dpr }).catch(() => {});
   }
   const evalJs = async (expression) => (await send("script.evaluate", { expression, target: { context: ctx }, awaitPromise: true, resultOwnership: "none" })).result?.value;
   const where = async () => ({ url: await evalJs("location.href"), title: await evalJs("document.title") });
@@ -67,9 +67,22 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
       const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name || el.alt || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
       out.push({ tag: el.tagName.toLowerCase() + (el.type ? ':' + el.type : ''), label, x, y }); }
     return JSON.stringify(out.sort((a, b) => a.y - b.y || a.x - b.x).slice(0, 150)); })()`;
+  // Text fields on screen (CSS px), so the phone window opens its keyboard when the owner taps one.
+  const FIELDS_JS = `JSON.stringify([...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=image]):not([type=range]):not([type=color]):not([type=file]),textarea,[contenteditable=""],[contenteditable=true]')]
+    .map(el => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== 'hidden'
+      ? { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), kind: el.type === 'password' ? 'password' : el.type === 'email' ? 'email' : (el.type === 'tel' || el.inputMode === 'numeric' || el.autocomplete === 'one-time-code') ? 'tel' : 'text', on: el === document.activeElement } : null }).filter(Boolean).slice(0, 60))`;
   const ops = {
     async open({ url }) { const u = /^https?:\/\//i.test(url) ? url : `https://${url}`; await send("browsingContext.navigate", { context: ctx, url: u, wait: "complete" }).catch((e) => { if (!/timed out/.test(e.message)) throw e; }); await settle(); return where(); },
-    async shot() { const { data } = await send("browsingContext.captureScreenshot", { context: ctx, origin: "viewport" }); return { png: data, ...VIEW, ...(await where()) }; },
+    async shot({ jpeg } = {}) {
+      const { data } = await send("browsingContext.captureScreenshot", { context: ctx, origin: "viewport", ...(jpeg ? { format: { type: "image/jpeg", quality: 0.72 } } : {}) });
+      return { png: data, ...view, dpr, fields: JSON.parse((await evalJs(FIELDS_JS).catch(() => "")) || "[]"), ...(await where()) };
+    },
+    // The owner's phone window sizes the page to the phone (owner, Dec 28: "the screen is small"), so the page renders 1:1.
+    async fit({ width, height, scale }) {
+      const c = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || d));
+      view = { width: c(width, 320, 1280, VIEW.width), height: c(height, 400, 1400, VIEW.height) }; dpr = Math.min(3, Math.max(1, Number(scale) || 1));
+      await send("browsingContext.setViewport", { context: ctx, viewport: view, devicePixelRatio: dpr }); await settle(300); return { ...view, dpr };
+    },
     async text() { const t = await evalJs("document.body ? document.body.innerText : ''"); return { ...(await where()), text: String(t ?? "").replace(/\n{3,}/g, "\n\n").slice(0, 20000) }; },
     async links() { return { ...(await where()), links: JSON.parse((await evalJs(LINKS_JS)) || "[]").map((l, i) => ({ n: i + 1, ...l })) }; },
     async click({ n, x, y, text }) {
@@ -79,15 +92,15 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
         if (!hit) throw new Error(n != null ? `No element ${n} on screen (run links).` : `Nothing labelled "${text}" on screen.`);
         x = hit.x; y = hit.y;
       }
-      await pointer(Number(x), Number(y)); await settle(900); return where();
+      await pointer(Number(x), Number(y)); await settle(250); return where();
     },
     // Press and hold (owner, Dec 28: Walmart's "PRESS & HOLD" check). down presses at x,y and keeps the button held until up.
     async down({ x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [
       { type: "pointerMove", x: Math.round(Number(x)), y: Math.round(Number(y)), origin: "viewport" }, { type: "pointerDown", button: 0 }] }] }); return { held: true }; },
-    async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(600); return where(); },
-    async type({ text }) { await keys(String(text ?? "")); await settle(200); return { typed: String(text ?? "").length }; },
-    async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k); await settle(key === "Enter" ? 1200 : 300); return where(); },
-    async scroll({ dy = 600 }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: VIEW.width / 2, y: VIEW.height / 2, deltaX: 0, deltaY: Number(dy) }] }] }); await settle(400); return where(); },
+    async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(200); return where(); },
+    async type({ text }) { await keys(String(text ?? "")); await settle(20); return { typed: String(text ?? "").length }; },
+    async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k); await settle(key === "Enter" ? 500 : 80); return where(); },
+    async scroll({ dy = 600, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: 0, deltaY: Math.round(Number(dy)) }] }] }); await settle(150); return where(); },
     async back() { await send("browsingContext.traverseHistory", { context: ctx, delta: -1 }).catch(() => {}); await settle(1000); return where(); },
     async reload() { await send("browsingContext.reload", { context: ctx, wait: "complete" }).catch(() => {}); await settle(); return where(); },
     async url() { return where(); },

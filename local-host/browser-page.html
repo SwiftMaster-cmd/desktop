@@ -1,0 +1,90 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
+<title>Claude's browser</title>
+<script>try{const s=JSON.parse(localStorage.getItem('desktop.uiPreferences.v1')||'{}')||{};const p=['light','dark'].includes(s.theme)?s.theme:'system';const t=p==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;Object.assign(document.documentElement.dataset,{theme:t,accent:['forest','ocean','plum'].includes(s.accent)?s.accent:'forest'});document.documentElement.style.colorScheme=t}catch{}</script>
+<style>/*TOKENS*/
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--canvas);color:var(--text);font:var(--fs-base)/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;display:flex;flex-direction:column;position:fixed;inset:0}
+button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}button:active{transform:scale(.95)}
+.bar{flex:none;display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 6px) 10px 6px;background:var(--chrome);border-bottom:1px solid var(--border);z-index:3}
+.pill{height:34px;padding:0 12px 0 8px;border-radius:var(--r-pill);background:var(--surface);border:1px solid var(--border);display:inline-flex;align-items:center;gap:2px;font-size:var(--fs-md);font-weight:600;flex:none}
+.pill svg{width:18px;height:18px}
+.addr{flex:1;min-width:0;height:34px;display:flex;align-items:center;padding:0 12px;border-radius:var(--r-pill);background:var(--surface);border:1px solid var(--border)}
+.addr input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:var(--fs-md);color:var(--text);text-overflow:ellipsis}
+.icon{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}.icon svg{width:19px;height:19px}
+main{flex:1;position:relative;overflow:hidden;background:#fff}
+#stage{position:absolute;left:0;top:0;width:100%;transition:transform .2s}
+#shot{display:block;width:100%;height:auto;color:transparent;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+#dot{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#0003;border:2px solid #fffc;box-shadow:0 0 0 1px #0004;pointer-events:none;opacity:0;transform:scale(.6);transition:opacity .2s,transform .2s}
+#dot.on{opacity:1;transform:scale(1)}#dot.hold{opacity:1;animation:hold .9s ease-in-out infinite}@keyframes hold{50%{transform:scale(1.4)}}
+#status{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:6px 12px;border-radius:var(--r-pill);background:var(--chrome);color:var(--text);border:1px solid var(--border);font-size:var(--fs-xs);opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap;z-index:2}
+#status.on{opacity:1}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:4;padding:6px 10px calc(env(safe-area-inset-bottom) + 8px);background:var(--chrome);border-top:1px solid var(--border);transform:translateY(110%);transition:transform .2s}
+body.typing .dock{transform:none}body.typing .dock{padding-bottom:8px}
+.keys{display:flex;gap:6px;margin-bottom:6px}
+.keys button{height:32px;flex:1;border-radius:var(--r-pill);background:var(--surface);border:1px solid var(--border);color:var(--text);font-size:var(--fs-sm)}
+.keys .done{color:var(--on-action);background:var(--action);border-color:transparent;font-weight:600}
+.compose{display:flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:var(--r-xl);background:var(--surface);padding:3px 3px 3px 14px}
+.compose input{flex:1;min-width:0;border:0;background:none;outline:none;font-size:16px;color:var(--text);height:38px}
+.compose input::placeholder,.addr input::placeholder{color:var(--muted)}
+</style></head><body>
+<div class="bar"><button id="chat" class="pill" aria-label="Back to chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Chat</button>
+<label class="addr"><input id="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or enter address"></label>
+<button id="back" class="icon" aria-label="Page back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+<button id="reload" class="icon" aria-label="Reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></div>
+<main id="main"><div id="stage"><img id="shot" alt="" draggable="false"><div id="dot"></div></div><div id="status" class="on">Loading…</div></main>
+<div class="dock"><div class="keys"><button data-k="Tab">Next field</button><button data-k="Enter">Enter</button><button class="done" id="done">Done</button></div>
+<div class="compose"><input id="txt" type="text" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type here, it goes into the page"><button id="eye" class="icon" aria-label="Show what I type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+<script>
+const $=(i)=>document.getElementById(i),img=$('shot'),st=$('status'),dot=$('dot'),txt=$('txt'),main=$('main'),stage=$('stage');
+let view={w:0,h:0},fields=[],busy=0,timer=null,urlFocus=false,stTimer,gesture=null,sent='',tapY=0,lastFit='';
+const BS=String.fromCharCode(0xE003);
+const say=(t,ms=1800)=>{clearTimeout(stTimer);st.textContent=t;st.classList.toggle('on',!!t);if(t&&ms)stTimer=setTimeout(()=>st.classList.remove('on'),ms)};
+// One request at a time, in order (down must reach the page before up).
+let q=Promise.resolve();
+const post=(op,b={},then=true)=>(q=q.then(async()=>{busy++;try{const r=await fetch('/local/browser/api/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});const j=await r.json();if(j.error)say(j.error,4000)}catch{say('Browser not reachable',4000)}busy--;if(then)soon(60)}));
+const soon=(ms)=>{clearTimeout(timer);timer=setTimeout(refresh,ms)};
+let loading=false;
+async function refresh(){if(loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store'});if(r.ok){const b=await r.blob();const u=URL.createObjectURL(b);await new Promise(ok=>{img.onload=img.onerror=ok;img.src=u});URL.revokeObjectURL(u);
+ const v=(r.headers.get('x-view')||'0x0').split('x');view={w:+v[0],h:+v[1]};try{fields=JSON.parse(decodeURIComponent(r.headers.get('x-fields')||'[]'))}catch{fields=[]}
+ if(!urlFocus)$('url').value=decodeURI(r.headers.get('x-page-url')||'').replace('https://','').replace('http://','');if(st.textContent==='Loading…')say('')}
+ else{const j=await r.json().catch(()=>({}));say(j.error||'Browser off',4000)}}catch{say('Browser not reachable',4000)}loading=false;clearTimeout(timer);timer=setTimeout(refresh,gesture?250:busy?300:document.body.classList.contains('typing')?700:1000)}
+// Size the page to this phone so it renders 1:1 and crisp.
+function fit(){if(document.body.classList.contains('typing'))return;const w=main.clientWidth,h=main.clientHeight,s=Math.min(2,window.devicePixelRatio||1),k=w+'x'+h+'x'+s;if(!w||!h||k===lastFit)return;lastFit=k;post('fit',{width:w,height:h,scale:s})}
+const pt=(e)=>{const r=img.getBoundingClientRect(),k=(view.w||img.naturalWidth)/r.width;return{x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k,lx:e.clientX-r.left,ly:e.clientY-r.top}};
+const fieldAt=(p)=>fields.find(f=>p.x>=f.x-4&&p.x<=f.x+f.w+4&&p.y>=f.y-4&&p.y<=f.y+f.h+4);
+// Gestures: tap = click (opens the keyboard on a text field), hold = press and hold, swipe = scroll.
+img.addEventListener('contextmenu',e=>e.preventDefault());
+img.addEventListener('pointerdown',(e)=>{e.preventDefault();if(!img.naturalWidth)return;img.setPointerCapture?.(e.pointerId);const p=pt(e);
+ gesture={p,y0:e.clientY,x0:e.clientX,last:e.clientY,mode:'tap',acc:0,t:setTimeout(()=>{if(gesture&&gesture.mode==='tap'){gesture.mode='hold';dot.className='hold';say('Holding… let go to release',0);post('down',{x:p.x,y:p.y},false)}},300)};
+ dot.style.left=p.lx+'px';dot.style.top=p.ly+'px';dot.className='on'});
+img.addEventListener('pointermove',(e)=>{const g=gesture;if(!g)return;if(g.mode==='tap'&&Math.hypot(e.clientX-g.x0,e.clientY-g.y0)>10){g.mode='swipe';clearTimeout(g.t);dot.className=''}
+ if(g.mode==='swipe'){const k=(view.w||img.naturalWidth)/img.getBoundingClientRect().width;g.acc+=(g.last-e.clientY)*k;g.last=e.clientY;stage.style.transform='translateY('+(e.clientY-g.y0)+'px)';
+  if(!g.sending&&Math.abs(g.acc)>40){g.sending=true;const dy=g.acc;g.acc=0;post('scroll',{dy,x:g.p.x,y:g.p.y},false).then(()=>{g.sending=false;refresh().then(()=>{if(gesture===g){g.y0=g.last;stage.style.transform=''}})})}}});
+function end(e,cancel){const g=gesture;if(!g)return;gesture=null;clearTimeout(g.t);
+ if(g.mode==='hold'){dot.className='';say('Released');post('up')}
+ else if(g.mode==='swipe'){if(Math.abs(g.acc)>2)post('scroll',{dy:g.acc,x:g.p.x,y:g.p.y});else soon(60);setTimeout(()=>stage.style.transform='',250)}
+ else if(!cancel){setTimeout(()=>dot.className='',250);const f=fieldAt(g.p);tapY=g.p.ly;post('click',{x:g.p.x,y:g.p.y});if(f)openKeys(f);else closeKeys()}}
+img.addEventListener('pointerup',(e)=>end(e,false));img.addEventListener('pointercancel',(e)=>end(e,true));
+// Typing mirrors into the page as you type; Done puts the keyboard away.
+function openKeys(f){sent='';txt.value='';txt.type=f.kind==='password'?'password':'text';txt.inputMode=f.kind==='email'?'email':f.kind==='tel'?'numeric':'text';txt.autocomplete=f.kind==='tel'?'one-time-code':'off';
+ txt.placeholder=f.kind==='password'?'Password, goes straight into the page':'Type here, it goes into the page';document.body.classList.add('typing');txt.focus({preventScroll:true});lift()}
+function closeKeys(){if(document.body.classList.contains('typing')){txt.blur()}}
+txt.addEventListener('blur',()=>{setTimeout(()=>{if(document.activeElement!==txt){document.body.classList.remove('typing');stage.style.transform='';sent='';txt.value=''}},50)});
+txt.addEventListener('input',()=>{const v=txt.value;let i=0;while(i<v.length&&i<sent.length&&v[i]===sent[i])i++;const out=BS.repeat(sent.length-i)+v.slice(i);sent=v;if(out)post('type',{text:out},false).then(()=>soon(150))});
+txt.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();post('key',{key:'Enter'});txt.blur()}});
+document.querySelectorAll('[data-k]').forEach(b=>{b.addEventListener('pointerdown',e=>e.preventDefault());b.onclick=()=>{post('key',{key:b.dataset.k});if(b.dataset.k==='Tab'){sent='';txt.value=''}else txt.blur()}});
+$('done').addEventListener('pointerdown',e=>e.preventDefault());$('done').onclick=()=>txt.blur();
+$('eye').addEventListener('pointerdown',e=>e.preventDefault());$('eye').onclick=()=>{txt.type=txt.type==='password'?'text':'password'};
+// Keep the tapped field above the keyboard.
+function lift(){const vv=window.visualViewport;if(!vv||!document.body.classList.contains('typing'))return;const dock=document.querySelector('.dock');dock.style.bottom=Math.max(0,innerHeight-vv.height-vv.offsetTop)+'px';
+ const room=vv.height-main.offsetTop-dock.offsetHeight-12;stage.style.transform='translateY('+(-Math.max(0,tapY+40-room))+'px)'}
+window.visualViewport?.addEventListener('resize',()=>{lift();if(!document.body.classList.contains('typing'))document.querySelector('.dock').style.bottom='0px'});
+$('reload').onclick=()=>post('reload');$('back').onclick=()=>post('back');
+$('chat').onclick=()=>{if(history.length>1)history.back();else{window.close();setTimeout(()=>location.href='/',150)}};
+$('url').addEventListener('focus',()=>{urlFocus=true;$('url').select()});$('url').addEventListener('blur',()=>urlFocus=false);
+$('url').addEventListener('keydown',e=>{if(e.key==='Enter'){const u=$('url').value.trim();if(u){$('url').blur();post('open',{url:(!u.includes('.')||u.includes(' '))?'https://duckduckgo.com/?q='+encodeURIComponent(u):u})}}});
+window.addEventListener('resize',()=>{clearTimeout(window.fitT);window.fitT=setTimeout(fit,300)});
+fit();const o=new URLSearchParams(location.search).get('open');if(o){history.replaceState(null,'',location.pathname);post('open',{url:o})}else refresh();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+</script></body></html>
