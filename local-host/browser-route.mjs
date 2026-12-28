@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { command as defaultCommand } from "./agent-browser.mjs";
 
-const OPS = new Set(["open", "click", "down", "up", "type", "key", "scroll", "back", "reload", "fit"]);
+const OPS = new Set(["open", "click", "down", "up", "type", "fill", "key", "scroll", "back", "reload", "fit"]);
 
 export function createBrowserRoute({ accessCheck, command = defaultCommand } = {}) {
   let latest = { url: "", title: "", width: 0, height: 0, fields: [], at: 0 };
@@ -54,7 +54,7 @@ export function createBrowserRoute({ accessCheck, command = defaultCommand } = {
       if (m && req.method === "POST" && OPS.has(m[1])) {
         let body = ""; for await (const c of req) { body += c; if (body.length > 20000) return json(res, 413, { error: "Too large." }), true; }
         let args = {}; try { args = body ? JSON.parse(body) : {}; } catch { return json(res, 400, { error: "Send JSON." }), true; }
-        const allowed = { open: ["url"], click: ["x", "y", "n", "text"], down: ["x", "y"], up: [], type: ["text"], key: ["key"], scroll: ["dy", "dx", "x", "y"], fit: ["width", "height", "scale"], back: [], reload: [] }[m[1]];
+        const allowed = { open: ["url"], click: ["x", "y", "n", "text"], down: ["x", "y"], up: [], type: ["text"], fill: ["value", "hint"], key: ["key"], scroll: ["dy", "dx", "x", "y"], fit: ["width", "height", "scale"], back: [], reload: [] }[m[1]];
         const clean = Object.fromEntries(allowed.filter((k) => args[k] != null).map((k) => [k, args[k]]));
         const out = await command(m[1], clean);
         return json(res, out.ok ? 200 : 502, out.ok ? { ok: true, url: out.url, title: out.title } : { error: out.error }), true;

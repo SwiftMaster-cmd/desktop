@@ -116,6 +116,18 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
       { type: "pointerMove", x: Math.round(Number(x)), y: Math.round(Number(y)), origin: "viewport" }, { type: "pointerDown", button: 0 }] }] }); return { held: true }; },
     async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(200); return where(); },
     async type({ text }) { await keys(String(text ?? ""), await typingContext()); await settle(20); return { typed: String(text ?? "").length }; },
+    // Fill a field by hint even when it's inside a payment iframe and a click won't focus it (owner Dec 28: Amazon CVV).
+    // Uses the native value setter + input/change events so React-controlled inputs register it. Never logs the value.
+    async fill({ value, hint = "" }) {
+      const v = JSON.stringify(String(value ?? "")), h = JSON.stringify(String(hint).toLowerCase());
+      const js = `(() => { const h = ${h}; const score = (el) => { const s = ((el.name||'')+(el.id||'')+(el.getAttribute('aria-label')||'')+(el.placeholder||'')).toLowerCase();
+        if (h && s.includes(h)) return 3; if (/cvv|cvc|security|securitycode|csc/.test(s)) return 2; if (el.maxLength>=3 && el.maxLength<=4) return 1; return 0; };
+        let best=null, bs=0; for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')) { const r=el.getBoundingClientRect(); if (r.width<2||r.height<2) continue; const sc=score(el); if (sc>bs) { bs=sc; best=el; } }
+        if (!best || !bs) return 'none'; best.focus(); const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(best, ${v});
+        best.dispatchEvent(new Event('input',{bubbles:true})); best.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'; })()`;
+      for (const c of await allContexts()) { const r = await evalJs(js, c).catch(() => null); if (r === "ok") { await settle(150); return { filled: true }; } }
+      throw new Error("No matching field found to fill.");
+    },
     async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k, await typingContext()); await settle(key === "Enter" ? 500 : 80); return where(); },
     async scroll({ dy = 600, dx = 0, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: Math.round(Number(dx) || 0), deltaY: Math.round(Number(dy)) }] }] }); await settle(60); return where(); },
     async back() { await send("browsingContext.traverseHistory", { context: ctx, delta: -1 }).catch(() => {}); await settle(1000); return where(); },
