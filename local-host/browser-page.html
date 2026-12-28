@@ -45,10 +45,12 @@ let q=Promise.resolve();
 const post=(op,b={},then=true)=>(q=q.then(async()=>{busy++;try{const r=await fetch('/local/browser/api/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});const j=await r.json();if(j.error)say(j.error,4000)}catch{say('Browser not reachable',4000)}busy--;if(then)soon(60)}));
 const soon=(ms)=>{clearTimeout(timer);timer=setTimeout(refresh,ms)};
 let loading=false;
-async function refresh(){if(loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store'});if(r.ok){const b=await r.blob();const u=URL.createObjectURL(b);await new Promise(ok=>{img.onload=img.onerror=ok;img.src=u});URL.revokeObjectURL(u);
+let frame='';
+async function refresh(){if(loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store',headers:frame?{'x-have':frame}:{}});
+ if(r.status===204){}else if(r.ok){const b=await r.blob();const u=URL.createObjectURL(b);await new Promise(ok=>{img.onload=img.onerror=ok;img.src=u});URL.revokeObjectURL(u);frame=r.headers.get('x-frame')||'';
  const v=(r.headers.get('x-view')||'0x0').split('x');view={w:+v[0],h:+v[1]};try{fields=JSON.parse(decodeURIComponent(r.headers.get('x-fields')||'[]'))}catch{fields=[]}
- if(!urlFocus)$('url').value=decodeURI(r.headers.get('x-page-url')||'').replace('https://','').replace('http://','');if(st.textContent==='Loading…')say('')}
- else{const j=await r.json().catch(()=>({}));say(j.error||'Browser off',4000)}}catch{say('Browser not reachable',4000)}loading=false;clearTimeout(timer);timer=setTimeout(refresh,gesture?250:busy?300:document.body.classList.contains('typing')?700:1000)}
+ if(!urlFocus)$('url').value=decodeURI(r.headers.get('x-page-url')||'').replace('https://','').replace('http://','');if(!gesture)stage.style.transform=document.body.classList.contains('typing')?stage.style.transform:''}
+ else{const j=await r.json().catch(()=>({}));say(j.error||'Browser off',4000)}if(st.textContent==='Loading…'&&img.naturalWidth)say('')}catch{say('Browser not reachable',4000)}loading=false;clearTimeout(timer);timer=setTimeout(refresh,gesture||busy?90:200)}
 // Size the page to this phone so it renders 1:1 and crisp.
 function fit(){if(document.body.classList.contains('typing'))return;const w=main.clientWidth,h=main.clientHeight,s=Math.min(2,window.devicePixelRatio||1),k=w+'x'+h+'x'+s;if(!w||!h||k===lastFit)return;lastFit=k;post('fit',{width:w,height:h,scale:s})}
 const pt=(e)=>{const r=img.getBoundingClientRect(),k=(view.w||img.naturalWidth)/r.width;return{x:(e.clientX-r.left)*k,y:(e.clientY-r.top)*k,lx:e.clientX-r.left,ly:e.clientY-r.top}};

@@ -2,6 +2,7 @@
 // the phone. Live screenshot, tap to click, type into the focused field. Owner-only (same guard as Codex). What is typed is sent
 // straight to the page and never logged or kept.
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { command as defaultCommand } from "./agent-browser.mjs";
 
 const OPS = new Set(["open", "click", "down", "up", "type", "key", "scroll", "back", "reload", "fit"]);
@@ -21,8 +22,11 @@ export function createBrowserRoute({ accessCheck, command = defaultCommand } = {
       if (p === "/local/browser/api/shot" && req.method === "GET") {
         const out = await command("shot", { jpeg: true });
         if (!out.ok) return json(res, 502, { error: out.error }), true;
+        // Only send the picture when it changed (owner, Dec 28: "slow and laggy"): the phone asks every ~200ms with what it has.
+        const tag = createHash("sha1").update(out.png).update(JSON.stringify(out.fields ?? [])).update(out.url ?? "").digest("base64url").slice(0, 20);
+        if (req.headers["x-have"] === tag) { res.writeHead(204, { "cache-control": "no-store" }); res.end(); return true; }
         res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store", "x-page-url": encodeURI(out.url ?? ""), "x-page-title": encodeURIComponent(out.title ?? ""),
-          "x-view": `${out.width ?? 0}x${out.height ?? 0}`, "x-fields": encodeURIComponent(JSON.stringify(out.fields ?? [])) });
+          "x-frame": tag, "x-view": `${out.width ?? 0}x${out.height ?? 0}`, "x-fields": encodeURIComponent(JSON.stringify(out.fields ?? [])) });
         res.end(Buffer.from(out.png, "base64")); return true;
       }
       const m = /^\/local\/browser\/api\/([a-z]+)$/.exec(p);

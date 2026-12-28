@@ -74,7 +74,7 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
   const ops = {
     async open({ url }) { const u = /^https?:\/\//i.test(url) ? url : `https://${url}`; await send("browsingContext.navigate", { context: ctx, url: u, wait: "complete" }).catch((e) => { if (!/timed out/.test(e.message)) throw e; }); await settle(); return where(); },
     async shot({ jpeg } = {}) {
-      const { data } = await send("browsingContext.captureScreenshot", { context: ctx, origin: "viewport", ...(jpeg ? { format: { type: "image/jpeg", quality: 0.72 } } : {}) });
+      const { data } = await send("browsingContext.captureScreenshot", { context: ctx, origin: "viewport", ...(jpeg ? { format: { type: "image/jpeg", quality: 0.62 } } : {}) });
       return { png: data, ...view, dpr, fields: JSON.parse((await evalJs(FIELDS_JS).catch(() => "")) || "[]"), ...(await where()) };
     },
     // The owner's phone window sizes the page to the phone (owner, Dec 28: "the screen is small"), so the page renders 1:1.
