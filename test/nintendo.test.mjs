@@ -121,3 +121,11 @@ test("HTTP routes: owner check, no secrets in any response", async (t) => {
   assert.equal(JSON.parse(play.text).titles[0].name, "The Legend of Zelda: Tears of the Kingdom");
   assert.equal((await call("POST", "/local/nintendo/disconnect")).code, 200); assert.equal(JSON.parse((await call("GET", "/local/nintendo/status")).text).connected, false);
 });
+
+test("opening sign-in twice (app + Safari) doesn't orphan the first link; a quick reopen reuses the same sign-in", async (t) => {
+  const dirs = await tmp(t), m = mockNintendo(); let clock = Date.now();
+  const nin = createNintendo({ ...dirs, fetchImpl: m.fetchImpl, now: () => clock }); t.after(() => nin.close());
+  const first = (await nin.startLogin()).url; assert.equal((await nin.startLogin()).url, first);
+  clock += 8 * 60e3; const second = (await nin.startLogin()).url; assert.notEqual(second, first);
+  const r = await nin.finishLogin(callbackFor(new URL(first).searchParams.get("state"))); assert.equal(r.ok, true, r.error);
+});

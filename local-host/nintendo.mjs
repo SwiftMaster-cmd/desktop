@@ -141,12 +141,20 @@ export function createNintendo({ dataDir, vaultDir = join(homedir(), "Vault"), f
   const readState = async () => { try { return JSON.parse(await readFile(stateFile, "utf8")); } catch { return {}; } };
   const writeState = async (s) => { await mkdir(dir, { recursive: true, mode: 0o700 }); await writeFile(stateFile + ".new", JSON.stringify(s)); await rename(stateFile + ".new", stateFile); };
 
-  async function startLogin() { const l = newLogin(); const sec = await box.read(); await box.write({ ...sec, pending: { verifier: l.verifier, state: l.state, at: now() } }); return { url: l.url }; }
+  // Recent sign-ins are kept (by state) so opening the page twice, or in Safari and the app, never orphans the copied link.
+  const livePendings = (sec) => [...(sec.pendings || []), ...(sec.pending ? [sec.pending] : [])].filter((x) => x && now() - x.at <= PENDING_MS);
+  async function startLogin() {
+    const sec = await box.read(), live = livePendings(sec), last = live.at(-1);
+    if (last?.url && now() - last.at < PENDING_MS / 2) return { url: last.url };
+    const l = newLogin(); const { pending, ...rest } = sec;
+    await box.write({ ...rest, pendings: [...live, { verifier: l.verifier, state: l.state, url: l.url, at: now() }].slice(-5) }); return { url: l.url };
+  }
   async function finishLogin(callbackUrl) {
     const cb = parseCallback(callbackUrl); if (!cb) return { ok: false, error: "That link has no sign-in code. Copy the address of the \"Select this account\" button." };
-    const sec = await box.read(), p = sec.pending;
-    if (!p || now() - p.at > PENDING_MS) return { ok: false, error: "That sign-in expired. Start again." };
-    if (cb.state && p.state && cb.state !== p.state) return { ok: false, error: "That link belongs to a different sign-in. Start again." };
+    const sec = await box.read(), live = livePendings(sec);
+    if (!live.length) return { ok: false, error: "That sign-in expired. Start again." };
+    const p = cb.state ? live.find((x) => x.state === cb.state) : live.at(-1);
+    if (!p) return { ok: false, error: "That link belongs to a different sign-in. Start again." };
     let token; try { token = await nin.sessionToken(cb.code, p.verifier); } catch (e) { return { ok: false, error: e.kind === "auth" ? "Nintendo didn't accept that code (it works once and expires fast). Start again." : "Nintendo didn't answer. Try again in a minute." }; }
     await box.write({ sessionToken: token, linkedAt: new Date(now()).toISOString() }); access = null;
     await writeState({ ...(await readState()), needsSignIn: false, backoffUntil: 0, failures: 0 });
