@@ -35,7 +35,8 @@ test("track writes compact JSONL lines with no secrets", () => {
   const e = JSON.parse(lines[0]);
   assert.deepEqual(Object.keys(e).sort(), ["e", "m", "ms", "r", "s", "t"]);
   assert.equal(e.r, "/local/claude/sessions/:id"); assert.equal(e.e, "RangeError"); assert.equal(e.s, 500);
-  for (const bad of ["hello", "secret", "sid=", "Bearer", "42", "abc123"]) assert.ok(!text.includes(bad), bad);
+  // Not a bare "42": the line's own timestamp/duration can contain it, which made this test flaky.
+  for (const bad of ["hello", "secret", "sid=", "Bearer", "$42", "42.10", "abc123"]) assert.ok(!text.includes(bad), bad);
   rmSync(dir, { recursive: true });
 });
 
