@@ -8,6 +8,7 @@ import { command as defaultCommand } from "./agent-browser.mjs";
 const OPS = new Set(["open", "click", "down", "up", "type", "key", "scroll", "back", "reload", "fit"]);
 
 export function createBrowserRoute({ accessCheck, command = defaultCommand } = {}) {
+  let latest = { url: "", title: "", width: 0, height: 0, fields: [], at: 0 };
   const json = (res, s, v) => { res.writeHead(s, { "content-type": "application/json", "cache-control": "private, no-store" }); res.end(JSON.stringify(v)); };
   return async function browserRoute(req, res) {
     const url = new URL(req.url, "http://local");
@@ -19,6 +20,26 @@ export function createBrowserRoute({ accessCheck, command = defaultCommand } = {
       res.end(PAGE); return true;
     }
     try {
+      // Live view (owner, Dec 28: "fluid, ms not seconds"): one long response that pushes a new JPEG the moment the page changes
+      // (multipart/x-mixed-replace, which an <img> plays natively). Page details ride along in /api/state.
+      if (p === "/local/browser/api/stream" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "multipart/x-mixed-replace; boundary=frame", "cache-control": "no-store", "x-accel-buffering": "no", connection: "keep-alive" });
+        let open = true, last = ""; const until = Date.now() + 15 * 60e3;
+        req.on("close", () => { open = false; }); res.on("close", () => { open = false; });
+        while (open && Date.now() < until) {
+          const t0 = Date.now();
+          const out = await command("shot", { jpeg: true }).catch(() => null);
+          if (out?.ok) {
+            latest = { url: out.url ?? "", title: out.title ?? "", width: out.width, height: out.height, fields: out.fields ?? [], at: Date.now() };
+            const tag = createHash("sha1").update(out.png).digest("base64url");
+            if (tag !== last) { last = tag; const buf = Buffer.from(out.png, "base64");
+              res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`); res.write(buf); res.write("\r\n"); }
+          }
+          await new Promise((r) => setTimeout(r, Math.max(15, 70 - (Date.now() - t0))));
+        }
+        res.end(); return true;
+      }
+      if (p === "/local/browser/api/state" && req.method === "GET") return json(res, 200, latest), true;
       if (p === "/local/browser/api/shot" && req.method === "GET") {
         const out = await command("shot", { jpeg: true });
         if (!out.ok) return json(res, 502, { error: out.error }), true;
@@ -33,7 +54,7 @@ export function createBrowserRoute({ accessCheck, command = defaultCommand } = {
       if (m && req.method === "POST" && OPS.has(m[1])) {
         let body = ""; for await (const c of req) { body += c; if (body.length > 20000) return json(res, 413, { error: "Too large." }), true; }
         let args = {}; try { args = body ? JSON.parse(body) : {}; } catch { return json(res, 400, { error: "Send JSON." }), true; }
-        const allowed = { open: ["url"], click: ["x", "y", "n", "text"], down: ["x", "y"], up: [], type: ["text"], key: ["key"], scroll: ["dy", "x", "y"], fit: ["width", "height", "scale"], back: [], reload: [] }[m[1]];
+        const allowed = { open: ["url"], click: ["x", "y", "n", "text"], down: ["x", "y"], up: [], type: ["text"], key: ["key"], scroll: ["dy", "dx", "x", "y"], fit: ["width", "height", "scale"], back: [], reload: [] }[m[1]];
         const clean = Object.fromEntries(allowed.filter((k) => args[k] != null).map((k) => [k, args[k]]));
         const out = await command(m[1], clean);
         return json(res, out.ok ? 200 : 502, out.ok ? { ok: true, url: out.url, title: out.title } : { error: out.error }), true;

@@ -77,7 +77,8 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
   // Text fields on screen (CSS px), so the phone window opens its keyboard when the owner taps one.
   const FIELDS_JS = `JSON.stringify([...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=image]):not([type=range]):not([type=color]):not([type=file]),textarea,[contenteditable=""],[contenteditable=true]')]
     .map(el => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== 'hidden'
-      ? { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), kind: el.type === 'password' ? 'password' : el.type === 'email' ? 'email' : (el.type === 'tel' || el.inputMode === 'numeric' || el.autocomplete === 'one-time-code') ? 'tel' : 'text', on: el === document.activeElement } : null }).filter(Boolean).slice(0, 60))`;
+      ? { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), kind: el.type === 'password' ? 'password' : el.type === 'email' ? 'email' : (el.type === 'tel' || el.inputMode === 'numeric' || el.autocomplete === 'one-time-code') ? 'tel' : 'text', on: el === document.activeElement } : null }).filter(Boolean).concat([...document.querySelectorAll('iframe')].map(el => { const r = el.getBoundingClientRect();
+      return r.width >= 30 && r.height >= 20 && r.height <= 160 && r.bottom > 0 && r.top < innerHeight ? { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), kind: 'text', frame: true } : null }).filter(Boolean)).slice(0, 60))`;
   const ops = {
     async open({ url }) { const u = /^https?:\/\//i.test(url) ? url : `https://${url}`; await send("browsingContext.navigate", { context: ctx, url: u, wait: "complete" }).catch((e) => { if (!/timed out/.test(e.message)) throw e; }); await settle(); return where(); },
     async shot({ jpeg } = {}) {
@@ -107,7 +108,7 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(200); return where(); },
     async type({ text }) { await keys(String(text ?? "")); await settle(20); return { typed: String(text ?? "").length }; },
     async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k); await settle(key === "Enter" ? 500 : 80); return where(); },
-    async scroll({ dy = 600, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: 0, deltaY: Math.round(Number(dy)) }] }] }); await settle(150); return where(); },
+    async scroll({ dy = 600, dx = 0, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: Math.round(Number(dx) || 0), deltaY: Math.round(Number(dy)) }] }] }); await settle(60); return where(); },
     async back() { await send("browsingContext.traverseHistory", { context: ctx, delta: -1 }).catch(() => {}); await settle(1000); return where(); },
     async reload() { await send("browsingContext.reload", { context: ctx, wait: "complete" }).catch(() => {}); await settle(); return where(); },
     async url() { return where(); },

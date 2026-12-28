@@ -33,7 +33,7 @@ body.typing .dock{transform:none}body.typing .dock{padding-bottom:8px}
 </style></head><body>
 <div class="bar"><button id="chat" class="pill" aria-label="Back to chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Chat</button>
 <label class="addr"><input id="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or enter address"></label>
-<button id="back" class="icon" aria-label="Page back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+<button id="kbd" class="icon" aria-label="Keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button><button id="back" class="icon" aria-label="Page back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
 <button id="reload" class="icon" aria-label="Reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></div>
 <main id="main"><div id="stage"><img id="shot" alt="" draggable="false"><div id="dot"></div></div><div id="status" class="on">Loading…</div><div id="start"><div class="st-title">Where to?</div><div class="st-row"><button data-go="https://www.amazon.com">Amazon</button><button data-go="https://www.google.com">Google</button><button data-go="https://duckduckgo.com">Search</button></div></div></main>
 <div class="dock"><div class="keys"><button data-k="Tab">Next field</button><button data-k="Enter">Enter</button><button class="done" id="done">Done</button></div>
@@ -48,8 +48,16 @@ let q=Promise.resolve();
 const post=(op,b={},then=true)=>(q=q.then(async()=>{busy++;try{const r=await fetch('/local/browser/api/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});const j=await r.json();if(j.error)say(j.error,4000)}catch{say('Browser not reachable',4000)}busy--;if(then)soon(60)}));
 const soon=(ms)=>{clearTimeout(timer);timer=setTimeout(refresh,ms)};
 let loading=false;
-let frame='';
-async function refresh(){if(loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store',headers:frame?{'x-have':frame}:{}});
+let frame='',streaming=false,canStream=true,streamT,pollT;
+const typing=()=>document.body.classList.contains('typing');
+function applyState(j){if(j.width){view={w:j.width,h:j.height}}fields=j.fields||[];if(view.w&&Math.abs(view.w-main.clientWidth)>2&&!typing()){lastFit='';fit()}
+ const pu=j.url||'';document.body.classList.toggle('blank',(pu===''||pu==='about:blank')&&!!j.at);if(!urlFocus)$('url').value=pu.replace('https://','').replace('http://','');if(st.textContent==='Loading…'&&img.naturalWidth)say('')}
+async function poll(){clearTimeout(pollT);if(!streaming||document.hidden)return;try{const r=await fetch('/local/browser/api/state',{cache:'no-store'});if(r.ok)applyState(await r.json())}catch{}pollT=setTimeout(poll,300)}
+// Live stream of frames; falls back to fetching pictures if this browser can't play it.
+function startStream(){if(!canStream){refresh();return}streaming=true;clearTimeout(timer);img.onload=null;img.onerror=null;img.src='/local/browser/api/stream?t='+Date.now();poll();
+ clearTimeout(streamT);streamT=setTimeout(startStream,10*60e3);setTimeout(()=>{if(streaming&&!img.naturalWidth){canStream=false;streaming=false;img.removeAttribute('src');refresh()}},4000)}
+function stopStream(){streaming=false;clearTimeout(streamT);clearTimeout(pollT);if(canStream)img.removeAttribute('src')}
+async function refresh(){if(streaming||loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store',headers:frame?{'x-have':frame}:{}});
  if(r.status===204){}else if(r.ok){const b=await r.blob();const u=URL.createObjectURL(b);await new Promise(ok=>{img.onload=img.onerror=ok;img.src=u});URL.revokeObjectURL(u);frame=r.headers.get('x-frame')||'';
  const v=(r.headers.get('x-view')||'0x0').split('x');view={w:+v[0],h:+v[1]};try{fields=JSON.parse(decodeURIComponent(r.headers.get('x-fields')||'[]'))}catch{fields=[]}
  if(view.w&&Math.abs(view.w-main.clientWidth)>2&&!document.body.classList.contains('typing')){lastFit='';fit()}
@@ -65,11 +73,11 @@ img.addEventListener('pointerdown',(e)=>{e.preventDefault();if(!img.naturalWidth
  gesture={p,y0:e.clientY,x0:e.clientX,last:e.clientY,mode:'tap',acc:0,t:setTimeout(()=>{if(gesture&&gesture.mode==='tap'){gesture.mode='hold';dot.className='hold';say('Holding… let go to release',0);post('down',{x:p.x,y:p.y},false)}},300)};
  dot.style.left=p.lx+'px';dot.style.top=p.ly+'px';dot.className='on'});
 img.addEventListener('pointermove',(e)=>{const g=gesture;if(!g)return;if(g.mode==='tap'&&Math.hypot(e.clientX-g.x0,e.clientY-g.y0)>10){g.mode='swipe';clearTimeout(g.t);dot.className=''}
- if(g.mode==='swipe'){const k=(view.w||img.naturalWidth)/img.getBoundingClientRect().width;g.acc+=(g.last-e.clientY)*k;g.last=e.clientY;stage.style.transform='translateY('+(e.clientY-g.y0)+'px)';
-  if(!g.sending&&Math.abs(g.acc)>40){g.sending=true;const dy=g.acc;g.acc=0;post('scroll',{dy,x:g.p.x,y:g.p.y},false).then(()=>{g.sending=false;refresh().then(()=>{if(gesture===g){g.y0=g.last;stage.style.transform=''}})})}}});
+ if(g.mode==='swipe'){const k=(view.w||img.naturalWidth)/img.getBoundingClientRect().width;g.dx=e.clientX-g.x0;g.dy=e.clientY-g.y0;stage.style.transform='translate('+g.dx+'px,'+g.dy+'px)';
+}});
 function end(e,cancel){const g=gesture;if(!g)return;gesture=null;clearTimeout(g.t);
  if(g.mode==='hold'){dot.className='';say('Released');post('up')}
- else if(g.mode==='swipe'){if(Math.abs(g.acc)>2)post('scroll',{dy:g.acc,x:g.p.x,y:g.p.y});else soon(60);setTimeout(()=>stage.style.transform='',250)}
+ else if(g.mode==='swipe'){const k=(view.w||img.naturalWidth)/img.getBoundingClientRect().width;post('scroll',{dy:-(g.dy||0)*k,dx:-(g.dx||0)*k,x:g.p.x,y:g.p.y}).then(()=>setTimeout(()=>{if(!gesture)stage.style.transform=''},streaming?150:250))}
  else if(!cancel){setTimeout(()=>dot.className='',250);const f=fieldAt(g.p);tapY=g.p.ly;post('click',{x:g.p.x,y:g.p.y});if(f)openKeys(f);else closeKeys()}}
 img.addEventListener('pointerup',(e)=>end(e,false));img.addEventListener('pointercancel',(e)=>end(e,true));
 // Typing mirrors into the page as you type; Done puts the keyboard away.
@@ -92,6 +100,7 @@ $('url').addEventListener('focus',()=>{urlFocus=true;$('url').select()});$('url'
 $('url').addEventListener('keydown',e=>{if(e.key==='Enter'){const u=$('url').value.trim();if(u){$('url').blur();post('open',{url:(!u.includes('.')||u.includes(' '))?'https://duckduckgo.com/?q='+encodeURIComponent(u):u})}}});
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{document.body.classList.remove('blank');say('Opening…');post('open',{url:b.dataset.go})});
 window.addEventListener('resize',()=>{clearTimeout(window.fitT);window.fitT=setTimeout(fit,300)});
-fit();const o=new URLSearchParams(location.search).get('open');if(o){history.replaceState(null,'',location.pathname);post('open',{url:o})}else refresh();
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+fit();const o=new URLSearchParams(location.search).get('open');if(o){history.replaceState(null,'',location.pathname);post('open',{url:o})}startStream();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopStream();else startStream()});
+$('kbd').addEventListener('pointerdown',e=>e.preventDefault());$('kbd').onclick=()=>{if(typing()){txt.blur();return}tapY=main.clientHeight/2;openKeys({kind:'text'})};
 </script></body></html>
