@@ -24,7 +24,7 @@ def check_binding(status,config):
     if status.get('hub') and status['hub']['id']!=config['hubId']:raise HubError('Another laptop owns this account hub.')
 class Hub:
     def __init__(self,config,path,client_factory=onepay.Client,collect=metrics.collect):
-        self.config=config;self.path=path;self.immich_path=pathlib.Path(path).with_name('immich-key.json');self.next_immich=0;self.photo_report=None;self.client_factory=client_factory;self.collect=collect
+        self.config=config;self.path=path;self.immich_path=pathlib.Path(path).with_name('immich-key.json');self.next_immich=0;self.photo_report=None;self.client_factory=client_factory;self.onepay_client=None;self.collect=collect
         self.lock=threading.RLock();self.wake=threading.Event();self.stop=threading.Event();self.client=None;self.previous_cpu=None
         self.busy=False;self.force_onepay=True;self.force_system=True;self.onepay_done=None;self.next_onepay=0;self.last_onepay_request=None;self.last_legacy_request=None;self.login_process=None
         self.nonce=secrets.token_urlsafe(32);self.state={'startedAt':stamp(),'firebase':{'state':'starting','lastSuccessAt':None},'sources':[], 'authorization':{'state':'idle'}}
@@ -55,6 +55,7 @@ class Hub:
                 if self.busy or self.login_process and self.login_process.poll() is None:raise HubError('Wait for the current OnePay operation to finish.')
                 # A user click starts the native private login. The CLI opens the laptop browser and owns its callback.
                 # Suppress all output: no authorization URLs, callback codes, provider bodies or credentials in logs.
+                self.close_onepay() # the login writes a new sign-in; the old client must not keep renewing the previous one
                 self.login_process=subprocess.Popen([self.config['codex'],'-c','mcp_servers.onepay.enabled=true','mcp','login','onepay','--scopes',SCOPES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 self.state['authorization']={'state':'waiting-for-private-login','startedAt':stamp(),'notice':'Complete the sign-in in the browser opened on this Linux laptop. This is read-only access.'}
                 threading.Thread(target=self.wait_login,args=(self.login_process,),daemon=True).start()
@@ -67,6 +68,11 @@ class Hub:
         with self.lock:
             self.state['authorization']={'state':'authorized' if code==0 else 'login-incomplete','completedAt':stamp(),'notice':'Native sign-in completed; checking actual source access next.' if code==0 else 'Private sign-in did not complete. Try again on the Linux laptop.'}
             if code==0:self.force_onepay=True;self.wake.set()
+    def close_onepay(self):
+        client,self.onepay_client=self.onepay_client,None
+        if client:
+            try:client.close()
+            except Exception:pass
     def start_onepay(self,request,legacy=None):
         with self.lock:
             if self.busy or self.config.get('paused') or self.login_process and self.login_process.poll() is None:return
@@ -74,14 +80,17 @@ class Hub:
             self.last_onepay_run=time.monotonic()
             self.busy=True;self.force_onepay=False;self.last_onepay_request=request;self.last_legacy_request=legacy;self.next_onepay=time.monotonic()+900
         def run():
-            client=None;ok=False
+            # One long-lived OnePay client (owner, Dec 28: ~50 re-logins). OnePay hands out a new refresh token on every renewal;
+            # a fresh process per sync reloaded the saved one and was killed mid-renewal, so an old token got reused and OnePay
+            # revoked the sign-in. Keeping one process means its newest token is always the one used. Recreated only after a failure.
+            ok=False
             try:
-                client=self.client_factory(self.config['codex'])
+                if self.onepay_client is None:self.onepay_client=self.client_factory(self.config['codex'])
+                client=self.onepay_client
                 check_binding(client.desktop('get_data_hub_status'),self.config)
                 onepay.sync(client,self.config['financeAccountScope'],force=True);ok=True
-            except Exception:pass # Fixed safe status only; provider errors must never reach the local log/API.
+            except Exception:self.close_onepay() # Fixed safe status only; provider errors must never reach the local log/API.
             finally:
-                if client:client.close()
                 with self.lock:
                     self.busy=False;self.onepay_done={'ack':request if ok else None,'completedAt':stamp(),'state':'checked' if ok else 'failed'}
                     self.state['lastOnePayAttempt']={'completedAt':stamp(),'state':'checked' if ok else 'failed','notice':'Read the source status for actual provider availability.' if ok else 'Native OnePay sync could not finish. Check the linked account and local authorization.'}
@@ -192,7 +201,11 @@ def main():
         signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
         print(json.dumps({'state':'listening','controlPanel':f"http://127.0.0.1:{config['port']}"}),flush=True)
         try:server.serve_forever(poll_interval=.5)
-        finally:hub.stop.set();hub.wake.set();server.server_close()
+        finally:
+            hub.stop.set();hub.wake.set();server.server_close()
+            deadline=time.monotonic()+30 # let a running sync finish its renewal before the client goes away
+            while hub.busy and time.monotonic()<deadline:time.sleep(.2)
+            hub.close_onepay()
 if __name__=='__main__':
     try:main()
     except Exception as error:

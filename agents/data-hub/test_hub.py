@@ -16,6 +16,25 @@ class Mock:
         return {'version':1}
     def close(self):pass
 class Tests(unittest.TestCase):
+    def test_one_onepay_client_kept_across_syncs_recreated_after_failure_closed_for_login(self):
+        # Owner, Dec 28 (~50 re-logins): each renewal rotates OnePay's refresh token, so the same process must keep using it.
+        made=[];closed=[]
+        class C(Mock):
+            def __init__(s,*a,**k):super().__init__(*a,**k);made.append(s)
+            def close(s):closed.append(s)
+        self.hub.client_factory=C
+        def run_sync():
+            self.hub.last_onepay_run=-1e9
+            with patch('hub.threading.Thread') as T, patch.object(onepay,'sync',lambda *a,**k:None):
+                self.hub.start_onepay(None);T.call_args.kwargs['target']()
+        run_sync();run_sync()
+        self.assertEqual(len(made),1,'second sync reuses the first client');self.assertEqual(closed,[])
+        with patch.object(onepay,'sync',side_effect=onepay.SyncError('x')):
+            self.hub.last_onepay_run=-1e9
+            with patch('hub.threading.Thread') as T:self.hub.start_onepay(None);T.call_args.kwargs['target']()
+        self.assertEqual(closed,[made[0]],'a failed sync drops the client');run_sync();self.assertEqual(len(made),2)
+        with patch('hub.subprocess.Popen'),patch('hub.threading.Thread'):self.hub.control('authorize','onepay')
+        self.assertEqual(closed[-1],made[1],'login closes the live client first');self.assertIsNone(self.hub.onepay_client)
     def setUp(self):self.tmp=tempfile.TemporaryDirectory();self.path=pathlib.Path(self.tmp.name)/'enrollment.json';self.hub=Hub(copy.deepcopy(CONFIG),self.path,client_factory=Mock,collect=lambda previous:(copy.deepcopy(SAMPLE),(1,1)));self.hub.force_onepay=False;self.hub.next_onepay=float('inf')
     def tearDown(self):self.tmp.cleanup()
     def test_binding_changes_stop_all_writes(self):
