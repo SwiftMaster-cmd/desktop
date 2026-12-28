@@ -2,6 +2,19 @@
 
 The Linux native Codex MCP client reads OnePay, then calls Desktop’s authenticated `manage_desktop` wrapper to publish a private Firebase snapshot. No model turn, OnePay write tool, OAuth-token copying or Site AI sharing is involved. The website cannot independently call OnePay from its hosting runtime.
 
+
+## Who renews the sign-in (Dec 27)
+
+OnePay rotates its refresh token, so if two clients renew at once OnePay revokes the sign-in. To prevent that:
+
+- OnePay is **off** in the shared Codex config, so ordinary Codex chats never touch it. Only the data hub's sync client turns it on for its own process (`-c mcp_servers.onepay.enabled=true`, in `scripts/onepay/sync.py` and `agents/data-hub/hub.py`).
+- Only one OnePay client runs at a time across processes, using the flock at `~/.codex/mcp-oauth-locks/desktop-onepay.lock` with a 120 s wait. A busy lock raises `busy` instead of racing.
+- Back-to-back hub checks within 60 s share one renewal.
+- The hub's OnePay-off client never takes the lock, which used to block every sync after sign-in.
+- Re-sign-in starts from the hub (`codex -c mcp_servers.onepay.enabled=true mcp login onepay --scopes …`), not from a chat.
+
+Tests: `python3 scripts/onepay/test_single_owner.py`, `test_sync.py`, `test_recovery.py`, `test/onepay*.test.mjs`. Don't add another OnePay client (a Claude MCP sync, a second timer) without routing it through the same lock.
+
 ## Setup and operation
 
 Complete native Codex OAuth for the OnePay MCP server with read-only scopes. Retrieve the live `get_onepay_status` schema/status through the linked Desktop connector. Bind to its exact `accountScope`, then run:
