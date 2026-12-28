@@ -97,6 +97,12 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
       if (n != null || text) {
         const list = JSON.parse((await evalJs(LINKS_JS)) || "[]");
         const hit = n != null ? list[Number(n) - 1] : list.find((l) => l.label.toLowerCase() === String(text).toLowerCase()) ?? list.find((l) => l.label.toLowerCase().includes(String(text).toLowerCase()));
+        // Not a button or link (e.g. a card you tap to choose): click the smallest visible element whose text matches.
+        const any = !hit && text ? JSON.parse((await evalJs(`(() => { const t = ${JSON.stringify(String(text ?? "").toLowerCase())}; let best = null;
+          for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) continue;
+            if ((el.innerText || '').trim().toLowerCase() !== t) continue; if (!best || r.width * r.height < best.a) best = { x: r.left + r.width / 2, y: r.top + r.height / 2, a: r.width * r.height }; }
+          return JSON.stringify(best); })()`)) || "null") : null;
+        if (!hit && any) { await pointer(any.x, any.y); await settle(250); return where(); }
         if (!hit) throw new Error(n != null ? `No element ${n} on screen (run links).` : `Nothing labelled "${text}" on screen.`);
         x = hit.x; y = hit.y;
       }
