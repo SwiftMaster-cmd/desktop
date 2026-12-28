@@ -141,13 +141,17 @@ export function createHealth(env, { fetchImpl = fetch, now = () => Date.now(), t
 
   // Galaxy Watch first (owner's main source); Ultrahuman only fills days the watch has nothing for.
   async function bestRing(date) { return watchAsRing(await watch.day(date)) ?? { ...(await ring(date)), source: "ring" }; }
+  // Tonight's night from either device beats an older one: when the watch dies overnight, the ring's fresh night wins
+  // over the watch's previous night (owner, Dec 28). Same night on both: the watch wins.
   async function bestSleep(date) {
-    for (let i = 0; i < 2; i++) {
-      const k = shift(date, -i), w = await watch.day(k);
-      const sl = watchAsSleep(w, [...((await watch.day(shift(k, -1))).hrSeries ?? []), ...(w.hrSeries ?? [])]);
-      if (sl) return { ...sl, day: k, stale: k !== date };
-    }
-    const uh = await sleepFor(date); return uh ? { ...uh, source: "ring" } : null;
+    const watchNight = async (k) => {
+      const w = await watch.day(k), sl = watchAsSleep(w, [...((await watch.day(shift(k, -1))).hrSeries ?? []), ...(w.hrSeries ?? [])]);
+      return sl ? { ...sl, day: k, stale: k !== date } : null;
+    };
+    const fresh = await watchNight(date); if (fresh) return fresh;
+    const uh = await sleepFor(date), ringNight = uh ? { ...uh, source: "ring" } : null;
+    if (ringNight && !ringNight.stale) return ringNight;
+    return (await watchNight(shift(date, -1))) ?? ringNight;
   }
   async function lookup(q) {
     const key = (await readSecret(usdaFile)) || "DEMO_KEY";

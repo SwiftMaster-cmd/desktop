@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ingest, summarizeWatch, watchAccessError, watchAsRing, watchAsSleep } from "../local-host/health-watch.mjs";
@@ -94,5 +94,23 @@ test("the watch is the main source: summary ring/sleep come from it in the Ultra
     assert.equal(s.ring.source, "watch"); assert.equal(s.sleep.source, "watch"); assert.equal(s.sleep.asleepMin, 360);
     const none = await (await fetch(base + "/local/health/api/summary?date=2026-12-20")).json();
     assert.equal(none.ring.source, "ring", "no watch data that day → ring fallback");
+  } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("watch dead overnight: tonight's ring sleep beats last night's stale watch sleep (owner, Dec 28)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hw3-"));
+  writeFileSync(join(dir, "tok"), "t");
+  const ringSleep = { type: "sleep", object: { bedtime_start: 1798440000, bedtime_end: 1798466000, quick_metrics: [{ type: "total_sleep", value: 6 * 3600 }], sleep_stages: [] } };
+  const fetchImpl = async (url) => ({ ok: true, json: async () => ({ data: { last_synced_at: 1798466000, metrics: { [new URL(url).searchParams.get("date")]: url.includes("2026-12-26") ? [ringSleep] : [] } } }) });
+  const health = createHealth({ DATA_DIR: dir }, { fetchImpl, tokenFile: join(dir, "tok"), usdaFile: join(dir, "none"), now: () => Date.parse(at(10)) });
+  const srv = http.createServer(async (req, res) => { if (!(await health(req, res))) { res.writeHead(404); res.end(); } });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await fetch(base + "/local/health/api/watch/sync", { method: "POST", headers: { "x-desktop-source": "samsung-health" }, body: JSON.stringify(payload) }); // watch sleep on Dec 25 only
+    const s = await (await fetch(base + "/local/health/api/summary?date=2026-12-26")).json();
+    assert.equal(s.sleep.source, "ring"); assert.equal(s.sleep.stale, false); assert.equal(s.sleep.asleepMin, 360);
+    const own = await (await fetch(base + "/local/health/api/summary?date=2026-12-25")).json();
+    assert.equal(own.sleep.source, "watch", "a watch night still wins on its own day");
   } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
