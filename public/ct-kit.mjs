@@ -1202,6 +1202,10 @@ export function kitMain() {
       else if ((opts.play != null || opts.shuffle) && window.__VIEW_LIVE !== false) runQuick(typeof opts.play === "string" ? opts.play : typeof opts.shuffle === "string" ? opts.shuffle : "", !!opts.shuffle);
       return root;
     },
+    open(items, url) { // tap buttons that open a page (owner, Dec 28: buttons, never links to copy). items: [[label, url], …] or (label, url)
+      const list = (typeof items === "string" ? [[items, url]] : items).filter((x) => Array.isArray(x) && x[1]);
+      const box = add(`<div class="k-ask k-open">${list.map(([l, u]) => `<button data-u="${esc(u)}">${esc(l)} ↗</button>`).join("")}</div>`);
+      box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, open: b.dataset.u }, "*"); b.classList.add("sent"); }); return box; },
     ask(options) { const box = add(`<div class="k-ask">${options.map((o) => `<button>${esc(o)}</button>`).join("")}</div>`); box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; parent.postMessage({ ctView: ID, ask: b.textContent }, "*"); b.classList.add("sent"); }); return box; },
     /** decode an element's text in (scramble → settle), the chat's signature motion */
     decode(el) {
