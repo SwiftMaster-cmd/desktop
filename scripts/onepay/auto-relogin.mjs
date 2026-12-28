@@ -59,8 +59,9 @@ export async function relogin() {
   await b("click", { text: "View-only" }); await wait(800); await b("click", { text: "Next" }); // read-only, never "spend and trade"
   await until(pageHas(/wants to connect/i), 20e3, "consent");
   if (!/Read-only access/i.test((await b("text")).text)) throw new Error("Consent screen isn't read-only; stopped.");
-  await b("click", { text: "Connect" });
-  await until(pageHas(/all set/i), 25e3, "confirmation"); await b("click", { text: "Done" });
+  // Connect only takes once the page has settled; retry while the consent screen is still up.
+  await until(async () => { if (await pageHas(/all set/i)()) return true; await wait(2500); if (await pageHas(/wants to connect/i)()) await b("click", { text: "Connect" }); await wait(6000); return pageHas(/all set/i)(); }, 60e3, "confirmation");
+  await b("click", { text: "Done" });
   await until(async () => (await hub("/api/status")).authorization?.state === "authorized", 60e3, "hub authorization");
   return true;
 }
