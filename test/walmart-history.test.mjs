@@ -137,3 +137,15 @@ test("a bot check on product pages pauses enrichment for a day but keeps order s
   assert.equal(m.calls.filter((c) => c.url.includes("/ip/")).length, n, "no product pages during the pause");
   assert.equal((await w.status()).needsSignIn, false);
 });
+
+test("live progress: connect returns at once; status shows steps then done (or the error) with counts, no secrets", async (t) => {
+  const m = mockWalmart(); const { w } = await mk({ fetchImpl: m.fetchImpl }); t.after(() => w.close());
+  const r = await w.connect(CURL, { wait: false }); assert.deepEqual(r, { ok: true, started: true });
+  const seen = new Set(); let s;
+  for (let i = 0; i < 200; i++) { s = await w.status(); if (s.progress) seen.add(s.progress.phase); if (s.progress?.done) break; await new Promise((ok) => setTimeout(ok, 5)); }
+  assert.equal(s.progress.ok, true); assert.equal(s.progress.added, 2); assert.equal(s.progress.seen, 2); assert.match(s.progress.text, /Done ✓ 2 new/);
+  assert.ok(seen.has("done")); assert.doesNotMatch(JSON.stringify(s), new RegExp(SECRET));
+  const bad = mockWalmart({ status: { PurchaseHistoryV2: 403 } }); const b = await mk({ fetchImpl: bad.fetchImpl }); t.after(() => b.w.close());
+  await b.w.connect(CURL, { wait: false }); let e; for (let i = 0; i < 200; i++) { e = await b.w.status(); if (e.progress?.done) break; await new Promise((ok) => setTimeout(ok, 5)); }
+  assert.equal(e.progress.ok, false); assert.equal(e.progress.kind, "auth"); assert.match(e.progress.text, /isn't valid/);
+});

@@ -247,17 +247,19 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
   const writeState = async (s) => { await mkdir(dir, { recursive: true, mode: 0o700 }); await writeFile(stateFile + ".new", JSON.stringify(s)); await rename(stateFile + ".new", stateFile); };
   let last = 0; const pace = async () => { const wait = last + gapMs - now(); if (wait > 0) await sleep(wait); last = now(); };
 
-  async function connect(text) {
+  async function connect(text, { wait = true } = {}) {
     const c = parseCapture(text);
     if (!c.fromWalmart) return { ok: false, error: "That isn't a walmart.com request." };
     if (!Object.keys(c.cookies).length) return { ok: false, error: "No cookies found. Copy the request as cURL (it includes them)." };
     if (!c.signedIn) return { ok: false, error: "Those cookies aren't signed in. Sign in on walmart.com first, then copy again." };
     await box.write({ cookies: c.cookies, headers: c.headers, hashes: c.hashes, linkedAt: new Date(now()).toISOString() });
     await writeState({ ...(await readState()), needsSignIn: false, notifiedAt: null, backoffUntil: 0, failures: 0, lastErrorKind: null });
-    const first = await sync({ force: true }); return { ok: first.ok, sync: first, error: first.ok ? undefined : first.message };
+    const run = sync({ force: true }); if (wait) { const first = await run; return { ok: first.ok, sync: first, error: first.ok ? undefined : first.message }; } run.catch(() => {}); return { ok: true, started: true };
   }
   async function disconnect() { await box.clear(); await writeState({ needsSignIn: true, backoffUntil: 0, failures: 0 }); return { ok: true }; }
 
+  // Live progress for the setup page (no secrets, no item names): phase, counts, and the last step's words.
+  let progress = null; const step = (o) => { progress = { ...(progress ?? {}), ...o, at: new Date(now()).toISOString() }; };
   let running = null;
   async function sync({ force = false } = {}) { if (running) return running; running = doSync(force).finally(() => { running = null; }); return running; }
   async function doSync(force) {
@@ -265,20 +267,22 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
     if (!session.cookies) return { ok: false, reason: "not-connected", message: "Not connected yet." };
     if (!force && s.needsSignIn) return { ok: false, reason: "auth", message: "Needs sign-in." };
     if (!force && (s.backoffUntil ?? 0) > now()) return { ok: false, reason: "backoff" };
-    session.dirty = false; const db = await st(); let added = 0, updated = 0, pages = 0;
+    session.dirty = false; const db = await st(); let added = 0, updated = 0, pages = 0, seen = 0;
+    progress = null; step({ phase: "signin", running: true, done: false, ok: null, startedAt: new Date(now()).toISOString(), pages: 0, seen: 0, added: 0, updated: 0, enriched: 0, text: "Checking your Walmart sign-in…" });
     const saveSession = async () => { if (session.dirty) { const { dirty, ...keep } = session; await box.write(keep); session.dirty = false; } };
     try {
       let cursor = "", firstRun = !s.lastOkAt;
       while (pages < (firstRun ? maxPages : 5)) {
-        await pace(); const page = await api.history(session, { cursor }); pages++;
+        await pace(); const page = await api.history(session, { cursor }); pages++; seen += page.orders.length;
+        step({ phase: "list", pages, seen, text: pages === 1 ? `Signed in ✓ · reading your order list (${seen} so far)` : `Reading order list page ${pages} (${seen} orders so far)` });
         let fresh = 0;
         for (const sum of page.orders) {
           const id = String(sum.orderId ?? ""); if (!id) continue;
           const known = db.known(id); if (known && !known.active && !sum.isActive) continue;
-          fresh++; await pace();
+          fresh++; step({ phase: "orders", text: `Saving order ${added + updated + 1} · ${channelOf(sum.derivedFulfillmentType, sum.fulfillmentType, sum.type)}` }); await pace();
           const isInStore = channelOf(sum.fulfillmentType, sum.type) === "in-store";
           const detail = await api.order(session, { orderId: id, groupId: sum.groupId ?? "0", isInStore });
-          const r = db.save(normalizeOrder(detail, sum)); if (r === "added") added++; else if (r === "updated") updated++;
+          const r = db.save(normalizeOrder(detail, sum)); if (r === "added") added++; else if (r === "updated") updated++; step({ added, updated });
         }
         await saveSession();
         if (!page.next || (!firstRun && fresh === 0)) break; cursor = page.next;
@@ -286,22 +290,24 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
       // Enrich a few products per sync (cached forever once done).
       // A bot check or rate limit on product pages only pauses enrichment for a day; it never blocks order sync or asks for sign-in.
       let enriched = 0, enrichPausedUntil = (s.enrichPausedUntil ?? 0) > now() ? s.enrichPausedUntil : 0;
-      for (const p of enrichPausedUntil ? [] : db.toEnrich(enrichPerSync)) {
+      const queue = enrichPausedUntil ? [] : db.toEnrich(enrichPerSync); if (queue.length) step({ phase: "enrich", text: `Looking up brands and nutrition (0 of ${queue.length})` });
+      for (const p of queue) {
         db.tried(p.us_item_id);
         try {
           await pace(); const info = (await api.product(session, p.us_item_id)) ?? {};
           const upc = info.upc ?? p.upc; let nutrition = info.nutrition ?? null;
           if (!nutrition && upc) nutrition = nutritionFromOff(await api.openFoodFacts(upc));
-          db.enrich(p.us_item_id, { ...info, upc, nutrition }); enriched++;
+          db.enrich(p.us_item_id, { ...info, upc, nutrition }); enriched++; step({ enriched, text: `Looking up brands and nutrition (${enriched} of ${queue.length})` });
         } catch (e) { if (e.kind === "captcha" || e.kind === "rate") { enrichPausedUntil = now() + 24 * 3600e3; break; } }
       }
       await saveSession();
-      db.logSync(true, "ok", added, updated);
+      db.logSync(true, "ok", added, updated); step({ phase: "done", running: false, done: true, ok: true, enriched, text: `Done ✓ ${added} new, ${updated} updated${enrichPausedUntil ? " · product lookups paused by Walmart for a day" : ""}` });
       await writeState({ ...s, enrichPausedUntil, lastOkAt: new Date(now()).toISOString(), lastErrorKind: null, failures: 0, backoffUntil: 0, needsSignIn: false, lastTryAt: now() });
       return { ok: true, added, updated, pages, enriched, enrichPaused: Boolean(enrichPausedUntil), ...db.counts() };
     } catch (e) {
       await saveSession().catch(() => {});
       const kind = e.kind ?? "api", failures = (s.failures ?? 0) + 1; db.logSync(false, kind, added, updated);
+      step({ phase: "error", running: false, done: true, ok: false, kind, text: { auth: "Walmart says this sign-in isn't valid. Copy a fresh request while signed in.", captcha: "Walmart asked for a human check. Pass it on walmart.com, then copy a fresh request.", rate: "Walmart is rate limiting. It'll retry in an hour.", api: "Walmart didn't answer properly. It'll retry soon." }[kind] ?? "Something went wrong." });
       const next = { ...s, lastErrorKind: kind, failures, lastTryAt: now() };
       if (kind === "auth" || kind === "captcha") {
         next.needsSignIn = true; next.backoffUntil = 0;
@@ -315,7 +321,7 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
   }
   async function tick() { const s = await readState(); if (s.needsSignIn || now() - (s.lastTryAt ?? 0) < SIX_H) return { ok: true, skipped: true }; return sync(); }
   async function status() { const s = await readState(), sess = await box.read(), c = sess.cookies ? (await st()).counts() : { orders: 0, items: 0, enriched: 0, products: 0 };
-    return { connected: Boolean(sess.cookies), needsSignIn: Boolean(s.needsSignIn), linkedAt: sess.linkedAt ?? null, lastOkAt: s.lastOkAt ?? null, lastErrorKind: s.lastErrorKind ?? null, backoffUntil: s.backoffUntil ? new Date(s.backoffUntil).toISOString() : null, ...c }; }
+    return { connected: Boolean(sess.cookies), needsSignIn: Boolean(s.needsSignIn), linkedAt: sess.linkedAt ?? null, lastOkAt: s.lastOkAt ?? null, lastErrorKind: s.lastErrorKind ?? null, backoffUntil: s.backoffUntil ? new Date(s.backoffUntil).toISOString() : null, progress, ...c }; }
 
   const json = (res, code, body) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
   const readBody = (req) => new Promise((ok) => { let b = ""; req.on("data", (d) => { b += d; if (b.length > 200e3) req.destroy(); }); req.on("end", () => { try { ok(JSON.parse(b || "{}")); } catch { ok({}); } }); req.on("error", () => ok({})); });
@@ -327,8 +333,8 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
       if (p === "/local/walmart/setup" && m === "GET") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" }); res.end(SETUP_PAGE); return true; }
       if (p === "/local/walmart/status" && m === "GET") return json(res, 200, await status()), true;
       if (p === "/local/walmart/purchases" && m === "GET") { const days = Math.max(1, Math.min(3650, +u.searchParams.get("days") || 90)); return json(res, 200, { ...(await status()), orders: (await st()).purchases({ days }) }), true; }
-      if (p === "/local/walmart/connect" && m === "POST") { const b = await readBody(req); const r = await connect(String(b.capture ?? "")); return json(res, 200, { ok: r.ok, error: r.error, sync: r.sync ? { ok: r.sync.ok, added: r.sync.added, updated: r.sync.updated, orders: r.sync.orders, reason: r.sync.reason } : undefined }), true; }
-      if (p === "/local/walmart/sync-history" && m === "POST") { const r = await sync({ force: true }); return json(res, 200, { ok: r.ok, added: r.added, updated: r.updated, orders: r.orders, enriched: r.enriched, reason: r.reason, message: r.message }), true; }
+      if (p === "/local/walmart/connect" && m === "POST") { const b = await readBody(req); const r = await connect(String(b.capture ?? ""), { wait: false }); return json(res, 200, { ok: r.ok, started: r.started, error: r.error, sync: r.sync ? { ok: r.sync.ok, added: r.sync.added, updated: r.sync.updated, orders: r.sync.orders, reason: r.sync.reason } : undefined }), true; }
+      if (p === "/local/walmart/sync-history" && m === "POST") { if (u.searchParams.get("bg") === "1") { sync({ force: true }).catch(() => {}); return json(res, 200, { ok: true, started: true }), true; } const r = await sync({ force: true }); return json(res, 200, { ok: r.ok, added: r.added, updated: r.updated, orders: r.orders, enriched: r.enriched, reason: r.reason, message: r.message }), true; }
       if (p === "/local/walmart/disconnect" && m === "POST") return json(res, 200, await disconnect()), true;
       return json(res, 405, { error: "Method not allowed." }), true;
     } catch { return json(res, 500, { error: "Walmart connector error." }), true; }
@@ -342,16 +348,20 @@ main{width:min(460px,92vw);display:grid;gap:12px;padding:20px 0}h1{font-size:20p
 .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#0071dc;font-weight:700;font-size:12px;margin-right:6px}
 button,a.b{all:unset;cursor:pointer;text-align:center;padding:12px;border-radius:12px;background:#0071dc;color:#fff;font-weight:650}button.sec{background:#1f1f1f}button:disabled{opacity:.4}
 textarea{width:100%;box-sizing:border-box;min-height:90px;background:#0b0b0b;color:#f2f2f2;border:1px solid #2a2a2a;border-radius:12px;padding:10px;font:12px ui-monospace,monospace}
-[hidden]{display:none!important}small{color:#9a9a9a}#msg{min-height:20px}.ok{color:#3fbf7f}.bad{color:#ff6b5f}kbd{background:#222;border-radius:5px;padding:1px 5px;font-size:13px}</style></head><body><main>
+[hidden]{display:none!important}small{color:#9a9a9a}#msg{min-height:20px}.ok{color:#3fbf7f}.bad{color:#ff6b5f}.lt{font-weight:600}.bar{height:6px;border-radius:3px;background:#1f1f1f;overflow:hidden}.bar i{display:block;height:100%;width:8%;background:#0071dc;transition:width .4s}.bar.run i{animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.45}}.nums{display:flex;gap:14px;color:#9a9a9a;font-size:13px}.nums b{color:#f2f2f2}kbd{background:#222;border-radius:5px;padding:1px 5px;font-size:13px}</style></head><body><main>
 <h1>Connect Walmart purchases</h1><div id="st"><small>Checking…</small></div>
 <div class="card"><div><span class="n">1</span>On the <b>laptop</b>, open walmart.com/orders signed in</div><small>iPhone Safari can't copy the request, so do this one step at a computer.</small><a class="b" href="https://www.walmart.com/orders" target="_blank" rel="noopener">Open walmart.com/orders</a></div>
-<div class="card"><div><span class="n">2</span>Press <kbd>F12</kbd> → <b>Network</b>, reload, right-click the <b>PurchaseHistoryV2</b> request → <b>Copy as cURL</b></div></div>
+<div class="card"><div><span class="n">2</span>Press <kbd>F12</kbd> → <b>Network</b>, reload, type <b>PurchaseHistory</b> in the filter, right-click the row → <b>Copy Value</b> → <b>Copy as cURL (POSIX)</b></div></div>
 <div class="card"><div><span class="n">3</span>Paste it here</div><textarea id="cap" placeholder="curl 'https://www.walmart.com/orchestra/cph/graphql/PurchaseHistoryV2/…" autocomplete="off" spellcheck="false"></textarea><button id="go">Connect</button></div>
+<div class="card" id="live" hidden><div id="ltext" class="lt">Starting…</div><div class="bar"><i id="lbar"></i></div><div class="nums"><span><b id="lseen">0</b> found</span><span><b id="lsaved">0</b> saved</span><span><b id="lenr">0</b> looked up</span></div></div>
 <div id="msg"></div><button class="sec" id="sync" hidden>Sync now</button><button class="sec" id="off" hidden>Disconnect</button>
 <small>Read-only. Stays on this laptop, encrypted. Syncs every 6 hours.</small></main>
 <script>const $=(i)=>document.getElementById(i),post=(p,b)=>fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})}).then(r=>r.json());
 const say=(t,c)=>{$("msg").className=c||"";$("msg").textContent=t};
 async function st(){const s=await fetch("/local/walmart/status").then(r=>r.json());$("st").innerHTML=s.connected&&!s.needsSignIn?'<span class="ok">Connected</span> <small>· '+s.orders+' orders · '+s.items+' items'+(s.lastOkAt?' · synced '+new Date(s.lastOkAt).toLocaleString():'')+'</small>':s.connected?'<span class="bad">Sign in again</span>':'<small>Not connected</small>';$("sync").hidden=$("off").hidden=!s.connected}
-$("go").onclick=async()=>{$("go").disabled=true;say("Connecting… the first sync can take a few minutes.");const r=await post("/local/walmart/connect",{capture:$("cap").value});$("cap").value="";$("go").disabled=false;say(r.ok?"Connected. "+(r.sync&&r.sync.orders||0)+" orders saved.":r.error||"Didn't work.",r.ok?"ok":"bad");st()};
-$("sync").onclick=async()=>{say("Syncing…");const r=await post("/local/walmart/sync-history");say(r.ok?"Synced. "+r.added+" new, "+r.updated+" changed.":r.message||"Sync didn't work.",r.ok?"ok":"bad");st()};
-$("off").onclick=async()=>{await post("/local/walmart/disconnect");say("Disconnected. Saved purchases stay.");st()};st();</script></body></html>`;
+let poll=null;const W={signin:10,list:30,orders:60,enrich:85,done:100,error:100};
+function live(p){if(!p)return;$("live").hidden=false;$("ltext").textContent=p.text||"";$("ltext").className="lt"+(p.ok===false?" bad":p.done?" ok":"");$("lseen").textContent=p.seen||0;$("lsaved").textContent=(p.added||0)+(p.updated||0);$("lenr").textContent=p.enriched||0;$("lbar").style.width=(W[p.phase]||8)+"%";$("lbar").parentNode.className="bar"+(p.running?" run":"")}
+function watch(){clearInterval(poll);poll=setInterval(async()=>{const s=await fetch("/local/walmart/status").then(r=>r.json()).catch(()=>null);if(!s)return;live(s.progress);if(s.progress&&s.progress.done){clearInterval(poll);$("go").disabled=false;st()}},1200)}
+$("go").onclick=async()=>{$("go").disabled=true;say("");live({phase:"signin",running:true,text:"Sending…"});let r;try{r=await post("/local/walmart/connect",{capture:$("cap").value})}catch{r={error:"Couldn't reach the laptop."}}if(!r.ok){$("go").disabled=false;$("live").hidden=true;say(r.error||"Didn't work.","bad");return}$("cap").value="";watch()};
+$("sync").onclick=async()=>{say("");await post("/local/walmart/sync-history?bg=1");watch()};
+$("off").onclick=async()=>{await post("/local/walmart/disconnect");say("Disconnected. Saved purchases stay.");st()};st().then(async()=>{const s=await fetch("/local/walmart/status").then(r=>r.json());if(s.progress){live(s.progress);if(s.progress.running)watch()}});</script></body></html>`;
