@@ -67,6 +67,9 @@ export function kitMain() {
   .k-bar{height:7px;border-radius:9px;background:var(--soft);overflow:hidden}.k-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--aur1),var(--aur2),var(--aur3));animation:k-fill 1s cubic-bezier(.22,1,.36,1) both}
   table.k-table{width:100%;border-collapse:collapse;font-size:13px}.k-table th{text-align:left;font-size:11px;color:var(--muted);font-weight:700;padding:6px 8px;cursor:pointer;user-select:none;letter-spacing:.04em;text-transform:uppercase}
   .k-table td{padding:7px 8px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}.k-table tr{animation:k-rise .35s both}
+  .k-table.k-stack,.k-stack tbody,.k-stack tr{display:block}.k-stack tr:first-child{display:none}.k-stack tr{display:flex;flex-wrap:wrap;border-top:1px solid var(--line);padding:6px 0}.k-stack tr:nth-child(2){border-top:0}
+  .k-stack td{border:0;padding:2px 8px;width:100%;display:flex;justify-content:space-between;gap:12px;box-sizing:border-box;overflow-wrap:anywhere}.k-stack td::before{content:attr(data-l);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;flex:none}
+  .k-stack td.k-ti{order:-1;font-weight:600}.k-stack td.k-ti::before{display:none}
   .k-search{width:100%;border:0;border-radius:11px;background:var(--soft);color:var(--text);font:14px system-ui;padding:9px 12px;outline:none;margin-bottom:6px}
   svg.k-svg{display:block;width:100%;height:auto;max-height:280px;overflow:visible}
   .k-axis{font:500 9px system-ui;fill:var(--muted)}.k-val{font:700 9.5px system-ui;fill:var(--text)}
@@ -325,8 +328,14 @@ export function kitMain() {
       const paint = () => {
         let rs = rows.filter((r) => !q || r.join(" ").toLowerCase().includes(q));
         if (sortK >= 0) rs = rs.slice().sort((a, b) => { const x = num(a[sortK]), y2 = num(b[sortK]); return (isFinite(x) && isFinite(y2) ? x - y2 : String(a[sortK]).localeCompare(String(b[sortK]))) * dir; });
-        t.innerHTML = `<tr>${head.map((h, k) => `<th data-k="${k}">${esc(h)}${sortK === k ? (dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr>` + rs.map((r, i) => `<tr style="animation-delay:${Math.min(i, 12) * 25}ms">${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("");
+        t.innerHTML = `<tr>${head.map((h, k) => `<th data-k="${k}">${esc(h)}${sortK === k ? (dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr>` + rs.map((r, i) => `<tr style="animation-delay:${Math.min(i, 12) * 25}ms">${r.map((c, k) => `<td data-l="${esc(head[k] ?? "")}"${k === ti ? ' class="k-ti"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("");
+        fit();
       };
+      // Too wide for the screen (phone): each row becomes a small card, title on top, "label value" lines under it. Never cut off to the right.
+      const textLen = (k) => rows.filter((r) => /[a-z]{3}/i.test(String(r[k] ?? ""))).length > rows.length / 2 ? rows.reduce((a, r) => a + String(r[k] ?? "").length, 0) : -1;
+      const ti = head.reduce((best, _, k) => (textLen(k) > textLen(best) ? k : best), 0); // the wordiest column (e.g. item name) titles each card
+      const fit = () => { t.classList.remove("k-stack"); if (t.scrollWidth > box.clientWidth + 1) t.classList.add("k-stack"); };
+      if (typeof ResizeObserver === "function") { let w = 0; new ResizeObserver(() => { if (box.clientWidth !== w) { w = box.clientWidth; fit(); } }).observe(box); }
       t.addEventListener("click", (e) => { const th = e.target.closest("th"); if (!th) return; const k = +th.dataset.k; dir = sortK === k ? -dir : 1; sortK = k; paint(); });
       paint(); return box;
     },
