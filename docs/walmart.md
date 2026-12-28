@@ -14,7 +14,7 @@ There are two read-only, owner-only sources:
 | `GET /local/walmart/setup` | Owner connect page on a laptop: paste "Copy as cURL" from a walmart.com/orders request. It shows live sync progress. |
 | `POST /local/walmart/connect`, `/disconnect` | Store or forget the browser session. |
 | `GET /local/walmart/status` | `connected`, `needsSignIn`, `lastOkAt`, `restingUntil`, `backoffUntil`, `progress`. |
-| `GET /local/walmart/purchases?days=90` | Orders and items: money, store, payment, qty, unit/line price, discount, brand, category, size, UPC, nutrition when known. |
+| `GET /local/walmart/purchases?days=90` | **Only that window** (default 90 days, newest 200 max); for "how many orders total" use `orders`/`items` from `/local/walmart/status`. Orders and items: money, store, payment, qty, unit/line price, discount, brand, category, size, UPC, nutrition when known. |
 | `POST /local/walmart/sync-history` | Force a history sync. |
 | `GET /local/walmart/orders?days=30` | Mail summary: orders, canceled, spent after refunds, saved, usual items. |
 | `POST /local/walmart/sync` | Force a mail check. |
