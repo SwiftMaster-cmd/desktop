@@ -3,7 +3,9 @@
 // times here; this laptop service keeps durable jobs and sends standard Web Push at the due time.
 // Owner-only (same boundary as /local/codex); the co-op guest wall runs before this in serve.mjs.
 import { readFile, writeFile, rename, mkdir, open, unlink, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { spawn as spawnProc } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
@@ -30,7 +32,9 @@ export function validSubscription(sub) {
   } catch { return false; }
 }
 
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false } = {}) {
+const DOORBELL = join(dirname(fileURLToPath(import.meta.url)), "email-idle.py");
+const defaultDoorbell = () => spawnProc("python3", ["-I", DOORBELL], { stdio: ["ignore", "pipe", "ignore"] });
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false, emailDoorbell = emailWatch ? defaultDoorbell : null, ringDelayMs = 8e3 } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
@@ -436,11 +440,12 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   }
   // Email watch (owner, Dec 26): every 15 minutes between 8am and 10pm, scan Gmail for NEW bill / bank / security mail and post it into the
   // coach chat once. The push itself carries counts only. The first scan just records what is already in the inbox.
-  async function runEmailWatch() {
+  // Instant (owner, Dec 27): a Gmail IDLE doorbell (email-idle.py) rings as mail lands and forces a scan; the 15-minute scan stays as the fallback.
+  async function runEmailWatch({ force = false } = {}) {
     if (!emailWatch) return;
     const hour = new Date(now()).getHours(); if (hour < 8 || hour >= 22) return;
     const stateFile = join(dir, "email-watch.json"); let st = {}; try { st = JSON.parse(await readFile(stateFile, "utf8")) ?? {}; } catch {}
-    if (now() - (st.lastRunAt ?? 0) < 15 * 60e3 || now() - (st.lastTryAt ?? 0) < 5 * 60e3) return;
+    if (force ? now() - (st.lastTryAt ?? 0) < 45e3 : now() - (st.lastRunAt ?? 0) < 15 * 60e3 || now() - (st.lastTryAt ?? 0) < 5 * 60e3) return;
     const save = async (next) => { await mkdir(dir, { recursive: true }); await writeFile(stateFile + ".new", JSON.stringify(next)); await rename(stateFile + ".new", stateFile); };
     await save({ ...st, lastTryAt: now() });                      // a failed scan retries in about 8 minutes, not every tick
     let triage; try {
@@ -555,8 +560,18 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     } catch (e) { await tx((s) => { s.scheduler = { lastPassAt: stamp(), ok: false, error: clip(e?.name || "Error", 64) }; }).catch(() => {}); }
     finally { passing = false; }
   };
-  handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); } };
-  handler.close = () => { clearInterval(timer); timer = null; };
+  // Gmail doorbell: one long-lived helper; "new" on its stdout = mail arrived. It restarts with backoff if it drops.
+  let bell = null, bellWait = 30e3, bellTimer = null, bellQueued = null, bellOff = false;
+  const ring = () => { if (bellQueued) return; bellQueued = setTimeout(() => { bellQueued = null; runEmailWatch({ force: true }).catch(() => {}); }, ringDelayMs); }; // let Gmail finish filing the message
+  const startBell = () => {
+    if (!emailWatch || !emailDoorbell || bell || bellOff) return;
+    const p = bell = emailDoorbell(); let buf = "", up = 0;
+    p.stdout?.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const w = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (w === "ready" && !up) { up = now(); bellWait = 30e3; } if (w === "new") ring(); } });
+    p.on?.("error", () => {});
+    p.on?.("close", () => { if (bell === p) bell = null; if (bellOff) return; bellTimer = setTimeout(startBell, bellWait); bellTimer.unref?.(); bellWait = Math.min(10 * 60e3, bellWait * 2); });
+  };
+  handler.start = () => { if (!timer) { timer = setInterval(pass, tickMs); timer.unref?.(); pass(); bellOff = false; startBell(); } };
+  handler.close = () => { clearInterval(timer); timer = null; bellOff = true; clearTimeout(bellTimer); clearTimeout(bellQueued); bell?.kill?.(); bell = null; };
   Object.assign(handler, { wall, runEmailWatch, runCheckins, runShifts, runNudges, shiftStatus, presence, tick, sync, subscribe, unsubscribe, status, test, load, watchTasks, togetherRound, setPrefs, notifyEvent, processEvents, receipt });
   return handler;
 }
