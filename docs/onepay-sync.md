@@ -45,3 +45,7 @@ Read metadata-only logs with `journalctl --user -u bossmans-onepay-sync.service`
 ## Verification
 
 Run `npm test`, `python3 scripts/onepay/test_sync.py`, the Firebase Database emulator suite, `npm run build`, and `npm run validate:site`. `scripts/qa/onepay-server.mjs` serves a synthetic-only fixture using the real UI module. Verify mobile expand/collapse, refresh requested and pause/resume before publishing. Publish owner-scoped Firebase rules before the first real sync. Verify the native site publication receipt and then an actual MCP publication/read-back; do not confuse code status with provider connectivity.
+
+## Auto re-sign-in (Dec 28)
+
+`scripts/onepay/auto-relogin.mjs` runs every 10 min (`onepay-auto-relogin.timer`). If the hub's last OnePay sync failed, it starts the hub's own login (it opens in the agent browser through the hub's `BROWSER` drop-in), signs in by email with the code from Gmail and the passcode in `~/Vault/onepay.env`, picks **View-only**, and connects. At most once every 2 h. The code, passcode and callback URL are never logged. The hub keeps one long-lived OnePay client, so rotated tokens aren't lost between syncs.
