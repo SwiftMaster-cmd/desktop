@@ -18,4 +18,10 @@ class SingleOwner(unittest.TestCase):
         c=sync.Client(self.fake,disabled_servers=('onepay',));c.close()
         self.assertIn('mcp_servers.onepay.enabled=false',open(self.args).read())
 
+    def test_long_lived_desktop_client_does_not_block_onepay_checks(self):
+        # The hub keeps a OnePay-disabled client open forever; it must not hold the OnePay lock.
+        hub=sync.Client(self.fake,disabled_servers=('onepay',))
+        try:c=sync.Client(self.fake);c.close()
+        finally:hub.close()
+
 if __name__=='__main__':unittest.main()

@@ -13,8 +13,11 @@ class Client:
         if any(server != "onepay" for server in disabled_servers):raise SyncError("Unsupported transient MCP override.")
         # OnePay is off in the shared Codex config so ordinary Codex chats never renew its sign-in; only this client turns it on.
         # One OnePay client at a time across processes: two renewals racing on a rotating refresh token make OnePay revoke the sign-in.
-        self.lock_file=open(LOCK_PATH,"a");deadline=time.monotonic()+LOCK_WAIT
-        while True:
+        # Only a client that turns OnePay on takes the lock; the hub's long-lived OnePay-off client must not hold it.
+        self.lock_file=None
+        if "onepay" not in disabled_servers:
+            self.lock_file=open(LOCK_PATH,"a");deadline=time.monotonic()+LOCK_WAIT
+        while self.lock_file:
             try:fcntl.flock(self.lock_file,fcntl.LOCK_EX|fcntl.LOCK_NB);break
             except OSError:
                 if time.monotonic()>deadline:self.lock_file.close();raise SyncError("busy")
@@ -80,7 +83,8 @@ class Client:
         try:self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
         finally:
-            try:fcntl.flock(self.lock_file,fcntl.LOCK_UN);self.lock_file.close()
+            try:
+                if self.lock_file:fcntl.flock(self.lock_file,fcntl.LOCK_UN);self.lock_file.close()
             except Exception:pass
 
 def validate_binding(status,binding):
