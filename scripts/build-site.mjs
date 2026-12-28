@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, rm, cp, readFile } from "node:fs/promises";
+import { mkdir, rm, cp, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {createHash} from 'node:crypto';
@@ -9,6 +9,8 @@ await rm(dist, { recursive: true, force: true });
 await mkdir(resolve(dist, ".openai"), { recursive: true });
 for (const name of ["index.html", "style.css", "favicon.svg", "app.webmanifest", "app-icon-192.png", "app-icon-512.png", "app-icon-v2-180.png", "app-icon-v2-192.png", "app-icon-v2-512.png", "giphy-powered.png", "notify-sw.js"])
   await cp(resolve(root, "public", name), resolve(dist, name));
+// Design tokens live in public/tokens.css; the built style.css carries them inline (one file, no extra request, same cache version).
+await writeFile(resolve(dist, "style.css"), (await readFile(resolve(dist, "style.css"), "utf8")).replace('@import "tokens.css";', await readFile(resolve(root, "public/tokens.css"), "utf8")));
 await cp(
   resolve(root, ".openai/hosting.json"),
   resolve(dist, ".openai/hosting.json"),
@@ -31,7 +33,7 @@ for(const name of ['index.html','style.css','app.webmanifest','sw.mjs'])await cp
 await build({entryPoints:[resolve(root,'public/presence/app.mjs')],outfile:resolve(dist,'presence/app.mjs'),bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true});
 const shellVersion=createHash('sha256');
 for(const name of ['index.html','style.css','app.mjs'])shellVersion.update(await readFile(resolve(dist,'presence',name)));
-const {writeFile}=await import('node:fs/promises');
+
 await writeFile(resolve(dist,'presence/sw.mjs'),(await readFile(resolve(dist,'presence/sw.mjs'),'utf8')).replace('__PRESENCE_ASSET_VERSION__',shellVersion.digest('hex').slice(0,20)));
 const assets = {};
 for (const [path, type] of [["index.html", "text/html; charset=utf-8"], ["app.mjs", "text/javascript; charset=utf-8"], ["style.css", "text/css; charset=utf-8"], ["favicon.svg", "image/svg+xml"], ["app.webmanifest", "application/manifest+json"], ["app-icon-192.png", "image/png"], ["app-icon-512.png", "image/png"],["app-icon-v2-180.png", "image/png"],["app-icon-v2-192.png", "image/png"],["app-icon-v2-512.png", "image/png"],["giphy-powered.png", "image/png"],["notify-sw.js", "text/javascript; charset=utf-8"],['presence/index.html','text/html; charset=utf-8'],['presence/app.mjs','text/javascript; charset=utf-8'],['presence/style.css','text/css; charset=utf-8'],['presence/sw.mjs','text/javascript; charset=utf-8'],['presence/app.webmanifest','application/manifest+json'],['games/cold-case.html','text/html; charset=utf-8']])

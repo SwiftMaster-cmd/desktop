@@ -1,0 +1,129 @@
+/* Desktop design tokens: the one place for colors, corners, text sizes, spacing and motion.
+   The chat is the primary design language; the rest of the site moves toward it. Change a look here, not in one screen.
+   Guide: docs/design-system.md */
+:root {
+  /* Corners: 5 sizes + pill. xl is the chat bubble / message box corner. Circles use 50%. */
+  --r-xs:6px;--r-sm:10px;--r-md:14px;--r-lg:20px;--r-xl:24px;--r-pill:999px;
+  /* Text sizes (rem follows the owner's text-size setting) */
+  --fs-2xs:.6875rem;--fs-xs:.75rem;--fs-sm:.8125rem;--fs-md:.875rem;--fs-base:1rem;--fs-lg:1.125rem;--fs-xl:1.375rem;--fs-2xl:1.75rem;--fs-3xl:2.25rem;
+  /* Spacing: 4px steps */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;--sp-7:48px;
+  /* Status (green / amber / red) with soft backgrounds */
+  --ok:#2f7d52;--ok-bg:#e3f2e8;--warn:#9a5b0b;--warn-bg:#fbefd9;--bad:#b3261e;--bad-bg:#fbe4e1;
+}
+:root[data-theme=dark] {--ok:#8fd8a8;--ok-bg:#1f3a2a;--warn:#f0c27f;--warn-bg:#3d2f19;--bad:#ffb4a8;--bad-bg:#4a2320;}
+
+/* Theme colors, shadows and motion (light / dark / black, accents) */
+:root[data-accent=ocean] {
+  --action:#315fba;
+  --on-action:#fff;
+  --tint:#e8effc;
+}
+:root[data-accent=plum] {
+  --action:#80509c;
+  --on-action:#fff;
+  --tint:#f1eaf7;
+}
+:root[data-theme=dark][data-accent=ocean] {
+  --action:#a3caff;
+  --on-action:#14283f;
+  --tint:#26384f;
+}
+:root[data-theme=dark][data-accent=plum] {
+  --action:#d7b5ef;
+  --on-action:#32203e;
+  --tint:#403049;
+}
+:root[data-theme=dark] {
+  --canvas:#101419;
+  --text:#edf1f7;
+  --chrome:#131b24ed;
+  --surface:#1b232d;
+  --border:#303c4b;
+  --muted:#a5b2c2;
+  --action:#9bdec5;
+  --on-action:#112c23;
+  --tint:#233c35;
+  --sidebar:#101720;
+  --card-shadow:0 3px 12px #00000018;
+  --soft-shadow:0 12px 32px #00000026;
+  --ring:color-mix(in srgb,var(--text) 10%,transparent);
+  --focus-line:color-mix(in srgb,var(--text) 38%,var(--border));
+  --aur1:#b4b8ff;
+  --aur2:#f5a8d4;
+  --aur3:#ffd59a;
+  --aur4:#9fd3ff;
+  --aur-glow:rgba(180,184,255,.28);
+  --ch-l:80%;
+  --ch-glow:.85;
+  --hi:#ffffff26;
+  --hi-soft:#ffffff12;
+  --lo:#00000066;
+  --sh1:#00000080;
+  --sh2:#00000066;
+  --sh3:#0000008c;
+}
+:root {
+  --green:var(--text);
+  --accent:#c5e895;
+  --muted:#5e6d7e;
+  --border:#dfe5ed;
+  --surface:#ffffff;
+  --sidebar:#172332;
+  --canvas:#f3f5f8;
+  --text:#202d3d;
+  --chrome:#f5f7faed;
+  --action:#24755b;
+  --on-action:#ffffff;
+  --tint:#e6f2ed;
+  --card-shadow:0 2px 7px #17283b05;
+  --soft-shadow:0 8px 28px #17283b0b;
+  --ct-ease:cubic-bezier(.2,.8,.2,1);
+  --ct-spring:cubic-bezier(.34,1.56,.64,1);
+  --ring:color-mix(in srgb,var(--text) 7%,transparent);
+  --ring-strong:color-mix(in srgb,var(--text) 45%,transparent);
+  --focus-line:color-mix(in srgb,var(--text) 32%,var(--border));
+  --ct-springy:cubic-bezier(.34,1.56,.64,1);
+  --ct-smooth:cubic-bezier(.2,.8,.2,1);
+  --aur1:#5b5bd6;
+  --aur2:#c2418f;
+  --aur3:#d27a1f;
+  --aur4:#2f7fc1;
+  --aur-glow:rgba(91,91,214,.18);
+  --ch-l:46%;
+  --ch-glow:.35;
+  --bub-me:#4aa8f5;
+  --lx:-.55;
+  --ly:-.8;
+  --hi:#ffffffcc;
+  --hi-soft:#ffffff66;
+  --lo:#1a20401f;
+  --sh1:#1a204029;
+  --sh2:#1a20401f;
+  --sh3:#1a204029;
+  --pool:#fff;
+  --pool-a:.5;
+  --lit-1:inset calc(var(--lx)*-1px) calc(var(--ly)*-1px) 0 0 var(--hi),inset calc(var(--lx)*1px) calc(var(--ly)*1px) 0 0 var(--lo);
+  --cast-1:calc(var(--lx)*-1px) calc(var(--ly)*-1px) 2px var(--sh1),calc(var(--lx)*-5px) calc(var(--ly)*-5px) 10px -4px var(--sh2);
+  --cast-2:calc(var(--lx)*-1px) calc(var(--ly)*-1px) 2px var(--sh1),calc(var(--lx)*-8px) calc(var(--ly)*-8px) 16px -6px var(--sh2),calc(var(--lx)*-18px) calc(var(--ly)*-18px) 30px -14px var(--sh3);
+  --cast-3:calc(var(--lx)*-2px) calc(var(--ly)*-2px) 4px var(--sh1),calc(var(--lx)*-14px) calc(var(--ly)*-14px) 28px -8px var(--sh2),calc(var(--lx)*-32px) calc(var(--ly)*-32px) 60px -20px var(--sh3);
+  --elev-1:var(--lit-1),var(--cast-1);
+  --elev-2:var(--lit-1),var(--cast-2);
+  --elev-3:var(--lit-1),var(--cast-3);
+  --recess:inset calc(var(--lx)*1.5px) calc(var(--ly)*1.5px) 3px var(--lo),inset calc(var(--lx)*-1px) calc(var(--ly)*-1px) 0 0 var(--hi-soft);
+}
+:root[data-theme=light] {
+  --text:#e8eee9;
+  --muted:#a6b3aa;
+  --surface:#0f0f0f;
+  --tint:#1a1a1a;
+  --border:#262626;
+  --chrome:#000000ed;
+}
+
+/* All-black (OLED) look the chat set as primary. These win over the theme blocks above. */
+:root {--bub-me-ink:#fff;}
+:root[data-theme=dark] {--pool-a:.07;}
+:root,:root[data-theme=dark],:root[data-theme=light] {--canvas:#000;}
+:root {--pool-a:.08;}
+:root,:root[data-theme=dark],:root[data-theme=light] {--surface:#121212;--tint:#1a1a1a;--ct-soft:#1a1a1a;--ct-softer:#0e0e0e;--ct-tile:#121212;--border:#262626;--bg:#000;--chrome:#000000ed;}
