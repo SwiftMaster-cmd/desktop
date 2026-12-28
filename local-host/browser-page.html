@@ -19,6 +19,9 @@ main{flex:1;position:relative;overflow:hidden;background:#fff}
 #dot.on{opacity:1;transform:scale(1)}#dot.hold{opacity:1;animation:hold .9s ease-in-out infinite}@keyframes hold{50%{transform:scale(1.4)}}
 #status{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:6px 12px;border-radius:var(--r-pill);background:var(--chrome);color:var(--text);border:1px solid var(--border);font-size:var(--fs-xs);opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap;z-index:2}
 #status.on{opacity:1}
+#start{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-4);background:var(--canvas)}body.blank #start{display:flex}
+.st-title{font-size:var(--fs-xl);font-weight:600}.st-row{display:flex;gap:var(--sp-2);flex-wrap:wrap;justify-content:center}
+.st-row button{height:40px;padding:0 var(--sp-4);border-radius:var(--r-pill);background:var(--surface);border:1px solid var(--border);font-size:var(--fs-md)}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:4;padding:6px 10px calc(env(safe-area-inset-bottom) + 8px);background:var(--chrome);border-top:1px solid var(--border);transform:translateY(110%);transition:transform .2s}
 body.typing .dock{transform:none}body.typing .dock{padding-bottom:8px}
 .keys{display:flex;gap:6px;margin-bottom:6px}
@@ -32,7 +35,7 @@ body.typing .dock{transform:none}body.typing .dock{padding-bottom:8px}
 <label class="addr"><input id="url" inputmode="url" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or enter address"></label>
 <button id="back" class="icon" aria-label="Page back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
 <button id="reload" class="icon" aria-label="Reload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button></div>
-<main id="main"><div id="stage"><img id="shot" alt="" draggable="false"><div id="dot"></div></div><div id="status" class="on">Loading…</div></main>
+<main id="main"><div id="stage"><img id="shot" alt="" draggable="false"><div id="dot"></div></div><div id="status" class="on">Loading…</div><div id="start"><div class="st-title">Where to?</div><div class="st-row"><button data-go="https://www.amazon.com">Amazon</button><button data-go="https://www.google.com">Google</button><button data-go="https://duckduckgo.com">Search</button></div></div></main>
 <div class="dock"><div class="keys"><button data-k="Tab">Next field</button><button data-k="Enter">Enter</button><button class="done" id="done">Done</button></div>
 <div class="compose"><input id="txt" type="text" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type here, it goes into the page"><button id="eye" class="icon" aria-label="Show what I type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
 <script>
@@ -49,7 +52,8 @@ let frame='';
 async function refresh(){if(loading||document.hidden)return;loading=true;try{const r=await fetch('/local/browser/api/shot',{cache:'no-store',headers:frame?{'x-have':frame}:{}});
  if(r.status===204){}else if(r.ok){const b=await r.blob();const u=URL.createObjectURL(b);await new Promise(ok=>{img.onload=img.onerror=ok;img.src=u});URL.revokeObjectURL(u);frame=r.headers.get('x-frame')||'';
  const v=(r.headers.get('x-view')||'0x0').split('x');view={w:+v[0],h:+v[1]};try{fields=JSON.parse(decodeURIComponent(r.headers.get('x-fields')||'[]'))}catch{fields=[]}
- if(!urlFocus)$('url').value=decodeURI(r.headers.get('x-page-url')||'').replace('https://','').replace('http://','');if(!gesture)stage.style.transform=document.body.classList.contains('typing')?stage.style.transform:''}
+ if(view.w&&Math.abs(view.w-main.clientWidth)>2&&!document.body.classList.contains('typing')){lastFit='';fit()}
+ const pu=decodeURI(r.headers.get('x-page-url')||'');document.body.classList.toggle('blank',pu===''||pu==='about:blank');if(!urlFocus)$('url').value=decodeURI(r.headers.get('x-page-url')||'').replace('https://','').replace('http://','');if(!gesture)stage.style.transform=document.body.classList.contains('typing')?stage.style.transform:''}
  else{const j=await r.json().catch(()=>({}));say(j.error||'Browser off',4000)}if(st.textContent==='Loading…'&&img.naturalWidth)say('')}catch{say('Browser not reachable',4000)}loading=false;clearTimeout(timer);timer=setTimeout(refresh,gesture||busy?90:200)}
 // Size the page to this phone so it renders 1:1 and crisp.
 function fit(){if(document.body.classList.contains('typing'))return;const w=main.clientWidth,h=main.clientHeight,s=Math.min(2,window.devicePixelRatio||1),k=w+'x'+h+'x'+s;if(!w||!h||k===lastFit)return;lastFit=k;post('fit',{width:w,height:h,scale:s})}
@@ -86,6 +90,7 @@ $('reload').onclick=()=>post('reload');$('back').onclick=()=>post('back');
 $('chat').onclick=()=>{if(history.length>1)history.back();else{window.close();setTimeout(()=>location.href='/',150)}};
 $('url').addEventListener('focus',()=>{urlFocus=true;$('url').select()});$('url').addEventListener('blur',()=>urlFocus=false);
 $('url').addEventListener('keydown',e=>{if(e.key==='Enter'){const u=$('url').value.trim();if(u){$('url').blur();post('open',{url:(!u.includes('.')||u.includes(' '))?'https://duckduckgo.com/?q='+encodeURIComponent(u):u})}}});
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{document.body.classList.remove('blank');say('Opening…');post('open',{url:b.dataset.go})});
 window.addEventListener('resize',()=>{clearTimeout(window.fitT);window.fitT=setTimeout(fit,300)});
 fit();const o=new URLSearchParams(location.search).get('open');if(o){history.replaceState(null,'',location.pathname);post('open',{url:o})}else refresh();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});

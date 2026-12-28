@@ -51,9 +51,16 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     const { contexts } = await send("browsingContext.getTree", {});
     ctx = contexts[0]?.context ?? (await send("browsingContext.create", { type: "tab" })).context;
     await send("browsingContext.setViewport", { context: ctx, viewport: view, devicePixelRatio: dpr }).catch(() => {});
+    // Come back where we were after a restart instead of a blank page (owner, Dec 28: "it didn't load a site").
+    const last = (await readFile(join(home, "last-url"), "utf8").catch(() => "")).trim();
+    if (/^https:\/\//.test(last) && (await evalJs("location.href").catch(() => "")) === "about:blank")
+      await send("browsingContext.navigate", { context: ctx, url: last, wait: "complete" }).catch(() => {});
   }
   const evalJs = async (expression) => (await send("script.evaluate", { expression, target: { context: ctx }, awaitPromise: true, resultOwnership: "none" })).result?.value;
-  const where = async () => ({ url: await evalJs("location.href"), title: await evalJs("document.title") });
+  let saved = "";
+  const where = async () => { const url = await evalJs("location.href"), title = await evalJs("document.title");
+    if (/^https:\/\//.test(url ?? "") && url !== saved) { saved = url; writeFile(join(home, "last-url"), url + "\n", { mode: 0o600 }).catch(() => {}); }
+    return { url, title }; };
   const settle = (ms = 700) => new Promise((r) => setTimeout(r, ms));
   const pointer = (x, y) => send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [
     { type: "pointerMove", x: Math.round(x), y: Math.round(y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] });
