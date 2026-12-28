@@ -197,6 +197,10 @@ setTimeout(() => { nintendo.tick().catch(() => {}); setInterval(() => nintendo.t
 const { createWalmartOrders } = await import("./walmart-orders.mjs");
 const walmart = createWalmartOrders({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 setTimeout(() => { walmart.tick().catch(() => {}); setInterval(() => walmart.tick().catch(() => {}), 15 * 60e3).unref(); }, 120e3).unref();
+// Walmart purchase history (read-only GraphQL with the owner's own browser session): setup at /local/walmart/setup; syncs every 6 hours.
+const { createWalmartHistory } = await import("./walmart-history.mjs");
+const walmartHistory = createWalmartHistory({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
+setTimeout(() => { walmartHistory.tick().catch(() => {}); setInterval(() => walmartHistory.tick().catch(() => {}), 15 * 60e3).unref(); }, 150e3).unref();
 const emailTools = createEmailTools(env);
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }), emailWatch: true });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
@@ -460,6 +464,7 @@ const server = createServer(async (req, res) => {
     if (await kalshiTools(req, res)) return;
     if (await emailTools(req, res)) return;
     if (await nintendo(req, res)) return;
+    if (await walmartHistory(req, res)) return;
     if (await walmart(req, res)) return;
     if (await photos(req, res)) return;
     if (await music(req, res)) return;
