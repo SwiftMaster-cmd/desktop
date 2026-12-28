@@ -55,7 +55,7 @@ class Hub:
                 if self.busy or self.login_process and self.login_process.poll() is None:raise HubError('Wait for the current OnePay operation to finish.')
                 # A user click starts the native private login. The CLI opens the laptop browser and owns its callback.
                 # Suppress all output: no authorization URLs, callback codes, provider bodies or credentials in logs.
-                self.login_process=subprocess.Popen([self.config['codex'],'mcp','login','onepay','--scopes',SCOPES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                self.login_process=subprocess.Popen([self.config['codex'],'-c','mcp_servers.onepay.enabled=true','mcp','login','onepay','--scopes',SCOPES],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 self.state['authorization']={'state':'waiting-for-private-login','startedAt':stamp(),'notice':'Complete the sign-in in the browser opened on this Linux laptop. This is read-only access.'}
                 threading.Thread(target=self.wait_login,args=(self.login_process,),daemon=True).start()
             else:raise HubError('Unknown local operation.')
@@ -70,6 +70,8 @@ class Hub:
     def start_onepay(self,request,legacy=None):
         with self.lock:
             if self.busy or self.config.get('paused') or self.login_process and self.login_process.poll() is None:return
+            if time.monotonic()-getattr(self,'last_onepay_run',-1e9)<60:return # back-to-back checks share one renewal
+            self.last_onepay_run=time.monotonic()
             self.busy=True;self.force_onepay=False;self.last_onepay_request=request;self.last_legacy_request=legacy;self.next_onepay=time.monotonic()+900
         def run():
             client=None;ok=False

@@ -5,11 +5,22 @@ SOURCES = {'accounts':'get_user_accounts','transactions':'get_banking_transactio
 class SyncError(Exception): pass
 class ProviderUnavailable(SyncError):
     def __init__(self,reason):self.reason=reason;super().__init__('OnePay source is unavailable; a safe failure receipt will be published.')
+LOCK_PATH=os.path.join(os.path.expanduser("~"),".codex","mcp-oauth-locks","desktop-onepay.lock")
+LOCK_WAIT=120
 class Client:
     def __init__(self, codex, disabled_servers=()):
         # Per-process overrides only; never rewrite saved MCP configuration.
         if any(server != "onepay" for server in disabled_servers):raise SyncError("Unsupported transient MCP override.")
-        command=[codex]+[part for server in disabled_servers for part in ("-c", "mcp_servers."+server+".enabled=false")]+["app-server","--listen","stdio://"]
+        # OnePay is off in the shared Codex config so ordinary Codex chats never renew its sign-in; only this client turns it on.
+        # One OnePay client at a time across processes: two renewals racing on a rotating refresh token make OnePay revoke the sign-in.
+        self.lock_file=open(LOCK_PATH,"a");deadline=time.monotonic()+LOCK_WAIT
+        while True:
+            try:fcntl.flock(self.lock_file,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except OSError:
+                if time.monotonic()>deadline:self.lock_file.close();raise SyncError("busy")
+                time.sleep(0.5)
+        toggle=[part for server in disabled_servers for part in ("-c", "mcp_servers."+server+".enabled=false")] or ["-c","mcp_servers.onepay.enabled=true"]
+        command=[codex]+toggle+["app-server","--listen","stdio://"]
         self.process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
         self.messages=queue.Queue();self.identifier=0
         def reader():
@@ -68,6 +79,9 @@ class Client:
         self.process.terminate()
         try:self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+        finally:
+            try:fcntl.flock(self.lock_file,fcntl.LOCK_UN);self.lock_file.close()
+            except Exception:pass
 
 def validate_binding(status,binding):
     if not re.fullmatch('[a-f0-9]{64}',binding or '') or status.get('accountScope')!=binding:
