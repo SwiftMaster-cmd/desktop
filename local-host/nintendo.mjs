@@ -215,16 +215,19 @@ main{width:min(440px,92vw);display:grid;gap:12px}h1{font-size:20px;margin:0}.car
 .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e60012;font-weight:700;font-size:12px;margin-right:6px}
 button{all:unset;cursor:pointer;text-align:center;padding:12px;border-radius:12px;background:#e60012;color:#fff;font-weight:650}button.sec{background:#1f1f1f}button:disabled{opacity:.4}
 textarea{width:100%;box-sizing:border-box;min-height:70px;background:#0b0b0b;color:#f2f2f2;border:1px solid #2a2a2a;border-radius:12px;padding:10px;font:13px ui-monospace,monospace}
-[hidden]{display:none!important}small{color:#9a9a9a}#msg{min-height:20px}.ok{color:#3fbf7f}.bad{color:#ff6b5f}</style></head><body><main>
+[hidden]{display:none!important}small{color:#9a9a9a}#msg{min-height:20px}.ok{color:#3fbf7f}.warn{border:1px solid #e6001255}details{display:grid;gap:8px}summary{cursor:pointer;list-style:none}details[open] textarea{margin:8px 0}.bad{color:#ff6b5f}</style></head><body><main>
 <h1>Connect Nintendo play activity</h1><div id="st"><small>Checking…</small></div>
 <div class="card"><div><span class="n">1</span>Sign in to Nintendo</div><button id="go">Open Nintendo sign-in</button></div>
-<div class="card"><div><span class="n">2</span>Copy the <b>Select this account</b> button's link (long-press → Copy link) and paste it</div>
-<textarea id="cb" placeholder="npf5c38e31cd085304b://auth#session_token_code=…" autocomplete="off" spellcheck="false"></textarea><button id="link">Connect</button></div>
+<div class="card warn"><div><span class="n">2</span>On the <b>Select this account</b> screen, <b>press and hold</b> the red button (don't tap it) → <b>Copy Link</b></div><small>Tapped it and saw "address invalid"? That's normal. Go back one page and press and hold instead.</small></div>
+<div class="card"><div><span class="n">3</span>Come back here</div><button id="paste">Paste &amp; connect</button>
+<details><summary><small>Paste by hand</small></summary><textarea id="cb" placeholder="npf5c38e31cd085304b://auth#session_token_code=…" autocomplete="off" spellcheck="false"></textarea><button class="sec" id="link">Connect</button></details></div>
 <div id="msg"></div><button class="sec" id="sync" hidden>Sync now</button><button class="sec" id="off" hidden>Disconnect</button></main>
 <script>const $=(i)=>document.getElementById(i),post=(p,b)=>fetch(p,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b||{})}).then(r=>r.json());
 const say=(t,c)=>{$("msg").className=c||"";$("msg").textContent=t};
 async function st(){const s=await fetch("/local/nintendo/status").then(r=>r.json());$("st").innerHTML=s.connected&&!s.needsSignIn?'<span class="ok">Connected</span> <small>· '+s.titles+' games'+(s.lastOkAt?' · synced '+new Date(s.lastOkAt).toLocaleString():'')+'</small>':s.connected?'<span class="bad">Sign in again</span>':'<small>Not connected</small>';$("sync").hidden=$("off").hidden=!s.connected}
-$("go").onclick=async()=>{const w=window.open("about:blank","_blank");const r=await post("/local/nintendo/login");if(w)w.location=r.url;else location.href=r.url;say("After signing in, copy the Select this account link and come back.")};
-$("link").onclick=async()=>{$("link").disabled=true;say("Connecting…");const r=await post("/local/nintendo/callback",{url:$("cb").value});$("cb").value="";$("link").disabled=false;say(r.ok?(r.sync&&r.sync.ok?"Connected. "+r.sync.titles+" games synced.":"Connected. First sync will retry soon."):r.error,r.ok?"ok":"bad");st()};
+$("go").onclick=async()=>{const w=window.open("about:blank","_blank");const r=await post("/local/nintendo/login");if(w)w.location=r.url;else location.href=r.url;say("Sign in, then press and hold Select this account → Copy Link.")};
+const connect=async(url)=>{$("paste").disabled=$("link").disabled=true;say("Connecting…");const r=await post("/local/nintendo/callback",{url});$("cb").value="";$("paste").disabled=$("link").disabled=false;say(r.ok?(r.sync&&r.sync.ok?"Connected. "+r.sync.titles+" games synced.":"Connected. First sync will retry soon."):r.error,r.ok?"ok":"bad");st()};
+$("paste").onclick=async()=>{let t="";try{t=await navigator.clipboard.readText()}catch{}if(!/session_token_code=/.test(t)){$("cb").closest("details").open=true;$("cb").focus();say(t?"That copied text isn't the sign-in link. Press and hold Select this account → Copy Link.":"Couldn't read the clipboard. Paste it in the box.","bad");return}connect(t.trim())};
+$("link").onclick=()=>connect($("cb").value);
 $("sync").onclick=async()=>{say("Syncing…");const r=await post("/local/nintendo/sync");say(r.ok?r.titles+" games synced.":"Sync didn't work ("+r.reason+").",r.ok?"ok":"bad");st()};
 $("off").onclick=async()=>{await post("/local/nintendo/disconnect");say("Disconnected. Your saved play history stays.");st()};st();</script></body></html>`;

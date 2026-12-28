@@ -2262,7 +2262,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       const bottom = Math.min(lr.bottom, fr.top > lr.top ? fr.top : lr.bottom); // the message box floats over the log's bottom edge
       const maxH = Math.max(320, Math.round(bottom - (v.classList.contains("ct-music-dock") ? lr.top + 14 : Math.max(lr.top, vr.top)) - 10)); // the docked player can grow over the whole chat
       const id = "v" + Math.random().toString(36).slice(2), f = document.createElement("iframe");
-      f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
+      f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox"); f.setAttribute("allow", "autoplay; fullscreen"); f.className = "ct-view-frame"; f.title = "Live view";
       f.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light"; // matching schemes keep the frame see-through
       f.srcdoc = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{${vars};color-scheme:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}}</style><script>window.__VIEW_ID=${JSON.stringify(id)};window.__VIEW_MAX=${maxH};window.__VIEW_LIVE=${Date.now() < liveViews || v.classList.contains("ct-music-dock")};window.__VIEW_HAND=${pref("hand") === "on"};window.__VIEW_DEVICE=${JSON.stringify({ id: DEVICE.id, kind: DEVICE.kind, name: DEVICE.name })};(${kitMain.toString()})();(${vizMain.toString()})((${vizCore.toString()})())<\/script></head><body>${src}</body></html>`;
       viewFrames.set(id, f);
