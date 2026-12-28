@@ -165,6 +165,11 @@ async function manage(r) {
     const ready = w.upDays >= 5 && w.avg >= 1;
     r.lab.lines.push(`market-state method (walk-forward 7d): ${w.n} bets, ${w.avg >= 0 ? "+" : ""}${w.avg.toFixed(1)}¢/bet, up ${w.upDays}/7 days${ready ? " ✓ READY for a test book" : " — not trading"}`);
     if (ready) r.flags = [...(r.flags ?? []), "market-state method passed walk-forward: ready to wire live on a test book"];
+    // speed regimes (owner, Dec 27 design: approach + size follow calm/chaos, all minutes open, never a -EV option): walk-forward per lookback
+    const SP = await import("./kalshi-backtest/speed.mjs");
+    for (const N of [15, 60]) { const v = SP.walkForward(recs, { N, now }); const go = v.tradedDays >= 4 && v.upDays >= Math.ceil(v.tradedDays * 0.7) && v.avg >= 1;
+      r.lab.lines.push(`speed method (${N}-min lookback, walk-forward 7d): ${v.n} bets, ${v.avg >= 0 ? "+" : ""}${v.avg.toFixed(1)}¢/bet, up ${v.upDays}/${v.tradedDays} traded days${go ? " ✓ READY for a test book" : " — no profitable speed × approach cell, sitting out"}`);
+      if (go) r.flags = [...(r.flags ?? []), `speed method (${N}-min) passed walk-forward: ready to wire live on a test book`]; }
   } catch (e) { r.lab.lines.push(`market-state method: check failed (${String(e.message).slice(0, 80)})`); }
   picks._type = { label: regime.label, move: regime.move, at: now };
   const out = [], taken = new Set();
