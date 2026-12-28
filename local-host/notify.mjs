@@ -34,7 +34,7 @@ export function validSubscription(sub) {
 
 const DOORBELL = join(dirname(fileURLToPath(import.meta.url)), "email-idle.py");
 const defaultDoorbell = () => spawnProc("python3", ["-I", DOORBELL], { stdio: ["ignore", "pipe", "ignore"] });
-export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false, emailDoorbell = emailWatch ? defaultDoorbell : null, ringDelayMs = 8e3 } = {}) {
+export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false, emailDoorbell = emailWatch ? defaultDoorbell : null, ringDelayMs = 8e3, onMail = null } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
   let vapidP = null, chain = Promise.resolve(), timer = null;
@@ -562,7 +562,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
   };
   // Gmail doorbell: one long-lived helper; "new" on its stdout = mail arrived. It restarts with backoff if it drops.
   let bell = null, bellWait = 30e3, bellTimer = null, bellQueued = null, bellOff = false;
-  const ring = () => { if (bellQueued) return; bellQueued = setTimeout(() => { bellQueued = null; runEmailWatch({ force: true }).catch(() => {}); }, ringDelayMs); }; // let Gmail finish filing the message
+  const ring = () => { if (bellQueued) return; bellQueued = setTimeout(() => { bellQueued = null; runEmailWatch({ force: true }).catch(() => {}); Promise.resolve().then(() => onMail?.()).catch(() => {}); }, ringDelayMs); }; // let Gmail finish filing the message
   const startBell = () => {
     if (!emailWatch || !emailDoorbell || bell || bellOff) return;
     const p = bell = emailDoorbell(); let buf = "", up = 0;

@@ -193,16 +193,21 @@ const { createEmailTools } = await import("./email-tools.mjs");
 const { createNintendo } = await import("./nintendo.mjs");
 const nintendo = createNintendo({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 setTimeout(() => { nintendo.tick().catch(() => {}); setInterval(() => nintendo.tick().catch(() => {}), 5 * 60e3).unref(); }, 90e3).unref();
+let walmartMailHook = () => {}; // set below once both Walmart sources exist; called by the notifier's mail doorbell
 // Walmart order mail -> shopping history (read-only Gmail): GET /local/walmart/orders?days=30; checks every 15 min.
 const { createWalmartOrders } = await import("./walmart-orders.mjs");
 const walmart = createWalmartOrders({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
-setTimeout(() => { walmart.tick().catch(() => {}); setInterval(() => walmart.tick().catch(() => {}), 15 * 60e3).unref(); }, 120e3).unref();
 // Walmart purchase history (read-only GraphQL with the owner's own browser session): setup at /local/walmart/setup; syncs every 6 hours.
 const { createWalmartHistory } = await import("./walmart-history.mjs");
 const walmartHistory = createWalmartHistory({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 setTimeout(() => { walmartHistory.tick().catch(() => {}); setInterval(() => walmartHistory.tick().catch(() => {}), 15 * 60e3).unref(); }, 150e3).unref();
+let walmartPull = null;
+const walmartMailCheck = async (force) => { const r = await walmart.sync({ force }).catch(() => null); if (!r?.added || walmartPull) return; walmartPull = setTimeout(() => { walmartPull = null; walmartHistory.sync().catch(() => {}); }, 60e3); walmartPull.unref?.(); };
+walmartMailHook = () => walmartMailCheck(true);
+setTimeout(() => { walmartMailCheck(false); setInterval(() => walmartMailCheck(false), 15 * 60e3).unref(); }, 120e3).unref(); // fallback if the doorbell misses one
 const emailTools = createEmailTools(env);
-const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }), emailWatch: true });
+// New mail (IMAP doorbell) → check Walmart order mail; a new or changed Walmart order email pulls full purchase history ~1 min later.
+const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }), emailWatch: true, onMail: () => walmartMailHook() });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
 together.room.on("event", (ev) => {
   if (ev.type !== "snapshot" || !ev.room) return;

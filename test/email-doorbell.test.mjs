@@ -31,3 +31,13 @@ test('Gmail doorbell: "new" from the IDLE helper forces a scan within seconds in
   clock += 10e3; bell.stdout.write('new\n'); await wait(80);
   assert.equal(triage, before + 1, 'rings closer than 45s apart do not rescan');
 });
+
+test("doorbell also calls onMail (used to pull Walmart history when an order email lands)", async () => {
+  const { createNotifier } = await import("../local-host/notify.mjs");
+  const { EventEmitter } = await import("node:events");
+  const { mkdtemp } = await import("node:fs/promises"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "bell-")); let mails = 0; const p = new EventEmitter(); p.stdout = new EventEmitter(); p.kill = () => {};
+  const n = createNotifier({ DATA_DIR: dir }, { emailWatch: true, emailDoorbell: () => p, ringDelayMs: 5, startDelayMs: 1e9, tickMs: 1e9, onMail: () => { mails++; } });
+  n.start(); p.stdout.emit("data", "ready\nnew\n"); await new Promise((r) => setTimeout(r, 60)); n.close();
+  assert.equal(mails, 1);
+});
