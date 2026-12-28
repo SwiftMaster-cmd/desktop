@@ -40,13 +40,16 @@ const pageHas = (re) => async () => host().then(async (h) => h === "web.one.app"
 export async function relogin() {
   const { ONEPAY_EMAIL, ONEPAY_PIN } = await vault();
   const started = new Date().toISOString();
-  const r = await hub("/api/control", { action: "authorize", providerId: "onepay" });
-  if (!r.accepted) throw new Error(r.error ?? "Hub refused the sign-in.");
+  // Reuse a login the hub already started (its listener is waiting); otherwise start one.
+  if ((await hub("/api/status")).authorization?.state !== "waiting-for-private-login") {
+    const r = await hub("/api/control", { action: "authorize", providerId: "onepay" });
+    if (!r.accepted) throw new Error(r.error ?? "Hub refused the sign-in.");
+  }
   await until(pageHas(/phone number|your email/i), 45e3, "OnePay sign-in page");
   if (!/your email/i.test((await b("text")).text)) await b("click", { text: "Sign In With Email" });
   await until(pageHas(/your email/i), 15e3, "email step");
-  const field = (await b("shot", { jpeg: true })).fields?.[0]; if (!field) throw new Error("No email field.");
-  await b("click", { x: field.x + field.w / 2, y: field.y + field.h / 2 }); await b("type", { text: ONEPAY_EMAIL }); await b("click", { text: "Next" });
+  const field = (await b("shot", { jpeg: true })).fields?.[0]; // OnePay's input isn't always visible to the field scan; its label sits on it
+  await (field ? b("click", { x: field.x + field.w / 2, y: field.y + field.h / 2 }) : b("click", { text: "Email" })); await b("type", { text: ONEPAY_EMAIL }); await b("click", { text: "Next" });
   await until(pageHas(/verification code/i), 20e3, "code step");
   const code = await until(async () => pickCode((await (await fetch(`${DESK}/local/email/search?q=${encodeURIComponent("OnePay verification code")}&days=1`)).json()).messages, started), 120e3, "the emailed code");
   await b("type", { text: code });
@@ -68,7 +71,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const st = JSON.parse(await readFile(STATE, "utf8").catch(() => "{}"));
   const status = await hub("/api/status").catch(() => null);
   const failed = status?.lastOnePayAttempt?.state === "failed" || (status?.sources ?? []).some((s) => s.id === "onepay" && s.stale);
-  if (!force && (!failed || Date.now() - (st.lastTry ?? 0) < 2 * 3600e3 || status?.authorization?.state === "waiting-for-private-login")) process.exit(0);
+  if (!force && (!failed || Date.now() - (st.lastTry ?? 0) < 2 * 3600e3)) process.exit(0);
   await writeFile(STATE, JSON.stringify({ ...st, lastTry: Date.now() }));
   try { await relogin(); log("OnePay re-sign-in done."); await writeFile(STATE, JSON.stringify({ lastTry: Date.now(), lastOk: Date.now() })); }
   catch (e) { log(`OnePay re-sign-in failed: ${e.message}`); process.exitCode = 1; }
