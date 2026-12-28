@@ -189,6 +189,10 @@ const photos = createPhotos({ ...env, DATA_DIR: dataDir });
 const { createMusic } = await import("./music.mjs");
 const music = createMusic({ ...env, DATA_DIR: dataDir });
 const { createEmailTools } = await import("./email-tools.mjs");
+// Nintendo play activity (read-only, owner-only): setup at /local/nintendo/setup; syncs hourly (tick checks every 5 min, runs at most once an hour).
+const { createNintendo } = await import("./nintendo.mjs");
+const nintendo = createNintendo({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
+setTimeout(() => { nintendo.tick().catch(() => {}); setInterval(() => nintendo.tick().catch(() => {}), 5 * 60e3).unref(); }, 90e3).unref();
 const emailTools = createEmailTools(env);
 const notifier = createNotifier({ ...env, DATA_DIR: dataDir }, { listTasks: () => agentLaunches.coordination.list({ limit: 50 }), emailWatch: true });
 // Together rounds: tell the owner when it's their turn (or a round stopped/failed).
@@ -451,6 +455,7 @@ const server = createServer(async (req, res) => {
     if (await webullTools(req, res)) return;
     if (await kalshiTools(req, res)) return;
     if (await emailTools(req, res)) return;
+    if (await nintendo(req, res)) return;
     if (await photos(req, res)) return;
     if (await music(req, res)) return;
     if (await together(req, res)) return;
