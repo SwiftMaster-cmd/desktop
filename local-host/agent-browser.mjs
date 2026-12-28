@@ -56,7 +56,10 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     if (/^https:\/\//.test(last) && (await evalJs("location.href").catch(() => "")) === "about:blank")
       await send("browsingContext.navigate", { context: ctx, url: last, wait: "complete" }).catch(() => {});
   }
-  const evalJs = async (expression) => (await send("script.evaluate", { expression, target: { context: ctx }, awaitPromise: true, resultOwnership: "none" })).result?.value;
+  const evalJs = async (expression, context = ctx) => (await send("script.evaluate", { expression, target: { context }, awaitPromise: true, resultOwnership: "none" })).result?.value;
+  const allContexts = async () => { const out = []; const { contexts } = await send("browsingContext.getTree", {}); (function walk(cs) { for (const c of cs ?? []) { out.push(c.context); walk(c.children); } })(contexts); return out; };
+  // Which context's focused element actually takes text (the CVV box lives inside a payment iframe, owner Dec 28).
+  const typingContext = async () => { for (const c of await allContexts()) { const ok = await evalJs("(() => { const a = document.activeElement; return !!a && (a.isContentEditable || /^(input|textarea)$/i.test(a.tagName)); })()", c).catch(() => false); if (ok) return c; } return ctx; };
   let saved = "";
   const where = async () => { const url = await evalJs("location.href"), title = await evalJs("document.title");
     if (/^https:\/\//.test(url ?? "") && url !== saved) { saved = url; writeFile(join(home, "last-url"), url + "\n", { mode: 0o600 }).catch(() => {}); }
@@ -64,7 +67,7 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
   const settle = (ms = 700) => new Promise((r) => setTimeout(r, ms));
   const pointer = (x, y) => send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [
     { type: "pointerMove", x: Math.round(x), y: Math.round(y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] });
-  const keys = (chars) => send("input.performActions", { context: ctx, actions: [{ type: "key", id: "k", actions: [...chars].flatMap((c) => [{ type: "keyDown", value: c }, { type: "keyUp", value: c }]) }] });
+  const keys = (chars, context = ctx) => send("input.performActions", { context, actions: [{ type: "key", id: "k", actions: [...chars].flatMap((c) => [{ type: "keyDown", value: c }, { type: "keyUp", value: c }]) }] });
   // Visible interactive elements, numbered top to bottom, so an agent can say "click 7".
   const LINKS_JS = `(() => { const out = []; const seen = new Set();
     for (const el of document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[onclick],summary,label[for]')) {
@@ -112,8 +115,8 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     async down({ x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [
       { type: "pointerMove", x: Math.round(Number(x)), y: Math.round(Number(y)), origin: "viewport" }, { type: "pointerDown", button: 0 }] }] }); return { held: true }; },
     async up() { await send("input.performActions", { context: ctx, actions: [{ type: "pointer", id: "p", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerUp", button: 0 }] }] }); await settle(200); return where(); },
-    async type({ text }) { await keys(String(text ?? "")); await settle(20); return { typed: String(text ?? "").length }; },
-    async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k); await settle(key === "Enter" ? 500 : 80); return where(); },
+    async type({ text }) { await keys(String(text ?? ""), await typingContext()); await settle(20); return { typed: String(text ?? "").length }; },
+    async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k, await typingContext()); await settle(key === "Enter" ? 500 : 80); return where(); },
     async scroll({ dy = 600, dx = 0, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: Math.round(Number(dx) || 0), deltaY: Math.round(Number(dy)) }] }] }); await settle(60); return where(); },
     async back() { await send("browsingContext.traverseHistory", { context: ctx, delta: -1 }).catch(() => {}); await settle(1000); return where(); },
     async reload() { await send("browsingContext.reload", { context: ctx, wait: "complete" }).catch(() => {}); await settle(); return where(); },
