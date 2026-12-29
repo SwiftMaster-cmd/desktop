@@ -56,8 +56,8 @@ export async function relogin() {
   await until(pageHas(/passcode/i), 20e3, "passcode step");
   await b("type", { text: ONEPAY_PIN });
   await until(pageHas(/What can Codex do/i), 25e3, "access choice");
-  await b("click", { text: "View-only" }); await wait(800); await b("click", { text: "Next" }); // read-only, never "spend and trade"
-  await until(pageHas(/wants to connect/i), 20e3, "consent");
+  // read-only, never "spend and trade". A tap before the page has settled doesn't select the card (Next stays grey), so retry the pair.
+  await until(async () => { if (await pageHas(/wants to connect/i)()) return true; await wait(1500); await b("click", { text: "View-only" }); await wait(800); await b("click", { text: "Next" }); await wait(2500); return pageHas(/wants to connect/i)(); }, 45e3, "consent");
   if (!/Read-only access/i.test((await b("text")).text)) throw new Error("Consent screen isn't read-only; stopped.");
   // Connect only takes once the page has settled; retry while the consent screen is still up.
   await until(async () => { if (await pageHas(/all set/i)()) return true; await wait(2500); if (await pageHas(/wants to connect/i)()) await b("click", { text: "Connect" }); await wait(6000); return pageHas(/all set/i)(); }, 60e3, "confirmation");
