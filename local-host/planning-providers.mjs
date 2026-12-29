@@ -4,6 +4,7 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {recordOf,appendLedger,ledgerSummary} from './planning-ledger.mjs';
 import {REPLY_FORMAT} from './local-tools.mjs';
 import {resources} from './resources.mjs';
+import {crewSummary,appendExchange} from './crew-memory.mjs';
 import {dirname,join} from 'node:path';
 import {homedir} from 'node:os';
 
@@ -144,7 +145,10 @@ export class PlanningProviders{
  async run({speaker,messages,followup,signal,onDelta,onActivity,planDir,title}){
   if(signal.aborted)throw Error('Stopped by you.');const plan=planDir?await ensurePlan(planDir,title||'Planning'):(await mkdir(this.cwd,{recursive:true,mode:0o700}),null);const ledger=plan?await ledgerSummary(plan.dir).catch(()=>''):'';const saverPlan=await resources()?.costPlan({surface:speaker==='claude'?'together':`together-${speaker}`}).catch(()=>null);
   const binary=speaker==='codex'?(this.env.CODEX_BIN??join(homedir(),'.local/bin/codex')):speaker==='grok'?(this.env.GROK_BIN??join(homedir(),'.local/bin/grok')):speaker==='antigravity'?(this.env.ANTIGRAVITY_BIN??this.env.AGY_BIN??join(homedir(),'.local/bin/agy')):(this.env.CLAUDE_BIN??join(homedir(),'.local/bin/claude'));
-  const promptText=planningPrompt(speaker,messages,followup,plan,ledger);
+  const crew=['claude','grok','antigravity'].includes(speaker)?await crewSummary().catch(()=>''):'';
+  const promptText=planningPrompt(speaker,messages,followup,plan,[crew,ledger].filter(Boolean).join('\n\n'));
+  const lastAsk=[...messages].reverse().find(m=>m.author==='you')?.text??'';
+  const remember=(r)=>{if(['claude','grok','antigravity'].includes(speaker)&&r?.text)appendExchange({via:'together',from:NAME[speaker],to:'Owner + crew',ask:lastAsk,reply:r.text,topic:title}).catch(()=>{});return r;};
   return new Promise((resolve,reject)=>{
    const baseArgs=plan?planningArgs(speaker,plan):planningArgs(speaker);
    const tuned=applyTogetherPlan(speaker,baseArgs,saverPlan);
@@ -156,7 +160,7 @@ export class PlanningProviders{
    const terminate=()=>{try{if(child.pid)process.kill(-child.pid,'SIGTERM');else child.kill('SIGTERM');}catch{}killTimer=setTimeout(()=>{try{if(child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}},1500);killTimer.unref?.();};
    const abort=()=>{failed='Stopped by you.';terminate();};signal.addEventListener('abort',abort,{once:true});
    const timer=setTimeout(()=>{failed='The participant took too long. No reply was automatically retried.';terminate();},this.timeoutMs);timer.unref?.();
-   const finish=(error)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(killTimer);signal.removeEventListener('abort',abort);this.children.delete(child);error?reject(Error(error)):resolve({text,method:speaker==='codex'?'codex exec':speaker==='grok'?'grok print':speaker==='antigravity'?'agy print':'claude print'});};
+   const finish=(error)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(killTimer);signal.removeEventListener('abort',abort);this.children.delete(child);error?reject(Error(error)):resolve(remember({text,method:speaker==='codex'?'codex exec':speaker==='grok'?'grok print':speaker==='antigravity'?'agy print':'claude print'}));};
    const set=(value)=>{if(value.length>16000){failed='The reply exceeded the room limit. It was not saved as complete.';terminate();return;}text=value;};
    const base=(p)=>String(p??'').split('/').filter(Boolean).slice(-2).join('/');
    const labelOf=(name,i={})=>{if(/^(Edit|Write)$/.test(name))return 'updating the shared plan';if(name==='Read')return 'reading '+base(i.file_path);if(name==='Grep')return 'searching for “'+String(i.pattern??'').slice(0,40)+'”';if(name==='Glob')return 'looking for '+String(i.pattern??'');if(name==='WebSearch')return 'searching the web: '+String(i.query??'').slice(0,50);if(name==='WebFetch'){try{return 'reading '+new URL(i.url).host;}catch{return 'reading a page';}}if(name==='Bash')return 'checking: '+String(i.command??'').slice(0,50);const m=/^mcp__(.+?)__(.+)$/.exec(name);if(m)return 'checking '+m[1].replace(/^claude_ai_/,'')+': '+m[2].replace(/[_-]/g,' ');return name;};
