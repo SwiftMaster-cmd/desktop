@@ -120,13 +120,19 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
     // Uses the native value setter + input/change events so React-controlled inputs register it. Never logs the value.
     async fill({ value, hint = "" }) {
       const v = JSON.stringify(String(value ?? "")), h = JSON.stringify(String(hint).toLowerCase());
-      const js = `(() => { const h = ${h}; const score = (el) => { const s = ((el.name||'')+(el.id||'')+(el.getAttribute('aria-label')||'')+(el.placeholder||'')).toLowerCase();
-        if (h && s.includes(h)) return 3; if (/cvv|cvc|security|securitycode|csc/.test(s)) return 2; if (el.maxLength>=3 && el.maxLength<=4) return 1; return 0; };
-        let best=null, bs=0; for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')) { const r=el.getBoundingClientRect(); if (r.width<2||r.height<2) continue; const sc=score(el); if (sc>bs) { bs=sc; best=el; } }
-        if (!best || !bs) return 'none'; best.focus(); const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(best, ${v});
+      // Only count a field that is on screen; the CVV lives in a cross-origin payment frame, so score every frame and act in the best one.
+      const common = `const h = ${h}; const score = (el) => { const r = el.getBoundingClientRect(); if (r.width<4||r.height<4) return 0;
+        const s = ((el.name||'')+(el.id||'')+(el.getAttribute('aria-label')||'')+(el.placeholder||'')+(el.autocomplete||'')).toLowerCase();
+        if (h && s.includes(h)) return 4; if (/cvv|cvc|security|securitycode|csc|pwcpf/.test(s)) return 3; if (el.maxLength>=3 && el.maxLength<=4) return 2; if (/^(text|tel|number|password)$/.test(el.type||'text')) return 1; return 0; };
+        let best=null, bs=0; for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])')) { const sc=score(el); if (sc>bs) { bs=sc; best=el; } }`;
+      const scoreJs = `(() => { ${common} return bs; })()`;
+      const setJs = `(() => { ${common} if (!best||!bs) return 'none'; best.focus(); const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(best, ${v});
         best.dispatchEvent(new Event('input',{bubbles:true})); best.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'; })()`;
-      for (const c of await allContexts()) { const r = await evalJs(js, c).catch(() => null); if (r === "ok") { await settle(150); return { filled: true }; } }
-      throw new Error("No matching field found to fill.");
+      let win = null, ws = 0;
+      for (const c of await allContexts()) { const sc = Number(await evalJs(scoreJs, c).catch(() => 0)) || 0; if (sc > ws) { ws = sc; win = c; } }
+      if (!win) throw new Error("No matching field found to fill.");
+      const r = await evalJs(setJs, win).catch(() => null); if (r !== "ok") throw new Error("Could not set the field.");
+      await settle(150); return { filled: true };
     },
     async key({ key }) { const k = KEYS[key] ?? (String(key).length === 1 ? key : null); if (!k) throw new Error(`Unknown key ${key}. Try: ${Object.keys(KEYS).join(", ")}`); await keys(k, await typingContext()); await settle(key === "Enter" ? 500 : 80); return where(); },
     async scroll({ dy = 600, dx = 0, x, y }) { await send("input.performActions", { context: ctx, actions: [{ type: "wheel", id: "w", actions: [{ type: "scroll", x: Math.round(x ?? view.width / 2), y: Math.round(y ?? view.height / 2), deltaX: Math.round(Number(dx) || 0), deltaY: Math.round(Number(dy)) }] }] }); await settle(60); return where(); },
@@ -176,6 +182,8 @@ async function cli(argv) {
     open: () => ["open", { url: rest[0] }], text: () => ["text"], links: () => ["links"], url: () => ["url"], back: () => ["back"], reload: () => ["reload"],
     click: () => ["click", { n: Number(rest[0]) }], clickxy: () => ["click", { x: Number(rest[0]), y: Number(rest[1]) }], clicktext: () => ["click", { text: rest.join(" ") }],
     type: () => ["type", { text: rest.join(" ") }], key: () => ["key", { key: rest[0] }], scroll: () => ["scroll", { dy: Number(rest[0] ?? 600) }], shot: () => ["shot"],
+    fill: () => { const f = Object.fromEntries(rest.join(" ").split("--").filter(Boolean).map((s) => { const [k, ...v] = s.trim().split(/\s+/); return [k, v.join(" ")]; })); return ["fill", { value: f.value, hint: f.hint || "" }]; },
+    fit: () => ["fit", {}],
   };
   if (!map[op]) { console.error(`Unknown: ${op}`); process.exit(2); }
   const [o, a] = map[op]();
