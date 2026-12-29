@@ -2,6 +2,7 @@ import { inline, plain, cells, placeTabIndicators, springHeight, prose, countUp,
 import { mountPeopleChat, multiTapSelect } from "./people-chat.mjs";
 import { createChatGestures } from "./chat-gestures.mjs";
 import { agreementGate } from "./agreement-gate.mjs";
+import { kitOpenTarget } from "./kit-open-target.mjs";
 import { consumeChatStream, readChatHistory, ChatConnectionError } from "./chat-transport.mjs";
 import { kitMain } from "./ct-kit.mjs";
 import { vizCore, vizMain } from "./ct-viz.mjs";
@@ -2292,8 +2293,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { musicDock.classList.toggle("is-big", e.data.musicDock === "big"); setDockOpen(true); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
-    if (e.data.open != null) { // kit.open: same-site /local/ pages open in this window (their Chat button comes back); https in a new tab
-      const u = String(e.data.open).slice(0, 2000); if (/^\/local\/[^/]/.test(u)) location.assign(u); else if (/^https:\/\//i.test(u)) window.open(u, "_blank", "noopener"); return; }
+    if (e.data.open != null) { const to = kitOpenTarget(e.data.open); if (to) location.assign(to); return; } // kit.open: never a new tab (stuck white sheet on the home-screen app)
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
       input.value = String(e.data.ask).slice(0, 500); input.oninput?.(); input.focus({ preventScroll: true });
       form.animate?.([{ scale: "1" }, { scale: "1.02" }, { scale: "1" }], { duration: 320, easing: "cubic-bezier(.34,1.56,.64,1)" }); return;
