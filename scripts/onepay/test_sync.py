@@ -17,7 +17,7 @@ class Tests(unittest.TestCase):
     def test_fixed_reads_no_model_and_identical_publish_retry(self):
         m=Mock();result=s.sync(m,'a'*64);self.assertEqual(result['availableSources'],5)
         writes=[a for name,a in m.calls if name=='publish_onepay_snapshot'];self.assertEqual(writes[0],writes[1]);self.assertEqual(set(name for name,a in m.calls if name.startswith('get_') and name!='get_onepay_status'),set(s.SOURCES.values()))
-        trn=next(a for n,a in m.calls if n=='get_banking_transactions');self.assertEqual(trn['limit'],50);self.assertNotIn('next',trn)
+        trn=next(a for n,a in m.calls if n=='get_banking_transactions');self.assertEqual(trn['limit'],200);self.assertTrue(trn['from_date'].endswith('-01'));self.assertNotIn('next',trn)
     def test_binding_pause_and_concurrent_changes_stop_writes(self):
         for m,binding in [(Mock(),'b'*64),(Mock(change=True),'a'*64)]:
             with self.assertRaises(s.SyncError):s.sync(m,binding)

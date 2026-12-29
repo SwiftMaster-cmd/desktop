@@ -200,6 +200,18 @@ let walmartMailHook = () => {}; // set below once both Walmart sources exist; ca
 // Walmart order mail -> shopping history (read-only Gmail): GET /local/walmart/orders?days=30; checks every 15 min.
 const { createWalmartOrders } = await import("./walmart-orders.mjs");
 const walmart = createWalmartOrders({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
+// OnePay ledger: keeps every transaction OnePay has ever shown (it only hands over its newest rows). GET /local/money/month?month=YYYY-MM.
+const { createOnePayLedger } = await import("./onepay-ledger.mjs");
+const onepayLedger = createOnePayLedger({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? ""), readSnapshot: async () => {
+  const port = env.PORT ?? 3000, r = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", origin: `http://127.0.0.1:${port}`, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_onepay_snapshot", arguments: { source: "transactions" } } }), signal: AbortSignal.timeout(20e3) }).then((x) => x.json());
+  const snap = JSON.parse(r?.result?.content?.[0]?.text ?? "{}"), src = snap.sources?.transactions, txs = snap.snapshots?.transactions?.data?.transactions ?? [];
+  const at = Date.parse(src?.lastSuccessAt ?? ""), d = new Date(at), prevMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1);
+  // sync.py asks for 200 rows from the 1st of last month (fallback: 50 rows, 30 days). Fewer rows back = nothing older was left out.
+  const coversFrom = txs.length < 50 ? at - 29 * 864e5 : txs.length > 50 && txs.length < 200 ? prevMonth : null;
+  return { txs, syncedAt: at, stale: src?.status !== "available", coversFrom };
+} });
+setTimeout(() => { onepayLedger.tick().catch(() => {}); setInterval(() => onepayLedger.tick().catch(() => {}), 5 * 60e3).unref(); }, 60e3).unref();
 // Walmart purchase history (read-only GraphQL with the owner's own browser session): setup at /local/walmart/setup; syncs every 6 hours.
 const { createWalmartHistory } = await import("./walmart-history.mjs");
 const walmartHistory = createWalmartHistory({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
@@ -475,6 +487,7 @@ const server = createServer(async (req, res) => {
     if (await browserRoute(req, res)) return;
     if (await walmartHistory(req, res)) return;
     if (await walmart(req, res)) return;
+    if (await onepayLedger(req, res)) return;
     if (await photos(req, res)) return;
     if (await music(req, res)) return;
     if (await together(req, res)) return;

@@ -130,9 +130,14 @@ def sync(client,binding,force=False):
             rows.append({'id':identifier,'status':'unavailable','reason':failure});continue
         args={}
         if identifier=='transactions':
-            args={'limit':50,'from_date':(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=30)).date().isoformat()}
+            # Reach back to the start of last month so month totals can be complete; the Desktop ledger keeps every row it has seen.
+            today=datetime.datetime.now(datetime.timezone.utc).date();start=(today.replace(day=1)-datetime.timedelta(days=1)).replace(day=1)
+            args={'limit':200,'from_date':start.isoformat()}
         try:rows.append({'id':identifier,'status':'available','data':safe_payload(client.call('onepay',tool,args))})
-        except (SyncError,ValueError,TypeError):rows.append({'id':identifier,'status':'unavailable','reason':'provider-unavailable'})
+        except (SyncError,ValueError,TypeError):
+            if identifier!='transactions':rows.append({'id':identifier,'status':'unavailable','reason':'provider-unavailable'});continue
+            try:rows.append({'id':identifier,'status':'available','data':safe_payload(client.call('onepay',tool,{'limit':50,'from_date':(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=30)).date().isoformat()}))})
+            except (SyncError,ValueError,TypeError):rows.append({'id':identifier,'status':'unavailable','reason':'provider-unavailable'})
     # Recheck account/pause after provider reads; do not replay a stale snapshot over another writer.
     current=client.desktop('get_onepay_status');validate_binding(current,binding)
     if not current.get('enabled'):return {'state':'paused','version':current['version']}
