@@ -211,6 +211,9 @@ const onepayLedger = createOnePayLedger({ dataDir, accessCheck: (r) => codexAcce
   const coversFrom = txs.length < 50 ? at - 29 * 864e5 : txs.length > 50 && txs.length < 200 ? prevMonth : null;
   return { txs, syncedAt: at, stale: src?.status !== "available", coversFrom };
 } });
+// Money simulator: GET /local/money/sim, full-page envelope forecast running the live engine (owner-only).
+const { createMoneySim } = await import("./money-sim.mjs");
+const moneySim = createMoneySim({ accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 setTimeout(() => { onepayLedger.tick().catch(() => {}); setInterval(() => onepayLedger.tick().catch(() => {}), 5 * 60e3).unref(); }, 60e3).unref();
 // Walmart purchase history (read-only GraphQL with the owner's own browser session): setup at /local/walmart/setup; syncs every 6 hours.
 const { createWalmartHistory } = await import("./walmart-history.mjs");
@@ -487,6 +490,7 @@ const server = createServer(async (req, res) => {
     if (await browserRoute(req, res)) return;
     if (await walmartHistory(req, res)) return;
     if (await walmart(req, res)) return;
+    if (await moneySim(req, res)) return;
     if (await onepayLedger(req, res)) return;
     if (await photos(req, res)) return;
     if (await music(req, res)) return;
