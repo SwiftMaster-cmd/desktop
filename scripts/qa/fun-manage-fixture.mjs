@@ -15,8 +15,11 @@ globalThis.fetch = async (url, o) => { url = String(url);
   if (url.includes('/local/nintendo/play')) return json({ daily: [{ date: iso(0), name: 'Fortnite', minutes: 47 }, { date: iso(1), name: 'Mario Kart', minutes: 30 }], titles: [{ name: 'Fortnite', minutes: 900, lastPlayed: new Date(now).toISOString() }, { name: 'Minecraft', minutes: 6240, lastPlayed: new Date(now - 9 * 864e5).toISOString() }, { name: 'Zelda', minutes: 3000, lastPlayed: new Date(now - 20 * 864e5).toISOString() }] });
   if (url.includes('/local/photos/api/memories')) return json({ date: iso(0), groups: [{ yearsAgo: 2, year: 2024, count: 2, items: PH.map((id) => ({ id })) }] });
   if (url.includes('/local/photos/thumb/')) return new Response(Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0)), { headers: { 'content-type': 'image/png' } });
-  if (url.includes('/local/fortnite/log')) { const M = (matches, kills, wins = 0) => ({ matches, kills, wins, time: matches * 8, rank: 'BRONZE I' }), at = new Date(now - 2 * 3600e3).toISOString();
-    return json({ player: 'WizardKhan44337', latest: { at, modes: { br: M(14, 45, 1), reload: M(0, 0) } }, entries: [{ at, modes: { br: M(14, 45, 1) }, delta: { br: { matches: 3, kills: 12, wins: 1, time: 24, kpm: 4, kpmBefore: 3, trend: 'up' } } }, { at: new Date(now - 864e5).toISOString(), modes: { br: M(11, 33) }, delta: null }], waitingForSite: false, lastReadAt: at }); }
+  if (url.includes('/local/fortnite/log')) { const M = (matches, kills, wins = 0) => ({ matches, kills, wins, time: matches * 8, rank: 'BRONZE I' }), ago = (h) => new Date(now - h * 3600e3).toISOString();
+    const E = [{ at: ago(2), switchMin: 16900, modes: { br: M(20, 62, 1), reload: M(4, 18) }, delta: { br: { matches: 3, kills: 12, wins: 1, time: 24, kpm: 4, kpmBefore: 3, trend: 'up' }, reload: { matches: 4, kills: 18, wins: 0, time: 32, kpm: 4.5, kpmBefore: null, trend: 'new' } } },
+      { at: ago(26), switchMin: 16820, modes: { br: M(17, 50), reload: M(0, 0) }, delta: { br: { matches: 6, kills: 17, wins: 0, time: 48, kpm: 2.83, kpmBefore: 3, trend: 'down' } } },
+      { at: ago(50), switchMin: 16764, modes: { br: M(11, 33), reload: M(0, 0) }, delta: null }];
+    return json({ player: 'WizardKhan44337', latest: E[0], entries: E, waitingForSite: false, lastReadAt: ago(2) }); }
   if (url.includes('/local/music/api/albums')) return json({ albums: [{ artist: 'Witt Lowry', plays: 71 }, { artist: 'NF', plays: 40 }] });
   if (url.includes('/local/health/') || url.includes('/local/notify/glance')) return json({});
   if (!url.startsWith('/local/') && !url.startsWith('/coop/')) return realFetch(url, o);
@@ -37,9 +40,15 @@ const funPillTexts = []; setInterval(() => { const t = document.querySelector('.
     await wait(4200); // the island's music player has preloaded tucked by now (2.5s + idle), as in the app
     r.preloaded = !!document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
     let d = await openFun(); r.opened = !!d?.querySelector('.fv');
-    r.fnCard = !!d?.querySelector('[data-fv="fv-f"]') && /45 kills/.test(d.querySelector('[data-fv="fv-f"]').textContent);
+    r.fnCard = !!d?.querySelector('[data-fv="fv-f"]') && /80 kills/.test(d.querySelector('[data-fv="fv-f"]').textContent);
     tap(d, '[data-fv="fv-f"]'); await wait(80); const fp = d?.querySelector('.fv-p-fv-f');
-    r.fnPanel = vis(d, '.fv-p-fv-f') && /Battle Royale/.test(fp.textContent) && /\+3 matches · \+12 kills · \+1 win/.test(fp.textContent);
+    r.fnPanel = vis(d, '.fv-p-fv-f') && /Battle Royale/.test(fp.textContent) && /\+7 matches · \+30 kills · \+1 win/.test(fp.textContent);
+    r.fnChips = tap(d, '[data-fnm="br"]'); await wait(60);
+    r.fnModeSwitch = !d.querySelector('[data-fnmode="br"]').hidden && d.querySelector('[data-fnmode="all"]').hidden && /20/.test(d.querySelector('[data-fnmode="br"]').textContent);
+    r.fnTrend = !!d.querySelector('.fv-p-fv-f polyline') && d.querySelectorAll('.fv-p-fv-f circle').length === 2;
+    r.fnBars = d.querySelectorAll('.fv-p-fv-f rect').length === 14;
+    const ss = d.querySelectorAll('.fv-p-fv-f details.fn-s'); r.fnSessions = ss.length === 2 && ss[0].open && /kills\/hr/.test(ss[0].textContent) && /Reload/.test(ss[0].textContent);
+    r.fnInsights = /Best session:.*30 kills/.test(d.querySelector('.fn-ins')?.textContent || '');
     tap(d, '[data-fv="fv-f"]'); await wait(80);
     // cards unfold, a second tap folds again
     r.tapSwitch = tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchOpen = vis(d, '.fv-p-fv-s');
@@ -65,6 +74,6 @@ const funPillTexts = []; setInterval(() => { const t = document.querySelector('.
     const md = document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
     r.dockShown = !!md && !md.classList.contains('is-tucked'); r.sheetClosed = !document.querySelector('.ct-glance-dock');
   } catch (e) { r.errors.push('fixture: ' + e.message); }
-  r.pills = funPillTexts; r.fnInCycle = funPillTexts.some((t) => /^Fortnite · \+3 matches/.test(t));
+  r.pills = funPillTexts; r.fnInCycle = funPillTexts.some((t) => /^Fortnite · \+7 matches · \+30 kills · \+1 win/.test(t));
   r.done = true;
 })();
