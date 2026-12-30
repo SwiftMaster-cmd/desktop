@@ -84,3 +84,20 @@ test("member strategy switch: favorites, swing, both or off — the member's AI 
     assert.match(JSON.parse(await t.call("my_strategy", {})).help, /SWING/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("risk profiles: use swaps the lane, keeps on/floor/blocks; set saves own numbers", async () => {
+  const { riskProfile } = await import("../local-host/member-kalshi.mjs");
+  const { writePlan, readPlan } = await import("../local-host/kalshi/hunt-plan.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const home = mkdtempSync(join(tmpdir(), "rp-"));
+  try {
+    writePlan(home, { on: false, floorUSD: 5, excludeTickers: ["KXDOGE"], lanes: [{ name: "old" }] });
+    riskProfile(home, { action: "use", name: "low" });
+    const p = readPlan(home);
+    assert.equal(p.profile, "low"); assert.equal(p.on, false); assert.equal(p.floorUSD, 5); assert.deepEqual(p.excludeTickers, ["KXDOGE"]);
+    assert.equal(p.lanes.length, 1); assert.equal(p.lanes[0].maxPerBetUSD, 2);
+    riskProfile(home, { action: "set", name: "high", plan: { maxPerBetUSD: 4 } });
+    assert.equal(riskProfile(home, { action: "list" }).profiles.high.maxPerBetUSD, 4);
+    assert.ok(riskProfile(home, { action: "use", name: "x" }).error);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

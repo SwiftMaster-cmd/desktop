@@ -6,8 +6,8 @@
 //     .local/state/kalshi-bot/trades.jsonl           the member's own trade log
 // The member is the "owner" of this Kalshi: rule changes and sells pass owner=true because the person asking is them.
 import { readPlan, writePlan, PLAN_HELP } from "./kalshi/hunt-plan.mjs";
-import { mkdirSync, lstatSync, chmodSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, lstatSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { createKalshiConnection } from "./kalshi/connection.mjs";
 import { createKalshiTrader } from "./kalshi/trade.mjs";
@@ -207,6 +207,7 @@ export function memberKalshiTools(book, opts = {}) {
     { name: "my_strategy_set", description: "Switch YOUR auto approach: favorites | swing | wide (wider swing) | both | off. Use this (not my_hunt_plan_set on) when the member asks to start, stop or switch approaches.", parameters: s({ strategy: { type: "string", enum: ["favorites", "swing", "wide", "both", "off"] } }, ["strategy"]) },
     { name: "my_hunt_plan", description: "YOUR FAVORITES approach's plan (the hunt plan; the separate SWING approach is in my_strategy) (the hunter follows it every run; you and your Claude manage it). " + PLAN_HELP, parameters: s() },
     { name: "my_hunt_plan_set", description: "Change YOUR FAVORITES hunt plan (to start, stop or switch approaches use my_strategy_set instead): pass only the keys to change (null clears one = no hunter limit). playbook = the strategy in your words. Model is always the lightest one for members.", parameters: s({ on: { type: "boolean" }, everyMin: { type: "number" }, maxRunsPerDay: { type: "number" }, maxPicks: { type: "number" }, minEdge: { type: "number" }, maxPerBetUSD: { type: "number" }, maxPerRunUSD: { type: "number" }, hours: { type: "number" }, minVolume: { type: "number" }, minPrice: { type: "number" }, maxPrice: { type: "number" }, parlays: { type: "boolean" }, minCloseMin: { type: "number" }, maxCloseMin: { type: "number" }, onlySports: { type: "array", items: { type: "string" } }, mode: { type: "string", enum: ["rule", "ai"] }, sleeve: { type: "string" }, excludeSports: { type: "array", items: { type: "string" } }, lanes: { type: "array", items: { type: "object" } }, slipCents: { type: "number" }, playbook: { type: "string" } }) },
+    { name: "my_risk_profile", description: "YOUR saved risk profiles (low | medium | high) for the crypto favorites hunter. action list = the three with the one in use; use NAME = switch the hunt plan to that profile (keeps your on/off, floor and blocked tickers); set NAME + plan = save your own numbers into that profile. When asked to show them, reply with a kit view: one card per profile with its numbers, the active one marked, and kit.ask([\"Use low profile\",\"Use medium profile\",\"Use high profile\"]) as the toggles.", parameters: s({ action: { type: "string", enum: ["list", "use", "set"] }, name: { type: "string", enum: ["low", "medium", "high"] }, plan: { type: "object" } }, ["action"]) },
     { name: "my_kalshi_stop", description: "Stop new orders in YOUR Kalshi (stop=true) or resume them (stop=false).", parameters: s({ stop: { type: "boolean" } }, ["stop"]) },
   ];
   const fns = {
@@ -226,7 +227,34 @@ export function memberKalshiTools(book, opts = {}) {
     my_strategy_set: ({ strategy }) => setStrategy(book, strategy, opts),
     my_hunt_plan: () => JSON.stringify(readPlan(memberHome(book, opts.root ? { root: opts.root } : {})), null, 1),
     my_hunt_plan_set: (patch = {}) => { const { model, ...rest } = patch ?? {}; void model; return JSON.stringify(writePlan(memberHome(book, opts.root ? { root: opts.root } : {}), rest), null, 1); },
+    my_risk_profile: (a = {}) => JSON.stringify(riskProfile(memberHome(book, opts.root ? { root: opts.root } : {}), a), null, 1),
     my_kalshi_stop: ({ stop }) => cli(book, [stop === false ? "resume" : "stop"], opts),
   };
   return { defs: defs.map((f) => ({ type: "function", function: f })), names: Object.keys(fns), async call(name, args) { const fn = fns[name]; if (!fn) return `Unknown tool ${name}.`; const a = typeof args === "string" ? JSON.parse(args || "{}") : args ?? {}; return fn(a); } };
+}
+
+// Risk profiles (Gabe, Dec 30, owner-approved): three saved crypto-favorites setups the member flips between with one tap.
+export const RISK_PROFILES = {
+  low: { minPrice: 0.8, maxPrice: 0.9, minCloseMin: 1, maxCloseMin: 3, maxPerBetUSD: 2, maxPicks: 1, minEdge: 0.05, dayLossPct: 10, maxOpenPct: 20 },
+  medium: { minPrice: 0.75, maxPrice: 0.9, minCloseMin: 1, maxCloseMin: 3, maxPerBetUSD: 3, maxPicks: 2, minEdge: 0.03, dayLossPct: 15, maxOpenPct: 30 },
+  high: { minPrice: 0.75, maxPrice: 0.95, minCloseMin: 1, maxCloseMin: 3, maxPerBetUSD: 5, maxPicks: 2, minEdge: 0, dayLossPct: 25, maxOpenPct: 50 },
+};
+const profileFile = (home) => join(home, ".local/share/kalshi-bot/risk-profiles.json");
+export function riskProfile(home, { action = "list", name, plan } = {}) {
+  let saved = {}; try { saved = JSON.parse(readFileSync(profileFile(home), "utf8")); } catch {}
+  const all = { ...RISK_PROFILES, ...(saved.profiles ?? {}) };
+  const cur = readPlan(home);
+  if (action === "list") return { active: cur.profile ?? null, profiles: all };
+  if (!all[name]) return { error: "Pick low, medium or high." };
+  if (action === "set") {
+    const keep = ["minPrice", "maxPrice", "minCloseMin", "maxCloseMin", "maxPerBetUSD", "maxPicks", "minEdge", "dayLossPct", "maxOpenPct"];
+    const next = { ...all[name] }; for (const k of keep) if (plan && typeof plan[k] === "number") next[k] = plan[k];
+    saved.profiles = { ...(saved.profiles ?? {}), [name]: next };
+    mkdirSync(dirname(profileFile(home)), { recursive: true }); writeFileSync(profileFile(home), JSON.stringify(saved, null, 1));
+    return { saved: name, profile: next, active: cur.profile ?? null };
+  }
+  const p = all[name], { maxPicks, minEdge, dayLossPct, ...lane } = p;
+  const written = writePlan(home, { mode: "rule", maxPicks, minEdge, dayLossPct, profile: name,
+    lanes: [{ name: name + " crypto", sleeve: "crypto", onlySports: ["CRYPTO"], on: true, ...lane }] });
+  return { using: name, profile: p, on: written.on ?? cur.on ?? false };
 }
