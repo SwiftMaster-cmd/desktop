@@ -15,6 +15,8 @@ globalThis.fetch = async (url, o) => { url = String(url);
   if (url.includes('/local/nintendo/play')) return json({ daily: [{ date: iso(0), name: 'Fortnite', minutes: 47 }, { date: iso(1), name: 'Mario Kart', minutes: 30 }], titles: [{ name: 'Fortnite', minutes: 900, lastPlayed: new Date(now).toISOString() }, { name: 'Minecraft', minutes: 6240, lastPlayed: new Date(now - 9 * 864e5).toISOString() }, { name: 'Zelda', minutes: 3000, lastPlayed: new Date(now - 20 * 864e5).toISOString() }] });
   if (url.includes('/local/photos/api/memories')) return json({ date: iso(0), groups: [{ yearsAgo: 2, year: 2024, count: 2, items: PH.map((id) => ({ id })) }] });
   if (url.includes('/local/photos/thumb/')) return new Response(Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0)), { headers: { 'content-type': 'image/png' } });
+  if (url.includes('/local/fortnite/log')) { const M = (matches, kills, wins = 0) => ({ matches, kills, wins, time: matches * 8, rank: 'BRONZE I' }), at = new Date(now - 2 * 3600e3).toISOString();
+    return json({ player: 'WizardKhan44337', latest: { at, modes: { br: M(14, 45, 1), reload: M(0, 0) } }, entries: [{ at, modes: { br: M(14, 45, 1) }, delta: { br: { matches: 3, kills: 12, wins: 1, time: 24, kpm: 4, kpmBefore: 3, trend: 'up' } } }, { at: new Date(now - 864e5).toISOString(), modes: { br: M(11, 33) }, delta: null }], waitingForSite: false, lastReadAt: at }); }
   if (url.includes('/local/music/api/albums')) return json({ albums: [{ artist: 'Witt Lowry', plays: 71 }, { artist: 'NF', plays: 40 }] });
   if (url.includes('/local/health/') || url.includes('/local/notify/glance')) return json({});
   if (!url.startsWith('/local/') && !url.startsWith('/coop/')) return realFetch(url, o);
@@ -29,11 +31,16 @@ const doc = () => document.querySelector('.ct-glance-dock iframe')?.contentDocum
 const openFun = async () => { document.querySelector('.ct-isl-gl[data-k="fun"] .ct-isl-mu-main')?.click(); for (let i = 0; i < 30 && !doc()?.querySelector('.fv'); i++) await wait(100); return doc(); };
 const tap = (d, sel) => { const x = d?.querySelector(sel); x?.click(); return !!x; };
 const vis = (d, sel) => { const x = d?.querySelector(sel); return !!x && x.getBoundingClientRect().height > 0; };
+const funPillTexts = []; setInterval(() => { const t = document.querySelector('.ct-isl-gl[data-k="fun"] .ct-isl-mu-t')?.textContent; if (t && !funPillTexts.includes(t)) funPillTexts.push(t); }, 100);
 (async () => {
   try {
     await wait(4200); // the island's music player has preloaded tucked by now (2.5s + idle), as in the app
     r.preloaded = !!document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
     let d = await openFun(); r.opened = !!d?.querySelector('.fv');
+    r.fnCard = !!d?.querySelector('[data-fv="fv-f"]') && /45 kills/.test(d.querySelector('[data-fv="fv-f"]').textContent);
+    tap(d, '[data-fv="fv-f"]'); await wait(80); const fp = d?.querySelector('.fv-p-fv-f');
+    r.fnPanel = vis(d, '.fv-p-fv-f') && /Battle Royale/.test(fp.textContent) && /\+3 matches · \+12 kills · \+1 win/.test(fp.textContent);
+    tap(d, '[data-fv="fv-f"]'); await wait(80);
     // cards unfold, a second tap folds again
     r.tapSwitch = tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchOpen = vis(d, '.fv-p-fv-s');
     tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchFolded = !vis(d, '.fv-p-fv-s');
@@ -58,5 +65,6 @@ const vis = (d, sel) => { const x = d?.querySelector(sel); return !!x && x.getBo
     const md = document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
     r.dockShown = !!md && !md.classList.contains('is-tucked'); r.sheetClosed = !document.querySelector('.ct-glance-dock');
   } catch (e) { r.errors.push('fixture: ' + e.message); }
+  r.pills = funPillTexts; r.fnInCycle = funPillTexts.some((t) => /^Fortnite · \+3 matches/.test(t));
   r.done = true;
 })();
