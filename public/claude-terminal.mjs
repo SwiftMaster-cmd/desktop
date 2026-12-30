@@ -829,9 +829,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     const s = h?.sleep, r = h?.ring, hp = [];
     if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} sleep`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
     setGl(glHealth, hp.join(' · '), s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
-    const m = g?.money;
-    if (m) { const left = m.caps.week - m.week; setGl(glMoney, `${left >= 0 ? `${usd(left)} left this week` : `${usd(-left)} over this week`}${m.stale && m.syncedAt ? ` · ${ageTxt(m.syncedAt).replace(' ago', ' old')}` : ''}`, left < 0 || m.month.betting > 0 ? 'bad' : left < 25 || m.stale ? 'warn' : 'ok'); }
-    else setGl(glMoney, '');
+    const m = g?.money; setGl(glMoney, m?.line?.text ?? '', m?.line?.tone ?? ''); // envelope engine's own line (local-host/money-glance.mjs)
     setGl(glNext, nextTxt(g), g?.next?.ot ? 'warn' : '');
     showDeck();
   }
@@ -852,17 +850,17 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       if (sd.length > 1) out.push(`kit.chart("bar", "Steps this week", ${J(sd.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), d.steps]))});`);
       if (!st.length) out.push('kit.note("No health data yet today.", "warn");');
     } else if (k === 'money') {
-      const m = g?.money;
-      if (!m) out.push('kit.title("Money"); kit.note("OnePay data is not available right now.", "warn");');
-      else { const left = m.caps.week - m.week;
-        out.push(`kit.title("Money", ${J('OnePay · synced ' + (m.syncedAt ? ageTxt(m.syncedAt) : 'never'))});`);
-        out.push(`kit.stats(${J([[usd(m.week), 'this week', left < 0 ? 'bad' : left < 25 ? 'warn' : 'ok'], [left >= 0 ? usd(left) : `-${usd(-left)}`, left >= 0 ? `left of ${usd(m.caps.week)}` : `over ${usd(m.caps.week)}`, left < 0 ? 'bad' : ''], [usd(m.today), `today of ${usd(m.caps.day)}`, m.today > m.caps.day ? 'warn' : '']])});`);
-        if (m.stale) out.push(`kit.note(${J(`**Data is ${ageTxt(m.syncedAt ?? 0).replace(' ago', '')} old.** Recent spending may be missing.`)}, "warn");`);
-        if (m.month.betting > 0) out.push(`kit.note(${J(`**Betting:** ${usd(m.month.betting)} this month (cap $0).`)}, "bad");`);
-        for (const [key, label] of [['gas', 'Gas'], ['food', 'Food'], ['other', 'Everything else']]) out.push(`kit.progress(${J(`${label} this month${m.month[key] > m.caps[key] ? ' · over' : ''}`)}, ${m.month[key]}, ${m.caps[key]});`);
-        const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], dd = (m.days ?? []).map((v, i) => [wd[i], v]).filter((x) => x[1] != null);
-        if (dd.length > 1) out.push(`kit.chart("bar", "Spent per day", ${J(dd.map(([d, v]) => [d, usd(v)]))});`);
-        if (m.recent?.length) out.push(`kit.rows(${J(m.recent.map((t) => ({ title: t.what, meta: usd(t.amount), detail: `${t.kind} · ${dayTxt(t.at)} ${tclock(t.at)}`, tone: t.kind === 'betting' ? 'bad' : '' })))});`); }
+      // Everything here is the envelope engine's glance (one source with the simulator and check-ins); nothing is recomputed.
+      const m = g?.money, d = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+      if (!m) out.push('kit.title("Money"); kit.note("The envelope engine has no reading yet.", "warn");');
+      else { const sp = m.spending ?? { need: 0, have: 0, items: [] }, short = Math.max(0, sp.need - sp.have), NAME = { food: 'Food', gas: 'Gas', vapes: 'Vapes', other: 'Other' };
+        out.push(`kit.title("Money", ${J(`live cash ${m.live?.at ? tclock(Date.parse(m.live.at)) : 'unknown'} · engine ${m.builtAt ? ageTxt(Date.parse(m.builtAt)) : '?'}`)});`);
+        out.push(`kit.stats(${J([[usd(m.cash ?? 0), 'cash usable', m.overLimit ? 'bad' : ''], [short ? `-${usd(short)}` : usd(sp.have), short ? `short until ${d(m.nextPayAt)}` : `for spending until ${d(m.nextPayAt)}`, short ? 'warn' : 'ok'], ...(m.moves ? [[usd(m.moves.bankroll), 'bankroll']] : [])])});`);
+        if (m.stale) out.push(`kit.note("**Stale:** the live balance or the engine hasn't updated recently.", "warn");`);
+        if (m.forecast?.low && m.forecast.low.cash < 0) out.push(`kit.note(${J(`**Dips to ${usd(m.forecast.low.cash)}** on ${d(m.forecast.low.at)} before the next money lands.`)}, "bad");`);
+        for (const x of sp.items) out.push(`kit.progress(${J(`${NAME[x.k] ?? x.k} until ${d(m.nextPayAt)} · spent ${usd(x.spent)}`)}, ${Math.min(x.have, x.need)}, ${Math.max(x.need, 0.01)});`);
+        if (m.forecast?.upcoming?.length) out.push(`kit.rows(${J(m.forecast.upcoming.map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${usd(x.amount)}`, detail: `${x.kind} · ${d(x.at)}`, tone: x.amount < 0 ? 'warn' : 'ok' })))});`);
+        out.push(`kit.open([["Money simulator", "/local/money/sim"]]);`); }
     } else {
       out.push('kit.title("Next up");');
       const rows = []; if (g?.next) rows.push({ title: g.next.now ? 'On shift now' : g.next.ot ? 'OT shift' : 'Shift', meta: `${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}–${tclock(Date.parse(g.next.end))}`, detail: g.next.where || '', tone: g.next.ot ? 'warn' : '' });
