@@ -36,6 +36,14 @@ export function validSubscription(sub) {
 
 const DOORBELL = join(dirname(fileURLToPath(import.meta.url)), "email-idle.py");
 const defaultDoorbell = () => spawnProc("python3", ["-I", DOORBELL], { stdio: ["ignore", "pipe", "ignore"] });
+// Which finished chat turns deserve a push (owner Dec 30): "alert" = an automatic scan/check-in turn (the push is the alert),
+// "build" = a run that edited files or committed/shipped; plain replies return null and stay quiet.
+export const replyKind = (task) => {
+  if (/^Automatic\b/i.test(task?.title ?? "")) return "alert";
+  if ((task?.resources ?? []).some((r) => r?.kind === "path")) return "build";
+  if (/\b(committed|shipped|merged|deployed|built and|safe-reload|npm run build)\b|\bcommit [0-9a-f]{7}\b/i.test(task?.summary ?? "")) return "build";
+  return null;
+};
 export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(), tickMs = 20e3, subject, listTasks = null, startDelayMs = 20e3, fetchEvents = null, fetchMoney = null, fetchNights = null, fetchBriefHealth = null, fetchBriefEmail = null, pushTimeoutMs = 10000, emailWatch = false, emailDoorbell = emailWatch ? defaultDoorbell : null, ringDelayMs = 8e3, onMail = null } = {}) {
   const dir = join(env.DATA_DIR, "notify"), file = join(dir, "state.json"), lockFile = join(dir, "tick.lock");
   const owner = `${process.pid}-${randomUUID().slice(0, 8)}`;
@@ -87,6 +95,8 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     const sessionId = u.searchParams.get("session"), chat = u.searchParams.get("chat"), p = seen.get(d.endpoint);
     // People: you're already looking at the People chat on this device, so no ping.
     if (event.pref === "people") return p?.chat === "people" && now() - p.at < ACTIVE_MS ? p : null;
+    // A finished build only pings when you're not on the page at all (any chat open on this device counts as active).
+    if (event.payload.build) return p && now() - p.at < ACTIVE_MS ? p : null;
     return sessionId && p?.sessionId === sessionId && p.chat === chat && now() - p.at < ACTIVE_MS ? p : null;
   };
   const unsubscribe = ({ endpoint }) => tx((s) => { const before = s.devices.length; s.devices = s.devices.filter((d) => d.endpoint !== endpoint); return { removed: before - s.devices.length }; });
@@ -340,10 +350,12 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     for (const task of tasks.slice(0, 50)) {
       const who = NAME[task.provider] ?? "Assistant", title = clip(task.title, 90) || "a task", tag = `task-${task.id}`, url = chatUrl(task.provider, task.sessionId);
       const age = t - Date.parse(task.createdAt);
-      if (task.status === "running" && age >= startDelayMs && age < 6 * 3600e3)
-        await notifyEvent(`${task.id}:start`, "workStart", { title: `${who} is working`, body: title, tag, url, quiet: true });
-      else if (task.status === "completed" && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
-        await notifyEvent(`${task.id}:end`, "workDone", { title: `${who} replied`, body: preview(task.summary) || title, tag, url });
+      // Owner Dec 30: not every reply. Alerts (automatic scans/check-ins) still ping; builds ping only when no page is open.
+      const kind = replyKind(task);
+      if (task.status === "running" && kind === "build" && age >= startDelayMs && age < 6 * 3600e3)
+        await notifyEvent(`${task.id}:start`, "workStart", { title: `${who} is building`, body: title, tag, url, quiet: true, build: true });
+      else if (task.status === "completed" && kind && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
+        await notifyEvent(`${task.id}:end`, "workDone", { title: kind === "build" ? `${who} finished a build` : `${who} replied`, body: preview(task.summary) || title, tag, url, ...(kind === "build" ? { build: true } : {}) });
       else if (["failed", "interrupted", "cancelled"].includes(task.status) && Date.parse(task.finishedAt ?? task.updatedAt) > t - 3600e3)
         await notifyEvent(`${task.id}:end`, "workFailed", { title: `${who} ${task.status === "cancelled" ? "stopped" : task.status === "interrupted" ? "was interrupted" : "hit a problem"}`, body: title, tag, url });
     }

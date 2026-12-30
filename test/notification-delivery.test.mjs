@@ -106,11 +106,11 @@ test('queued working alerts are cancelled when their task completes, so they can
   await n.subscribe({ subscription: sub }); await n.watchTasks();
   n.presence({ endpoint: sub.endpoint, visible: true, chat: 'claude', sessionId: SESSION });
   f.advance(100);
-  tasks = [{ id: 'task', provider: 'claude', sessionId: SESSION, title: 'Task', status: 'running', createdAt: new Date(Date.parse(f.iso()) - 30000).toISOString() }];
+  tasks = [{ id: 'task', provider: 'claude', sessionId: SESSION, title: 'Task', status: 'running', resources: [{ kind: 'path', value: '/x' }], createdAt: new Date(Date.parse(f.iso()) - 30000).toISOString() }];
   await n.watchTasks(); assert.equal(f.sent.length, 0);
   tasks[0] = { ...tasks[0], status: 'completed', finishedAt: f.iso(), summary: 'Finished.' };
   f.advance(30001); await n.tick(); await n.watchTasks();
-  assert.equal(f.sent.length, 1); assert.equal(f.sent[0].payload.title, 'Claude replied');
+  assert.equal(f.sent.length, 1); assert.equal(f.sent[0].payload.title, 'Claude finished a build');
   const st = await n.load(), working = Object.values(st.deliveries).find((d) => d.key === 'task:start');
   assert.equal(working.stage, 'suppressed'); assert.match(working.reason, /superseded/);
 });

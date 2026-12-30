@@ -82,7 +82,7 @@ test('notify routes are owner-only: public tunnel and cross-site writes are refu
   assert.equal((await call({ host: 'localhost', origin: 'https://evil.example' })).code, 403);
 });
 
-test('work alerts: existing tasks are history, short runs stay quiet, long runs say working then finished, failures and Together notify once, prefs are honoured', async (t) => {
+test('work alerts: existing tasks are history, plain replies stay quiet, alerts and builds notify, failures and Together notify once, prefs are honoured', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'notify-work-')); t.after(() => rm(dir, { recursive: true, force: true }));
   let clock = Date.parse('2026-12-02T12:00:00Z'); const sent = []; let tasks = [];
   const fetchImpl = async (url, init) => { sent.push(url); return { status: 201 }; };
@@ -92,18 +92,41 @@ test('work alerts: existing tasks are history, short runs stay quiet, long runs 
   tasks = [{ id: 'old', provider: 'claude', title: 'Old', status: 'completed', createdAt: iso(clock - 9e5), finishedAt: iso(clock - 6e5) }];
   await n.watchTasks(); assert.equal(sent.length, 0, 'seeded history');
   tasks.push({ id: 'quick', provider: 'codex', title: 'Quick', status: 'running', createdAt: iso(clock - 5e3) });
-  tasks.push({ id: 'long', provider: 'claude', title: 'Long job', status: 'running', createdAt: iso(clock - 30e3) });
-  await n.watchTasks(); assert.equal(sent.length, 1, 'only the long run announces working');
+  tasks.push({ id: 'long', provider: 'claude', title: 'Long job', status: 'running', createdAt: iso(clock - 30e3), resources: [{ kind: 'path', value: '/x' }] });
+  tasks.push({ id: 'chat', provider: 'claude', title: 'Just talking', status: 'running', createdAt: iso(clock - 30e3) });
+  await n.watchTasks(); assert.equal(sent.length, 1, 'only the long build announces working');
   await n.watchTasks(); assert.equal(sent.length, 1, 'no repeat');
-  tasks = tasks.map((x) => x.id === 'quick' ? { ...x, status: 'completed', finishedAt: iso(clock) } : x.id === 'long' ? { ...x, status: 'failed', finishedAt: iso(clock) } : x);
-  await n.watchTasks(); assert.equal(sent.length, 3, 'quick finished + long failed');
+  tasks = tasks.map((x) => x.id === 'quick' ? { ...x, status: 'completed', finishedAt: iso(clock) } : x.id === 'long' ? { ...x, status: 'failed', finishedAt: iso(clock) } : x.id === 'chat' ? { ...x, status: 'completed', summary: 'Here is your answer.', finishedAt: iso(clock) } : x);
+  await n.watchTasks(); assert.equal(sent.length, 2, 'plain replies quiet; long failed');
+  tasks.push({ id: 'scan', provider: 'claude', title: 'Automatic email scan (13:28). 1 new email', status: 'completed', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
+  tasks.push({ id: 'ship', provider: 'claude', title: 'Fix it', status: 'completed', summary: 'Done. Committed 75a9beb.', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
+  await n.watchTasks(); assert.equal(sent.length, 4, 'alert turn + finished build');
   await n.togetherRound({ roomId: 'room', roundId: 'r1', title: 'Plan', status: 'completed', steps: [{ speaker: 'codex', status: 'completed' }] });
   await n.togetherRound({ roomId: 'room', roundId: 'r1', title: 'Plan', status: 'completed', steps: [] });
-  assert.equal(sent.length, 4, 'Together once per round');
+  assert.equal(sent.length, 5, 'Together once per round');
   await n.setPrefs({ workDone: false });
-  tasks.push({ id: 'next', provider: 'codex', title: 'Next', status: 'completed', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
-  await n.watchTasks(); assert.equal(sent.length, 4, 'finished alerts turned off');
+  tasks.push({ id: 'next', provider: 'codex', title: 'Automatic coach check-in', status: 'completed', createdAt: iso(clock - 4e3), finishedAt: iso(clock) });
+  await n.watchTasks(); assert.equal(sent.length, 5, 'finished alerts turned off');
   assert.equal((await n.status()).prefs.workDone, false);
+});
+
+test('a finished build stays quiet while any page is open on the device, and pings once you leave', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'notify-build-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  let clock = Date.parse('2026-12-02T12:00:00Z'); const sent = []; let tasks = [];
+  const fetchImpl = async (url) => { sent.push(url); return { status: 201 }; };
+  const n = createNotifier({ DATA_DIR: dir }, { fetchImpl, now: () => clock, listTasks: () => tasks });
+  const s1 = sub(7); await n.subscribe({ subscription: s1 });
+  const iso = (ms) => new Date(ms).toISOString();
+  await n.watchTasks();
+  n.presence({ endpoint: s1.endpoint, sessionId: 'other-session', chat: 'claude' });
+  clock += 1000;
+  tasks = [{ id: 'b1', provider: 'claude', sessionId: 'build-session', title: 'Build', status: 'completed', summary: 'Shipped.', createdAt: iso(clock - 9e4), finishedAt: iso(clock) }];
+  await n.watchTasks(); assert.equal(sent.length, 0, 'owner is on the page (a different chat): no ping');
+  n.presence({ endpoint: s1.endpoint, sessionId: 'other-session', chat: 'claude' });
+  clock += 1000;
+  tasks.push({ id: 'b2', provider: 'claude', sessionId: 'build-session', title: 'Build 2', status: 'completed', summary: 'Committed abc1234.', createdAt: iso(clock - 9e4), finishedAt: iso(clock) });
+  n.presence({ endpoint: s1.endpoint, visible: false });
+  await n.watchTasks(); await n.tick?.(); assert.equal(sent.length, 1, 'page closed: the build pings');
 });
 
 test('shift alerts: calendar shifts push once in their window, OT end goes to the coach chat, missing facts are listed, pref off silences', async (t) => {
