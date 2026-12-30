@@ -808,7 +808,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const glFun = mkGl('fun'), glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), glWork = mkGl('work'), deck = [mu, glFun, glHealth, glMoney, glNext, glWork];
   const workTime = el('small', 'ct-isl-time'); glWork.querySelector('.ct-isl-mu-main').append(workTime);
   mu.after(glFun, glHealth, glMoney, glNext, glWork);
-  let deckAt = Math.min(4, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 1) || 0)), deckSwiped = 0;
+  let deckAt = Math.min(4, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 2) || 0)), deckSwiped = 0;
   const liveDeck = () => deck.filter((c) => c === mu ? mu.dataset.s !== 'idle' || glFun.dataset.ready !== '1' : c.dataset.ready === '1');
   const showDeck = (dir = 0) => {
     const L = liveDeck(), cur = L.includes(deck[deckAt]) ? deck[deckAt] : L[0]; // the card you left on comes back once its data loads

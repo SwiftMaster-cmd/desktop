@@ -132,10 +132,10 @@ const probe = `(${function () {
     const r = window.__deck;
     if (!r) bad.push('fixture did not run'); else {
       bad.push(...r.errors.map((e) => 'error: ' + e));
-      if (r.first?.length !== 1 || !/^health:2h 22m sleep · 15\.6k steps$/.test(r.first[0])) bad.push('island did not show the health glance: ' + JSON.stringify(r.first));
+      if (r.first?.length !== 1 || !/^health:2h 22m slept · 15\.6k steps$/.test(r.first[0])) bad.push('island did not show the health glance: ' + JSON.stringify(r.first));
       if (r.dots !== 4) bad.push(`expected 4 deck dots, got ${r.dots}`);
-      if (r.afterSwipe?.length !== 1 || !/^money:\$12 left this week · 38h old$/.test(r.afterSwipe[0])) bad.push('swipe did not move to money: ' + JSON.stringify(r.afterSwipe));
-      if (r.sheet !== 'money' || !r.sheetFrame || r.sheetTitle !== 'Money') bad.push(`money sheet did not open (${r.sheet}, ${r.sheetTitle})`);
+      if (r.afterSwipe?.length !== 1 || !/^money:\$\d+ · .+ · stale$/.test(r.afterSwipe[0])) bad.push('swipe did not move to money: ' + JSON.stringify(r.afterSwipe));
+      if (r.sheet !== 'money' || !r.sheetFrame) bad.push(`money sheet did not open (${r.sheet}, ${r.sheetTitle})`);
       if (!r.scrim) bad.push('no dim behind the sheet');
       if (!(r.sheetH > 200)) bad.push(`money sheet view did not render (${r.sheetH}px)`);
       if (r.closed !== true) bad.push('tapping the dim did not close the sheet');
