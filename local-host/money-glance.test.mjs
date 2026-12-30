@@ -30,14 +30,14 @@ test("countdown words stay short", () => {
   assert.equal(formatRemain(48 * 36e5), "2d");
 });
 
-test("the opened money overlay leads with spend today, bankroll and the breather countdown in the shared colors", () => {
+test("the money overlay has the two main views: Today (survive) and Bankroll (opportunities)", () => {
   const term = readFileSync(new URL("../public/claude-terminal.mjs", import.meta.url), "utf8");
-  assert.match(term, /tile\('Spend today'/);
-  assert.match(term, /tile\('Bankroll'/);
-  assert.match(term, /tile\('Breather'/);
+  assert.match(term, /Today · survive/);
+  assert.match(term, /Bankroll · opportunities/);
+  assert.match(term, /hero\('Spend today'/);
+  assert.match(term, /hero\('Playable bankroll'/);
   assert.match(term, /td\.spendable/);
   assert.match(term, /ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f'/);
-  assert.match(term, /"Coming up": \(\) => kit\.rows/);
 });
 
 test("the simulator countdown uses the same words and the same three colors", () => {

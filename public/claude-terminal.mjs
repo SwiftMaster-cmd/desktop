@@ -887,25 +887,30 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
         const C = { ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f', mute: 'rgba(127,127,127,.7)' };
         const todayTone = td.spendable == null ? 'mute' : td.spendable <= 0 ? 'bad' : td.plan && td.spendable < td.plan ? 'warn' : 'ok';
         const bank = m.moves?.bankroll ?? 0, payTone = m.overLimit || dips ? 'bad' : 'ok';
-        const tile = (label, value, sub, tone) => `<div style="flex:1;min-width:0;padding:14px 12px;border-radius:18px;background:rgba(127,127,127,.10)"><div style="font-size:12px;opacity:.65;letter-spacing:.02em">${label}</div><div style="font-size:26px;font-weight:700;line-height:1.15;margin:4px 0 2px;color:${C[tone]};font-variant-numeric:tabular-nums">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></div>`;
-        const hero = `<div style="display:flex;gap:8px">${[
-          tile('Spend today', td.spendable == null ? '—' : cents(td.spendable), td.plan ? `of ${cents(td.plan)}/day` : 'no pay dated', todayTone),
-          tile('Bankroll', cents(bank), bank > 0 ? 'ready to bet' : 'after essentials', bank > 0 ? 'ok' : 'mute'),
-          tile('Breather', left == null ? '—' : dd ? `${dd}d ${hh}h` : `${hh}h`, hit ? `+$${Math.round(hit.amount)} · ${d(hit.at)}` : 'next stable pay', payTone),
-        ].join('')}</div>`;
-        out.push(`kit.title("Money", ${J(`${m.stale ? 'stale · ' : ''}cash ${cents(m.cash ?? 0)} · ${m.builtAt ? ageTxt(Date.parse(m.builtAt)) : ''}`)});`);
-        out.push(`kit.html(${J(hero)});`);
-        if (dips) out.push(`kit.note(${J(`**Dips to ${cents(low.cash)} on ${d(low.at)}** before ${hit?.what ?? 'pay'} lands.`)}, "bad");`);
-        else if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
+        // Two views (owner Dec 30): Today = surviving the day; Bankroll = playable money for opportunities.
+        const hero = (label, value, sub, tone) => `<div style="padding:18px 16px;border-radius:20px;background:rgba(127,127,127,.10)"><div style="font-size:13px;opacity:.65">${label}</div><div style="font-size:44px;font-weight:750;line-height:1.05;margin:6px 0 6px;color:${C[tone]};font-variant-numeric:tabular-nums">${value}</div><div style="font-size:13px;opacity:.7">${sub}</div></div>`;
+        const breather = left == null ? 'no stable pay dated' : `${dd ? `${dd}d ${hh}h` : `${hh}h`} to ${hit?.what ?? 'pay'}${hit ? ` +$${Math.round(hit.amount)}` : ''}`;
+        const todayHero = hero('Spend today', td.spendable == null ? '—' : cents(td.spendable), `${td.plan ? `plan ${cents(td.plan)}/day · ` : ''}${breather}`, todayTone);
+        let ringHtml = '';
         if (rg) { const cush = `hsl(${Math.round(120 * Math.min(1, Math.max(0, rg.fill)))},70%,48%)`;
           const leg = [['Spent', rg.spent, 'hsl(212,80%,56%)'], ['Covered to pay', rg.covered, 'hsl(205,70%,74%)'], [`Cushion · ${Math.round(rg.fill * 100)}% to 3×`, rg.cushion, cush], ['Short', rg.short, 'rgba(127,127,127,.45)']]
             .filter(([, v]) => v > 0).map(([n, v, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><i style="width:10px;height:10px;border-radius:3px;background:${c}"></i><span style="flex:1;opacity:.8">${n}</span><b style="font-variant-numeric:tabular-nums">${cents(v)}</b></div>`).join('');
-          const big = moneyRing(rg).replace('width:24px;height:24px', 'width:84px;height:84px');
-          out.push(`kit.html(${J(`<div style="display:flex;gap:16px;align-items:center;padding:12px;border-radius:18px;background:rgba(127,127,127,.06)"><div style="flex:none">${big}</div><div style="flex:1;font-size:14px">${leg}${rg.unbacked > 0 ? `<div style="font-size:12px;opacity:.6;margin-top:4px">${cents(rg.unbacked)} of cushions not in OnePay yet</div>` : ''}</div></div>`)});`); }
-        const events = (m.forecast?.upcoming ?? []).map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${cents(x.amount)}`, detail: d(x.at), tone: x.amount < 0 ? 'warn' : 'ok' }));
-        const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: gap ? `short ${cents(gap)}` : cents(x.have), detail: `Spent ${cents(x.spent)} · needs ${cents(x.need)} until ${d(m.nextPayAt)}`, tone: gap ? 'warn' : 'ok' }; });
-        const bills = (m.bills ?? []).map((b) => ({ title: b.label, meta: `${cents(b.left)} saved`, detail: `${cents(b.monthly)}/month · ${Math.round((b.fill ?? 0) * 100)}% to 3×`, tone: b.fill >= 1 ? 'ok' : 'warn' }));
-        out.push(`kit.tabs({ "Coming up": () => kit.rows(${J(events)}), "Spending": () => kit.rows(${J(cats)}), "Bills": () => kit.rows(${J(bills)}) });`);
+          ringHtml = `<div style="display:flex;gap:16px;align-items:center;padding:12px;margin-top:8px;border-radius:18px;background:rgba(127,127,127,.06)"><div style="flex:none">${moneyRing(rg).replace('width:24px;height:24px', 'width:76px;height:76px')}</div><div style="flex:1;font-size:14px">${leg}${rg.unbacked > 0 ? `<div style="font-size:12px;opacity:.6;margin-top:4px">${cents(rg.unbacked)} of cushions not in OnePay yet</div>` : ''}</div></div>`; }
+        const days = td.days || 1;
+        const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: `${cents(x.have / days)} today`, detail: `${cents(x.have)} covered of ${cents(x.need)} until ${d(m.nextPayAt)} · spent ${cents(x.spent)}${gap ? ` · short ${cents(gap)}` : ''}`, tone: gap ? 'warn' : 'ok' }; });
+        const events = (m.forecast?.upcoming ?? []).slice(0, 4).map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${cents(x.amount)}`, detail: d(x.at), tone: x.amount < 0 ? 'warn' : 'ok' }));
+        const mv = m.moves ?? { bankroll: 0, cushion: 0, personal: 0 };
+        const bankHero = hero('Playable bankroll', cents(bank), bank > 0 ? 'ready for opportunities' : 'opens once essentials are funded', bank > 0 ? 'ok' : 'mute');
+        const split = [{ title: 'Bankroll · 30%', meta: cents(mv.bankroll), detail: 'What can be played.', tone: bank > 0 ? 'ok' : '' }, { title: 'Bankroll cushion · 15%', meta: cents(mv.cushion), detail: 'Refills the bankroll after a loss. Never played.' }, { title: 'Personal · 55%', meta: cents(mv.personal), detail: 'Goes back into envelopes like other personal money.' }];
+        // One self-contained panel with a CSS-only switch (kit folds multi-piece tabs behind "More"; the owner wants both views up front).
+        const row = (r) => `<details style="border-top:1px solid rgba(127,127,127,.15);padding:10px 2px"><summary style="list-style:none;display:flex;gap:8px;align-items:center;cursor:pointer"><i style="width:8px;height:8px;border-radius:50%;background:${C[r.tone] ?? C.mute}"></i><span style="flex:1">${r.title}</span><b style="font-variant-numeric:tabular-nums">${r.meta}</b></summary><div style="font-size:13px;opacity:.65;margin:6px 0 0 16px">${r.detail}</div></details>`;
+        const sec = (name, rows) => rows.length ? `<div style="font-size:12px;opacity:.55;margin:14px 2px 2px;text-transform:uppercase;letter-spacing:.06em">${name}</div>${rows.map(row).join('')}` : '';
+        const dipHtml = dips ? `<div style="margin-top:8px;padding:10px 12px;border-radius:14px;background:rgba(255,107,95,.12);color:${C.bad};font-size:14px"><b>Dips to ${cents(low.cash)} on ${d(low.at)}</b> before ${hit?.what ?? 'pay'} lands.</div>` : '';
+        const todayHtml = todayHero + dipHtml + ringHtml + sec('Per category today', cats);
+        const bankHtml = bankHero + sec('Split of move profit', split) + `<div style="font-size:12px;opacity:.6;margin:12px 2px 0">Moves open only after essentials are funded. Profit splits 15% cushion · 30% bankroll · 55% personal.</div>`;
+        const sw = `<style>.mv-r{position:absolute;opacity:0}.mv-seg{display:flex;padding:3px;border-radius:12px;background:rgba(127,127,127,.14);margin-bottom:10px}.mv-seg label{flex:1;text-align:center;padding:7px 0;border-radius:9px;font-size:14px;font-weight:600;cursor:pointer;opacity:.6}.mv-p{display:none}#mv-t:checked~.mv-seg label[for=mv-t],#mv-b:checked~.mv-seg label[for=mv-b]{background:rgba(127,127,127,.28);opacity:1}#mv-t:checked~.mv-pt,#mv-b:checked~.mv-pb{display:block}</style><input type="radio" name="mv" id="mv-t" class="mv-r" checked><input type="radio" name="mv" id="mv-b" class="mv-r"><div class="mv-seg"><label for="mv-t">Today · survive</label><label for="mv-b">Bankroll · opportunities</label></div><div class="mv-p mv-pt">${todayHtml}</div><div class="mv-p mv-pb">${bankHtml}</div>`;
+        out.push(`kit.html(${J(`<div class="mv"><div style="display:flex;align-items:baseline;gap:8px;margin:0 2px 10px"><b style="font-size:20px">Money</b><span style="font-size:13px;opacity:.6">${m.stale ? 'stale · ' : ''}cash ${cents(m.cash ?? 0)} · ${m.builtAt ? ageTxt(Date.parse(m.builtAt)) : ''}</span></div>${sw}</div>`)});`); // one piece, so the fit-one-screen fold never splits the two views
+        if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
         out.push('kit.open([["Full simulator", "/local/money/sim"]]);');
       }
     } else {
