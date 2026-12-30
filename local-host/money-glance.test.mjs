@@ -30,12 +30,12 @@ test("countdown words stay short", () => {
   assert.equal(formatRemain(48 * 36e5), "2d");
 });
 
-test("the money overlay has the two main views: Today (survive) and Bankroll (opportunities)", () => {
+test("money overlay: big breather timer first, Today and Bankroll side by side, detail only on tap", () => {
   const term = readFileSync(new URL("../public/claude-terminal.mjs", import.meta.url), "utf8");
-  assert.match(term, /Today · survive/);
-  assert.match(term, /Bankroll · opportunities/);
-  assert.match(term, /hero\('Spend today'/);
-  assert.match(term, /hero\('Playable bankroll'/);
+  assert.match(term, /id="mv-timer" style="font-size:52px/);
+  assert.match(term, /card\('mv-t', 'Today · survive'/);
+  assert.match(term, /card\('mv-b', 'Bankroll · play'/);
+  assert.match(term, /\.mv-m\{display:none/);
   assert.match(term, /td\.spendable/);
   assert.match(term, /ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f'/);
 });
