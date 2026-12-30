@@ -27,7 +27,7 @@ test('fun glance: takes the music slot when idle, cycles by score, overlay start
   const src = await readFile(new URL('../public/claude-terminal.mjs', import.meta.url), 'utf8');
   assert.match(src, /deck = \[mu, glFun, glHealth/);
   assert.match(src, /c === mu \? mu\.dataset\.s !== 'idle' \|\| glFun\.dataset\.ready !== '1'/);
-  assert.match(src, /function funItems\(n, mem, mus, at = new Date\(\)\)/);
+  assert.match(src, /function funItems\(n, mem, mus, at = new Date\(\), fn = null\)/);
   assert.match(src, /e\.data\.funAct && glanceDock\?\.contains\(f\)/);
   assert.match(src, /getJ\(`\/local\/photos\/api\/memories\?date=/);
 });
