@@ -253,7 +253,7 @@ export function createWalmartHistory({ dataDir, keyFile = join(homedir(), "Vault
     if (!Object.keys(c.cookies).length) return { ok: false, error: "No cookies found. Copy the request as cURL (it includes them)." };
     if (!c.signedIn) return { ok: false, error: "Those cookies aren't signed in. Sign in on walmart.com first, then copy again." };
     await box.write({ cookies: c.cookies, headers: c.headers, hashes: c.hashes, linkedAt: new Date(now()).toISOString() });
-    await writeState({ ...(await readState()), needsSignIn: false, notifiedAt: null, backoffUntil: 0, failures: 0, lastErrorKind: null });
+    await writeState({ ...(await readState()), needsSignIn: false, notifiedAt: null, backoffUntil: 0, coolUntil: 0, failures: 0, lastErrorKind: null });
     const run = sync({ force: true }); if (wait) { const first = await run; return { ok: first.ok, sync: first, error: first.ok ? undefined : first.message }; } run.catch(() => {}); return { ok: true, started: true };
   }
   async function disconnect() { await box.clear(); await writeState({ needsSignIn: true, backoffUntil: 0, failures: 0 }); return { ok: true }; }
