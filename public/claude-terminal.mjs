@@ -842,14 +842,22 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     if (sp.dataset.t !== (text || '')) { sp.dataset.t = text || ''; sp.replaceChildren(main, ...(rest.length ? [el('i', 'ct-isl-sub', ' · ' + rest.join(' · '))] : [])); } c.dataset.tone = tone || ''; c.dataset.ready = text ? '1' : ''; c.querySelector('.ct-isl-mu-main').setAttribute('aria-label', text || c.dataset.k); };
   const nextTxt = (g) => { if (!g) return '';
     if (g.next) return g.next.now ? `On shift · till ${tclock(Date.parse(g.next.end))}` : `${g.next.ot ? 'OT' : 'Shift'} ${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}`;
-    if (g.upcoming?.[0]) return `${g.upcoming[0].title} · ${tclock(Date.parse(g.upcoming[0].at))}`;
+    const up = (g.upcoming ?? []).filter((u) => !HEALTH_ITEMS.has(u.title)); // sleep-plan items live on the health glance
+    if (up[0]) return `${up[0].title} · ${tclock(Date.parse(up[0].at))}`;
     if (g.ot?.next) return `OT day ${dayTxt(Date.parse(g.ot.next + 'T12:00:00'))}`; return ''; };
+  // Health glance helpers (owner Dec 30: "more and better, not just caffeine and bedtime"). Sleep-plan times come from /local/notify/glance.
+  const HEALTH_ITEMS = new Set(['Last caffeine', 'Wind down', 'Bedtime']);
+  const healthPlan = (g) => { const at = (t) => { const u = (g?.upcoming ?? []).find((x) => x.title === t); return u ? Date.parse(u.at) : null; }; return { bed: at('Bedtime'), caf: at('Last caffeine'), wind: at('Wind down') }; };
+  const sleepRing = (f) => { const C = 2 * Math.PI * 14, len = Math.min(1, Math.max(0, f)) * C, hue = Math.round(120 * Math.min(1, Math.max(0, (f - 0.6) / 0.4)));
+    return `<svg viewBox="0 0 36 36" style="transform:rotate(-90deg);width:24px;height:24px" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(127,127,127,.18)" stroke-width="5"/><circle cx="18" cy="18" r="14" fill="none" stroke="hsl(${hue},70%,50%)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}"/></svg>`; };
   async function loadGlances() {
     const [h, w, g] = await Promise.all([getJ(`/local/health/api/summary?date=${glDay()}`), getJ(`/local/health/api/week?date=${glDay()}`), getJ('/local/notify/glance')]);
     glData = { h, w, g };
-    const s = h?.sleep, r = h?.ring, hp = [];
-    if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} sleep`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
-    setGl(glHealth, hp.join(' · '), s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
+    const s = h?.sleep, r = h?.ring, hp = [], bed = healthPlan(g).bed;
+    if (bed && bed - Date.now() > 0 && bed - Date.now() < 18 * 3600e3) hp.push(`Bed in ${hmin((bed - Date.now()) / 6e4)}`);
+    if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} slept`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
+    const avg = g?.sleep?.avg; setGl(glHealth, hp.join(' · '), avg != null && avg < 360 || s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
+    glHealth.querySelector('.ct-isl-mu-cov').innerHTML = s?.asleepMin != null && !s.stale ? sleepRing(s.asleepMin / 450) : GL_ICON.health;
     const m = g?.money; if (m) m.pay = payFrom(m); const pay = m?.pay, pillTone = m?.stale && pay?.tone !== 'bad' ? 'warn' : (pay?.tone ?? '');
     const rg = m?.ring, lead = rg ? (rg.short > 0 ? `Short ${moneyUsd(rg.short)}` : rg.cushion > 0 ? `Covered +${moneyUsd(rg.cushion)}` : 'Covered') : (m ? moneyUsd(m.cash ?? 0) : '');
     setGl(glMoney, m ? [lead, pay?.text, m.stale ? 'stale' : ''].filter(Boolean).join(' · ') : '', pillTone);
@@ -862,17 +870,48 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   function glanceSrc(k) {
     const { h, w, g } = glData, out = [];
     if (k === 'health') {
-      const s = h?.sleep, r = h?.ring ?? {}, src = (s?.source ?? r.source) === 'ring' ? 'Ultrahuman ring' : 'Galaxy Watch';
-      out.push(`kit.title("Health", ${J(src + (r.syncedAt ? ' · synced ' + tclock(r.syncedAt * 1000) : ''))});`);
-      const st = []; if (s?.asleepMin != null) st.push([hmin(s.asleepMin), 'sleep', s.asleepMin < 360 ? 'bad' : s.asleepMin < 420 ? 'warn' : 'ok']);
-      if (r.steps != null) st.push([r.steps.toLocaleString(), 'steps', r.steps >= 10000 ? 'ok' : '']); if (r.hrAvg != null) st.push([`${r.hrAvg} bpm`, 'avg heart']); if (r.spo2 != null) st.push([`${r.spo2}%`, 'SpO2']);
-      if (st.length) out.push(`kit.stats(${J(st.slice(0, 4))});`);
-      if (s?.asleepMin != null) out.push(`kit.progress(${J(`Sleep ${s.start ? `${tclock(s.start * 1000)}–${tclock(s.end * 1000)}` : ''} · goal 7.5h`)}, ${s.asleepMin}, 450);`);
-      const days = (w?.days ?? []).filter((d) => d.sleepMin != null);
-      if (days.length > 1) out.push(`kit.chart("bar", "Sleep this week", ${J(days.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), `${(d.sleepMin / 60).toFixed(1)}h`]))});`);
-      const sd = (w?.days ?? []).filter((d) => d.steps != null);
-      if (sd.length > 1) out.push(`kit.chart("bar", "Steps this week", ${J(sd.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), d.steps]))});`);
-      if (!st.length) out.push('kit.note("No health data yet today.", "warn");');
+      // Health overlay (owner Dec 30): bedtime countdown first (with caffeine and wind-down), then Sleep and Body side by side;
+      // tap a card for its detail in place. One kit.html piece so the fit-one-screen fold never splits it. Data: watch summary + week + sleep plan.
+      const s = h?.sleep, r = h?.ring ?? {}, wt = h?.watch ?? {}, src = (s?.source ?? r.source) === 'ring' ? 'Ultrahuman ring' : 'Galaxy Watch';
+      const C = { ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f', mute: 'rgba(127,127,127,.7)' }, GOAL = 450, now = Date.now();
+      const pl = healthPlan(g), sl = g?.sleep ?? {}, days = (w?.days ?? []);
+      const nights = days.filter((d) => d.sleepMin != null), debt = nights.reduce((a, d) => a + Math.max(0, GOAL - d.sleepMin), 0);
+      const avg = sl.avg ?? (nights.length ? nights.reduce((a, d) => a + d.sleepMin, 0) / nights.length : null);
+      const sTone = (m) => m == null ? 'mute' : m < 360 ? 'bad' : m < 420 ? 'warn' : 'ok';
+      const left = pl.bed ? pl.bed - now : null, timer = left == null ? '—' : left <= 0 ? 'Now' : hmin(left / 6e4);
+      const cafPast = pl.caf && pl.caf <= now, sub = [pl.caf && (cafPast ? 'No more caffeine' : `Last caffeine ${tclock(pl.caf)}`), pl.wind && pl.wind > now && `wind down ${tclock(pl.wind)}`].filter(Boolean).join(' · ');
+      const wake = (g?.upcoming ?? []).find((u) => u.title === 'Bedtime')?.body ?? '';
+      const day = (d) => new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'narrow' });
+      const bars = (rows, goal, fmt) => { const max = Math.max(goal, ...rows.map((x) => x[1] ?? 0)) || 1;
+        return `<div style="position:relative;display:flex;gap:6px;align-items:flex-end;height:74px;margin-top:6px"><div style="position:absolute;left:0;right:0;bottom:${(goal / max * 60 + 14).toFixed(0)}px;border-top:1px dashed rgba(127,127,127,.45)"></div>${rows.map(([l, v, tone]) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><div title="${v == null ? 'no data' : fmt(v)}" style="width:100%;max-width:22px;height:${v == null ? 2 : Math.max(3, v / max * 60).toFixed(0)}px;border-radius:4px;background:${v == null ? 'rgba(127,127,127,.25)' : C[tone]}"></div><span style="font-size:10px;opacity:.55">${l}</span></div>`).join('')}</div>`; };
+      const line = (t, v, tone) => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid rgba(127,127,127,.14);font-size:14px"><i style="width:7px;height:7px;border-radius:50%;background:${C[tone] ?? C.mute}"></i><span style="flex:1">${t}</span><b style="font-variant-numeric:tabular-nums">${v}</b></div>`;
+      // Sleep detail
+      const st = s?.stages ?? {}, staged = (st.deep || 0) + (st.rem || 0) + (st.awake || 0) > 0;
+      const sleepMore = (s?.asleepMin != null ? `<div style="font-size:13px;opacity:.75">${s.start ? `${tclock(s.start * 1000)} – ${tclock(s.end * 1000)}` : ''}${s.hr ? ` · sleeping HR ${s.hr}` : ''}</div>
+        <div style="height:8px;border-radius:5px;background:rgba(127,127,127,.18);margin:8px 0 2px;overflow:hidden"><div style="height:100%;width:${Math.min(100, s.asleepMin / GOAL * 100).toFixed(0)}%;background:${C[sTone(s.asleepMin)]}"></div></div><div style="font-size:12px;opacity:.6">${Math.round(s.asleepMin / GOAL * 100)}% of 7.5h goal</div>` : '<div style="opacity:.7">No sleep recorded last night.</div>')
+        + (staged ? `<div style="font-size:12px;opacity:.7;margin-top:6px">Deep ${hmin(st.deep)} · REM ${hmin(st.rem)} · light ${hmin(st.light)} · awake ${hmin(st.awake)}</div>` : '')
+        + (nights.length > 1 ? `<div style="font-size:12px;opacity:.65;margin-top:10px">This week · dashed line = 7.5h</div>${bars(days.map((d) => [day(d.date), d.sleepMin, sTone(d.sleepMin)]), GOAL, (v) => hmin(v))}` : '')
+        + (debt > 0 ? line('Sleep owed this week', hmin(debt), debt > 600 ? 'bad' : 'warn') : '');
+      // Body detail
+      const hs = (wt.hrSeries ?? []).map((x) => x[1]).filter((v) => v > 0);
+      const spark = hs.length > 2 ? (() => { const lo = Math.min(...hs), hi = Math.max(...hs), n = hs.length; const pts = hs.map((v, i) => `${(i / (n - 1) * 300).toFixed(1)},${(38 - (v - lo) / Math.max(1, hi - lo) * 34).toFixed(1)}`).join(' ');
+        return `<div style="font-size:12px;opacity:.65;margin-top:2px">Heart rate today · ${lo}–${hi} bpm</div><svg viewBox="0 0 300 40" preserveAspectRatio="none" style="width:100%;height:44px;display:block;margin-top:4px"><polyline points="${pts}" fill="none" stroke="#ff6b5f" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`; })() : '';
+      const stepDays = days.filter((d) => d.steps != null);
+      const bodyMore = spark
+        + [r.hrAvg != null && line('Average heart rate', `${r.hrAvg} bpm`, 'mute'), r.spo2 != null && line('Blood oxygen', `${r.spo2}%`, r.spo2 >= 95 ? 'ok' : 'warn'), (wt.distanceKm ?? null) != null && line('Distance', `${(wt.distanceKm * 0.621).toFixed(1)} mi`, 'mute'), r.activeKcal != null && line('Active calories', `${r.activeKcal} kcal`, 'mute')].filter(Boolean).join('')
+        + (stepDays.length > 1 ? `<div style="font-size:12px;opacity:.65;margin-top:10px">Steps this week · dashed line = 10k</div>${bars(days.map((d) => [day(d.date), d.steps, d.steps == null ? 'mute' : d.steps >= 10000 ? 'ok' : d.steps >= 5000 ? 'warn' : 'bad']), 10000, (v) => v.toLocaleString())}` : '');
+      const card = (id, label, value, sub2, tone) => `<label for="${id}" class="hv-c"><div style="font-size:12px;opacity:.65">${label}</div><div style="font-size:26px;font-weight:750;line-height:1.1;margin:3px 0 1px;color:${C[tone]};font-variant-numeric:tabular-nums">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub2}</div><span class="hv-chev">›</span></label>`;
+      const syncTxt = wt.lastSyncAt ? `synced ${ageTxt(Date.parse(wt.lastSyncAt))}` : r.syncedAt ? `synced ${ageTxt(r.syncedAt * 1000)}` : '';
+      const hasSleep = s?.asleepMin != null && !s.stale;
+      const html = `<style>.hv-x{position:absolute;opacity:0;pointer-events:none}.hv-row{display:flex;gap:8px;margin-top:8px}.hv-c{position:relative;flex:1;min-width:0;padding:12px;border-radius:16px;background:rgba(127,127,127,.10);cursor:pointer;-webkit-tap-highlight-color:transparent}.hv-chev{position:absolute;right:12px;top:10px;opacity:.4;transition:transform .2s}.hv-m{display:none;margin-top:8px;padding:10px 12px;border-radius:16px;background:rgba(127,127,127,.06)}#hv-s:checked~.hv-row label[for=hv-s],#hv-b:checked~.hv-row label[for=hv-b]{box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.45)}#hv-s:checked~.hv-row label[for=hv-s] .hv-chev,#hv-b:checked~.hv-row label[for=hv-b] .hv-chev{transform:rotate(90deg)}#hv-s:checked~.hv-ms,#hv-b:checked~.hv-mb{display:block}</style>`
+        + `<div style="padding:16px;border-radius:20px;background:rgba(127,127,127,.10)"><div style="display:flex;justify-content:space-between;font-size:13px;opacity:.65"><span>${left != null && left <= 0 ? 'Bedtime' : 'Bed in'}</span><span>${src}${syncTxt ? ' · ' + syncTxt : ''}</span></div><div id="hv-timer" style="font-size:52px;font-weight:800;line-height:1;margin:8px 0 6px;letter-spacing:-.02em;color:${C[left != null && left <= 0 ? 'warn' : avg != null && avg < 360 ? 'warn' : 'ok']};font-variant-numeric:tabular-nums">${timer}</div><div style="font-size:14px;opacity:.75">${pl.bed ? `${tclock(pl.bed)}${wake ? ' · ' + wake.toLowerCase() : ''}` : 'No sleep plan set'}</div>${sub ? `<div style="margin-top:6px;font-size:13px;opacity:.7">${sub}</div>` : ''}${avg != null && avg < 360 ? `<div style="margin-top:8px;font-size:13px;color:${C.warn}"><b>Averaging ${hmin(avg)}</b> over ${sl.nights ?? nights.length} nights. Tonight counts.</div>` : ''}</div>`
+        + `<input type="checkbox" id="hv-s" class="hv-x"><input type="checkbox" id="hv-b" class="hv-x">`
+        + `<div class="hv-row">${card('hv-s', 'Sleep · last night', hasSleep ? hmin(s.asleepMin) : '—', avg != null ? `avg ${hmin(avg)} · goal 7h 30m` : 'goal 7h 30m', hasSleep ? sTone(s.asleepMin) : 'mute')}${card('hv-b', 'Body · today', r.steps != null ? `${(r.steps / 1000).toFixed(1)}k` : '—', [r.steps != null && 'steps', r.hrLast != null && `HR ${r.hrLast} now`].filter(Boolean).join(' · ') || 'no watch data', r.steps == null ? 'mute' : r.steps >= 10000 ? 'ok' : r.steps >= 5000 ? 'warn' : 'mute')}</div>`
+        + `<div class="hv-m hv-ms">${sleepMore}</div><div class="hv-m hv-mb">${bodyMore || '<div style="opacity:.7">No watch data yet today.</div>'}</div>`;
+      out.push(`kit.html(${J(`<div class="hv">${html}</div>`)});`);
+      if (pl.bed) out.push(`(() => { const at = ${pl.bed}, el = document.getElementById("hv-timer"); const tick = () => { const l = at - Date.now(); if (!el) return; if (l <= 0) { el.textContent = "Now"; return; } const h = Math.floor(l / 36e5), m = Math.floor(l % 36e5 / 6e4); el.textContent = h + "h " + String(m).padStart(2, "0") + "m"; }; tick(); setInterval(tick, 15000); })();`);
+      if (s?.stale || r.stale) out.push('kit.note("**Stale:** the watch has not synced recently, so these may be old.", "warn");');
+      out.push('kit.open([["Full health page", "/local/health"]]);');
     } else if (k === 'money') {
       // Money overlay (owner Dec 30): three answers first — spend today, bankroll, days to the next stable pay — then the ring,
       // then detail folded. Every number is the envelope engine's glance (one source with the simulator); nothing is recomputed here.
@@ -914,7 +953,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     } else {
       out.push('kit.title("Next up");');
       const rows = []; if (g?.next) rows.push({ title: g.next.now ? 'On shift now' : g.next.ot ? 'OT shift' : 'Shift', meta: `${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}–${tclock(Date.parse(g.next.end))}`, detail: g.next.where || '', tone: g.next.ot ? 'warn' : '' });
-      for (const u of g?.upcoming ?? []) rows.push({ title: u.title, meta: `${dayTxt(Date.parse(u.at))} ${tclock(Date.parse(u.at))}`, detail: u.body || '' });
+      for (const u of (g?.upcoming ?? []).filter((u) => !HEALTH_ITEMS.has(u.title))) rows.push({ title: u.title, meta: `${dayTxt(Date.parse(u.at))} ${tclock(Date.parse(u.at))}`, detail: u.body || '' });
       if (rows.length) out.push(`kit.rows(${J(rows)});`); else out.push('kit.note("Nothing scheduled in the next day.", "info");');
       if (g?.ot) out.push(`kit.progress(${J(`OT days this month${g.ot.next ? ' · next ' + dayTxt(Date.parse(g.ot.next + 'T12:00:00')) : ''}`)}, ${g.ot.done}, ${g.ot.total});`);
     }
