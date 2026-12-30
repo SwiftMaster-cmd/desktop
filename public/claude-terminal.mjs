@@ -851,7 +851,8 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} sleep`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
     setGl(glHealth, hp.join(' · '), s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
     const m = g?.money; if (m) m.pay = payFrom(m); const pay = m?.pay, pillTone = m?.stale && pay?.tone !== 'bad' ? 'warn' : (pay?.tone ?? '');
-    setGl(glMoney, m ? [moneyUsd(m.cash ?? 0), pay?.text, m.stale ? 'stale' : ''].filter(Boolean).join(' · ') : '', pillTone);
+    const rg = m?.ring, lead = rg ? (rg.short > 0 ? `Short ${moneyUsd(rg.short)}` : rg.cushion > 0 ? `Covered +${moneyUsd(rg.cushion)}` : 'Covered') : (m ? moneyUsd(m.cash ?? 0) : '');
+    setGl(glMoney, m ? [lead, pay?.text, m.stale ? 'stale' : ''].filter(Boolean).join(' · ') : '', pillTone);
     glMoney.querySelector('.ct-isl-mu-cov').innerHTML = m?.ring ? moneyRing(m.ring) : GL_ICON.money;
     setGl(glNext, nextTxt(g), g?.next?.ot ? 'warn' : '');
     showDeck();
@@ -888,6 +889,12 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
         const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: `${cents(x.have)} of ${cents(x.need)}`, detail: `Spent ${cents(x.spent)} · ${gap ? `short ${cents(gap)}` : 'covered'} until ${d(m.nextPayAt)}.`, tone: gap ? spendTone : 'ok' }; });
         const payNote = `**${word(showTone)}.** ${dips ? `Cash dips to ${cents(low.cash)} on ${d(low.at)}.` : 'This is the next income marked stable.'}`;
         out.push(`kit.title("Money", ${J(pay.text)});`);
+        if (m.ring) { const rg = m.ring, cush = `hsl(${Math.round(120 * Math.min(1, Math.max(0, rg.fill)))},70%,48%)`;
+          const leg = [['Spent', rg.spent, 'hsl(212,80%,56%)'], ['Covered to pay', rg.covered, 'hsl(205,70%,74%)'], [`Cushion · ${Math.round(rg.fill * 100)}% to 3×`, rg.cushion, cush], ['Short', rg.short, 'rgba(127,127,127,.45)']]
+            .map(([n, v, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;opacity:${v > 0 ? 1 : .45}"><i style="width:10px;height:10px;border-radius:3px;background:${c}"></i><span style="flex:1">${n}</span><b>${cents(v)}</b></div>`).join('');
+          const big = moneyRing(rg).replace('width:24px;height:24px', 'width:96px;height:96px');
+          out.push(`kit.html(${J(`<div style="display:flex;gap:16px;align-items:center"><div style="flex:none">${big}</div><div style="flex:1;font-size:14px"><div style="opacity:.6;margin-bottom:4px">Until ${d(m.nextPayAt)} · cash ${cents(rg.cash)}</div>${leg}</div></div>`)});`);
+          if (rg.unbacked > 0) out.push(`kit.note(${J(`**${cents(rg.unbacked)} of cushions aren't backed by cash.** The plan has them, but OnePay doesn't hold the money yet.`)}, "warn");`); }
         out.push(`kit.checks(${J([[showTone, 'Countdown', pay.text], ['ok', 'Green', 'covered'], ['warn', 'Amber', 'tight'], ['bad', 'Red', 'short']])});`);
         if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
         out.push(`kit.board([
