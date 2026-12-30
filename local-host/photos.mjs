@@ -38,6 +38,9 @@ export function createPhotos(env = {}) {
   }
 
   let memo = { date: null, at: 0, body: null };
+  // "Not a memory" taps from the entertainment overlay: kept on this laptop, never sent to Immich (the photo itself is untouched).
+  const hiddenFile = env.PHOTOS_HIDDEN_FILE ?? join(env.DATA_DIR ?? ".", "photo-memory-hidden.json");
+  const readHidden = () => readFile(hiddenFile, "utf8").then((t) => new Set(JSON.parse(t))).catch(() => new Set());
   return async function handle(req, res) {
     const u = new URL(req.url, "http://x"), p = u.pathname;
     if (p !== "/local/photos" && !p.startsWith("/local/photos/")) return false;
@@ -53,7 +56,9 @@ export function createPhotos(env = {}) {
         const send = async (method, path, body) => { const r = await immich(path, { method, body: JSON.stringify(body) }, { "content-type": "application/json" }); if (!r.ok) throw Object.assign(new Error(`Immich answered ${r.status}.`), { status: 502 }); return r.status === 204 ? {} : r.json().catch(() => ({})); };
         const need = () => { if (!ids.length) throw Object.assign(new Error("Send ids."), { status: 400 }); };
         let out = {};
-        if (b.action === "favorite") { need(); await send("PUT", "/assets", { ids, isFavorite: b.value !== false }); }
+        if (b.action === "memoryHide") { need(); const h = await readHidden(); for (const i of ids) h.add(i); await mkdir(join(hiddenFile, ".."), { recursive: true });
+          await writeFile(hiddenFile + ".new", JSON.stringify([...h].slice(-5000))); await rename(hiddenFile + ".new", hiddenFile); memo = { date: null, at: 0, body: null }; }
+        else if (b.action === "favorite") { need(); await send("PUT", "/assets", { ids, isFavorite: b.value !== false }); }
         else if (b.action === "archive") { need(); await send("PUT", "/assets", { ids, visibility: b.value === false ? "timeline" : "archive" }); }
         else if (b.action === "describe") { need(); await send("PUT", "/assets", { ids, description: String(b.text ?? "").slice(0, 500) }); }
         else if (b.action === "trash") { need(); await send("DELETE", "/assets", { ids, force: false }); } // recoverable in Immich's trash
@@ -85,7 +90,7 @@ export function createPhotos(env = {}) {
       if (p === "/local/photos/api/memories") {
         const d = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : new Date().toISOString().slice(0, 10);
         if (memo.date === d && Date.now() - memo.at < 3600e3) return json(res, 200, memo.body);
-        const [y, mo, da] = d.split("-").map(Number), groups = [];
+        const [y, mo, da] = d.split("-").map(Number), groups = [], hidden = await readHidden();
         for (let back = 1; back <= 10; back++) {
           const mid = Date.UTC(y - back, mo - 1, da, 12), body = { page: 1, size: 12, order: "desc", withDeleted: false, type: "IMAGE", takenAfter: new Date(mid - 36 * 3600e3).toISOString(), takenBefore: new Date(mid + 36 * 3600e3).toISOString() };
           const r = await immich("/search/metadata", { method: "POST", body: JSON.stringify(body) }, { "content-type": "application/json" });
@@ -97,7 +102,7 @@ export function createPhotos(env = {}) {
           const [pos, neg] = await Promise.all([Promise.all(MEM_POS.map((q) => smart(q, 2))), Promise.all(MEM_NEG.map((q) => smart(q, 3)))]);
           if (pos.some((x) => x == null) || neg.some((x) => x == null)) continue; // no smart search: show nothing rather than unvetted photos
           const bad = new Set(neg.flat()), good = [...new Set(pos.flat())].filter((id) => !bad.has(id)), byId = new Map(all.map((a) => [a.id, a]));
-          const items = good.map((id) => byId.get(id)).filter(Boolean);
+          const items = good.filter((id) => !hidden.has(id)).map((id) => byId.get(id)).filter(Boolean);
           if (items.length) groups.push({ yearsAgo: back, year: y - back, count: items.length, items: items.slice(0, 6) });
         }
         memo = { date: d, at: Date.now(), body: { date: d, groups } };

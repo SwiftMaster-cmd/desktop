@@ -28,6 +28,29 @@ test('fun glance: takes the music slot when idle, cycles by score, overlay start
   assert.match(src, /deck = \[mu, glFun, glHealth/);
   assert.match(src, /c === mu \? mu\.dataset\.s !== 'idle' \|\| glFun\.dataset\.ready !== '1'/);
   assert.match(src, /function funItems\(n, mem, mus, at = new Date\(\)\)/);
-  assert.match(src, /e\.data\.funPlay != null/);
+  assert.match(src, /e\.data\.funAct && glanceDock\?\.contains\(f\)/);
   assert.match(src, /getJ\(`\/local\/photos\/api\/memories\?date=/);
+});
+
+test('memories: "Not a memory" is saved on the laptop and drops the photo from later memories', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'memh-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'key.json'), JSON.stringify({ apiKey: 'k'.repeat(30) }));
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const A = '11111111-1111-1111-1111-111111111111', B = '22222222-2222-2222-2222-222222222222';
+  globalThis.fetch = async (url, init) => {
+    const b = JSON.parse(init.body), y = new Date(b.takenAfter ?? '2024-12-30').getUTCFullYear();
+    const asset = (id) => ({ id, type: 'IMAGE', originalFileName: id + '.jpg', localDateTime: `${y}-12-30T12:00:00Z` });
+    if (url.endsWith('/search/metadata')) return Response.json({ assets: { items: y === 2024 ? [A, B].map(asset) : [] } });
+    return Response.json({ assets: { items: /card|document|receipt|brochure|screen/.test(b.query) ? [] : [A, B].map(asset) } });
+  };
+  const h = createPhotos({ IMMICH_KEY_FILE: join(dir, 'key.json'), PHOTOS_HIDDEN_FILE: join(dir, 'hidden.json') });
+  const call = (method, url, body) => new Promise((ok) => { let code; const req = { url, method, headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000' }, socket: { remoteAddress: '127.0.0.1' },
+    async *[Symbol.asyncIterator]() { if (body) yield Buffer.from(JSON.stringify(body)); } };
+    h(req, { writeHead: (c) => { code = c; }, end: (x) => ok([code, JSON.parse(x || '{}')]) }); });
+  const ids = async () => (await call('GET', '/local/photos/api/memories?date=2026-12-30'))[1].groups.flatMap((g) => g.items.map((i) => i.id));
+  assert.deepEqual((await ids()).sort(), [A, B]);
+  const [code] = await call('POST', '/local/photos/api/manage', { action: 'memoryHide', ids: [A] });
+  assert.equal(code, 200);
+  assert.deepEqual(await ids(), [B]);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'hidden.json'), 'utf8')), [A]);
 });

@@ -668,6 +668,33 @@ const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${
 // How much you page back through earlier exchanges (swipes and ‹ count). Decays as you send new
 // messages, so the pager is prominent only for people who actually use it.
 const pagerUse = { get: () => Number(pref('pagerUse') || 0), bump() { pref('pagerUse', String(Math.min(10, this.get() + 1))); }, decay() { pref('pagerUse', String(Math.round(this.get() * 80) / 100)); } };
+// Runs inside the fun overlay's sealed view: cards fold/unfold, a photo opens big with actions, and every manage tap updates the
+// view at once and tells the page ({ funAct }), which saves it.
+function funViewMain() {
+  const send = (op, id, extra = {}) => parent.postMessage({ ctView: window.__VIEW_ID, funAct: { op, id, ...extra } }, '*');
+  const root = document.querySelector('.fv'); if (!root) return;
+  root.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-fv]'), t = e.target.closest('[data-photo]'), b = e.target.closest('[data-act]');
+    if (c) { const id = c.dataset.fv, on = !c.classList.contains('on');
+      root.querySelectorAll('[data-fv]').forEach((x) => x.classList.toggle('on', on && x === c));
+      root.querySelectorAll('.fv-m').forEach((p) => p.classList.toggle('on', on && p.classList.contains('fv-p-' + id))); return; }
+    if (t) { const panel = root.querySelector('.fv-p-fv-m'), big = panel?.querySelector('.fv-big');
+      if (!panel.classList.contains('on')) root.querySelector('[data-fv="fv-m"]')?.click();
+      const same = t.classList.contains('on'); root.querySelectorAll('[data-photo]').forEach((x) => x.classList.toggle('on', !same && x.dataset.photo === t.dataset.photo));
+      if (!big) return; big.hidden = same; if (same) return;
+      const id = t.dataset.photo, b2 = (op, label) => `<button type="button" class="fv-b" data-act="${op}" data-id="${id}">${label}</button>`;
+      big.querySelector('img').src = t.querySelector('img').src;
+      big.querySelector('.fv-bs').innerHTML = b2('fav-photo', '♡ Favorite') + b2('hide-photo', 'Not a memory') + `<span style="align-self:center;font-size:12px;opacity:.6">${t.dataset.y}</span>`; return; }
+    if (!b) return; const op = b.dataset.act, id = b.dataset.id;
+    if (op === 'fav-photo') { const on = !b.classList.contains('done'); b.classList.toggle('done', on); b.textContent = on ? '♥ Favorited' : '♡ Favorite'; send(op, id, { value: on }); return; }
+    if (op === 'hide-photo') { root.querySelectorAll(`[data-photo="${id}"]`).forEach((x) => x.remove()); const big = root.querySelector('.fv-big'); if (big) big.hidden = true; send(op, id); return; }
+    if (op === 'hide-game') { const row = b.closest('.fv-l'); if (row) row.remove(); else b.textContent = 'Hidden'; send(op, id); return; }
+    if (op === 'unhide-games') { b.textContent = 'Shown again'; b.disabled = true; send(op, id); return; }
+    if (op === 'kind') { b.classList.toggle('off'); send(op, id); return; }
+    send(op, id);
+  });
+}
+
 export function mountClaudeTerminal({ toast, root = document.querySelector('#claude-screen') }) {
   // The island: one centred, living bar. The open assistant's bead grows to show what it's doing
   // (label, step meter, time); other beads are symbols with a light when they work.
@@ -858,6 +885,9 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   let funData = { items: [] }, funAt = 0, funTimer = null, funThumbs = { date: null, map: {} };
   const dataUrl = (u) => fetch(u).then((r) => (r.ok ? r.blob() : null)).then((b) => b && new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ok(null); f.readAsDataURL(b); })).catch(() => null);
   const funMins = (m) => m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)}m`;
+  const funSet = (k) => { try { return new Set(JSON.parse(localStorage.getItem(k) || '[]')); } catch { return new Set(); } };
+  const funSave = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set].slice(-200))); } catch {} };
+  const funRefresh = () => { if (!funData.n && !funData.mem && !funData.mus?.length) return; funData.items = funItems(funData.n, funData.mem, funData.mus); funAt = 0; funShow(); showDeck(); };
   function funItems(n, mem, mus, at = new Date()) {
     const hr = at.getHours(), off = [1, 2].includes(at.getDay()), items = [], day = (o) => { const d = new Date(at); d.setDate(d.getDate() - o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
     const evening = hr >= 22 || hr < 2 || off && hr >= 12;
@@ -866,14 +896,14 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       const top = Object.values(by).sort((a, b) => b.today + b.yday - a.today - a.yday)[0];
       items.push({ k: 'switch', text: `${top.name} · ${top.today ? funMins(top.today) + ' today' : funMins(top.yday) + ' yesterday'}`, score: 50 + (evening ? 30 : 0) }); }
     const recentNames = new Set(recent.map((x) => x.name));
-    const dormant = (n?.titles ?? []).filter((t) => !recentNames.has(t.name) && t.minutes >= 30 && t.lastPlayed && at - Date.parse(t.lastPlayed) > 2 * 864e5).sort((a, b) => b.minutes - a.minutes)[0];
+    const hidden = funSet('ct-fun-hide'), dormant = (n?.titles ?? []).filter((t) => !recentNames.has(t.name) && !hidden.has(t.name) && t.minutes >= 30 && t.lastPlayed && at - Date.parse(t.lastPlayed) > 2 * 864e5).sort((a, b) => b.minutes - a.minutes)[0];
     if (dormant) items.push({ k: 'rec', text: `Pick back up · ${dormant.name}`, score: 25 + (off ? 20 : 0), name: dormant.name });
     const g = mem?.groups?.[0];
     if (g) { const seen = localStorage.getItem('ct-fun-mem') === day(0);
       items.push({ k: 'memory', text: `${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago today · ${mem.groups.reduce((a, x) => a + x.count, 0)} photos`, score: 55 + (seen ? 0 : 35), cover: g.items[0]?.id }); }
     const fav = mus?.[0];
     if (fav) { const commute = hr === 12 || hr === 22; items.push({ k: 'music', text: `Play ${fav.artist}${fav.plays ? ` · ${fav.plays} plays` : ''}`, score: 40 + (commute ? 35 : 0), art: fav.art, artist: fav.artist }); }
-    return items.sort((a, b) => b.score - a.score);
+    const kOff = funSet('ct-fun-off'); return items.filter((x) => !kOff.has(x.k)).sort((a, b) => b.score - a.score);
   }
   const funShow = () => {
     clearTimeout(funTimer); const L = funData.items; if (!L.length) { setGl(glFun, '', ''); return; }
@@ -884,6 +914,14 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     if (deck[deckAt] === glFun && !glFun.classList.contains('is-off')) glRoll(glFun);
     if (L.length > 1) funTimer = setTimeout(() => { funAt++; if (!document.hidden && !glFun.classList.contains('is-off')) glFun.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 420 }); funShow(); }, 8000 + it.score * 60);
   };
+  addEventListener('ct-fun-act', (e) => { const a = e.detail;
+    const { op, id } = a, PH = /^[0-9a-f-]{36}$/i;
+    if (op === 'hide-game' && id) { const s = funSet('ct-fun-hide'); s.add(id); funSave('ct-fun-hide', s); return funRefresh(); }
+    if (op === 'unhide-games') { funSave('ct-fun-hide', new Set()); return funRefresh(); }
+    if (op === 'kind' && ['switch', 'memory', 'rec', 'music'].includes(id)) { const s = funSet('ct-fun-off'); s.has(id) ? s.delete(id) : s.add(id); funSave('ct-fun-off', s); return funRefresh(); }
+    if (op === 'fav-photo' && PH.test(id)) { post('/local/photos/api/manage', { action: 'favorite', ids: [id], value: a.value !== false }).catch(() => {}); return; }
+    if (op === 'hide-photo' && PH.test(id)) { post('/local/photos/api/manage', { action: 'memoryHide', ids: [id] }).then(() => loadFun()).catch(() => {}); for (const g of funData.mem?.groups ?? []) { g.items = g.items.filter((x) => x.id !== id); g.count = g.items.length; } if (funData.mem) funData.mem.groups = funData.mem.groups.filter((g) => g.count); funRefresh(); }
+  });
   async function loadFun() {
     const [n, mem, mf] = await Promise.all([getJ('/local/nintendo/play?days=14'), getJ(`/local/photos/api/memories?date=${glDay()}`), getJ('/local/music/api/albums?type=frequent')]);
     funData = { n, mem, mus: mf?.albums ?? [], items: funItems(n, mem, mf?.albums ?? []) }; funAt = 0; funShow();
@@ -954,41 +992,43 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       if (s?.stale || r.stale) out.push('kit.note("**Stale:** the watch has not synced recently, so these may be old.", "warn");');
       out.push('kit.open([["Full health page", "/local/health"]]);');
     } else if (k === 'fun') {
-      // Fun overlay: the best item for right now leads; Switch, Memories and Music sit as compact cards that unfold in place.
-      const { n, mem, mus = [], items = [] } = funData, C = { ok: '#3fbf7f', mute: 'rgba(127,127,127,.7)' }, top = items[0];
+      // Fun overlay (owner Dec 30: "clicking needs to work and manage"): the best item leads; Switch, Memories and Music cards unfold in place
+      // (tap again folds). Inside: hide a game from picks, open/favourite/hide a memory photo, Play/Shuffle open the island player, and
+      // chips choose what the island cycles. Taps post { funAct } to the page, which saves them; the view updates itself at once.
+      const { n, mem, mus = [], items = [] } = funData, top = items[0], hide = funSet('ct-fun-hide'), off = funSet('ct-fun-off');
       try { localStorage.setItem('ct-fun-mem', glDay()); } catch {}
       const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
       const dd = (o) => { const d = new Date(); d.setDate(d.getDate() - o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
       const two = (n?.daily ?? []).filter((x) => x.date === dd(0) || x.date === dd(1)), twoMin = two.reduce((a, x) => a + x.minutes, 0);
-      const line = (t, v) => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid rgba(127,127,127,.14);font-size:14px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t}</span><b style="font-variant-numeric:tabular-nums">${v}</b></div>`;
-      const thumbs = (g, big) => g.items.map((x) => funThumbs.map[x.id]).filter(Boolean).slice(0, big ? 4 : 4).map((u) => `<img src="${u}" alt="" style="flex:0 0 calc(25% - 4.5px);min-width:0;aspect-ratio:1;object-fit:cover;border-radius:12px">`).join('');
-      const btn = (label, q) => `<button type="button" onclick="funPlay(${esc(JSON.stringify(q))})" style="border:0;border-radius:999px;padding:9px 14px;font:inherit;font-weight:650;background:rgba(127,127,127,.16);color:inherit;cursor:pointer">${esc(label)}</button>`;
-      // hero
+      const act = (op, id, label, cls = '') => `<button type="button" class="fv-b ${cls}" data-act="${op}" data-id="${esc(id)}">${label}</button>`;
+      const line = (t, v, extra = '') => `<div class="fv-l"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t}</span><b style="font-variant-numeric:tabular-nums">${v}</b>${extra}</div>`;
+      const thumbs = (g) => g.items.filter((x) => funThumbs.map[x.id]).slice(0, 4).map((x) => `<button type="button" class="fv-t" data-photo="${esc(x.id)}" data-y="${g.year}"><img src="${funThumbs.map[x.id]}" alt=""></button>`).join('');
       let hero = '';
-      if (top?.k === 'memory' && mem?.groups?.[0]) { const g = mem.groups[0]; hero = `<div style="font-size:13px;opacity:.65">On this day</div><div style="font-size:30px;font-weight:800;margin:4px 0 10px;letter-spacing:-.01em">${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago · ${g.year}</div><div style="display:flex;gap:6px">${thumbs(g, true)}</div>`; }
-      else if (top?.k === 'switch') { const by = {}; for (const x of two) by[x.name] = (by[x.name] ?? 0) + x.minutes; const [nm, mi] = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
-        hero = `<div style="font-size:13px;opacity:.65">Switch · last 2 days</div><div style="font-size:40px;font-weight:800;margin:6px 0 4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${funMins(twoMin)}</div><div style="font-size:14px;opacity:.75">${esc(nm)} · ${funMins(mi)}</div>`; }
-      else if (top?.k === 'music') hero = `<div style="font-size:13px;opacity:.65">Music</div><div style="font-size:28px;font-weight:800;margin:4px 0 12px">${esc(top.artist)}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${btn('Play ' + top.artist, top.artist)}${btn('Shuffle all', '')}</div>`;
-      else if (top?.k === 'rec') hero = `<div style="font-size:13px;opacity:.65">Pick back up</div><div style="font-size:28px;font-weight:800;margin:4px 0 4px">${esc(top.name)}</div>`;
+      if (top?.k === 'memory' && mem?.groups?.[0]) { const g = mem.groups[0]; hero = `<div class="fv-k">On this day</div><div style="font-size:30px;font-weight:800;margin:4px 0 10px;letter-spacing:-.01em">${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago · ${g.year}</div><div class="fv-ts">${thumbs(g)}</div>`; }
+      else if (top?.k === 'switch' && two.length) { const by = {}; for (const x of two) by[x.name] = (by[x.name] ?? 0) + x.minutes; const [nm, mi] = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+        hero = `<div class="fv-k">Switch · last 2 days</div><div style="font-size:40px;font-weight:800;margin:6px 0 4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${funMins(twoMin)}</div><div style="font-size:14px;opacity:.75">${esc(nm)} · ${funMins(mi)}</div>`; }
+      else if (top?.k === 'music') hero = `<div class="fv-k">Music</div><div style="font-size:28px;font-weight:800;margin:4px 0 12px">${esc(top.artist)}</div><div class="fv-bs">${act('play', top.artist, '▶ Play ' + esc(top.artist), 'fv-p')}${act('play', '', 'Shuffle all')}</div>`;
+      else if (top?.k === 'rec') hero = `<div class="fv-k">Pick back up</div><div style="font-size:28px;font-weight:800;margin:4px 0 10px">${esc(top.name)}</div><div class="fv-bs">${act('hide-game', top.name, 'Not now')}</div>`;
       else hero = '<div style="opacity:.7">Nothing new to show yet.</div>';
-      // cards
       const cards = [], panels = [];
-      const card = (id, label, value, sub) => { cards.push(`<label for="${id}" class="fv-c"><div style="font-size:12px;opacity:.65">${label}</div><div style="font-size:20px;font-weight:750;line-height:1.15;margin:3px 0 1px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></label>`); };
-      if (n?.titles) { card('fv-s', 'Switch', two.length ? funMins(twoMin) : 'None', two.length ? 'last 2 days' : 'last 2 days');
+      const card = (id, label, value, sub) => cards.push(`<button type="button" class="fv-c" data-fv="${id}"><div class="fv-k">${label}</div><div style="font-size:20px;font-weight:750;line-height:1.15;margin:3px 0 1px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div><span class="fv-chev">›</span></button>`);
+      if (n?.titles) { card('fv-s', 'Switch', two.length ? funMins(twoMin) : 'None', 'last 2 days');
         const by = {}; for (const x of two) (by[x.name] ??= [0, 0])[x.date === dd(0) ? 0 : 1] += x.minutes;
-        const dormant = n.titles.filter((t) => !by[t.name] && t.minutes >= 30).sort((a, b) => b.minutes - a.minutes).slice(0, 3);
+        const dormant = n.titles.filter((t) => !by[t.name] && !hide.has(t.name) && t.minutes >= 30).sort((a, b) => b.minutes - a.minutes).slice(0, 4);
         panels.push(['fv-s', (Object.entries(by).map(([nm, [t, y]]) => line(esc(nm), [t && funMins(t) + ' today', y && funMins(y) + ' yest.'].filter(Boolean).join(' · '))).join('') || '<div style="opacity:.7">No play in the last 2 days.</div>')
-          + (dormant.length ? `<div style="font-size:12px;opacity:.65;margin-top:10px">Pick back up</div>${dormant.map((t) => line(esc(t.name), `${Math.round(t.minutes / 60)}h total · ${dayTxt(Date.parse(t.lastPlayed))}`)).join('')}` : '')]); }
-      if (mem?.groups?.length) { const tot = mem.groups.reduce((a, g) => a + g.count, 0); card('fv-m', 'Memories', `${tot} photos`, mem.groups.map((g) => g.year).join(' · '));
-        panels.push(['fv-m', mem.groups.map((g) => `<div style="font-size:12px;opacity:.65;margin:6px 0">${g.year} · ${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago</div><div style="display:flex;gap:6px">${thumbs(g)}</div>`).join('')]); }
+          + (dormant.length ? `<div class="fv-k" style="margin-top:10px">Pick back up</div>${dormant.map((t) => line(esc(t.name), `${Math.round(t.minutes / 60)}h · ${t.lastPlayed ? dayTxt(Date.parse(t.lastPlayed)) : '—'}`, act('hide-game', t.name, 'Hide', 'fv-x'))).join('')}` : '')
+          + (hide.size ? `<div class="fv-bs" style="margin-top:10px">${act('unhide-games', '', `Show ${hide.size} hidden`)}</div>` : '')]); }
+      if (mem?.groups?.length) { const tot = mem.groups.reduce((a, g) => a + g.count, 0); card('fv-m', 'Memories', `${tot} photo${tot > 1 ? 's' : ''}`, mem.groups.map((g) => g.year).join(' · '));
+        panels.push(['fv-m', `<div class="fv-big" hidden><img alt=""><div class="fv-bs"></div></div>` + mem.groups.map((g) => `<div class="fv-k" style="margin:6px 0">${g.year} · ${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago</div><div class="fv-ts">${thumbs(g)}</div>`).join('')]); }
       if (mus.length) { card('fv-u', 'Music', esc(mus[0].artist), `${mus[0].plays ?? 0} plays`);
-        panels.push(['fv-u', `<div style="display:flex;gap:8px;flex-wrap:wrap">${mus.slice(0, 3).map((a) => btn('Play ' + a.artist, a.artist)).join('')}${btn('Shuffle all', '')}</div>`]); }
-      const ids = panels.map(([id]) => id);
-      const css = `<style>.fv-x{position:absolute;opacity:0;pointer-events:none}.fv-row{display:flex;gap:8px;margin-top:8px}.fv-c{position:relative;flex:1;min-width:0;padding:11px 12px;border-radius:16px;background:rgba(127,127,127,.10);cursor:pointer;-webkit-tap-highlight-color:transparent}.fv-m{display:none;margin-top:8px;padding:10px 12px;border-radius:16px;background:rgba(127,127,127,.06)}${ids.map((id) => `#${id}:checked~.fv-row label[for=${id}]{box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.45)}#${id}:checked~.fv-p-${id}{display:block}`).join('')}</style>`;
-      const html = css + `<div style="padding:16px;border-radius:20px;background:rgba(127,127,127,.10)">${hero}</div>` + ids.map((id) => `<input type="radio" name="fv" id="${id}" class="fv-x">`).join('')
-        + `<div class="fv-row">${cards.join('')}</div>` + panels.map(([id, h]) => `<div class="fv-m fv-p-${id}">${h}</div>`).join('');
-      out.push('window.funPlay = (q) => parent.postMessage({ ctView: window.__VIEW_ID, funPlay: String(q ?? "") }, "*");');
+        panels.push(['fv-u', `<div class="fv-bs">${mus.slice(0, 4).map((a) => act('play', a.artist, '▶ ' + esc(a.artist))).join('')}${act('play', '', 'Shuffle all')}</div>`]); }
+      const kinds = [['switch', 'Switch'], ['memory', 'Memories'], ['rec', 'Picks'], ['music', 'Music']];
+      const css = `<style>.fv button{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent;cursor:pointer}.fv-k{font-size:12px;opacity:.65}.fv-row{display:flex;gap:8px;margin-top:8px}.fv-c{position:relative;flex:1;min-width:0;text-align:left;border:0;padding:11px 12px;border-radius:16px;background:rgba(127,127,127,.10)}.fv-c.on{box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.45)}.fv-chev{position:absolute;right:11px;top:9px;opacity:.4;transition:transform .2s}.fv-c.on .fv-chev{transform:rotate(90deg)}.fv-m{display:none;margin-top:8px;padding:10px 12px;border-radius:16px;background:rgba(127,127,127,.06)}.fv-m.on{display:block}.fv-l{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid rgba(127,127,127,.14);font-size:14px}.fv-b{border:0;border-radius:999px;padding:9px 14px;font-weight:650;background:rgba(127,127,127,.16)}.fv-b.fv-p{background:rgba(127,127,127,.28)}.fv-b.fv-x{padding:5px 10px;font-size:12px;font-weight:600;opacity:.8}.fv-b.done{opacity:.55}.fv-bs{display:flex;gap:8px;flex-wrap:wrap}.fv-ts{display:flex;gap:6px}.fv-t{flex:0 0 calc(25% - 4.5px);min-width:0;padding:0;border:0;background:none;border-radius:12px;overflow:hidden;aspect-ratio:1}.fv-t img{width:100%;height:100%;object-fit:cover;display:block}.fv-t.on{outline:2px solid rgba(127,127,127,.7);outline-offset:-2px}.fv-big{margin-bottom:10px}.fv-big img{width:100%;max-height:260px;object-fit:contain;border-radius:14px;background:rgba(0,0,0,.25);display:block;margin-bottom:8px}.fv-cy{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:12px}.fv-cy .fv-b{padding:6px 11px;font-size:12px;font-weight:600}.fv-cy .fv-b.off{opacity:.45;text-decoration:line-through}</style>`;
+      const html = css + `<div style="padding:16px;border-radius:20px;background:rgba(127,127,127,.10)">${hero}</div>`
+        + `<div class="fv-row">${cards.join('')}</div>` + panels.map(([id, h]) => `<div class="fv-m fv-p-${id}">${h}</div>`).join('')
+        + `<div class="fv-cy"><span style="opacity:.6">In the island</span>${kinds.map(([id, l]) => act('kind', id, l, off.has(id) ? 'off' : '')).join('')}</div>`;
       out.push(`kit.html(${J(`<div class="fv">${html}</div>`)});`);
+      out.push(`(${funViewMain.toString()})();`);
       const opens = [mem?.groups?.length && ['Photos', '/local/photos']].filter(Boolean);
       if (opens.length) out.push(`kit.open(${J(opens)});`);
     } else if (k === 'money') {
@@ -2458,7 +2498,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
     if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { musicDock.classList.toggle("is-big", e.data.musicDock === "big"); setDockOpen(true); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
-    if (e.data.funPlay != null) { const q = String(e.data.funPlay).slice(0, 80); closeGlance(); dockMusic(q ? { open: true, play: q } : { open: true, shuffle: true }); return; } // Fun overlay: start music in the island's player
+    if (e.data.funAct && glanceDock?.contains(f)) { funAct(e.data.funAct); return; } // Fun overlay taps: play music, manage games, photos and the cycle
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.open != null) { const to = kitOpenTarget(e.data.open); if (to) location.assign(to); return; } // kit.open: never a new tab (stuck white sheet on the home-screen app)
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
@@ -3012,7 +3052,13 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     return true;
   }
   // The top-bar player: typed commands and music started from a reply both play here, never as a player lost up in the chat.
+  function funAct(a) { // music lives out here; everything else is the island's (ct-fun-act)
+    const id = String(a?.id ?? '').slice(0, 120);
+    if (a?.op === 'play') { closeGlance(); dockMusic(id ? { open: true, play: id } : { open: true, shuffle: true }); return; }
+    dispatchEvent(new CustomEvent('ct-fun-act', { detail: { op: String(a?.op ?? ''), id, value: a?.value } }));
+  }
   function dockMusic(o) {
+    if (musicDock && o.open && musicDock.classList.contains("is-tucked")) { musicDock.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: { op: "slim" } }, "*"); setDockOpen(true); } // preloaded tucked: show it, or Play looks dead
     if (musicDock) { musicDock.querySelector("iframe")?.contentWindow?.postMessage({ ctMusicCmd: o.queue ? { op: "queue", queue: o.queue, label: o.label, shuffle: !!o.shuffle } : { op: o.shuffle ? "shuffle" : "play", q: typeof o.shuffle === "string" ? o.shuffle : o.play || "" } }, "*"); return; }
     musicDock = el("div", `ct-view ct-music-dock${o.open ? "" : " is-tucked"}`); tellIsland({ open: !!o.open });
     const t = document.createElement("template"); t.className = "ct-view-src";

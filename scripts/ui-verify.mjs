@@ -32,6 +32,7 @@ const SCEN = {
   ...Object.fromEntries(['claude', 'codex', 'together'].map(provider => [`chat-recovery-${provider}`, `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`])),
   'chat-recovery-claude-unaccepted': `<style>#chat-fixture{height:640px;max-height:90vh;min-height:0}.ct-chat-surface{position:relative}</style><section class="ct-chat-surface" id="chat-fixture"></section><script type="module" src="/chat-recovery-fixture.mjs">${CL}`,
   'island-deck': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/qa/island-deck-fixture.mjs">${CL}`,
+  'fun-manage': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/qa/fun-manage-fixture.mjs">${CL}`,
   'island-steer': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/qa/island-steer-fixture.mjs"></script>`,
   'chat-switcher-open': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
   'chat-switcher-pick': `<style>#claude-screen{height:640px;max-height:92vh;display:flex;flex-direction:column}</style><section id="claude-screen" class="claude-screen"></section><script type="module" src="/chat-switcher-fixture.mjs">${CL}`,
@@ -148,6 +149,16 @@ const probe = `(${function () {
           if (r.axis.some((t) => /^0°?$/.test(t))) bad.push("temperature line chart still starts at 0: " + JSON.stringify(r.axis));
           if (!r.donutAsBar) bad.push("donut with a negative part was not switched to bars");
           if (!r.tabHeld) bad.push("tab swap jumped height instead of gliding"); } }
+  if (document.body.dataset.scenario === 'fun-manage') { // entertainment overlay: taps unfold/fold, manage actions persist, Play opens the player
+    const r = window.__fun;
+    if (!r?.done) bad.push('fixture did not finish'); else {
+      bad.push(...r.errors.map((e) => 'error: ' + e));
+      const want = { preloaded: true, opened: true, tapSwitch: true, switchOpen: true, switchFolded: true, hideGame: true, gameHiddenStored: true, gameRowGone: true, tapPhoto: true, photoBig: true, fav: true, hidePhoto: true, photoGone: true, cycleToggle: true, musicOffStored: true, play: true, dockShown: true, sheetClosed: true };
+      for (const [k, v] of Object.entries(want)) if (r[k] !== v) bad.push(`${k}: expected ${v}, got ${r[k]}`);
+      if (!r.posts.some(([u, b]) => u === '/local/photos/api/manage' && b.action === 'favorite')) bad.push('favourite was not sent to Photos');
+      if (!r.posts.some(([u, b]) => u === '/local/photos/api/manage' && b.action === 'memoryHide')) bad.push('hide was not sent to Photos');
+    }
+  }
   if (document.body.dataset.scenario === 'island-steer') { // typing while Claude works steers the running reply; the island shows a working card
     const r = window.__steer;
     if (!r?.done) bad.push('fixture did not finish: ' + JSON.stringify(r)); else {
@@ -386,12 +397,12 @@ const probe = `(${function () {
   return bad;
 }.toString()})()`;
 
-const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : name === "island-deck" ? "?ms=3800" : name === "island-steer" ? "?ms=5600" : name === "kit-fluid" ? "?ms=3600" : ""}" width="1" height="1" alt="">
+const page = (name, body) => `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><style>.k-know-inline,.k-layers{transition:none!important}</style></head><body data-scenario="${name}" style="background:#000;margin:0;padding:12px"><main>${body}</main><img src="/hold${name.startsWith("chat-recovery-codex") || name === "chat-view-real" ? "?ms=5200" : name === "multitap-real" ? "?ms=6600" : name === "island-deck" ? "?ms=3800" : name === "island-steer" ? "?ms=5600" : name === "fun-manage" ? "?ms=9000" : name === "kit-fluid" ? "?ms=3600" : ""}" width="1" height="1" alt="">
 <script>
 window.__renderEvents=[];window.__heightEvents=[];
 addEventListener("message",e=>{for(const f of document.querySelectorAll("iframe[data-kit]"))if(e.source===f.contentWindow&&e.data?.ctView){if(e.data.ux?.[0]==="render")window.__renderEvents.push(e.data.ux);if(e.data.h!=null)window.__heightEvents.push(e.data.h)}});
 addEventListener("message",e=>{const d=e.data;if(d&&d.ctView&&d.sheet!=null){for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.classList.toggle("ct-sheet-frame",!!d.sheet);f.closest(".ct-assistant").classList.toggle("ct-sheet-on",!!d.sheet);if(d.sheet){f._h0=f.style.height;f.style.height="560px"}}return}if(!d||!d.ctView||!d.h)return;for(const f of document.querySelectorAll("iframe[data-kit]"))if(f.contentWindow===e.source){f.style.height=Math.min(12000,Math.max(40,d.h))+"px";if(f.closest(".ct-view"))f.closest(".ct-view").classList.toggle("ct-view-slim",d.h<=52)}});
-setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-fluid" ? 2600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name === "island-deck" ? 3000 : name === "island-steer" ? 4800 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
+setTimeout(()=>{let bad;try{bad=${probe}}catch(x){bad=["probe crashed: "+x.message]}navigator.sendBeacon("/report?n="+encodeURIComponent(location.search),JSON.stringify(bad))},${name === "chat-view-real" ? 4200 : name === "multitap-real" ? 5600 : name === "kit-fluid" ? 2600 : name === "kit-board-open-resize" || name.startsWith("chat-switcher-") ? 1600 : name === "island-deck" ? 3000 : name === "island-steer" ? 4800 : name === "fun-manage" ? 8200 : name.startsWith("chat-recovery-codex") ? 4600 : 1100});
 ${CL}</body></html>`;
 
 const reports = new Map(); const waiters = new Map();

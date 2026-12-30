@@ -1,0 +1,62 @@
+// Real chat screen with Switch / memories / music data: open the entertainment overlay and tap inside it like the owner does.
+// The view frames are made same-origin here (sandbox dropped) only so the test can click real buttons inside them.
+import { mountClaudeTerminal } from '/claude-terminal.mjs';
+const r = window.__fun = { errors: [], posts: [] };
+addEventListener('error', (e) => r.errors.push(e.message));
+addEventListener('unhandledrejection', (e) => r.errors.push(String(e.reason)));
+const setA = Element.prototype.setAttribute; Element.prototype.setAttribute = function (k, v) { if (this.tagName === 'IFRAME' && k === 'sandbox') return; return setA.call(this, k, v); };
+const realFetch = globalThis.fetch, now = Date.now();
+const iso = (o) => { const d = new Date(now - o * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const json = (d) => new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json' } });
+const PH = ['11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'];
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+globalThis.fetch = async (url, o) => { url = String(url);
+  if (o?.method === 'POST' && url.startsWith('/local/')) { r.posts.push([url, JSON.parse(o.body || '{}')]); return json({ ok: true }); }
+  if (url.includes('/local/nintendo/play')) return json({ daily: [{ date: iso(0), name: 'Fortnite', minutes: 47 }, { date: iso(1), name: 'Mario Kart', minutes: 30 }], titles: [{ name: 'Fortnite', minutes: 900, lastPlayed: new Date(now).toISOString() }, { name: 'Minecraft', minutes: 6240, lastPlayed: new Date(now - 9 * 864e5).toISOString() }, { name: 'Zelda', minutes: 3000, lastPlayed: new Date(now - 20 * 864e5).toISOString() }] });
+  if (url.includes('/local/photos/api/memories')) return json({ date: iso(0), groups: [{ yearsAgo: 2, year: 2024, count: 2, items: PH.map((id) => ({ id })) }] });
+  if (url.includes('/local/photos/thumb/')) return new Response(Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0)), { headers: { 'content-type': 'image/png' } });
+  if (url.includes('/local/music/api/albums')) return json({ albums: [{ artist: 'Witt Lowry', plays: 71 }, { artist: 'NF', plays: 40 }] });
+  if (url.includes('/local/health/') || url.includes('/local/notify/glance')) return json({});
+  if (!url.startsWith('/local/') && !url.startsWith('/coop/')) return realFetch(url, o);
+  if (url.includes('/door/')) return json({ guests: [], pending: [] });
+  return json({ tasks: [], sessions: [], messages: [], available: true, me: 'owner', names: { owner: 'Bossman' }, presence: {} }); };
+localStorage.clear();
+globalThis.EventSource = class { close() {} };
+const ui = mountClaudeTerminal({ toast() {}, root: document.querySelector('#claude-screen') });
+ui.setView('claude');
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const doc = () => document.querySelector('.ct-glance-dock iframe')?.contentDocument;
+const openFun = async () => { document.querySelector('.ct-isl-gl[data-k="fun"] .ct-isl-mu-main')?.click(); for (let i = 0; i < 30 && !doc()?.querySelector('.fv'); i++) await wait(100); return doc(); };
+const tap = (d, sel) => { const x = d?.querySelector(sel); x?.click(); return !!x; };
+const vis = (d, sel) => { const x = d?.querySelector(sel); return !!x && x.getBoundingClientRect().height > 0; };
+(async () => {
+  try {
+    await wait(4200); // the island's music player has preloaded tucked by now (2.5s + idle), as in the app
+    r.preloaded = !!document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
+    let d = await openFun(); r.opened = !!d?.querySelector('.fv');
+    // cards unfold, a second tap folds again
+    r.tapSwitch = tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchOpen = vis(d, '.fv-p-fv-s');
+    tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchFolded = !vis(d, '.fv-p-fv-s');
+    // manage: hide a game from picks, keep it out after reload
+    tap(d, '[data-fv="fv-s"]'); await wait(80);
+    r.hideGame = tap(d, '[data-act="hide-game"][data-id="Minecraft"]'); await wait(300);
+    r.gameHiddenStored = JSON.parse(localStorage.getItem('ct-fun-hide') || '[]').includes('Minecraft');
+    r.gameRowGone = !d.querySelector('[data-act="hide-game"][data-id="Minecraft"]');
+    // memories: tap a photo → it opens big with actions
+    tap(d, '[data-fv="fv-m"]'); await wait(80);
+    r.tapPhoto = tap(d, `[data-photo="${PH[0]}"]`); await wait(80); r.photoBig = vis(d, '.fv-big');
+    r.fav = tap(d, `[data-act="fav-photo"][data-id="${PH[0]}"]`); await wait(200);
+    r.hidePhoto = tap(d, `[data-act="hide-photo"][data-id="${PH[0]}"]`); await wait(300);
+    r.photoGone = !d.querySelector(`[data-photo="${PH[0]}"]`);
+    // island cycle: switch Music off from the overlay
+    r.cycleToggle = tap(d, '[data-act="kind"][data-id="music"]'); await wait(200);
+    r.musicOffStored = JSON.parse(localStorage.getItem('ct-fun-off') || '[]').includes('music');
+    // music: play opens the player visibly even though it was preloaded tucked
+    tap(d, '[data-act="kind"][data-id="music"]'); await wait(200);
+    tap(d, '[data-fv="fv-u"]'); await wait(80);
+    r.play = tap(d, '[data-act="play"][data-id="NF"]'); await wait(500);
+    const md = document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
+    r.dockShown = !!md && !md.classList.contains('is-tucked'); r.sheetClosed = !document.querySelector('.ct-glance-dock');
+  } catch (e) { r.errors.push('fixture: ' + e.message); }
+  r.done = true;
+})();
