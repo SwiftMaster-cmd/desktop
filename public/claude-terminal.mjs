@@ -813,6 +813,27 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const getJ = (u) => fetch(u, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const hmin = (m) => `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m`;
   const usd = (n) => `$${(Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
+  const moneyUsd = (n) => `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(Math.abs(n) >= 100 ? 0 : 2).replace(/\.00$/, '')}`;
+  // Same countdown as local-host/money-glance.mjs payCountdown, so the pill matches before the server process reloads.
+  const payFrom = (m, now = Date.now()) => {
+    if (m?.pay?.text) return m.pay;
+    const upcoming = m?.forecast?.upcoming ?? [], at = Date.parse(m?.nextPayAt || '');
+    const hit = Number.isFinite(at) ? upcoming.find((x) => Date.parse(x.at) === at) || upcoming.find((x) => x.amount > 0) : upcoming.find((x) => x.amount > 0 && Date.parse(x.at) > now);
+    const when = Number.isFinite(at) ? at : Date.parse(hit?.at || '');
+    if (!Number.isFinite(when)) return { text: 'No stable pay dated', tone: 'warn' };
+    const h = Math.floor((when - now) / 36e5), d = Math.floor(h / 24), rest = h % 24;
+    const remain = when <= now ? 'now' : h < 1 ? `${Math.max(1, Math.floor((when - now) / 6e4))}m` : h < 24 ? `${h}h` : rest ? `${d}d ${rest}h` : `${d}d`;
+    const amt = Number.isFinite(+hit?.amount) ? Math.round(+hit.amount) : null, who = `${hit?.what || 'Stable pay'}${amt == null ? '' : ` +$${amt}`}`;
+    const low = m?.forecast?.low, dips = !!(low && low.cash < 0 && Date.parse(low.at) > now && Date.parse(low.at) <= when);
+    const short = !!(m?.spending && m.spending.have < m.spending.need);
+    return { text: when <= now ? `${who} is in` : `${remain} to ${who}`, tone: m?.overLimit || dips ? 'bad' : short ? 'warn' : 'ok', at: new Date(when).toISOString() };
+  };
+  // Island money ring = the simulator's bar bent into a circle: blue spent · pale blue covered until next pay · cushion tinted
+  // red→green by bar-true 3× (engine glance.ring.fill) · gray only for a real shortfall. Numbers come from the engine, never recomputed.
+  const moneyRing = (r) => { const parts = [[r.spent, 'hsl(212,80%,56%)'], [r.covered, 'hsl(205,70%,74%)'], [r.cushion, `hsl(${Math.round(120 * Math.min(1, Math.max(0, r.fill)))},70%,48%)`], [r.short, 'rgba(127,127,127,.35)']];
+    const tot = parts.reduce((a, [v]) => a + Math.max(0, v), 0), C = 2 * Math.PI * 14; let off = 0;
+    const arcs = tot > 0 ? parts.filter(([v]) => v > 0).map(([v, c]) => { const len = v / tot * C, seg = `<circle cx="18" cy="18" r="14" fill="none" stroke="${c}" stroke-width="5" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"/>`; off += len; return seg; }).join('') : '';
+    return `<svg class="ct-isl-ring" viewBox="0 0 36 36" width="100%" height="100%" style="transform:rotate(-90deg);width:24px;height:24px" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(127,127,127,.18)" stroke-width="5"/>${arcs}</svg>`; };
   const tclock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const ageTxt = (ms) => { const h = (Date.now() - ms) / 3600e3; return h < 1 ? `${Math.max(1, Math.round(h * 60))} min ago` : h < 48 ? `${Math.round(h)}h ago` : `${Math.round(h / 24)} days ago`; };
   const dayTxt = (ms) => { const d = new Date(ms), t = new Date(); t.setHours(0, 0, 0, 0); const n = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'short' }); };
@@ -829,7 +850,9 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     const s = h?.sleep, r = h?.ring, hp = [];
     if (s?.asleepMin != null && !s.stale) hp.push(`${hmin(s.asleepMin)} sleep`); if (r?.steps != null && !r.stale) hp.push(`${(r.steps / 1000).toFixed(1)}k steps`);
     setGl(glHealth, hp.join(' · '), s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
-    const m = g?.money; setGl(glMoney, m?.line?.text ?? '', m?.line?.tone ?? ''); // envelope engine's own line (local-host/money-glance.mjs)
+    const m = g?.money; if (m) m.pay = payFrom(m); const pay = m?.pay, pillTone = m?.stale && pay?.tone !== 'bad' ? 'warn' : (pay?.tone ?? '');
+    setGl(glMoney, m ? [moneyUsd(m.cash ?? 0), pay?.text, m.stale ? 'stale' : ''].filter(Boolean).join(' · ') : '', pillTone);
+    glMoney.querySelector('.ct-isl-mu-cov').innerHTML = m?.ring ? moneyRing(m.ring) : GL_ICON.money;
     setGl(glNext, nextTxt(g), g?.next?.ot ? 'warn' : '');
     showDeck();
   }
@@ -850,17 +873,46 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       if (sd.length > 1) out.push(`kit.chart("bar", "Steps this week", ${J(sd.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), d.steps]))});`);
       if (!st.length) out.push('kit.note("No health data yet today.", "warn");');
     } else if (k === 'money') {
-      // Everything here is the envelope engine's glance (one source with the simulator and check-ins); nothing is recomputed.
+      // Same countdown and colors as the pill and the simulator. A tile is the next layer; a row inside it is the one after that.
       const m = g?.money, d = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
       if (!m) out.push('kit.title("Money"); kit.note("The envelope engine has no reading yet.", "warn");');
       else { const sp = m.spending ?? { need: 0, have: 0, items: [] }, short = Math.max(0, sp.need - sp.have), NAME = { food: 'Food', gas: 'Gas', vapes: 'Vapes', other: 'Other' };
-        out.push(`kit.title("Money", ${J(`live cash ${m.live?.at ? tclock(Date.parse(m.live.at)) : 'unknown'} · engine ${m.builtAt ? ageTxt(Date.parse(m.builtAt)) : '?'}`)});`);
-        out.push(`kit.stats(${J([[usd(m.cash ?? 0), 'cash usable', m.overLimit ? 'bad' : ''], [short ? `-${usd(short)}` : usd(sp.have), short ? `short until ${d(m.nextPayAt)}` : `for spending until ${d(m.nextPayAt)}`, short ? 'warn' : 'ok'], ...(m.moves ? [[usd(m.moves.bankroll), 'bankroll']] : [])])});`);
-        if (m.stale) out.push(`kit.note("**Stale:** the live balance or the engine hasn't updated recently.", "warn");`);
-        if (m.forecast?.low && m.forecast.low.cash < 0) out.push(`kit.note(${J(`**Dips to ${usd(m.forecast.low.cash)}** on ${d(m.forecast.low.at)} before the next money lands.`)}, "bad");`);
-        for (const x of sp.items) out.push(`kit.progress(${J(`${NAME[x.k] ?? x.k} until ${d(m.nextPayAt)} · spent ${usd(x.spent)}`)}, ${Math.min(x.have, x.need)}, ${Math.max(x.need, 0.01)});`);
-        if (m.forecast?.upcoming?.length) out.push(`kit.rows(${J(m.forecast.upcoming.map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${usd(x.amount)}`, detail: `${x.kind} · ${d(x.at)}`, tone: x.amount < 0 ? 'warn' : 'ok' })))});`);
-        out.push(`kit.open([["Money simulator", "/local/money/sim"]]);`); }
+        const pay = m.pay || { text: 'No stable pay dated', tone: 'warn' };
+        const showTone = m.stale && pay.tone !== 'bad' ? 'warn' : (pay.tone || 'warn');
+        const low = m.forecast?.low, payAt = Date.parse(pay.at || m.nextPayAt || '');
+        const dips = !!(low && low.cash < 0 && Date.parse(low.at) > Date.now() && (!Number.isFinite(payAt) || Date.parse(low.at) <= payAt));
+        const cents = (n) => `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(2).replace(/\.00$/, '')}`;
+        const word = (tone) => tone === 'bad' ? 'Red — short' : tone === 'warn' ? 'Amber — tight' : 'Green — covered';
+        const cashTone = m.overLimit || dips ? 'bad' : 'ok', spendTone = short > 0 ? (cashTone === 'bad' ? 'bad' : 'warn') : 'ok', bank = m.moves?.bankroll ?? 0;
+        const events = (m.forecast?.upcoming ?? []).map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${cents(x.amount)}`, detail: `${x.kind} · ${d(x.at)}`, tone: x.amount < 0 ? 'warn' : 'ok' }));
+        const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: `${cents(x.have)} of ${cents(x.need)}`, detail: `Spent ${cents(x.spent)} · ${gap ? `short ${cents(gap)}` : 'covered'} until ${d(m.nextPayAt)}.`, tone: gap ? spendTone : 'ok' }; });
+        const payNote = `**${word(showTone)}.** ${dips ? `Cash dips to ${cents(low.cash)} on ${d(low.at)}.` : 'This is the next income marked stable.'}`;
+        out.push(`kit.title("Money", ${J(pay.text)});`);
+        out.push(`kit.checks(${J([[showTone, 'Countdown', pay.text], ['ok', 'Green', 'covered'], ['warn', 'Amber', 'tight'], ['bad', 'Red', 'short']])});`);
+        if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
+        out.push(`kit.board([
+          { title: "Stable pay", value: ${J(pay.text)}, tone: ${J(showTone)}, span: 2, peek: () => {
+            kit.note(${J(payNote)}, ${J(showTone)});
+            kit.rows(${J(events)});
+            kit.open([["Full simulator", "/local/money/sim"]]);
+          } },
+          { title: "Cash usable", value: ${J(cents(m.cash ?? 0))}, tone: ${J(cashTone)}, peek: () => {
+            kit.note(${J(`**${word(cashTone)}.** Live balance plus overdraft room, read ${m.live?.at ? tclock(Date.parse(m.live.at)) : 'unknown'}.`)}, ${J(cashTone)});
+          } },
+          { title: "Left to spend", value: ${J(cents(sp.have))}, tone: ${J(spendTone)}, peek: () => {
+            kit.note(${J(`**${word(spendTone)}.** ${short ? `${cents(short)} short of ${cents(sp.need)} until ${d(m.nextPayAt)}.` : `Funded until ${d(m.nextPayAt)}.`}`)}, ${J(spendTone)});
+            kit.rows(${J(cats)});
+          } },
+          { title: "Bankroll", value: ${J(cents(bank))}, tone: ${J(bank > 0 ? 'ok' : 'info')}, peek: () => {
+            kit.note("**Playable after essentials.** Extra bet profit splits 15% cushion, 30% bankroll, 55% personal. The cushion is not bet.", "info");
+            kit.rows(${J([
+              { title: 'Bankroll', meta: cents(bank), detail: 'The 30% share. This is what can be bet.', tone: bank > 0 ? 'ok' : 'info' },
+              { title: 'Cushion', meta: cents(m.moves?.cushion ?? 0), detail: 'The 15% share. It refills the bankroll and is not bet.' },
+              { title: 'Personal', meta: cents(m.moves?.personal ?? 0), detail: 'The 55% share. It routes like other personal money.' },
+            ])});
+          } }
+        ]);`);
+      }
     } else {
       out.push('kit.title("Next up");');
       const rows = []; if (g?.next) rows.push({ title: g.next.now ? 'On shift now' : g.next.ot ? 'OT shift' : 'Shift', meta: `${dayTxt(Date.parse(g.next.start))} ${tclock(Date.parse(g.next.start))}–${tclock(Date.parse(g.next.end))}`, detail: g.next.where || '', tone: g.next.ot ? 'warn' : '' });

@@ -13,7 +13,7 @@ import { dueCheckins } from "./checkins.mjs";
 import { newAlerts, pushBody, emailPrompt } from "./email-watch.mjs";
 import { parseDkEmail, updateStops, stopLines } from "./bet-stops.mjs";
 import { briefText, briefPrompt } from "./checkin-brief.mjs";
-import { readMoneyGlance, glanceLine } from "./money-glance.mjs";
+import { readMoneyGlance, glanceLine, payCountdown } from "./money-glance.mjs";
 import { dueShiftAlerts, missingFacts, nextWake, shiftSoon, planAll, isShift, isOt } from "./shift-alerts.mjs";
 import { spendNudges, sleepNudge, sleepPlan, mergeSwipeLog, spentSince, isSpend, whenOf, FRESH_MS } from "./nudges.mjs";
 
@@ -400,7 +400,7 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
       else if (p === "/local/notify/presence" && req.method === "POST") json(res, 200, presence(await body(req)));
       else if (p === "/local/notify/shifts" && req.method === "GET") json(res, 200, await shiftStatus());
       else if (p === "/local/notify/wall" && req.method === "GET") json(res, 200, await wall());
-      else if (p === "/local/notify/glance" && req.method === "GET") { const [w, g] = await Promise.all([wall().catch(() => null), readMoneyGlance(env.DATA_DIR ?? "", now())]); json(res, 200, { ...(w ?? {}), money: g ? { ...g, line: glanceLine(g, now()) } : null }); } // header island glances: money comes from the envelope engine only
+      else if (p === "/local/notify/glance" && req.method === "GET") { const [w, g] = await Promise.all([wall().catch(() => null), readMoneyGlance(env.DATA_DIR ?? "", now())]); json(res, 200, { ...(w ?? {}), money: g ? { ...g, line: glanceLine(g, now()), pay: payCountdown(g, now()) } : null }); } // header island glances: money comes from the envelope engine only
       else if (p === "/local/notify/prefs" && req.method === "POST") json(res, 200, { prefs: await setPrefs(await body(req)) });
       else json(res, 404, { error: "Not found." });
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); }

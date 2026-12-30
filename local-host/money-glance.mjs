@@ -15,15 +15,41 @@ export async function readMoneyGlance(dataDir, now = Date.now(), read = (f) => r
   } catch { return null; }
 }
 
-// One line for the island pill: cash now, and the next thing that matters (a dip below zero, else the next money event).
+// Hours until a moment, kept short so the pill and every opened layer can share it.
+export function formatRemain(ms) {
+  if (ms <= 0) return "now";
+  const h = Math.floor(ms / 36e5);
+  if (h < 1) return `${Math.max(1, Math.floor(ms / 6e4))}m`;
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24), rest = h % 24;
+  return rest ? `${d}d ${rest}h` : `${d}d`;
+}
+
+// The one countdown every money surface shows: next income marked stable (nextPayAt), else the next money in.
+export function payCountdown(g, now = Date.now()) {
+  const upcoming = g?.forecast?.upcoming ?? [];
+  const at = Date.parse(g?.nextPayAt || "");
+  const hit = Number.isFinite(at)
+    ? upcoming.find((x) => Date.parse(x.at) === at) || upcoming.find((x) => x.amount > 0)
+    : upcoming.find((x) => x.amount > 0 && Date.parse(x.at) > now);
+  const when = Number.isFinite(at) ? at : Date.parse(hit?.at || "");
+  if (!Number.isFinite(when)) return null;
+  const what = hit?.what || "Stable pay";
+  const amt = Number.isFinite(+hit?.amount) ? Math.round(+hit.amount) : null;
+  const who = amt == null ? what : `${what} +$${amt}`;
+  const low = g?.forecast?.low;
+  const dips = !!(low && low.cash < 0 && Date.parse(low.at) > now && Date.parse(low.at) <= when);
+  const short = !!(g?.spending && g.spending.have < g.spending.need);
+  const tone = g?.overLimit || dips ? "bad" : short ? "warn" : "ok";
+  const ms = when - now;
+  return { text: ms <= 0 ? `${who} is in` : `${formatRemain(ms)} to ${who}`, tone, what, amount: hit?.amount ?? null, at: new Date(when).toISOString() };
+}
+
+// Island pill: cash, then the same countdown the opened layers keep on screen. Color is the tone.
 export function glanceLine(g, now = Date.now()) {
   if (!g) return { text: "", tone: "" };
   const usd = (n) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.abs(n) >= 100 ? 0 : 2).replace(/\.00$/, "")}`;
-  const day = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" });
-  const low = g.forecast?.low, next = g.forecast?.upcoming?.find((x) => Date.parse(x.at) > now);
-  let tail = "";
-  if (low && low.cash < 0 && Date.parse(low.at) > now) tail = `low ${usd(low.cash)} ${day(low.at)}`;
-  else if (next) tail = `${next.amount > 0 ? "+" : ""}${usd(next.amount)} ${day(next.at)}`;
-  const tone = g.overLimit || (low && low.cash < 0) ? "bad" : g.spending && g.spending.have < g.spending.need ? "warn" : g.stale ? "warn" : "ok";
-  return { text: [`${usd(g.cash ?? 0)} cash`, tail, g.stale ? "stale" : ""].filter(Boolean).join(" · "), tone };
+  const pay = payCountdown(g, now);
+  const tone = g.stale && pay?.tone !== "bad" ? "warn" : (pay?.tone || (g.stale ? "warn" : "ok"));
+  return { text: [`${usd(g.cash ?? 0)}`, pay?.text, g.stale ? "stale" : ""].filter(Boolean).join(" · "), tone };
 }
