@@ -874,51 +874,39 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       if (sd.length > 1) out.push(`kit.chart("bar", "Steps this week", ${J(sd.map((d) => [new Date(d.date + 'T12:00').toLocaleDateString([], { weekday: 'short' }), d.steps]))});`);
       if (!st.length) out.push('kit.note("No health data yet today.", "warn");');
     } else if (k === 'money') {
-      // Same countdown and colors as the pill and the simulator. A tile is the next layer; a row inside it is the one after that.
+      // Money overlay (owner Dec 30): three answers first — spend today, bankroll, days to the next stable pay — then the ring,
+      // then detail folded. Every number is the envelope engine's glance (one source with the simulator); nothing is recomputed here.
       const m = g?.money, d = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+      const cents = (n) => `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(2).replace(/\.00$/, '')}`;
       if (!m) out.push('kit.title("Money"); kit.note("The envelope engine has no reading yet.", "warn");');
-      else { const sp = m.spending ?? { need: 0, have: 0, items: [] }, short = Math.max(0, sp.need - sp.have), NAME = { food: 'Food', gas: 'Gas', vapes: 'Vapes', other: 'Other' };
-        const pay = m.pay || { text: 'No stable pay dated', tone: 'warn' };
-        const showTone = m.stale && pay.tone !== 'bad' ? 'warn' : (pay.tone || 'warn');
-        const low = m.forecast?.low, payAt = Date.parse(pay.at || m.nextPayAt || '');
-        const dips = !!(low && low.cash < 0 && Date.parse(low.at) > Date.now() && (!Number.isFinite(payAt) || Date.parse(low.at) <= payAt));
-        const cents = (n) => `${n < 0 ? '−' : ''}$${Math.abs(n).toFixed(2).replace(/\.00$/, '')}`;
-        const word = (tone) => tone === 'bad' ? 'Red — short' : tone === 'warn' ? 'Amber — tight' : 'Green — covered';
-        const cashTone = m.overLimit || dips ? 'bad' : 'ok', spendTone = short > 0 ? (cashTone === 'bad' ? 'bad' : 'warn') : 'ok', bank = m.moves?.bankroll ?? 0;
-        const events = (m.forecast?.upcoming ?? []).map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${cents(x.amount)}`, detail: `${x.kind} · ${d(x.at)}`, tone: x.amount < 0 ? 'warn' : 'ok' }));
-        const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: `${cents(x.have)} of ${cents(x.need)}`, detail: `Spent ${cents(x.spent)} · ${gap ? `short ${cents(gap)}` : 'covered'} until ${d(m.nextPayAt)}.`, tone: gap ? spendTone : 'ok' }; });
-        const payNote = `**${word(showTone)}.** ${dips ? `Cash dips to ${cents(low.cash)} on ${d(low.at)}.` : 'This is the next income marked stable.'}`;
-        out.push(`kit.title("Money", ${J(pay.text)});`);
-        if (m.ring) { const rg = m.ring, cush = `hsl(${Math.round(120 * Math.min(1, Math.max(0, rg.fill)))},70%,48%)`;
+      else {
+        const sp = m.spending ?? { need: 0, have: 0, items: [] }, rg = m.ring, td = m.today ?? {}, NAME = { food: 'Food', gas: 'Gas', vapes: 'Vapes', other: 'Other' };
+        const payAt = Date.parse(m.nextPayAt || m.pay?.at || ''), hit = (m.forecast?.upcoming ?? []).find((x) => Date.parse(x.at) === payAt) ?? (m.forecast?.upcoming ?? []).find((x) => x.amount > 0);
+        const left = Number.isFinite(payAt) ? Math.max(0, payAt - Date.now()) : null, dd = left == null ? null : Math.floor(left / 864e5), hh = left == null ? 0 : Math.floor(left % 864e5 / 36e5);
+        const low = m.forecast?.low, dips = !!(low && low.cash < 0 && Date.parse(low.at) > Date.now() && (!Number.isFinite(payAt) || Date.parse(low.at) <= payAt));
+        const C = { ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f', mute: 'rgba(127,127,127,.7)' };
+        const todayTone = td.spendable == null ? 'mute' : td.spendable <= 0 ? 'bad' : td.plan && td.spendable < td.plan ? 'warn' : 'ok';
+        const bank = m.moves?.bankroll ?? 0, payTone = m.overLimit || dips ? 'bad' : 'ok';
+        const tile = (label, value, sub, tone) => `<div style="flex:1;min-width:0;padding:14px 12px;border-radius:18px;background:rgba(127,127,127,.10)"><div style="font-size:12px;opacity:.65;letter-spacing:.02em">${label}</div><div style="font-size:26px;font-weight:700;line-height:1.15;margin:4px 0 2px;color:${C[tone]};font-variant-numeric:tabular-nums">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></div>`;
+        const hero = `<div style="display:flex;gap:8px">${[
+          tile('Spend today', td.spendable == null ? '—' : cents(td.spendable), td.plan ? `of ${cents(td.plan)}/day` : 'no pay dated', todayTone),
+          tile('Bankroll', cents(bank), bank > 0 ? 'ready to bet' : 'after essentials', bank > 0 ? 'ok' : 'mute'),
+          tile('Breather', left == null ? '—' : dd ? `${dd}d ${hh}h` : `${hh}h`, hit ? `+$${Math.round(hit.amount)} · ${d(hit.at)}` : 'next stable pay', payTone),
+        ].join('')}</div>`;
+        out.push(`kit.title("Money", ${J(`${m.stale ? 'stale · ' : ''}cash ${cents(m.cash ?? 0)} · ${m.builtAt ? ageTxt(Date.parse(m.builtAt)) : ''}`)});`);
+        out.push(`kit.html(${J(hero)});`);
+        if (dips) out.push(`kit.note(${J(`**Dips to ${cents(low.cash)} on ${d(low.at)}** before ${hit?.what ?? 'pay'} lands.`)}, "bad");`);
+        else if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
+        if (rg) { const cush = `hsl(${Math.round(120 * Math.min(1, Math.max(0, rg.fill)))},70%,48%)`;
           const leg = [['Spent', rg.spent, 'hsl(212,80%,56%)'], ['Covered to pay', rg.covered, 'hsl(205,70%,74%)'], [`Cushion · ${Math.round(rg.fill * 100)}% to 3×`, rg.cushion, cush], ['Short', rg.short, 'rgba(127,127,127,.45)']]
-            .map(([n, v, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;opacity:${v > 0 ? 1 : .45}"><i style="width:10px;height:10px;border-radius:3px;background:${c}"></i><span style="flex:1">${n}</span><b>${cents(v)}</b></div>`).join('');
-          const big = moneyRing(rg).replace('width:24px;height:24px', 'width:96px;height:96px');
-          out.push(`kit.html(${J(`<div style="display:flex;gap:16px;align-items:center"><div style="flex:none">${big}</div><div style="flex:1;font-size:14px"><div style="opacity:.6;margin-bottom:4px">Until ${d(m.nextPayAt)} · cash ${cents(rg.cash)}</div>${leg}</div></div>`)});`);
-          if (rg.unbacked > 0) out.push(`kit.note(${J(`**${cents(rg.unbacked)} of cushions aren't backed by cash.** The plan has them, but OnePay doesn't hold the money yet.`)}, "warn");`); }
-        out.push(`kit.checks(${J([[showTone, 'Countdown', pay.text], ['ok', 'Green', 'covered'], ['warn', 'Amber', 'tight'], ['bad', 'Red', 'short']])});`);
-        if (m.stale) out.push('kit.note("**Stale:** the live balance or the engine has not updated recently.", "warn");');
-        out.push(`kit.board([
-          { title: "Stable pay", value: ${J(pay.text)}, tone: ${J(showTone)}, span: 2, peek: () => {
-            kit.note(${J(payNote)}, ${J(showTone)});
-            kit.rows(${J(events)});
-            kit.open([["Full simulator", "/local/money/sim"]]);
-          } },
-          { title: "Cash usable", value: ${J(cents(m.cash ?? 0))}, tone: ${J(cashTone)}, peek: () => {
-            kit.note(${J(`**${word(cashTone)}.** Live balance plus overdraft room, read ${m.live?.at ? tclock(Date.parse(m.live.at)) : 'unknown'}.`)}, ${J(cashTone)});
-          } },
-          { title: "Left to spend", value: ${J(cents(sp.have))}, tone: ${J(spendTone)}, peek: () => {
-            kit.note(${J(`**${word(spendTone)}.** ${short ? `${cents(short)} short of ${cents(sp.need)} until ${d(m.nextPayAt)}.` : `Funded until ${d(m.nextPayAt)}.`}`)}, ${J(spendTone)});
-            kit.rows(${J(cats)});
-          } },
-          { title: "Bankroll", value: ${J(cents(bank))}, tone: ${J(bank > 0 ? 'ok' : 'info')}, peek: () => {
-            kit.note("**Playable after essentials.** Extra bet profit splits 15% cushion, 30% bankroll, 55% personal. The cushion is not bet.", "info");
-            kit.rows(${J([
-              { title: 'Bankroll', meta: cents(bank), detail: 'The 30% share. This is what can be bet.', tone: bank > 0 ? 'ok' : 'info' },
-              { title: 'Cushion', meta: cents(m.moves?.cushion ?? 0), detail: 'The 15% share. It refills the bankroll and is not bet.' },
-              { title: 'Personal', meta: cents(m.moves?.personal ?? 0), detail: 'The 55% share. It routes like other personal money.' },
-            ])});
-          } }
-        ]);`);
+            .filter(([, v]) => v > 0).map(([n, v, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><i style="width:10px;height:10px;border-radius:3px;background:${c}"></i><span style="flex:1;opacity:.8">${n}</span><b style="font-variant-numeric:tabular-nums">${cents(v)}</b></div>`).join('');
+          const big = moneyRing(rg).replace('width:24px;height:24px', 'width:84px;height:84px');
+          out.push(`kit.html(${J(`<div style="display:flex;gap:16px;align-items:center;padding:12px;border-radius:18px;background:rgba(127,127,127,.06)"><div style="flex:none">${big}</div><div style="flex:1;font-size:14px">${leg}${rg.unbacked > 0 ? `<div style="font-size:12px;opacity:.6;margin-top:4px">${cents(rg.unbacked)} of cushions not in OnePay yet</div>` : ''}</div></div>`)});`); }
+        const events = (m.forecast?.upcoming ?? []).map((x) => ({ title: x.what, meta: `${x.amount > 0 ? '+' : ''}${cents(x.amount)}`, detail: d(x.at), tone: x.amount < 0 ? 'warn' : 'ok' }));
+        const cats = sp.items.map((x) => { const gap = Math.max(0, x.need - x.have); return { title: NAME[x.k] ?? x.k, meta: gap ? `short ${cents(gap)}` : cents(x.have), detail: `Spent ${cents(x.spent)} · needs ${cents(x.need)} until ${d(m.nextPayAt)}`, tone: gap ? 'warn' : 'ok' }; });
+        const bills = (m.bills ?? []).map((b) => ({ title: b.label, meta: `${cents(b.left)} saved`, detail: `${cents(b.monthly)}/month · ${Math.round((b.fill ?? 0) * 100)}% to 3×`, tone: b.fill >= 1 ? 'ok' : 'warn' }));
+        out.push(`kit.tabs({ "Coming up": () => kit.rows(${J(events)}), "Spending": () => kit.rows(${J(cats)}), "Bills": () => kit.rows(${J(bills)}) });`);
+        out.push('kit.open([["Full simulator", "/local/money/sim"]]);');
       }
     } else {
       out.push('kit.title("Next up");');
