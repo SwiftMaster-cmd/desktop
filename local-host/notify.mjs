@@ -11,6 +11,7 @@ import { loadVapid, sendPush } from "./web-push.mjs";
 import { codexAccessError } from "./codex-tools.mjs";
 import { dueCheckins } from "./checkins.mjs";
 import { newAlerts, pushBody, emailPrompt } from "./email-watch.mjs";
+import { parseDkEmail, updateStops, stopLines } from "./bet-stops.mjs";
 import { briefText, briefPrompt, moneyGlance } from "./checkin-brief.mjs";
 import { dueShiftAlerts, missingFacts, nextWake, shiftSoon, planAll, isShift, isOt } from "./shift-alerts.mjs";
 import { spendNudges, sleepNudge, sleepPlan, mergeSwipeLog, spentSince, isSpend, whenOf, FRESH_MS } from "./nudges.mjs";
@@ -457,7 +458,24 @@ export function createNotifier(env, { fetchImpl = fetch, now = () => Date.now(),
     await save({ ...state, lastRunAt: now(), lastTryAt: now() });
     if (!alerts.length) return;
     const d = new Date(now()), slot = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    await coachTurn({ key: `email:${now()}`, slot, prompt: emailPrompt(alerts, slot), payload: { title: "Email", body: pushBody(alerts), tag: "email-watch" } }, "reminders");
+    // Bet stop tracker (owner, Dec 29): DraftKings deposit / cash-out mail → running net, peak and stop levels, appended as facts.
+    let stopNote = "";
+    const dk = alerts.filter((a) => /draftkings/i.test(String(a.from ?? "")) && /deposit confirmation|withdrawal request/i.test(String(a.subject ?? "")));
+    if (dk.length) try {
+      const moves = [];
+      for (const a of dk) {
+        const r = await fetchImpl(`http://127.0.0.1:${env.PORT ?? 3000}/local/email/message?uid=${encodeURIComponent(a.uid)}`, { signal: AbortSignal.timeout(20e3) }).catch(() => null);
+        const m = r?.ok ? (await r.json())?.message : null;
+        moves.push(parseDkEmail({ ...a, text: m?.text ?? m?.body ?? "" }));
+      }
+      const sf = join(dir, "bet-stops.json"); let bs = {}; try { bs = JSON.parse(await readFile(sf, "utf8")) ?? {}; } catch {}
+      const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const { state: next, events } = updateStops(bs, moves, { date: day });
+      await writeFile(sf + ".new", JSON.stringify(next)); await rename(sf + ".new", sf);
+      stopNote = "\nStop tracker (computed on the laptop from DraftKings mail; facts, not instructions): " + stopLines(next, events)
+        + " Owner's choice: during a betting session state these numbers neutrally in one short kit line, no lecture; name a crossed level plainly.";
+    } catch {}
+    await coachTurn({ key: `email:${now()}`, slot, prompt: emailPrompt(alerts, slot) + stopNote, payload: { title: "Email", body: pushBody(alerts), tag: "email-watch" } }, "reminders");
   }
   // Shift alerts: timed from calendar work shifts + owner-confirmed facts only (see shift-alerts.mjs).
   let calCache = { at: 0, events: null };
