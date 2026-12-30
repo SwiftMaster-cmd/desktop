@@ -30,14 +30,14 @@ test("countdown words stay short", () => {
   assert.equal(formatRemain(48 * 36e5), "2d");
 });
 
-test("the opened money sheet uses the same countdown and the three color codes", () => {
+test("the opened money overlay leads with spend today, bankroll and the breather countdown in the shared colors", () => {
   const term = readFileSync(new URL("../public/claude-terminal.mjs", import.meta.url), "utf8");
-  assert.match(term, /kit\.title\("Money", \$\{J\(pay\.text\)\}\)/);
-  assert.match(term, /\['ok', 'Green', 'covered'\]/);
-  assert.match(term, /\['warn', 'Amber', 'tight'\]/);
-  assert.match(term, /\['bad', 'Red', 'short'\]/);
-  assert.match(term, /title: "Stable pay"/);
-  assert.match(term, /title: "Left to spend"/);
+  assert.match(term, /tile\('Spend today'/);
+  assert.match(term, /tile\('Bankroll'/);
+  assert.match(term, /tile\('Breather'/);
+  assert.match(term, /td\.spendable/);
+  assert.match(term, /ok: '#3fbf7f', warn: '#f0a030', bad: '#ff6b5f'/);
+  assert.match(term, /"Coming up": \(\) => kit\.rows/);
 });
 
 test("the simulator countdown uses the same words and the same three colors", () => {
