@@ -6,6 +6,8 @@ import { Readable } from "node:stream";
 import { codexAccessError } from "./codex-tools.mjs";
 
 const ID = /^[0-9a-f-]{36}$/i;
+const MEM_POS = ["a selfie or portrait of a person", "friends or family together", "a plate of food or a meal", "a pet animal", "outdoor scenery or a trip", "a party, holiday or celebration", "a cozy room or a gaming setup"];
+const MEM_NEG = ["a credit card or bank card", "a document, letter or form", "a receipt", "a brochure or pamphlet", "a screenshot or photo of a screen with text"];
 
 export function createPhotos(env = {}) {
   const base = (env.IMMICH_URL ?? "http://127.0.0.1:2283").replace(/\/$/, "");
@@ -35,6 +37,7 @@ export function createPhotos(env = {}) {
     Readable.fromWeb(r.body).on("error", () => res.destroy()).pipe(res);
   }
 
+  let memo = { date: null, at: 0, body: null };
   return async function handle(req, res) {
     const u = new URL(req.url, "http://x"), p = u.pathname;
     if (p !== "/local/photos" && !p.startsWith("/local/photos/")) return false;
@@ -77,6 +80,28 @@ export function createPhotos(env = {}) {
         if (!r.ok) return json(res, 502, { error: `Immich answered ${r.status}.` });
         const a = (await r.json()).assets ?? {};
         return json(res, 200, { items: (a.items ?? []).map(slim), next: a.nextPage ? Number(a.nextPage) : null, total: a.total ?? null });
+      }
+      // Memories (owner Dec 30, entertainment island): photos taken around today's date in earlier years, newest year first.
+      if (p === "/local/photos/api/memories") {
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get("date") ?? "") ? u.searchParams.get("date") : new Date().toISOString().slice(0, 10);
+        if (memo.date === d && Date.now() - memo.at < 3600e3) return json(res, 200, memo.body);
+        const [y, mo, da] = d.split("-").map(Number), groups = [];
+        for (let back = 1; back <= 10; back++) {
+          const mid = Date.UTC(y - back, mo - 1, da, 12), body = { page: 1, size: 12, order: "desc", withDeleted: false, type: "IMAGE", takenAfter: new Date(mid - 36 * 3600e3).toISOString(), takenBefore: new Date(mid + 36 * 3600e3).toISOString() };
+          const r = await immich("/search/metadata", { method: "POST", body: JSON.stringify(body) }, { "content-type": "application/json" });
+          if (!r.ok) return json(res, 502, { error: `Immich answered ${r.status}.` });
+          const all = ((await r.json()).assets?.items ?? []).map(slim); if (!all.length) continue;
+          // Look-back worthy only: photos that rank for a memory-like label and not for a paperwork/card/screen label (Dec 30: cards and forms surfaced).
+          const smart = (query, size) => immich("/search/smart", { method: "POST", body: JSON.stringify({ query, size, type: "IMAGE", takenAfter: body.takenAfter, takenBefore: body.takenBefore }) }, { "content-type": "application/json" })
+            .then(async (x) => (x.ok ? ((await x.json()).assets?.items ?? []).map((a) => a.id) : null)).catch(() => null);
+          const [pos, neg] = await Promise.all([Promise.all(MEM_POS.map((q) => smart(q, 2))), Promise.all(MEM_NEG.map((q) => smart(q, 3)))]);
+          if (pos.some((x) => x == null) || neg.some((x) => x == null)) continue; // no smart search: show nothing rather than unvetted photos
+          const bad = new Set(neg.flat()), good = [...new Set(pos.flat())].filter((id) => !bad.has(id)), byId = new Map(all.map((a) => [a.id, a]));
+          const items = good.map((id) => byId.get(id)).filter(Boolean);
+          if (items.length) groups.push({ yearsAgo: back, year: y - back, count: items.length, items: items.slice(0, 6) });
+        }
+        memo = { date: d, at: Date.now(), body: { date: d, groups } };
+        return json(res, 200, memo.body);
       }
       if (p === "/local/photos/api/albums") {
         const r = await immich("/albums"); if (!r.ok) return json(res, 502, { error: `Immich answered ${r.status}.` });

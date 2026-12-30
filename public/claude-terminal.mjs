@@ -746,7 +746,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const muRoll = () => { muT.classList.remove('is-roll'); requestAnimationFrame(() => { const over = muTitle.scrollWidth - muT.clientWidth; if (muT.clientWidth && over > 4) { muT.style.setProperty('--rd', `${-over - 12}px`); muT.style.setProperty('--rt', `${Math.max(6, over / 16)}s`); muT.classList.add('is-roll'); } }); };
   addEventListener('ct-music-state', (e) => {
     const m = e.detail || {}, was = muNow.id; muNow = { ...muNow, ...m };
-    if (m.gone) { muNow = {}; mu.dataset.s = 'idle'; muCov.style.backgroundImage = ''; muCov.innerHTML = MU_NOTE; mu.classList.remove('is-open'); return; }
+    if (m.gone) { muNow = {}; mu.dataset.s = 'idle'; queueMicrotask(() => typeof showDeck === 'function' && showDeck()); muCov.style.backgroundImage = ''; muCov.innerHTML = MU_NOTE; mu.classList.remove('is-open'); return; }
     mu.dataset.s = muNow.title ? (muNow.state === 'playing' ? 'playing' : 'paused') : 'idle';
     if (m.open != null) mu.classList.toggle('is-open', !!m.open);
     if (muNow.id && muNow.id !== was) { muTitle.textContent = muNow.title || ''; mu.setAttribute('aria-label', `${muNow.title || 'Music'}${muNow.artist ? ' · ' + muNow.artist : ''}`);
@@ -772,14 +772,17 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const GL_ICON = {
     health: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 20.5s-7.6-4.6-9.4-9.4C1.2 7.6 3.5 4.5 6.9 4.5c2 0 3.5 1.1 5.1 3 1.6-1.9 3.1-3 5.1-3 3.4 0 5.7 3.1 4.3 6.6-1.8 4.8-9.4 9.4-9.4 9.4z"/></svg>',
     money: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.9 3v1.9c1.9.3 3.3 1.5 3.6 3.4h-2.2c-.2-.9-1-1.6-2.3-1.6-1.4 0-2.2.7-2.2 1.6 0 .8.6 1.3 2.6 1.8 2.6.6 4.5 1.6 4.5 4 0 1.9-1.5 3.2-4 3.5V19.5h-1.8v-1.9c-2.2-.3-3.8-1.6-4-3.7h2.2c.2 1.1 1.1 1.8 2.7 1.8 1.5 0 2.5-.7 2.5-1.7 0-.9-.6-1.4-2.8-1.9-2.4-.6-4.3-1.5-4.3-3.9 0-1.7 1.4-3 3.7-3.3V3z"/></svg>',
+    fun: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 7h9A5.5 5.5 0 0 1 22 12.5v.6a3.9 3.9 0 0 1-7 2.4l-.6-.8H9.6l-.6.8a3.9 3.9 0 0 1-7-2.4v-.6A5.5 5.5 0 0 1 7.5 7zM7 9.5v1.5H5.5v1.6H7v1.5h1.6v-1.5h1.5V11H8.6V9.5zm8.8 1.1a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm2.4-1.6a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>',
     next: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm1 2.5v4.1l3.2 1.9-1 1.7L11 12.7V7.5z"/></svg>',
   };
   const mkGl = (k) => { const c = el('div', 'ct-isl-mu ct-isl-gl is-off'); c.dataset.s = 'idle'; c.dataset.k = k; c.innerHTML = `<button type="button" class="ct-isl-mu-main" aria-label="${k}"><i class="ct-isl-mu-cov">${GL_ICON[k]}</i><span class="ct-isl-mu-t"><b><span></span></b></span></button>`; return c; };
-  const glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), glWork = mkGl('work'), deck = [mu, glHealth, glMoney, glNext, glWork];
+  // Entertainment (owner Dec 30): the music slot broadens to Switch play, memories, picks and music. While a song plays the music pill
+  // takes the slot; otherwise the Fun glance does, cycling its items by relevance.
+  const glFun = mkGl('fun'), glHealth = mkGl('health'), glMoney = mkGl('money'), glNext = mkGl('next'), glWork = mkGl('work'), deck = [mu, glFun, glHealth, glMoney, glNext, glWork];
   const workTime = el('small', 'ct-isl-time'); glWork.querySelector('.ct-isl-mu-main').append(workTime);
-  mu.after(glHealth, glMoney, glNext, glWork);
-  let deckAt = Math.min(3, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 1) || 0)), deckSwiped = 0;
-  const liveDeck = () => deck.filter((c) => c === mu || c.dataset.ready === '1');
+  mu.after(glFun, glHealth, glMoney, glNext, glWork);
+  let deckAt = Math.min(4, Math.max(0, +(localStorage.getItem('ct-isl-deck') ?? 1) || 0)), deckSwiped = 0;
+  const liveDeck = () => deck.filter((c) => c === mu ? mu.dataset.s !== 'idle' || glFun.dataset.ready !== '1' : c.dataset.ready === '1');
   const showDeck = (dir = 0) => {
     const L = liveDeck(), cur = L.includes(deck[deckAt]) ? deck[deckAt] : L[0]; // the card you left on comes back once its data loads
     for (const c of deck) { c.classList.toggle('is-off', c !== cur); c.querySelector('.ct-isl-dots')?.remove(); }
@@ -850,7 +853,45 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
   const healthPlan = (g) => { const at = (t) => { const u = (g?.upcoming ?? []).find((x) => x.title === t); return u ? Date.parse(u.at) : null; }; return { bed: at('Bedtime'), caf: at('Last caffeine'), wind: at('Wind down') }; };
   const sleepRing = (f) => { const C = 2 * Math.PI * 14, len = Math.min(1, Math.max(0, f)) * C, hue = Math.round(120 * Math.min(1, Math.max(0, (f - 0.6) / 0.4)));
     return `<svg viewBox="0 0 36 36" style="transform:rotate(-90deg);width:24px;height:24px" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(127,127,127,.18)" stroke-width="5"/><circle cx="18" cy="18" r="14" fill="none" stroke="hsl(${hue},70%,50%)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}"/></svg>`; };
+  // Fun glance data: Switch (last 2 days + dormant favourites), photo memories (this day in earlier years), music. Each item gets a
+  // relevance score from the time of day and the owner's days off (Mon/Tue); the pill shows the best first and cycles the rest.
+  let funData = { items: [] }, funAt = 0, funTimer = null, funThumbs = { date: null, map: {} };
+  const dataUrl = (u) => fetch(u).then((r) => (r.ok ? r.blob() : null)).then((b) => b && new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ok(null); f.readAsDataURL(b); })).catch(() => null);
+  const funMins = (m) => m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)}m`;
+  function funItems(n, mem, mus, at = new Date()) {
+    const hr = at.getHours(), off = [1, 2].includes(at.getDay()), items = [], day = (o) => { const d = new Date(at); d.setDate(d.getDate() - o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const evening = hr >= 22 || hr < 2 || off && hr >= 12;
+    const recent = (n?.daily ?? []).filter((x) => x.date === day(0) || x.date === day(1));
+    if (recent.length) { const by = {}; for (const x of recent) (by[x.name] ??= { name: x.name, today: 0, yday: 0 })[x.date === day(0) ? 'today' : 'yday'] += x.minutes;
+      const top = Object.values(by).sort((a, b) => b.today + b.yday - a.today - a.yday)[0];
+      items.push({ k: 'switch', text: `${top.name} · ${top.today ? funMins(top.today) + ' today' : funMins(top.yday) + ' yesterday'}`, score: 50 + (evening ? 30 : 0) }); }
+    const recentNames = new Set(recent.map((x) => x.name));
+    const dormant = (n?.titles ?? []).filter((t) => !recentNames.has(t.name) && t.minutes >= 30 && t.lastPlayed && at - Date.parse(t.lastPlayed) > 2 * 864e5).sort((a, b) => b.minutes - a.minutes)[0];
+    if (dormant) items.push({ k: 'rec', text: `Pick back up · ${dormant.name}`, score: 25 + (off ? 20 : 0), name: dormant.name });
+    const g = mem?.groups?.[0];
+    if (g) { const seen = localStorage.getItem('ct-fun-mem') === day(0);
+      items.push({ k: 'memory', text: `${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago today · ${mem.groups.reduce((a, x) => a + x.count, 0)} photos`, score: 55 + (seen ? 0 : 35), cover: g.items[0]?.id }); }
+    const fav = mus?.[0];
+    if (fav) { const commute = hr === 12 || hr === 22; items.push({ k: 'music', text: `Play ${fav.artist}${fav.plays ? ` · ${fav.plays} plays` : ''}`, score: 40 + (commute ? 35 : 0), art: fav.art, artist: fav.artist }); }
+    return items.sort((a, b) => b.score - a.score);
+  }
+  const funShow = () => {
+    clearTimeout(funTimer); const L = funData.items; if (!L.length) { setGl(glFun, '', ''); return; }
+    const it = L[funAt % L.length], cov = glFun.querySelector('.ct-isl-mu-cov');
+    setGl(glFun, it.text, it.k === 'memory' ? 'ok' : '');
+    const img = it.k === 'memory' && it.cover ? `/local/photos/thumb/${it.cover}` : it.k === 'music' && /^[\w.:-]{1,120}$/.test(it.art || '') ? `/local/music/art/${it.art}` : '';
+    cov.style.backgroundImage = img ? `url("${img}")` : ''; cov.innerHTML = img ? '' : GL_ICON.fun;
+    if (deck[deckAt] === glFun && !glFun.classList.contains('is-off')) glRoll(glFun);
+    if (L.length > 1) funTimer = setTimeout(() => { funAt++; if (!document.hidden && !glFun.classList.contains('is-off')) glFun.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 420 }); funShow(); }, 8000 + it.score * 60);
+  };
+  async function loadFun() {
+    const [n, mem, mf] = await Promise.all([getJ('/local/nintendo/play?days=14'), getJ(`/local/photos/api/memories?date=${glDay()}`), getJ('/local/music/api/albums?type=frequent')]);
+    funData = { n, mem, mus: mf?.albums ?? [], items: funItems(n, mem, mf?.albums ?? []) }; funAt = 0; funShow();
+    if (mem?.groups?.length && funThumbs.date !== mem.date) { const ids = mem.groups.flatMap((g) => g.items.slice(0, 4).map((x) => x.id)).slice(0, 8);
+      const urls = await Promise.all(ids.map((id) => dataUrl(`/local/photos/thumb/${id}`))); funThumbs = { date: mem.date, map: Object.fromEntries(ids.map((id, i) => [id, urls[i]]).filter(([, u]) => u)) }; }
+  }
   async function loadGlances() {
+    loadFun().then(() => showDeck()).catch(() => {});
     const [h, w, g] = await Promise.all([getJ(`/local/health/api/summary?date=${glDay()}`), getJ(`/local/health/api/week?date=${glDay()}`), getJ('/local/notify/glance')]);
     glData = { h, w, g };
     const s = h?.sleep, r = h?.ring, hp = [], bed = healthPlan(g).bed;
@@ -912,6 +953,44 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
       if (pl.bed) out.push(`(() => { const at = ${pl.bed}, el = document.getElementById("hv-timer"); const tick = () => { const l = at - Date.now(); if (!el) return; if (l <= 0) { el.textContent = "Now"; return; } const h = Math.floor(l / 36e5), m = Math.floor(l % 36e5 / 6e4); el.textContent = h + "h " + String(m).padStart(2, "0") + "m"; }; tick(); setInterval(tick, 15000); })();`);
       if (s?.stale || r.stale) out.push('kit.note("**Stale:** the watch has not synced recently, so these may be old.", "warn");');
       out.push('kit.open([["Full health page", "/local/health"]]);');
+    } else if (k === 'fun') {
+      // Fun overlay: the best item for right now leads; Switch, Memories and Music sit as compact cards that unfold in place.
+      const { n, mem, mus = [], items = [] } = funData, C = { ok: '#3fbf7f', mute: 'rgba(127,127,127,.7)' }, top = items[0];
+      try { localStorage.setItem('ct-fun-mem', glDay()); } catch {}
+      const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      const dd = (o) => { const d = new Date(); d.setDate(d.getDate() - o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+      const two = (n?.daily ?? []).filter((x) => x.date === dd(0) || x.date === dd(1)), twoMin = two.reduce((a, x) => a + x.minutes, 0);
+      const line = (t, v) => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid rgba(127,127,127,.14);font-size:14px"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t}</span><b style="font-variant-numeric:tabular-nums">${v}</b></div>`;
+      const thumbs = (g, big) => g.items.map((x) => funThumbs.map[x.id]).filter(Boolean).slice(0, big ? 4 : 4).map((u) => `<img src="${u}" alt="" style="flex:0 0 calc(25% - 4.5px);min-width:0;aspect-ratio:1;object-fit:cover;border-radius:12px">`).join('');
+      const btn = (label, q) => `<button type="button" onclick="funPlay(${esc(JSON.stringify(q))})" style="border:0;border-radius:999px;padding:9px 14px;font:inherit;font-weight:650;background:rgba(127,127,127,.16);color:inherit;cursor:pointer">${esc(label)}</button>`;
+      // hero
+      let hero = '';
+      if (top?.k === 'memory' && mem?.groups?.[0]) { const g = mem.groups[0]; hero = `<div style="font-size:13px;opacity:.65">On this day</div><div style="font-size:30px;font-weight:800;margin:4px 0 10px;letter-spacing:-.01em">${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago · ${g.year}</div><div style="display:flex;gap:6px">${thumbs(g, true)}</div>`; }
+      else if (top?.k === 'switch') { const by = {}; for (const x of two) by[x.name] = (by[x.name] ?? 0) + x.minutes; const [nm, mi] = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+        hero = `<div style="font-size:13px;opacity:.65">Switch · last 2 days</div><div style="font-size:40px;font-weight:800;margin:6px 0 4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${funMins(twoMin)}</div><div style="font-size:14px;opacity:.75">${esc(nm)} · ${funMins(mi)}</div>`; }
+      else if (top?.k === 'music') hero = `<div style="font-size:13px;opacity:.65">Music</div><div style="font-size:28px;font-weight:800;margin:4px 0 12px">${esc(top.artist)}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${btn('Play ' + top.artist, top.artist)}${btn('Shuffle all', '')}</div>`;
+      else if (top?.k === 'rec') hero = `<div style="font-size:13px;opacity:.65">Pick back up</div><div style="font-size:28px;font-weight:800;margin:4px 0 4px">${esc(top.name)}</div>`;
+      else hero = '<div style="opacity:.7">Nothing new to show yet.</div>';
+      // cards
+      const cards = [], panels = [];
+      const card = (id, label, value, sub) => { cards.push(`<label for="${id}" class="fv-c"><div style="font-size:12px;opacity:.65">${label}</div><div style="font-size:20px;font-weight:750;line-height:1.15;margin:3px 0 1px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${value}</div><div style="font-size:12px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div></label>`); };
+      if (n?.titles) { card('fv-s', 'Switch', two.length ? funMins(twoMin) : 'None', two.length ? 'last 2 days' : 'last 2 days');
+        const by = {}; for (const x of two) (by[x.name] ??= [0, 0])[x.date === dd(0) ? 0 : 1] += x.minutes;
+        const dormant = n.titles.filter((t) => !by[t.name] && t.minutes >= 30).sort((a, b) => b.minutes - a.minutes).slice(0, 3);
+        panels.push(['fv-s', (Object.entries(by).map(([nm, [t, y]]) => line(esc(nm), [t && funMins(t) + ' today', y && funMins(y) + ' yest.'].filter(Boolean).join(' · '))).join('') || '<div style="opacity:.7">No play in the last 2 days.</div>')
+          + (dormant.length ? `<div style="font-size:12px;opacity:.65;margin-top:10px">Pick back up</div>${dormant.map((t) => line(esc(t.name), `${Math.round(t.minutes / 60)}h total · ${dayTxt(Date.parse(t.lastPlayed))}`)).join('')}` : '')]); }
+      if (mem?.groups?.length) { const tot = mem.groups.reduce((a, g) => a + g.count, 0); card('fv-m', 'Memories', `${tot} photos`, mem.groups.map((g) => g.year).join(' · '));
+        panels.push(['fv-m', mem.groups.map((g) => `<div style="font-size:12px;opacity:.65;margin:6px 0">${g.year} · ${g.yearsAgo} year${g.yearsAgo > 1 ? 's' : ''} ago</div><div style="display:flex;gap:6px">${thumbs(g)}</div>`).join('')]); }
+      if (mus.length) { card('fv-u', 'Music', esc(mus[0].artist), `${mus[0].plays ?? 0} plays`);
+        panels.push(['fv-u', `<div style="display:flex;gap:8px;flex-wrap:wrap">${mus.slice(0, 3).map((a) => btn('Play ' + a.artist, a.artist)).join('')}${btn('Shuffle all', '')}</div>`]); }
+      const ids = panels.map(([id]) => id);
+      const css = `<style>.fv-x{position:absolute;opacity:0;pointer-events:none}.fv-row{display:flex;gap:8px;margin-top:8px}.fv-c{position:relative;flex:1;min-width:0;padding:11px 12px;border-radius:16px;background:rgba(127,127,127,.10);cursor:pointer;-webkit-tap-highlight-color:transparent}.fv-m{display:none;margin-top:8px;padding:10px 12px;border-radius:16px;background:rgba(127,127,127,.06)}${ids.map((id) => `#${id}:checked~.fv-row label[for=${id}]{box-shadow:inset 0 0 0 1.5px rgba(127,127,127,.45)}#${id}:checked~.fv-p-${id}{display:block}`).join('')}</style>`;
+      const html = css + `<div style="padding:16px;border-radius:20px;background:rgba(127,127,127,.10)">${hero}</div>` + ids.map((id) => `<input type="radio" name="fv" id="${id}" class="fv-x">`).join('')
+        + `<div class="fv-row">${cards.join('')}</div>` + panels.map(([id, h]) => `<div class="fv-m fv-p-${id}">${h}</div>`).join('');
+      out.push('window.funPlay = (q) => parent.postMessage({ ctView: window.__VIEW_ID, funPlay: String(q ?? "") }, "*");');
+      out.push(`kit.html(${J(`<div class="fv">${html}</div>`)});`);
+      const opens = [mem?.groups?.length && ['Photos', '/local/photos']].filter(Boolean);
+      if (opens.length) out.push(`kit.open(${J(opens)});`);
     } else if (k === 'money') {
       // Money overlay (owner Dec 30): three answers first — spend today, bankroll, days to the next stable pay — then the ring,
       // then detail folded. Every number is the envelope engine's glance (one source with the simulator); nothing is recomputed here.
@@ -969,7 +1048,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     else if (!label && was) { if (deckAt === iw) deckAt = workPrev ?? 1; workPrev = null; showDeck(1); }
   };
   glWork.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; glWork.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); status.onclick(); };
-  for (const c of [glHealth, glMoney, glNext]) c.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; c.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); dispatchEvent(new CustomEvent('ct-glance-open', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k) } })); };
+  for (const c of [glFun, glHealth, glMoney, glNext]) c.querySelector('.ct-isl-mu-main').onclick = (e) => { e.stopPropagation(); if (Date.now() - deckSwiped < 450) return; c.animate([{ scale: '.9' }, { scale: '1' }], { duration: 480, easing: CT_SPRING }); dispatchEvent(new CustomEvent('ct-glance-open', { detail: { kind: c.dataset.k, src: glanceSrc(c.dataset.k) } })); };
   { loadGlances(); setInterval(() => { if (!document.hidden) loadGlances(); }, 5 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) loadGlances(); }); showDeck(); } // sources answer only for the owner; anything that fails just stays hidden
 
   // One glass capsule, fixed-width cells, one pill. Position is a single number (--p = fractional cell index), so
@@ -2379,6 +2458,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
     if (e.data.musicDock === "tuck" || e.data.musicDock === "open") { if (musicDock?.contains(f)) setDockOpen(e.data.musicDock === "open"); return; }
     if (e.data.musicDock === "big" || e.data.musicDock === "slim") { if (musicDock?.contains(f)) { musicDock.classList.toggle("is-big", e.data.musicDock === "big"); setDockOpen(true); } return; }
     if (e.data.musicDock === "close") { if (musicDock?.contains(f)) { viewFrames.delete(e.data.ctView); musicDock.remove(); musicDock = null; tellIsland({ gone: true }); if (npFrame === f && navigator.mediaSession) { npFrame = null; navigator.mediaSession.metadata = null; } } return; }
+    if (e.data.funPlay != null) { const q = String(e.data.funPlay).slice(0, 80); closeGlance(); dockMusic(q ? { open: true, play: q } : { open: true, shuffle: true }); return; } // Fun overlay: start music in the island's player
     if (e.data.copy != null) { navigator.clipboard?.writeText(String(e.data.copy)).catch(() => {}); return; } // the sandbox can't reach the clipboard itself
     if (e.data.open != null) { const to = kitOpenTarget(e.data.open); if (to) location.assign(to); return; } // kit.open: never a new tab (stuck white sheet on the home-screen app)
     if (e.data.ask != null) { // a reply button inside a view: put the text in the box for you to send (never sends by itself)
