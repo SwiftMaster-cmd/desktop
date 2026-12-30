@@ -2,7 +2,8 @@
 // OnePay auto re-sign-in (owner, Dec 28: "have you re-login … you have email verification access").
 // When the data hub's OnePay sync fails, start the hub's own read-only login (it opens in the agent browser), choose
 // "Sign In With Email", read the one-time code from Gmail, enter the owner's passcode from ~/Vault/onepay.env, pick View-only and Connect.
-// Never logs or stores the code, passcode or callback URL. At most one attempt every 2 hours.
+// Never logs or stores the code, passcode or callback URL. At most one attempt every 30 minutes (owner, Dec 30: the 2-hour
+// wait left OnePay offline ~45 min after a drop while "you sign in automatically"; a real fix of the drops is still open).
 //   node scripts/onepay/auto-relogin.mjs          run if the last sync failed
 //   node scripts/onepay/auto-relogin.mjs --force  run now
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { command } from "../../local-host/agent-browser.mjs";
 
 const HUB = "http://127.0.0.1:41820", DESK = "http://127.0.0.1:3000";
+export const RETRY_MS = 30 * 60e3;
 const STATE = join(homedir(), ".local", "share", "onepay-relogin", "state.json");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(new Date().toISOString(), m);
@@ -72,7 +74,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const st = JSON.parse(await readFile(STATE, "utf8").catch(() => "{}"));
   const status = await hub("/api/status").catch(() => null);
   const failed = status?.lastOnePayAttempt?.state === "failed" || (status?.sources ?? []).some((s) => s.id === "onepay" && s.stale);
-  if (!force && (!failed || Date.now() - (st.lastTry ?? 0) < 2 * 3600e3)) process.exit(0);
+  if (!force && (!failed || Date.now() - (st.lastTry ?? 0) < RETRY_MS)) process.exit(0);
   await writeFile(STATE, JSON.stringify({ ...st, lastTry: Date.now() }));
   try { await relogin(); log("OnePay re-sign-in done."); await writeFile(STATE, JSON.stringify({ lastTry: Date.now(), lastOk: Date.now() })); }
   catch (e) { log(`OnePay re-sign-in failed: ${e.message}`); process.exitCode = 1; }
