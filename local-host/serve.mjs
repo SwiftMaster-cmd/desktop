@@ -196,6 +196,12 @@ const browserRoute = createBrowserRoute({ accessCheck: (r) => codexAccessError(r
 const { createNintendo } = await import("./nintendo.mjs");
 const nintendo = createNintendo({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? "") });
 setTimeout(() => { nintendo.tick().catch(() => {}); setInterval(() => nintendo.tick().catch(() => {}), 5 * 60e3).unref(); }, 90e3).unref();
+// Fortnite progress log (owner Dec 30): when Switch Fortnite minutes rise, read fortnite.gg per-mode totals and log what changed.
+const { createFortniteLog, agentBrowse } = await import("./fortnite-log.mjs");
+const fortnite = createFortniteLog({ dataDir, accessCheck: (r) => codexAccessError(r, env.TAILSCALE_OWNER ?? ""),
+  switchMinutes: () => { try { return nintendo.store.titles().find((x) => /fortnite/i.test(x.name))?.minutes ?? null; } catch { return null; } },
+  browse: agentBrowse(await import("./agent-browser.mjs").then((m) => ({ command: m.command, home: m.HOME }))) });
+setTimeout(() => { fortnite.tick().catch(() => {}); setInterval(() => fortnite.tick().catch(() => {}), 5 * 60e3).unref(); }, 150e3).unref();
 let walmartMailHook = () => {}; // set below once both Walmart sources exist; called by the notifier's mail doorbell
 // Walmart order mail -> shopping history (read-only Gmail): GET /local/walmart/orders?days=30; checks every 15 min.
 const { createWalmartOrders } = await import("./walmart-orders.mjs");
@@ -487,6 +493,7 @@ const server = createServer(async (req, res) => {
     if (await kalshiTools(req, res)) return;
     if (await emailTools(req, res)) return;
     if (await nintendo(req, res)) return;
+    if (await fortnite(req, res)) return;
     if (await browserRoute(req, res)) return;
     if (await walmartHistory(req, res)) return;
     if (await walmart(req, res)) return;

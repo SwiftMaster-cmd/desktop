@@ -2,7 +2,7 @@
 // navigation), with its own profile so logins stick. Firefox's built-in WebDriver BiDi does the driving; nothing to install.
 //   node local-host/agent-browser.mjs serve            the service (127.0.0.1:3011, token in ~/.local/share/agent-browser/token)
 //   node local-host/agent-browser.mjs <op> [args]      CLI used by agents: open URL | shot [file] | text | links | click N | clickxy X Y
-//                                                       | clicktext "label" | type "text" | key Enter | scroll DY | back | reload | url
+//                                                       | clicktext "label" | type "text" | key Enter | scroll DY | back | reload | url | html | resources
 // The owner signs in from the phone through /local/browser (browser-route.mjs): live screenshots, tap to click, type into the field.
 // Credentials typed there go straight into the page; they are never logged, stored or shown to an agent.
 import { spawn } from "node:child_process";
@@ -95,6 +95,9 @@ export function createDriver({ home = HOME, bidiPort = BIDI_PORT, firefox = proc
       await send("browsingContext.setViewport", { context: ctx, viewport: view, devicePixelRatio: dpr }); await settle(300); return { ...view, dpr };
     },
     async text() { const t = await evalJs("document.body ? document.body.innerText : ''"); return { ...(await where()), text: String(t ?? "").replace(/\n{3,}/g, "\n\n").slice(0, 20000) }; },
+    // Read-only page source and loaded resource URLs (Dec 30, Fortnite logger): for pages that draw their numbers instead of printing them.
+    async html() { const h = await evalJs("document.documentElement ? document.documentElement.outerHTML : ''"); return { ...(await where()), html: String(h ?? "").slice(0, 600000) }; },
+    async resources() { const r = await evalJs("JSON.stringify(performance.getEntriesByType('resource').map((e) => e.name).slice(-400))"); return { ...(await where()), resources: JSON.parse(r || "[]") }; },
     async links() { return { ...(await where()), links: JSON.parse((await evalJs(LINKS_JS)) || "[]").map((l, i) => ({ n: i + 1, ...l })) }; },
     async click({ n, x, y, text }) {
       if (n != null || text) {
@@ -183,7 +186,7 @@ async function cli(argv) {
     click: () => ["click", { n: Number(rest[0]) }], clickxy: () => ["click", { x: Number(rest[0]), y: Number(rest[1]) }], clicktext: () => ["click", { text: rest.join(" ") }],
     type: () => ["type", { text: rest.join(" ") }], key: () => ["key", { key: rest[0] }], scroll: () => ["scroll", { dy: Number(rest[0] ?? 600) }], shot: () => ["shot"],
     fill: () => { const f = Object.fromEntries(rest.join(" ").split("--").filter(Boolean).map((s) => { const [k, ...v] = s.trim().split(/\s+/); return [k, v.join(" ")]; })); return ["fill", { value: f.value, hint: f.hint || "" }]; },
-    fit: () => ["fit", {}],
+    fit: () => ["fit", {}], html: () => ["html"], resources: () => ["resources"],
   };
   if (!map[op]) { console.error(`Unknown: ${op}`); process.exit(2); }
   const [o, a] = map[op]();
@@ -191,6 +194,8 @@ async function cli(argv) {
   if (!out.ok) { console.error(out.error); process.exit(1); }
   if (o === "shot") { const file = rest[0] || `/tmp/agent-browser-${Date.now()}.png`; await writeFile(file, Buffer.from(out.png, "base64")); console.log(JSON.stringify({ file, url: out.url, title: out.title })); return; }
   if (o === "links") { console.log(`${out.title} | ${out.url}`); for (const l of out.links) console.log(`${l.n}. [${l.tag}] ${l.label || "(no label)"} @${l.x},${l.y}`); return; }
+  if (o === "html") { process.stdout.write(out.html + "\n"); return; }
+  if (o === "resources") { for (const r of out.resources) console.log(r.split("#")[0]); return; }
   if (o === "text") { console.log(`${out.title} | ${out.url}\n\n${out.text}`); return; }
   console.log(JSON.stringify(out));
 }
