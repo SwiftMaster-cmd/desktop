@@ -153,7 +153,7 @@ const probe = `(${function () {
     const r = window.__fun;
     if (!r?.done) bad.push('fixture did not finish'); else {
       bad.push(...r.errors.map((e) => 'error: ' + e));
-      const want = { fnCard: true, fnPanel: true, fnChips: true, fnModeSwitch: true, fnTrend: true, fnBars: true, fnSessions: true, fnInsights: true, fnInCycle: true, preloaded: true, opened: true, tapSwitch: true, switchOpen: true, switchFolded: true, hideGame: true, gameHiddenStored: true, gameRowGone: true, tapPhoto: true, photoBig: true, fav: true, hidePhoto: true, photoGone: true, cycleToggle: true, musicOffStored: true, play: true, dockShown: true, sheetClosed: true };
+      const want = { gamingCard: true, gamingOverview: true, fnCard: true, fnPanel: true, fnChips: true, fnModeSwitch: true, fnTrend: true, fnBars: true, fnSessions: true, fnInsights: true, fnInCycle: true, preloaded: true, opened: true, tapSwitch: true, switchOpen: true, switchFolded: true, hideGame: true, gameHiddenStored: true, gameRowGone: true, tapPhoto: true, photoBig: true, fav: true, hidePhoto: true, photoGone: true, cycleToggle: true, musicOffStored: true, play: true, dockShown: true, sheetClosed: true };
       for (const [k, v] of Object.entries(want)) if (r[k] !== v) bad.push(`${k}: expected ${v}, got ${r[k]}` + (k === 'fnInCycle' ? ' ' + JSON.stringify(r.pills) : ''));
       if (!r.posts.some(([u, b]) => u === '/local/photos/api/manage' && b.action === 'favorite')) bad.push('favourite was not sent to Photos');
       if (!r.posts.some(([u, b]) => u === '/local/photos/api/manage' && b.action === 'memoryHide')) bad.push('hide was not sent to Photos');

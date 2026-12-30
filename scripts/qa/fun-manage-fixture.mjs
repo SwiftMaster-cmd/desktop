@@ -40,21 +40,23 @@ const funPillTexts = []; setInterval(() => { const t = document.querySelector('.
     await wait(4200); // the island's music player has preloaded tucked by now (2.5s + idle), as in the app
     r.preloaded = !!document.querySelector('.ct-music-dock:not(.ct-glance-dock)');
     let d = await openFun(); r.opened = !!d?.querySelector('.fv');
-    r.fnCard = !!d?.querySelector('[data-fv="fv-f"]') && /80 kills/.test(d.querySelector('[data-fv="fv-f"]').textContent);
-    tap(d, '[data-fv="fv-f"]'); await wait(80); const fp = d?.querySelector('.fv-p-fv-f');
-    r.fnPanel = vis(d, '.fv-p-fv-f') && /Battle Royale/.test(fp.textContent) && /\+7 matches · \+30 kills · \+1 win/.test(fp.textContent);
+    const gc = d?.querySelector('[data-fv="fv-g"]'); r.gamingCard = !!gc && /^Gaming/.test(gc.textContent.trim()) && /Fortnite 80 kills/.test(gc.textContent) && !d.querySelector('[data-fv="fv-s"],[data-fv="fv-f"]');
+    tap(d, '[data-fv="fv-g"]'); await wait(80); const ov = d.querySelector('[data-gmode="all"]');
+    r.gamingOverview = vis(d, '[data-gmode="all"]') && ov.querySelectorAll('.fn-t').length === 6 && /Fortnite kills/.test(ov.textContent) && /This week by game/.test(ov.textContent) && ov.querySelectorAll('rect').length >= 14;
+    r.fnCard = tap(d, '[data-gm="Fortnite"]'); await wait(60); const fp = d.querySelector('[data-gmode="Fortnite"]');
+    r.fnPanel = !fp.hidden && ov.hidden && /Battle Royale/.test(fp.textContent) && /\+7 matches · \+30 kills · \+1 win/.test(fp.textContent);
     r.fnChips = tap(d, '[data-fnm="br"]'); await wait(60);
     r.fnModeSwitch = !d.querySelector('[data-fnmode="br"]').hidden && d.querySelector('[data-fnmode="all"]').hidden && /20/.test(d.querySelector('[data-fnmode="br"]').textContent);
-    r.fnTrend = !!d.querySelector('.fv-p-fv-f polyline') && d.querySelectorAll('.fv-p-fv-f circle').length === 2;
-    r.fnBars = d.querySelectorAll('.fv-p-fv-f rect').length === 14;
-    const ss = d.querySelectorAll('.fv-p-fv-f details.fn-s'); r.fnSessions = ss.length === 2 && ss[0].open && /kills\/hr/.test(ss[0].textContent) && /Reload/.test(ss[0].textContent);
+    r.fnTrend = !!fp.querySelector('polyline') && fp.querySelectorAll('circle').length === 2;
+    r.fnBars = fp.querySelectorAll('rect').length === 14;
+    const ss = fp.querySelectorAll('details.fn-s'); r.fnSessions = ss.length === 2 && ss[0].open && /kills\/hr/.test(ss[0].textContent) && /Reload/.test(ss[0].textContent);
     r.fnInsights = /Best session:.*30 kills/.test(d.querySelector('.fn-ins')?.textContent || '');
-    tap(d, '[data-fv="fv-f"]'); await wait(80);
+    tap(d, '[data-gm="all"]'); await wait(60); tap(d, '[data-fv="fv-g"]'); await wait(80);
     // cards unfold, a second tap folds again
-    r.tapSwitch = tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchOpen = vis(d, '.fv-p-fv-s');
-    tap(d, '[data-fv="fv-s"]'); await wait(80); r.switchFolded = !vis(d, '.fv-p-fv-s');
+    r.tapSwitch = tap(d, '[data-fv="fv-g"]'); await wait(80); r.switchOpen = vis(d, '.fv-p-fv-g');
+    tap(d, '[data-fv="fv-g"]'); await wait(80); r.switchFolded = !vis(d, '.fv-p-fv-g');
     // manage: hide a game from picks, keep it out after reload
-    tap(d, '[data-fv="fv-s"]'); await wait(80);
+    tap(d, '[data-fv="fv-g"]'); await wait(80);
     r.hideGame = tap(d, '[data-act="hide-game"][data-id="Minecraft"]'); await wait(300);
     r.gameHiddenStored = JSON.parse(localStorage.getItem('ct-fun-hide') || '[]').includes('Minecraft');
     r.gameRowGone = !d.querySelector('[data-act="hide-game"][data-id="Minecraft"]');
