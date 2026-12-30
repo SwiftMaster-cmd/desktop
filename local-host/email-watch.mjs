@@ -3,14 +3,24 @@
 export const WATCH_CATEGORIES = ["bill", "bank", "security"];
 const clean = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>`]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 
+export const LOOP_N = 4;
+export const isSignInCode = (i) => /onepay|one\.app/i.test(String(i?.from ?? "")) && /verification code/i.test(String(i?.subject ?? ""));
+
 /** state = { seen: { uid: ms }, baselined: bool }. The first scan only records what is already there (no flood of old mail). */
 export function newAlerts(items, state = {}, { cats = WATCH_CATEGORIES, nowMs = Date.now(), keepDays = 21 } = {}) {
   const list = Array.isArray(items) ? items.filter((i) => i && i.uid != null) : [];
   const seen = { ...(state.seen ?? {}) }, first = !state.baselined;
-  const alerts = first ? [] : list.filter((i) => cats.includes(i.category) && !seen[i.uid]);
+  const fresh = first ? [] : list.filter((i) => cats.includes(i.category) && !seen[i.uid]);
+  // OnePay sign-in codes come from the automatic re-login (owner, Dec 30: "handle these silently unless there's an issue to
+  // note"). They never reach the chat; only a sign-in loop (≥ LOOP_N codes inside an hour) is raised, at most every 6 h.
+  const codes = fresh.filter(isSignInCode), alerts = fresh.filter((i) => !isSignInCode(i));
+  const recent = [...(state.codeTimes ?? []), ...codes.map(() => nowMs)].filter((t) => nowMs - t < 3600e3);
+  let loopAt = state.codeLoopAt ?? 0;
+  if (recent.length >= LOOP_N && nowMs - loopAt > 6 * 3600e3) { loopAt = nowMs;
+    alerts.push({ uid: `onepay-loop-${nowMs}`, category: "security", from: "OnePay (sign-in watch)", subject: `Sign-in loop: ${recent.length} verification codes in the last hour; the automatic sign-in may be failing` }); }
   for (const i of list) seen[i.uid] ??= nowMs;
   for (const [k, t] of Object.entries(seen)) if (nowMs - t > keepDays * 86400e3) delete seen[k];
-  return { alerts, state: { ...state, seen, baselined: true } };
+  return { alerts, state: { ...state, seen, baselined: true, codeTimes: recent, codeLoopAt: loopAt } };
 }
 
 /** The push shows counts only: no sender, subject or amount goes through the push service. */
