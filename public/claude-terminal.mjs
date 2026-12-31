@@ -2029,6 +2029,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const paintRowReacts = (row, pop = null) => gestureKit.paintReactions(row, (myReacts()[row.dataset.rid] ?? []).map((emoji) => ({ emoji, count: 1, me: true })), pop);
   const viewWatch = new IntersectionObserver((entries) => { for (const e of entries) { if (!e.isIntersecting) continue; const t = turns.find((x) => x.el === e.target); viewWatch.unobserve(e.target); if (t && !t.mounted && t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } } }, { root: log, rootMargin: "800px 0px" });
   const tagRow = (row, rid) => { row.dataset.rid = rid; gestureKit.attach(row); paintRowReacts(row); };
+  const AUTO_PROMPT = /^(Automatic (coach check-in|email scan)\b|Crew loop note from )/;
   function makeTurn(userText, at = null) {
     const t = { el: el("section", "ct-turn"), steps: 0, notes: "", status: "" };
     if (userText != null) {
@@ -2039,6 +2040,8 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
       const u = el("div", "ct-msg ct-user"), body = el("div", "ct-text", text);
       t.receipt = el("span", "ct-receipt"); t.receipt.hidden = true;
       u.append(body);
+      // Prompts the laptop sends on its own (check-ins, email scans, crew notes) stay out of sight; only the reply shows.
+      if (AUTO_PROMPT.test(text)) { u.hidden = true; u.style.display = "none"; t.auto = true; }
       // Longer than about two lines: show a two-line rewrite; tapping scrambles to the original and back.
       if (!THREAD && chat !== "local" && (text.length > 64 || text.includes("\n"))) {
         u.classList.add("ct-brief"); u.dataset.full = text;
