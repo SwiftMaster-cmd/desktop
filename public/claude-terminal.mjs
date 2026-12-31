@@ -2029,7 +2029,7 @@ export function mountChatSurface({ toast, root, provider, sessionId: initialSess
   const paintRowReacts = (row, pop = null) => gestureKit.paintReactions(row, (myReacts()[row.dataset.rid] ?? []).map((emoji) => ({ emoji, count: 1, me: true })), pop);
   const viewWatch = new IntersectionObserver((entries) => { for (const e of entries) { if (!e.isIntersecting) continue; const t = turns.find((x) => x.el === e.target); viewWatch.unobserve(e.target); if (t && !t.mounted && t.answerText.textContent.trim()) { t.mounted = true; mountViews(t.answerText); } } }, { root: log, rootMargin: "800px 0px" });
   const tagRow = (row, rid) => { row.dataset.rid = rid; gestureKit.attach(row); paintRowReacts(row); };
-  const AUTO_PROMPT = /^(Automatic (coach check-in|email scan)\b|Crew loop note from )/;
+  const AUTO_PROMPT = /^(Automatic (coach check-in|email scan|settlement watch)\b|Crew loop note from )/;
   function makeTurn(userText, at = null) {
     const t = { el: el("section", "ct-turn"), steps: 0, notes: "", status: "" };
     if (userText != null) {
