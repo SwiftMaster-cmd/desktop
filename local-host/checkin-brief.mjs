@@ -25,10 +25,12 @@ export function moneyGlance(m, at) {
   const d = new Date(at), dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const weekStart = dayStart - ((d.getDay() + 6) % 7) * DAY, monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   const sum = (from, kind) => Math.round(txs.filter((t) => when(t) >= from && when(t) <= at && (!kind || spendKind(t) === kind)).reduce((a, t) => a + +t.amount, 0) * 100) / 100;
+  // DraftKings is the bankroll (owner Dec 31: "23 spent of 18 is on different things"), so it never counts toward the day/week limit.
+  const spendSum = (from) => Math.round((sum(from) - sum(from, "betting")) * 100) / 100;
   const days = []; for (let i = 0; i < 7; i++) { const s = weekStart + i * DAY; days.push(s > at ? null : Math.round(txs.filter((t) => when(t) >= s && when(t) < s + DAY).reduce((a, t) => a + +t.amount, 0) * 100) / 100); }
   const recent = txs.filter((t) => when(t) <= at).sort((a, b) => when(b) - when(a)).slice(0, 5).map((t) => ({ at: when(t), what: String(t.merchant_name || t.description || "?").slice(0, 40), amount: Math.round(+t.amount * 100) / 100, kind: spendKind(t) }));
   return { syncedAt: Number.isFinite(m.syncedAt) ? m.syncedAt : null, stale: !(Number.isFinite(m.syncedAt) && at - m.syncedAt < 12 * HOUR), caps: CAPS,
-    today: sum(dayStart), week: sum(weekStart), days, month: { gas: sum(monthStart, "gas"), food: sum(monthStart, "food"), other: sum(monthStart, "other"), vaping: sum(monthStart, "vaping"), betting: sum(monthStart, "betting") }, recent };
+    today: spendSum(dayStart), week: spendSum(weekStart), bankrollToday: sum(dayStart, "betting"), days, month: { gas: sum(monthStart, "gas"), food: sum(monthStart, "food"), other: sum(monthStart, "other"), vaping: sum(monthStart, "vaping"), betting: sum(monthStart, "betting") }, recent };
 }
 
 function moneyLines(m, at) {
@@ -39,10 +41,12 @@ function moneyLines(m, at) {
   const sum = (from, kind) => txs.filter((t) => when(t) >= from && when(t) <= at && (!kind || spendKind(t) === kind)).reduce((a, t) => a + +t.amount, 0);
   const fresh = Number.isFinite(m.syncedAt) && at - m.syncedAt < 12 * HOUR;
   const out = [`Money (OnePay, synced ${Number.isFinite(m.syncedAt) ? ago(m.syncedAt, at) : "never"}${fresh ? "" : ", STALE: may miss recent spending"}${m.notice ? `; ${m.notice}` : ""}):`];
-  out.push(`- Today ${money(sum(dayStart))} of ~${money(CAPS.day)}; week (Mon–Sun) ${money(sum(weekStart))} of ${money(CAPS.week)}.`);
+  // DraftKings = bankroll, a separate pot (owner Dec 31), so the day/week limit counts spending only.
+  const spend = (from) => sum(from) - sum(from, "betting");
+  out.push(`- Today ${money(spend(dayStart))} of ~${money(CAPS.day)}; week (Mon–Sun) ${money(spend(weekStart))} of ${money(CAPS.week)} (spending only; DraftKings is the bankroll, reported separately).`);
   out.push(`- Month so far: gas ${money(sum(monthStart, "gas"))}/${money(CAPS.gas)}, food ${money(sum(monthStart, "food"))}/${money(CAPS.food)}, other ${money(sum(monthStart, "other"))}/${money(CAPS.other)}, vaping ${money(sum(monthStart, "vaping"))}.`);
   const bets = txs.filter((t) => when(t) >= monthStart && spendKind(t) === "betting");
-  if (bets.length) out.push(`- Betting this month: ${bets.length} charge${bets.length === 1 ? "" : "s"}, ${money(bets.reduce((a, t) => a + +t.amount, 0))} (cap $0).`);
+  if (bets.length) out.push(`- Betting this month: ${bets.length} charge${bets.length === 1 ? "" : "s"}, ${money(bets.reduce((a, t) => a + +t.amount, 0))} (bankroll, separate from spending).`);
   const last = txs.filter((t) => when(t) >= at - DAY).sort((a, b) => when(b) - when(a)).slice(0, 3);
   if (last.length) out.push(`- Last 24h: ${last.map((t) => `${t.merchant_name || t.description || "?"} ${money(+t.amount)}`).join(", ")}.`);
   return out;
