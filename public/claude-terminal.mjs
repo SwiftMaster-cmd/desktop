@@ -1146,7 +1146,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
         // compact cards; tapping a card unfolds its detail in place under the pair. CSS-only toggles; one kit.html piece so nothing folds.
         let ringHtml = '';
         if (rg) { const cush = `hsl(${Math.round(120 * Math.min(1, Math.max(0, rg.fill)))},70%,48%)`;
-          const leg = [['Spent', rg.spent, 'hsl(212,80%,56%)'], ['Covered to pay', rg.covered, 'hsl(205,70%,74%)'], [`Cushion · ${Math.round(rg.fill * 100)}% to 3×`, rg.cushion, cush], ['Short', rg.short, 'rgba(127,127,127,.45)']]
+          const leg = [['Spent', rg.spent, 'hsl(212,80%,56%)'], [rg.scope === 'day' ? 'Left today' : 'Covered to pay', rg.covered, 'hsl(205,70%,74%)'], [rg.scope === 'day' ? 'Cushion today' : `Cushion · ${Math.round(rg.fill * 100)}% to 3×`, rg.cushion, cush], ['Short', rg.short, 'rgba(127,127,127,.45)']]
             .filter(([, v]) => v > 0).map(([n, v, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><i style="width:9px;height:9px;border-radius:3px;background:${c}"></i><span style="flex:1;opacity:.8">${n}</span><b style="font-variant-numeric:tabular-nums">${cents(v)}</b></div>`).join('');
           ringHtml = `<div style="display:flex;gap:14px;align-items:center"><div style="flex:none">${moneyRing(rg).replace('width:24px;height:24px', 'width:64px;height:64px')}</div><div style="flex:1;font-size:13px">${leg}${rg.unbacked > 0 ? `<div style="font-size:12px;opacity:.6;margin-top:3px">${cents(rg.unbacked)} of cushions not in OnePay yet</div>` : ''}</div></div>`; }
         const days = td.days || 1, mv = m.moves ?? { bankroll: 0, cushion: 0, personal: 0 };
