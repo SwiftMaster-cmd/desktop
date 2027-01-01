@@ -2,6 +2,14 @@
 // The notifier gathers health, OnePay spending and email triage, and this turns them into a few plain lines placed in the
 // check-in prompt, so the reply can use real numbers without tool calls. Stale or missing sources say so; nothing is guessed.
 import { isSpend, whenOf } from "./nudges.mjs";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+// The engine's cash-true day limit (owner Dec 31: "your assuming budget limit not spending limit"): what can really be spent
+// today given cash, bills and pots. The static $18 is only a budget line; this is the number check-ins use when it is fresh.
+const GLANCE = join(homedir(), "Documents/Codex/2026-11-24/fir/work/desktop-local/context/envelope-glance.json");
+function dayLimit(at) { try { const g = JSON.parse(readFileSync(GLANCE, "utf8")), t = g.today; if (!t || t.plan == null || at - Date.parse(g.builtAt) > 3 * HOUR) return null;
+  return { plan: t.plan, left: t.spendable, spent: t.spent, next: t.tight?.what ?? t.ahead?.what ?? null, nextAt: t.tight?.until ?? null, nextPerDay: t.ahead?.perDay ?? null }; } catch { return null; } }
 
 export const CAPS = { week: 125, day: 18, gas: 200, food: 400, other: 100, betting: 0 };
 const HOUR = 3600e3, DAY = 864e5;
@@ -43,7 +51,10 @@ function moneyLines(m, at) {
   const out = [`Money (OnePay, synced ${Number.isFinite(m.syncedAt) ? ago(m.syncedAt, at) : "never"}${fresh ? "" : ", STALE: may miss recent spending"}${m.notice ? `; ${m.notice}` : ""}):`];
   // DraftKings = bankroll, a separate pot (owner Dec 31), so the day/week limit counts spending only.
   const spend = (from) => sum(from) - sum(from, "betting");
-  out.push(`- Today ${money(spend(dayStart))} of ~${money(CAPS.day)}; week (Mon–Sun) ${money(spend(weekStart))} of ${money(CAPS.week)} (spending only; DraftKings is the bankroll, reported separately).`);
+  const dl = dayLimit(at);
+  if (dl) out.push(`- Today's spending limit (engine, cash-true): ${money(dl.plan)}; spent ${money(spend(dayStart))}; left ${money(Math.max(0, dl.left ?? 0))}.${dl.next ? ` Next money: ${dl.next}${dl.nextAt ? ` ${new Date(dl.nextAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}${dl.nextPerDay ? `, then ~${money(dl.nextPerDay)}/day` : ""}.` : ""} Use this limit, not the $${CAPS.day} budget line.`);
+  else out.push(`- Today ${money(spend(dayStart))} spent (engine day limit unavailable; $${CAPS.day} is only the budget line, not cash).`);
+  out.push(`- Week (Mon–Sun) ${money(spend(weekStart))} of the ${money(CAPS.week)} budget (spending only; DraftKings is the bankroll, reported separately).`);
   out.push(`- Month so far: gas ${money(sum(monthStart, "gas"))}/${money(CAPS.gas)}, food ${money(sum(monthStart, "food"))}/${money(CAPS.food)}, other ${money(sum(monthStart, "other"))}/${money(CAPS.other)}, vaping ${money(sum(monthStart, "vaping"))}.`);
   const bets = txs.filter((t) => when(t) >= monthStart && spendKind(t) === "betting");
   if (bets.length) out.push(`- Betting this month: ${bets.length} charge${bets.length === 1 ? "" : "s"}, ${money(bets.reduce((a, t) => a + +t.amount, 0))} (bankroll, separate from spending).`);

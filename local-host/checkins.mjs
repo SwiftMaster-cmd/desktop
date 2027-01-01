@@ -5,16 +5,16 @@
 const WINDOW_MS = 15 * 60e3;
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const SLOT_TEXT = {
-  "12:00": (c) => c.ot ? "OT day. Go get that $129. One shift at a time." : "Shift starts soon. Today's limit is about $18.",
+  "12:00": (c) => c.ot ? "OT day. Go get that $129. One shift at a time." : "Shift starts soon.",
   "15:00": () => "First break. You're already through the hard start. Drink some water.",
-  "17:00": () => "Lunch. Eat from the food budget, about $11 for the day.",
+  "17:00": () => "Lunch.",
   "20:00": (c) => `Second break. Two hours left. OT days done: ${c.done} of ${c.total}.`,
   "23:00": (c) => c.ot ? "Off work. Did you work OT today? Tell me and I'll log it." : c.tomorrowOt ? "Off work. OT tomorrow, so get to bed early." : "Off work. How did today go?",
 };
 const DAY_OFF_TEXT = {
-  "12:00": () => "Day off. Today's limit is about $18. Rest up.",
+  "12:00": () => "Day off. Rest up.",
   "15:00": () => "Day off. Drink some water and get outside for a bit.",
-  "17:00": () => "Day off. Eat from the food budget, about $11 for the day.",
+  "17:00": () => "Day off. Food time.",
   "20:00": (c) => `Day off. OT days done: ${c.done} of ${c.total}.`,
   "23:00": (c) => c.tomorrowOt ? "OT tomorrow, so get to bed early." : "How did your day off go? Bed early helps.",
 };
