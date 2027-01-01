@@ -1031,7 +1031,7 @@ export function mountClaudeTerminal({ toast, root = document.querySelector('#cla
     const avg = g?.sleep?.avg; setGl(glHealth, hp.join(' · '), avg != null && avg < 360 || s?.asleepMin != null && s.asleepMin < 360 ? 'warn' : 'ok');
     glHealth.querySelector('.ct-isl-mu-cov').innerHTML = s?.asleepMin != null && !s.stale ? sleepRing(s.asleepMin / 450) : GL_ICON.health;
     const m = g?.money; if (m) m.pay = payFrom(m); const pay = m?.pay, pillTone = m?.stale && pay?.tone !== 'bad' ? 'warn' : (pay?.tone ?? '');
-    const rg = m?.ring, lead = rg ? (rg.short > 0 ? `Short ${moneyUsd(rg.short)}` : rg.cushion > 0 ? `Covered +${moneyUsd(rg.cushion)}` : 'Covered') : (m ? moneyUsd(m.cash ?? 0) : '');
+    const rg = m?.ring, tdy = m?.today, lead = tdy && tdy.plan != null ? `${moneyUsd(tdy.spent ?? 0)} / ${moneyUsd(tdy.plan)} today` : rg ? (rg.short > 0 ? `Short ${moneyUsd(rg.short)}` : rg.cushion > 0 ? `Covered +${moneyUsd(rg.cushion)}` : 'Covered') : (m ? moneyUsd(m.cash ?? 0) : '');
     setGl(glMoney, m ? [lead, pay?.text, m.stale ? 'stale' : ''].filter(Boolean).join(' · ') : '', pillTone);
     glMoney.querySelector('.ct-isl-mu-cov').innerHTML = m?.ring ? moneyRing(m.ring) : GL_ICON.money;
     setGl(glNext, nextTxt(g), g?.next?.ot ? 'warn' : '');
