@@ -14,6 +14,7 @@ import { TOOL_GUIDE, bookTools, bookCommand } from "./local-ai-tools.mjs";
 import { readLive } from "./kalshi/live.mjs";
 import { pickModel, stripRouteTag } from "./llm-router.mjs";
 import { agreementText } from "./member-agreement.mjs";
+import { automationFor } from "./member-lanes.mjs";
 const TOOL_GUIDE_TEXT = () => TOOL_GUIDE;
 
 // Members' models (small local ones) kept claiming their real Kalshi was "simulated" and asking for keys. State the facts.
@@ -48,7 +49,7 @@ export function thinkFilter() {
   };
 }
 
-export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json"), agreements = null, ownerName = () => "the owner" } = {}) {
+export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir, ownerLogin = "", fetchImpl = fetch, localTools = null, peopleChat = null, beforePeople = async () => {}, kalshiRules = join(homedir(), ".local/share/kalshi-bot/rules.json"), agreements = null, ownerName = () => "the owner", lanes = null } = {}) {
   const huntFile = join(dataDir, "members", "hunters.json");
   const huntState = async (book) => { const c = await readJson(huntFile, {}); return { on: c.on?.[book] === true, last: c.last?.[book] ?? null }; };
   const withHunter = (t, book) => {
@@ -76,7 +77,11 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
     const login = loginOf(req);
     if (!login || !viaProxy(req) || (ownerLogin && login === ownerLogin.toLowerCase())) return null;
     const m = (await load())[login];
-    return m ? { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b"), book: typeof m.book === "string" && /^[a-z]{2,20}$/.test(m.book) && m.book !== "owner" ? m.book : null, system: typeof m.system === "string" ? m.system.slice(0, 4000) : "" } : null;
+    if (!m) return null;
+    const rec = { login, slug: slugOf(login), name: String(m.name ?? login.split("@")[0]), ollama: String(m.ollama ?? "").replace(/\/$/, ""), model: String(m.model ?? "qwen3:8b"), book: typeof m.book === "string" && /^[a-z]{2,20}$/.test(m.book) && m.book !== "owner" ? m.book : null, system: typeof m.system === "string" ? m.system.slice(0, 4000) : "" };
+    // Their own lane (member-lanes.mjs) reshapes only THEIR AI: owner-set rules first, then their lane's system text and model.
+    if (lanes) { const l = await lanes.lane(rec.slug); rec.lane = l; if (l.ai.system) rec.system = (rec.system || SYSTEM(rec.name)) + "\n\n" + l.ai.system; if (l.ai.model) rec.model = l.ai.model; }
+    return rec;
   }
 
   const dir = (m, ...p) => join(dataDir, "members", m.slug, ...p);
@@ -162,8 +167,9 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
     if (!text) return json(res, 400, { error: "Type a message first." });
     // Typed book commands (approve T-xxxxxx, my book) are answered here, never by the model; identity = this login.
     const who = m.login === "owner" ? "owner" : m.book;
-    if (who) {
-      const answer = await bookCommand(text, who);
+    // Then the member's own lane automations (lane.json, their account only): a match replies without the model.
+    {
+      const answer = (who ? await bookCommand(text, who) : null) || (m.lane ? automationFor(m.lane, text)?.reply || null : null);
       if (answer) {
         const sid = UUID.test(given ?? "") ? given : randomUUID();
         res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
@@ -200,7 +206,7 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
         // Members' "Claude" is real Claude (lightest model, their own tools, their weekly allowance), not the local model.
         route = { model: "claude-haiku", numCtx: null, tier: "claude", why: "member" };
         const transcript = history.map((x) => `${x.role === "user" ? m.name || "Member" : "Claude"}: ${x.content}`).join("\n").slice(-12000);
-        const out = String(await memberClaude({ question: ask, transcript, asker: { role: "member", name: m.name || m.book, book: m.book }, people: [], signal: ctrl.signal }) ?? "").trim() || "(no answer)";
+        const out = String(await memberClaude({ question: ask, transcript, asker: { role: "member", name: m.name || m.book, book: m.book, ...(lanes ? { workspace: await lanes.ensure(m.slug) } : {}) }, people: [], signal: ctrl.signal }) ?? "").trim() || "(no answer)";
         firstAt = Date.now(); answer = out; live.partial = out;
         for (const piece of out.match(/[\s\S]{1,48}/g) ?? []) send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
       } else if (tools) {
@@ -356,6 +362,7 @@ export function createMemberSpace({ memberClaude = null, onIssue = null, dataDir
           await writeJson(f, cur); return json(res, 200, { data: cur }), true;
         }
       }
+      if (lanes && p.startsWith("/local/lanes") && !p.startsWith("/local/lanes/admin") && !unagreed) return await lanes.handle(req, res, m, { readBody, json });
       if (p.startsWith("/local/people") && m.book && peopleChat) { await beforePeople(); return peopleChat.handle(req, res, m.book); } // live chat with the owner
       return json(res, 403, { error: "Not available in your space." }), true;
     } catch (e) { if (!res.headersSent) json(res, e.status ?? 500, { error: e.message }); else res.end(); return true; }

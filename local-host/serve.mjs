@@ -324,7 +324,10 @@ const { createFees } = await import("./member-fees.mjs");
 const memberFees = createFees({ file: join(dataDir, "fees.json"), dues: memberDues, agreements, kalshiFor: (await import("./member-kalshi.mjs")).memberKalshi, log: (t) => console.log(t) });
 memberFees.start();
 duesCommand = async (text) => (await memberFees.command(text)) ?? memberDues.command(text);
-const memberSpace = createMemberSpace({ agreements, ownerName: () => peopleNames.owner ?? "the owner", memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
+const { createMemberLanes } = await import("./member-lanes.mjs");
+const memberLanes = createMemberLanes({ dataDir });
+memberLanes.start(); // members' own scheduled jobs, sandboxed (no network, own folder only)
+const memberSpace = createMemberSpace({ lanes: memberLanes, agreements, ownerName: () => peopleNames.owner ?? "the owner", memberClaude: (ctx) => roomAgents.claude(ctx), onIssue: memberIssue, dataDir, ownerLogin, peopleChat, beforePeople: refreshPeopleNames, localTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }) });
 memberSpace.startTracking();
 { // Kalshi live watch: polls every 3s while anything is in play; pushes fills/closes; Antigravity manages stop-loss reviews, pre-bet reviews, swing oversight and hunts (with Claude fallback).
   const { createKalshiLive } = await import('./kalshi/live.mjs'), { createKalshiConnection } = await import('./kalshi/connection.mjs');
@@ -435,6 +438,7 @@ const server = createServer(async (req, res) => {
     else if ((req.url.startsWith("/local/door") || /^\/local\/people[^?]*\?(.*&)?room=/.test(req.url)) && (await refreshPeopleNames(), await door.ownerHandle(req, res))) return; // guests from the public door
     else if (req.url.startsWith("/local/people") && (await refreshPeopleNames(), await peopleChat.handle(req, res, "owner"))) return; // live chat with members
     else if (await memberSpace.ownerHandle(req, res)) return; // the owner's "Local" chat on the shared GPU PC
+    else if (req.url.startsWith("/local/lanes/admin") && await memberLanes.ownerHandle(req, res, { json: (r, c, v) => { r.writeHead(c, { "content-type": "application/json", "cache-control": "no-store" }); r.end(JSON.stringify(v)); }, readBody: async (r) => { let t = ""; for await (const c of r) { t += c; if (t.length > 10000) break; } return t ? JSON.parse(t) : {}; } })) return; // owner: list, pause, resume member lanes
     // Owner view of members' Kalshi: only for members who accepted the agreement version that says the owner can see it.
     if(req.url.split('?')[0]==='/local/dues'&&(req.method==='GET'||req.method==='POST')){
       const denied=codexAccessError(req,env.TAILSCALE_OWNER??'');const send=(c,b)=>{res.writeHead(c,{'content-type':'application/json','cache-control':'private, no-store'});res.end(JSON.stringify(b));};
