@@ -266,9 +266,14 @@ const peopleNames = {};
 const { createRoomAgents } = await import("./room-agents.mjs");
 const { bookTools } = await import("./local-ai-tools.mjs");
 const memberAllowance = createMemberAllowance({ file: join(dataDir, "members", "allowance.json"), tracker: resources });
+const { createPlatformCopy } = await import("./member-platform.mjs");
+const platformCopy = createPlatformCopy({ repo: join(here, ".."), dir: join(dataDir, "members", "_platform-read") });
 const roomAgents = createRoomAgents({ dataDir, agentLaunches, allowance: memberAllowance, replyFormat: REPLY_FORMAT, codexReplyFormat: CODEX_REPLY_FORMAT,
   claudeBin: env.CLAUDE_BIN, codexBin: env.CODEX_BIN, grokBin: env.GROK_BIN,
-  sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b) });
+  sessionsFile: join(dataDir, "people-chat", "agent-sessions.json"), ownerOllama: async () => (await memberSpace.load())._owner, ownerTools: createLocalAiTools({ dataDir, base: `http://127.0.0.1:${port}` }), bookToolsFor: (b) => bookTools(b),
+  // Book members' room Claude works in their own build lane, with a read-only copy of the platform code (owner Jan 2).
+  laneFor: async (book) => { const all = await memberSpace.load(); const login = Object.keys(all).find((l) => all[l]?.book === book); return login ? memberLanes.ensure(login.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 60)) : null; },
+  platformDir: () => platformCopy.refresh() });
 // Pushes to the owner's phone for People chats: messages from others, finished AI replies and trading news.
 // Trading posts (owner Dec 24): no push for buys, fills or checks — only a finished bet's profit or loss, and only for the
 // rooms listed in notify/trade-alerts.json ({"rooms": {"<guest id>": "Dan"}}). Title is PROFIT or LOSS; body names the account and amount.

@@ -103,7 +103,7 @@ const memberKey = (asker) => String(asker?.book && asker.book !== "owner" ? aske
 
 export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor = null, fetchImpl = fetch, run = runRoomCli, home = homedir(),
   claudeBin = join(homedir(), ".local/bin/claude"), codexBin = join(homedir(), ".local/bin/codex"), grokBin = join(homedir(), ".local/bin/grok"), timeoutMs = 600_000, sessionsFile = null,
-  dataDir = null, allowance = null, agentLaunches, replyFormat = "", codexReplyFormat, memberRoot = null } = {}) {
+  dataDir = null, allowance = null, agentLaunches, replyFormat = "", codexReplyFormat, memberRoot = null, laneFor = null, platformDir = null } = {}) {
   const huntsAll = () => { if (!dataDir) return []; try { const c = JSON.parse(readFileSync(join(dataDir, "members", "hunters.json"), "utf8")); return Object.keys(c.on ?? {}).filter((b) => /^[a-z]{2,20}$/.test(b) && b !== "owner").map((b) => { let plan = null; try { plan = readPlan(memberHome(b)); } catch {} return { book: b, name: c.names?.[b] ?? b, on: c.on[b] === true, last: c.last?.[b] ?? null, plan }; }); } catch { return []; } };
   const huntsFor = (asker) => asker?.role === "owner" ? huntsAll() : asker?.role === "member" && asker.book ? huntsAll().filter((h) => h.book === asker.book) : [];
   const huntFor = (asker) => { if (!dataDir || !asker?.book || asker.role !== "member") return null; try { const c = JSON.parse(readFileSync(join(dataDir, "members", "hunters.json"), "utf8")); let plan = null; try { plan = readPlan(memberHome(asker.book)); } catch {} return { on: c.on?.[asker.book] === true, last: c.last?.[asker.book] ?? null, plan }; } catch { return { on: false, last: null }; } };
@@ -142,9 +142,16 @@ export function createRoomAgents({ ownerOllama, ownerTools = null, bookToolsFor 
     const paid = async (p) => { const out = await p; if (!who) return String(out).trim(); let v; try { v = JSON.parse(out); } catch { return String(out).trim(); } if (v.total_cost_usd > 0) await allowance?.add(who, v.total_cost_usd * 100); return String(v.result ?? "").trim(); };
     const bookArgs = book ? ["--mcp-config", JSON.stringify({ mcpServers: { book: { command: process.execPath, args: [bookMcp, book] } } })] : [];
     const bookAllow = book ? ["mcp__book"] : [];
-    if (tier === "member" && ctx.asker.workspace) // a door member: their own folder, file tools only inside it, plus web
-      return paid(run(claudeBin, ["-p", ...lite, "--tools", "Read,Write,Edit,WebSearch,WebFetch", "--allowedTools", "Read(./**)", "Edit(./**)", "WebSearch", "WebFetch", ...bookAllow,
-        "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", who ? "json" : "text", "--no-session-persistence"], { input, cwd: ctx.asker.workspace, timeoutMs }));
+    // A member's own folder: a door member's workspace, or a book member's build lane (owner Jan 2). File writes stay inside it.
+    const workspace = tier === "member" ? ctx.asker.workspace ?? (book && laneFor ? await laneFor(book).catch(() => null) : null) : null;
+    if (workspace) {
+      // Plus a read-only copy of the platform's committed code (no data, no Vault), so they can read everything and build in their lane.
+      const plat = book && platformDir ? await platformDir().catch(() => null) : null;
+      const platArgs = plat ? ["--add-dir", plat] : [], platAllow = plat ? [`Read(/${plat}/**)`] : [];
+      const note = plat ? `\n\nBUILD ACCESS (${ctx.asker.name}'s lane): your working folder is ${ctx.asker.name}'s own build lane (git repo, lane.json, scripts/). You can READ the whole platform's code, read-only, at ${plat} (committed code only; no data or secrets). To change platform behaviour, copy the file into platform/<same path> inside the lane and edit it there; the owner reviews lane changes and merges the good ones. Never claim a platform change is live until the owner merges it. You can't write outside the lane or run shell commands; Kalshi trades still go through the book tools within ${ctx.asker.name}'s caps.` : "";
+      return paid(run(claudeBin, ["-p", ...lite, "--tools", `Read,Write,Edit,${plat ? "Glob,Grep," : ""}WebSearch,WebFetch`, "--allowedTools", "Read(./**)", "Edit(./**)", ...platAllow, "WebSearch", "WebFetch", ...bookAllow,
+        ...platArgs, "--permission-mode", "dontAsk", ...bookArgs, "--strict-mcp-config", "--setting-sources", "", "--output-format", who ? "json" : "text", "--no-session-persistence"], { input: input + note, cwd: workspace, timeoutMs }));
+    }
     const dir = await mkdtemp(join(tmpdir(), "room-claude-"));
     try {
       return await paid(run(claudeBin, ["-p", ...lite, "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", ...bookAllow, "--permission-mode", "dontAsk",

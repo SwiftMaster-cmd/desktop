@@ -198,3 +198,33 @@ test("member prompt knows their own auto hunter and not to loop on questions", a
   const p = buildPrompt({ label: "Claude", asker: { role: "member", name: "Gabe", book: "gabe" }, question: "start a run", hunt: { on: true, last: { at: "t", line: "PASS: no edge" } } });
   assert.match(p, /AUTO HUNTER is real/); assert.match(p, /It is ON; last run t: PASS: no edge/); assert.match(p, /never re-list the same questions/);
 });
+
+test("a book member's room Claude works in their lane with read-only platform code; no shell, writes only in the lane", async () => {
+  const runs = [];
+  const agents = createRoomAgents({ ownerOllama: async () => ({}), run: async (bin, args, o) => { runs.push({ args, cwd: o.cwd, input: o.input }); return "ok"; }, claudeBin: "claude",
+    laneFor: async (b) => (b === "gabe" ? "/data/members/gabe-x/build" : null), platformDir: async () => "/data/members/_platform-read" });
+  await agents.claude({ question: "read the hunter code", transcript: "", asker: { role: "member", name: "Gabe", book: "gabe" }, people: [] });
+  const a = runs[0].args, allowed = a.slice(a.indexOf("--allowedTools") + 1, a.indexOf("--add-dir"));
+  assert.equal(runs[0].cwd, "/data/members/gabe-x/build");
+  assert.ok(a.includes("--add-dir") && a.includes("/data/members/_platform-read") && allowed.includes("Read(//data/members/_platform-read/**)"));
+  assert.ok(!allowed.some((r) => /^Edit\(\/\//.test(r)) && !a.join(" ").includes("Bash") && allowed.includes("Edit(./**)"));
+  assert.match(a[a.indexOf("--tools") + 1], /Glob,Grep/); assert.match(runs[0].input, /READ the whole platform/);
+  runs.length = 0; // no lane found → old web-only temp folder, no platform
+  await agents.claude({ question: "x", transcript: "", asker: { role: "member", name: "Zed", book: "zed" }, people: [] });
+  assert.ok(!runs[0].args.includes("--add-dir") && runs[0].args[runs[0].args.indexOf("--tools") + 1] === "WebSearch,WebFetch");
+});
+
+test("platform copy: committed files only, read-only, refreshed when HEAD moves", async () => {
+  const { createPlatformCopy } = await import("../local-host/member-platform.mjs");
+  const { mkdtemp, writeFile, readFile, stat } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "plat-")), repo = join(root, "repo");
+  execFileSync("git", ["init", "-q", repo]); await writeFile(join(repo, "a.mjs"), "1"); await writeFile(join(repo, ".env"), "SECRET");
+  execFileSync("git", ["-C", repo, "add", "a.mjs"]); execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+  const p = createPlatformCopy({ repo, dir: join(root, "plat") }); const d = await p.refresh();
+  assert.equal(await readFile(join(d, "a.mjs"), "utf8"), "1"); await assert.rejects(readFile(join(d, ".env")));
+  assert.equal((await stat(join(d, "a.mjs"))).mode & 0o222, 0);
+  await writeFile(join(repo, "a.mjs"), "2"); execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "y"]);
+  assert.equal(await readFile(join(await p.refresh(), "a.mjs"), "utf8"), "2");
+});
