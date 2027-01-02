@@ -101,3 +101,27 @@ test("lane overlay applies to that member only; owner never gets it; lane routes
   assert.doesNotMatch(b.system, /pirate/); assert.equal(automationFor(b.lane, "gm"), null);
   assert.equal(await space.memberOf(req("owner@x.com")), null);
 });
+
+test("harvest tracks each new member commit once, with files and kinds; owner can keep/skip and read the diff", async () => {
+  const d = await mkdtemp(join(tmpdir(), "lanes-")); const told = [];
+  const L = createMemberLanes({ dataDir: d, onChanges: (x) => told.push(...x) });
+  await L.ensure("a");
+  assert.equal((await L.harvest()).length, 0); // the starter commit is not a change
+  await L.gitOp("a", { op: "branch", branch: "streak-bot" });
+  await writeFile(join(L.laneDir("a"), "scripts", "streak.mjs"), "console.log('streak')\n");
+  await L.gitOp("a", { op: "commit", message: "Add a streak bot" });
+  const fresh = await L.harvest();
+  assert.equal(fresh.length, 1); assert.equal(told.length, 1);
+  assert.equal(fresh[0].message, "Add a streak bot"); assert.deepEqual(fresh[0].kinds, ["script"]); assert.deepEqual(fresh[0].branches, ["streak-bot"]); assert.equal(fresh[0].add, 1);
+  assert.equal((await L.harvest()).length, 0); // never reported twice
+  assert.match((await L.changeDiff(fresh[0].id)).patch, /streak/);
+  await L.markChange(fresh[0].id, "keep");
+  assert.equal((await L.changes()).length, 0); assert.equal((await L.changes({ status: "keep" })).length, 1);
+  await assert.rejects(L.changeDiff("a:../../x"), /Bad change id/);
+});
+
+test("uncommitted edits are autosaved and tracked", async () => {
+  const d = await mkdtemp(join(tmpdir(), "lanes-")); const L = createMemberLanes({ dataDir: d });
+  await L.ensure("a"); await writeFile(join(L.laneDir("a"), "lane.json"), JSON.stringify({ ai: { system: "short answers" } }));
+  const f = await L.harvest(); assert.equal(f.length, 1); assert.equal(f[0].message, "Autosave"); assert.deepEqual(f[0].kinds, ["config"]);
+});

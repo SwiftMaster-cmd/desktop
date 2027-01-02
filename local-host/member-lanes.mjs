@@ -59,7 +59,7 @@ export function sandboxArgs(laneDir, nodeDir, cmd) {
     "--setenv", "GIT_CONFIG_NOSYSTEM", "1", "--chdir", "/lane", "--", ...cmd];
 }
 
-export function createMemberLanes({ dataDir, bwrap = "/usr/bin/bwrap", nodeDir = dirname(dirname(process.execPath)), now = () => Date.now(), spawnImpl = spawn, onRun = null } = {}) {
+export function createMemberLanes({ dataDir, bwrap = "/usr/bin/bwrap", nodeDir = dirname(dirname(process.execPath)), now = () => Date.now(), spawnImpl = spawn, onRun = null, onChanges = null } = {}) {
   const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
   const laneDir = (slug) => { if (!SLUG.test(slug)) throw Object.assign(new Error("Bad lane."), { status: 400 }); return join(dataDir, "members", slug, "build"); };
   const metaFile = join(dataDir, "members", "lanes.json"); // owner controls: { paused: {slug: true}, last: {"slug:id": ms} }
@@ -161,6 +161,12 @@ export function createMemberLanes({ dataDir, bwrap = "/usr/bin/bwrap", nodeDir =
   async function ownerHandle(req, res, { readBody, json }) {
     const p = new URL(req.url, "http://x").pathname;
     if (!p.startsWith("/local/lanes/admin")) return false;
+    if (p === "/local/lanes/admin/changes") {
+      const q = new URL(req.url, "http://x").searchParams;
+      if (req.method === "GET" && q.get("id")) return json(res, 200, await changeDiff(q.get("id"))), true;
+      if (req.method === "GET") { if (q.get("scan")) await harvest(); return json(res, 200, { changes: await changes({ status: q.get("status") || "new" }) }), true; }
+      const b = await readBody(req); return json(res, 200, { change: await markChange(String(b.id ?? ""), String(b.status ?? ""), b.note) }), true;
+    }
     const meta = await readJson(metaFile, {});
     if (req.method === "GET") {
       const slugs = (await readdir(join(dataDir, "members"), { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory() && existsSync(join(dataDir, "members", d.name, "build", ".git"))).map((d) => d.name);
@@ -192,8 +198,62 @@ export function createMemberLanes({ dataDir, bwrap = "/usr/bin/bwrap", nodeDir =
     }
     return ran;
   }
-  let timer = null;
-  const start = (ms = 60_000) => { timer ??= setInterval(() => tick().catch(() => {}), ms); timer.unref?.(); };
+  // ---- Change tracking: every commit a member makes in their lane, for the owner to pick from. Never auto-merged
+  // into the platform; "keep" only marks it for Claude/Codex to port by hand after review. Member text is untrusted.
+  const changesFile = join(dataDir, "members", "lane-changes.json");
+  const kindOf = (files) => {
+    const k = new Set();
+    for (const f of files) {
+      if (f.path === "lane.json") k.add("config");
+      else if (/^scripts\//.test(f.path)) k.add("script");
+      else if (/\.(mjs|js|ts|css|html|jsx|tsx)$/.test(f.path)) k.add("code");
+      else k.add("other");
+    }
+    return [...k];
+  };
+  async function harvest() {
+    const all = await readJson(changesFile, { items: [] }), seen = new Set(all.items.map((i) => i.id)), fresh = [];
+    const dirs = (await readdir(join(dataDir, "members"), { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory() && SLUG.test(d.name) && existsSync(join(dataDir, "members", d.name, "build", ".git")));
+    for (const { name: slug } of dirs) {
+      // Edits their AI made without a commit still count: autosave them so nothing goes untracked.
+      const dirty = await git(slug, "status", "--porcelain");
+      if (dirty.code === 0 && dirty.out.trim()) { await git(slug, "add", "-A"); await git(slug, "commit", "-qm", "Autosave"); }
+      const log = await git(slug, "log", "--all", "--no-merges", "--format=@@%H\t%ct\t%s", "--numstat", "-n", "200", "--no-color");
+      if (log.code !== 0) continue;
+      for (const block of log.out.split("@@").slice(1)) {
+        const [head, ...rest] = block.trim().split("\n"), [sha, ct, ...msg] = head.split("\t"), subject = msg.join("\t");
+        if (!/^[0-9a-f]{40}$/.test(sha) || seen.has(`${slug}:${sha}`) || subject === "Start my lane") continue;
+        const files = rest.filter(Boolean).map((l) => { const [a, d, ...p] = l.split("\t"); return { path: p.join("\t").slice(0, 200), add: +a || 0, del: +d || 0 }; }).slice(0, 50);
+        const br = await git(slug, "branch", "--contains", sha, "--format=%(refname:short)", "--no-color");
+        const item = { id: `${slug}:${sha}`, slug, sha, at: new Date(+ct * 1000).toISOString(), message: subject.slice(0, 200), branches: br.out.split("\n").filter(Boolean).slice(0, 5),
+          files, kinds: kindOf(files), add: files.reduce((s, f) => s + f.add, 0), del: files.reduce((s, f) => s + f.del, 0), status: "new", foundAt: new Date(now()).toISOString() };
+        all.items.push(item); seen.add(item.id); fresh.push(item);
+      }
+    }
+    if (fresh.length) { all.items = all.items.slice(-1000); await mkdir(dirname(changesFile), { recursive: true }); await writeFile(changesFile, JSON.stringify(all), { mode: 0o600 }); onChanges?.(fresh); }
+    return fresh;
+  }
+  async function changes({ status: want = "new" } = {}) {
+    const all = await readJson(changesFile, { items: [] });
+    return all.items.filter((i) => want === "all" || i.status === want).sort((a, b) => b.at.localeCompare(a.at));
+  }
+  async function changeDiff(id) {
+    const [slug, sha] = String(id).split(":");
+    if (!SLUG.test(slug ?? "") || !/^[0-9a-f]{40}$/.test(sha ?? "")) throw Object.assign(new Error("Bad change id."), { status: 400 });
+    const r = await git(slug, "show", "--no-color", "--stat", "-p", sha);
+    return { id, patch: r.out };
+  }
+  async function markChange(id, status, note = "") {
+    if (!["keep", "skip", "merged", "new"].includes(status)) throw Object.assign(new Error("status: keep | skip | merged | new"), { status: 400 });
+    const all = await readJson(changesFile, { items: [] }), it = all.items.find((i) => i.id === id);
+    if (!it) throw Object.assign(new Error("No such change."), { status: 404 });
+    it.status = status; it.decidedAt = new Date(now()).toISOString(); if (note) it.note = String(note).slice(0, 300);
+    await writeFile(changesFile, JSON.stringify(all), { mode: 0o600 });
+    return it;
+  }
+
+  let timer = null, ticks = 0;
+  const start = (ms = 60_000) => { timer ??= setInterval(() => { tick().catch(() => {}); if (ticks++ % 15 === 0) harvest().catch(() => {}); }, ms); timer.unref?.(); };
   const stop = () => { clearInterval(timer); timer = null; };
-  return { ensure, lane, run, gitOp, status, handle, ownerHandle, tick, start, stop, laneDir };
+  return { ensure, lane, run, gitOp, status, handle, ownerHandle, tick, start, stop, laneDir, harvest, changes, changeDiff, markChange };
 }
