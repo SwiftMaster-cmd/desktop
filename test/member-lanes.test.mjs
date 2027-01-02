@@ -125,3 +125,12 @@ test("uncommitted edits are autosaved and tracked", async () => {
   await L.ensure("a"); await writeFile(join(L.laneDir("a"), "lane.json"), JSON.stringify({ ai: { system: "short answers" } }));
   const f = await L.harvest(); assert.equal(f.length, 1); assert.equal(f[0].message, "Autosave"); assert.deepEqual(f[0].kinds, ["config"]);
 });
+
+test("member AI is told risk switching is already automatic (Gabe kept hearing 'no scheduler')", async () => {
+  const { buildPrompt, regimeText } = await import("../local-host/room-agents.mjs");
+  const f = join(await mkdtemp(join(tmpdir(), "rg-")), "regime.jsonl");
+  await writeFile(f, JSON.stringify({ at: "2027-01-02T19:45:38Z", ratio: 0.79, profile: "high" }) + "\n");
+  assert.match(regimeText("gabe", f), /ALREADY ON.*ratio 0\.79 → HIGH/s);
+  assert.equal(regimeText("deeds", f), "");
+  assert.match(buildPrompt({ label: "Claude", asker: { role: "member", name: "Gabe", book: "gabe" }, question: "x", hunt: { on: true } }), /Never say you can't switch profiles automatically/);
+});
